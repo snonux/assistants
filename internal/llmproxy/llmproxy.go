@@ -10,6 +10,7 @@
 package llmproxy
 
 import (
+	"bytes"
 	"encoding/json"
 	"io"
 	"log"
@@ -196,7 +197,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusTooManyRequests, "the daily LLM budget of this server is used up")
 		return
 	}
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	if !p.readBody(w, r) {
+		p.settle(reserved, 1) // nothing was sent on
+		return
+	}
 	p.forward(up, "/"+rest, r.ContentLength, reserved).ServeHTTP(w, r)
 }
 
@@ -218,6 +222,26 @@ func refuse(w http.ResponseWriter, code int, msg string) {
 // passHeaders are the request headers that go upstream. Everything else
 // is dropped, the dummy Authorization first of all.
 var passHeaders = []string{"Content-Type", "Accept", "X-Session-Id", "X-Session-Affinity", "X-Client-Request-Id"}
+
+// readBody takes the request's body in, bounded, and puts it back with
+// its pictures in formats every provider reads (see asPNG). It answers
+// the client itself when the body is too large or breaks off.
+func (p *Proxy) readBody(w http.ResponseWriter, r *http.Request) bool {
+	if r.Body == nil || r.Method != http.MethodPost {
+		return true
+	}
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
+	if err != nil {
+		refuse(w, http.StatusRequestEntityTooLarge, "this request is too large for the proxy")
+		return false
+	}
+	body = asPNG(body)
+	r.Body = io.NopCloser(bytes.NewReader(body))
+	r.ContentLength = int64(len(body))
+	r.Header.Del("Transfer-Encoding")
+	r.TransferEncoding = nil
+	return true
+}
 
 // forward proxies one request. requestBytes and reserved are its size
 // and the tokens admit set aside for it; exactly one of ModifyResponse

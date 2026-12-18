@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.2.1
+
+- A GIF or WebP picture in a chat no longer makes providers refuse
+  every later message ("invalid image input"): the proxy sends them as
+  PNG. Chats that already hold such a picture work again.
+
 ## 0.2.0
 
 - One login: the password (`ASSISTANTS_PASSWORD`, Secret key

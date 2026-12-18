@@ -6,7 +6,7 @@ everywhere.
 `GET /api/info` says what the client talks to and whether it can work:
 
 ```json
-{"name":"assistants","api":1,"version":"0.2.0",
+{"name":"assistants","api":1,"version":"0.2.1",
  "ready":true,
  "providers":{"ollama":true,"openrouter":false},
  "usage":{"day":"2026-12-18","requests":212,"tokens":4100000},
