@@ -12,6 +12,7 @@ class ChatInfo {
     this.lastRole = '',
     this.messages = 0,
     this.model = '',
+    this.thinking = '',
     this.running = false,
     this.runStarted,
   });
@@ -29,6 +30,10 @@ class ChatInfo {
   final String lastRole;
   final int messages;
   final String model;
+
+  /// The level chosen last in this chat with /thinking; empty: the
+  /// bot's own.
+  final String thinking;
   final bool running;
   final DateTime? runStarted;
 
@@ -49,6 +54,7 @@ class ChatInfo {
         lastRole: str(j, 'last_role'),
         messages: integer(j, 'messages'),
         model: str(j, 'model'),
+        thinking: str(j, 'thinking'),
         running: flag(j, 'running'),
         runStarted: time(j, 'run_started'),
       );

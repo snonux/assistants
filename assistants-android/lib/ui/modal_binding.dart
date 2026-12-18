@@ -18,13 +18,29 @@ import '../editing/doc.dart';
 import '../editing/modal.dart';
 
 class ModalBinding extends StatefulWidget {
-  const ModalBinding({super.key, required this.controller, required this.keySet, this.onSend, required this.builder});
+  const ModalBinding({
+    super.key,
+    required this.controller,
+    required this.keySet,
+    this.onSend,
+    this.enterSends = false,
+    required this.builder,
+  });
 
   final TextEditingController controller;
   final EditorKeys keySet;
 
-  /// Enter in normal mode; null: Enter does nothing there.
-  final VoidCallback? onSend;
+  /// Enter in normal mode, and with [enterSends] the hardware Enter
+  /// while typing; [followUp] when Alt is held (send after the answer in
+  /// flight). Null: Enter does nothing there.
+  final void Function({bool followUp})? onSend;
+
+  /// The message box: a hardware Enter sends, also with the Standard
+  /// keys and in insert mode, as in the web UI on a desktop; Shift+Enter
+  /// is the line break. False for the editors, where Enter is a line
+  /// break. The on-screen keyboard's Enter never comes here (it arrives
+  /// as text), so it stays a line break.
+  final bool enterSends;
 
   /// Builds the field; [indicator] is the mode chip, or null while the
   /// key set is Standard or no hardware key was seen yet.
@@ -74,10 +90,26 @@ class _ModalBindingState extends State<ModalBinding> {
     setState(_reset);
   }
 
+  /// The hardware Enter of the message box, before the key set sees it.
+  /// Null: not ours (not Enter, Shift held for a line break, or a normal
+  /// mode without Alt, where the key set's own Enter sends).
+  KeyEventResult? _enter(KeyEvent event) {
+    final key = event.logicalKey;
+    if (!widget.enterSends || (key != LogicalKeyboardKey.enter && key != LogicalKeyboardKey.numpadEnter)) return null;
+    final hw = HardwareKeyboard.instance;
+    final typing = widget.keySet == EditorKeys.standard || _s.mode == Mode.insert;
+    if (typing ? hw.isShiftPressed : !hw.isAltPressed) return null;
+    if (event is KeyDownEvent) widget.onSend?.call(followUp: hw.isAltPressed);
+    return KeyEventResult.handled;
+  }
+
   KeyEventResult _onKey(FocusNode node, KeyEvent event) {
-    if (widget.keySet == EditorKeys.standard || event is KeyUpEvent) return KeyEventResult.ignored;
+    if (event is KeyUpEvent) return KeyEventResult.ignored;
     final value = widget.controller.value;
     if (value.composing.isValid) return KeyEventResult.ignored;
+    final enter = _enter(event);
+    if (enter != null) return enter;
+    if (widget.keySet == EditorKeys.standard) return KeyEventResult.ignored;
     final key = modalKeyOf(event);
     if (key == null) return KeyEventResult.ignored;
     if (!_hardware) setState(() => _hardware = true);

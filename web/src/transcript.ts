@@ -4,7 +4,8 @@
 // One reducer takes both, so a reload looks exactly like what the user
 // watched happen.
 
-import type { Attachment, Block, Entry, Message } from "./api.js";
+import type { Attachment, Block, Entry, Message, Stats } from "./api.js";
+import { COMPACTED, thinkingNote } from "./texts.js";
 
 export interface ToolCall {
 	id: string;
@@ -41,8 +42,15 @@ export interface Item {
 	// divider: the line between an earlier conversation, kept on screen
 	// after "Start fresh", and the new one.
 	noteKind?: "info" | "error" | "compaction" | "divider";
+	// Who answered: pi's provider and model of the item's last
+	// assistant message. An answer is one run, and the model cannot be
+	// switched during a run, so its messages agree.
+	provider?: string;
 	model?: string;
 	stats?: { ms: number; tokens: number };
+	// The server's figures of the answer's messages, one per request to
+	// the model (an answer with tool calls made several), in order.
+	requests?: Stats[];
 }
 
 export class Transcript {
@@ -52,6 +60,14 @@ export class Transcript {
 	// version changes whenever the items changed in a way that needs a
 	// repaint of more than the last item.
 	version = 0;
+	// The chat's thinking level, once a change of it was seen in the
+	// stream. (What it was when the chat was opened is in the chat's info.)
+	thinking?: string;
+	// The chat's context size in tokens: that of the newest answer.
+	// Unknown (undefined) before the first one, and again after a
+	// compaction, which shrinks the context by an amount nobody reports:
+	// the next answer says how full it is then.
+	context: number | undefined = undefined;
 
 	private key(prefix: string): string {
 		return `${prefix}${++this.counter}`;
@@ -59,6 +75,7 @@ export class Transcript {
 
 	reset(entries: Entry[]): void {
 		this.items = [];
+		this.context = undefined;
 		this.tools.clear();
 		for (const e of entries) this.addEntry(e);
 		this.version++;
@@ -66,7 +83,7 @@ export class Transcript {
 
 	private addEntry(e: Entry): void {
 		if (e.type === "compaction") {
-			this.note("Earlier messages were summarised to make room.", "compaction");
+			this.note(COMPACTED, "compaction");
 		} else if (e.message) {
 			this.addMessage(e.message, false, undefined, e.id);
 		}
@@ -78,8 +95,19 @@ export class Transcript {
 	}
 
 	note(text: string, kind: Item["noteKind"] = "info"): void {
+		if (kind === "compaction") this.context = undefined;
 		this.items.splice(this.tail(), 0, { key: this.key("n"), role: "note", text, attachments: [], parts: [], noteKind: kind });
 		this.version++;
+	}
+
+	// setThinking: the chat's thinking level was changed (/thinking, the
+	// select in the head, another device). It is remembered, for the
+	// select, and said in a quiet line where it happened: the answers
+	// below it were reasoned at that level.
+	setThinking(level: string): void {
+		if (!level) return;
+		this.thinking = level;
+		this.note(thinkingNote(level));
 	}
 
 	// addPending shows the user's message at once; the ack settles it.
@@ -213,7 +241,9 @@ export class Transcript {
 		item.parts.push(...after);
 		if (m.stopReason === "error") item.error = m.errorMessage || "The model returned an error.";
 		if (m.stopReason === "aborted") item.stopped = true;
-		if (m.model) item.model = m.model;
+		if (m.model) [item.provider, item.model] = [m.provider, m.model];
+		if (m.stats) (item.requests ??= []).push(m.stats);
+		if (m.stats?.context_tokens) this.context = m.stats.context_tokens;
 		this.version++;
 	}
 
@@ -313,6 +343,70 @@ export function carryOver(items: Item[], prefix: string, label: string): Item[] 
 	const earlier = items.filter((i) => i.state === undefined)
 		.map((i): Item => ({ ...i, key: `${prefix}${i.key}`, live: false, clientID: undefined, entries: undefined }));
 	return [...earlier, { key: `${prefix}divider`, role: "note", noteKind: "divider", text: label, attachments: [], parts: [] }];
+}
+
+// modelLabel names the model that gave an answer the way the model
+// picker does. The message has pi's provider and model id; the picker's
+// ids are "provider/id". A session written under another provider name
+// (the provider was renamed in the configuration) still finds its model
+// when exactly one has that id; a model that is gone shows its bare id.
+export function modelLabel(item: Item, models: { id: string; name: string }[]): string {
+	if (!item.model) return "";
+	const exact = models.find((m) => m.id === `${item.provider ?? ""}/${item.model}`);
+	if (exact) return exact.name || item.model;
+	const same = models.filter((m) => m.id.endsWith(`/${item.model}`));
+	return same.length === 1 && same[0]!.name ? same[0]!.name : item.model;
+}
+
+// answerFigures sums an answer's requests up to what its foot shows.
+// An answer with tool calls is several requests; the choice here:
+//   - the speed is all tokens written over all the time spent writing
+//     (not the last request's alone: a closing line of ten tokens would
+//     give a figure that says little);
+//   - the first token and the prefill speed are the first request's:
+//     that is the wait after sending, and the one prompt read cold.
+// A request without a figure adds nothing to it.
+export function answerFigures(requests: Stats[]): { tokens: number; speed: number; ttft: number; prefill: number } {
+	let tokens = 0, written = 0, ms = 0;
+	for (const r of requests) {
+		tokens += r.output_tokens ?? 0;
+		if (!r.tokens_per_second || !r.output_tokens || !r.duration_ms) continue;
+		written += r.output_tokens;
+		ms += r.duration_ms - (r.ttft_ms ?? 0);
+	}
+	return { tokens, speed: ms > 0 ? (written / ms) * 1000 : 0, ttft: requests[0]?.ttft_ms ?? 0, prefill: requests[0]?.prefill_tokens_per_second ?? 0 };
+}
+
+// speedText is those figures in words: "42 tok/s · first token 0.8 s ·
+// prefill 1.9k tok/s", each part only when it is known.
+export function speedText(requests: Stats[] | undefined): string {
+	if (!requests?.length) return "";
+	const f = answerFigures(requests);
+	const parts: string[] = [];
+	if (f.speed > 0) parts.push(`${f.speed < 10 ? f.speed.toFixed(1) : Math.round(f.speed)} tok/s`);
+	if (f.ttft > 0) parts.push(`first token ${(f.ttft / 1000).toFixed(1)} s`);
+	if (f.prefill > 0) parts.push(`prefill ${shortCount(f.prefill)} tok/s`);
+	return parts.join(" · ");
+}
+
+// shortCount writes a token count the short way: 950, 1.9k, 128k, 1M.
+export function shortCount(n: number): string {
+	if (n < 1000) return String(Math.round(n));
+	if (n < 999_950) return `${trim(n / 1000, n < 100_000 ? 1 : 0)}k`;
+	return `${trim(n / 1_000_000, 1)}M`;
+}
+
+function trim(n: number, digits: number): string {
+	return n.toFixed(digits).replace(/\.0$/, "");
+}
+
+// contextText says how full the context is: "12.3k / 128k (10%)", or
+// the tokens alone for a model whose window is not known. "" while the
+// size is not known.
+export function contextText(tokens: number | undefined, window: number | undefined): string {
+	if (!tokens) return "";
+	if (!window) return `${shortCount(tokens)} tokens`;
+	return `${shortCount(tokens)} / ${shortCount(window)} (${Math.round((tokens / window) * 100)}%)`;
 }
 
 export function blocksOf(content: Message["content"]): Block[] {

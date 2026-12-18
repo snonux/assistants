@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/snonux/assistants/internal/bots"
 	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/sessions"
 )
@@ -19,8 +20,31 @@ type Backend interface {
 	RestoreChat(botID, chatID string) error // out of the trash
 	Commands(botID string) ([]client.Command, error)
 	Models() ([]client.Model, error)
+	// Settings and PutSettings: the preferences kept on the server
+	// (the editor keys), shared with the other clients.
+	Settings() (client.Settings, error)
+	PutSettings(client.Settings) (client.Settings, error)
 	Search(botID, query string) ([]sessions.Hit, error)
 	UploadFile(path string) (*client.Upload, error)
+	// Info: whether the server can work, and today's usage and limits.
+	Info() (*client.Info, error)
+	RenameChat(botID, chatID, name string) error
+	// The bot editor (/bot).
+	CreateBot(b bots.Bot) (*bots.Bot, error)
+	PatchBot(id string, fields map[string]any) (*bots.Bot, error)
+	DeleteBot(id string) error
+	DuplicateBot(id string) (*bots.Bot, error)
+	PutAvatar(id string, picture []byte) error
+	// Skills and prompts (/skills, /prompts); kind is one of the two.
+	Resources(kind string) ([]client.Resource, error)
+	PutResource(kind, name, content string) error
+	DeleteResource(kind, name string) error
+	// Browse reads the agent's home (/files): a directory or a file.
+	Browse(path string) (*client.Dir, []byte, error)
+	// A bot's memory files (/mem).
+	Memory(botID string) ([]client.MemoryFile, error)
+	PutMemoryIf(botID, name, content, ifVersion string) (string, error)
+	UpdateIndex(botID string, change func(string) string) error
 	// Open connects to a chat's stream; since and epoch resume it.
 	Open(ctx context.Context, botID, chatID string, since int64, epoch string) (Conn, error)
 }

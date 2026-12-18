@@ -10,6 +10,7 @@ import 'auth_image.dart';
 import 'bot_editor.dart';
 import 'bot_tile.dart';
 import 'budget_line.dart';
+import 'library_screen.dart';
 import 'navigation.dart';
 import 'setup_screen.dart';
 
@@ -70,6 +71,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Assistants'), actions: [
+        IconButton(
+            tooltip: 'Skills and prompts',
+            icon: const Icon(Icons.menu_book_outlined),
+            onPressed: () => openLibrary(context)),
         IconButton(tooltip: 'Settings', icon: const Icon(Icons.dns_outlined), onPressed: () => openSetup(context)),
       ]),
       floatingActionButton: FloatingActionButton(

@@ -34,7 +34,7 @@ PickedFile photo() => PickedFile('meal.jpg', Uint8List.fromList([0xff, 0xd8, 0xf
 void main() {
   testWidgets('a first message creates the chat and the answer streams in as Markdown', (tester) async {
     final app = await openDraft(tester);
-    expect(find.text('Ask Ada anything, or show it a photo.'), findsOneWidget);
+    expect(find.text('Hi, I\'m Ada.'), findsOneWidget);
     await sendMessage(tester, 'Hi there');
     expect(app.fake.chats['ada'], hasLength(1), reason: 'POST …/chats at the first send');
     expect(find.text('Hi there'), findsOneWidget);
@@ -62,9 +62,9 @@ void main() {
     final (app, _) = await openChat(tester, auto: false);
     await sendMessage(tester, 'first');
     await sendMessage(tester, 'and then one about rain');
-    expect(find.text('Queued'), findsOneWidget);
+    expect(find.text('Queued: read after the current step'), findsOneWidget);
     await tapAndWait(tester, find.text('Stop'));
-    expect(find.text('Queued'), findsNothing);
+    expect(find.text('Queued: read after the current step'), findsNothing);
     final composer = tester.widget<TextField>(find.byType(TextField).last);
     expect(composer.controller!.text, 'and then one about rain');
     expect(app.fake.sockets.last.sent.last['type'], 'abort');
@@ -108,7 +108,7 @@ void main() {
     app.picker.next = [photo()];
     await tapAndWait(tester, find.byTooltip('Take a photo'));
     expect(find.text('Text Model cannot see images.'), findsOneWidget);
-    await tapAndWait(tester, find.text('Switch this chat to Vision Model'));
+    await tapAndWait(tester, find.text('Use Vision Model'));
     expect(find.text('Text Model cannot see images.'), findsNothing);
     await tapAndWait(tester, find.text('Estimate calories'));
     final prompt = app.fake.prompts.single;
@@ -130,7 +130,7 @@ void main() {
     await tester.pump();
     await tester.tap(find.byTooltip('Send'));
     await frames(tester, 20);
-    expect(find.text('Ask Ada anything, or show it a photo.'), findsOneWidget);
+    expect(find.text('Hi, I\'m Ada.'), findsOneWidget);
     expect(app.fake.prompts, isEmpty);
   });
 
@@ -185,16 +185,17 @@ void main() {
     app.fake.memory['ada']!['memory/food.md'] = 'Likes oat milk';
     await tapAndWait(tester, find.byTooltip('More'));
     await tapAndWait(tester, find.text('Memory'));
-    expect(find.text('MEMORY.md'), findsOneWidget);
-    await tapAndWait(tester, find.text('memory/food.md'));
+    expect(find.text('What Ada remembers'), findsOneWidget);
+    expect(find.text('The index'), findsOneWidget);
+    await tapAndWait(tester, find.text('food.md'));
     await tester.enterText(find.byType(TextField), 'Likes oat milk and rye bread');
     await tester.tap(find.text('Save'));
     await frames(tester, 20); // the editor closes
     expect(app.fake.memory['ada']!['memory/food.md'], 'Likes oat milk and rye bread');
-    await tapAndWait(tester, find.text('memory/food.md'));
+    await tapAndWait(tester, find.text('food.md'));
     await tester.enterText(find.byType(TextField), '');
     await tapAndWait(tester, find.text('Save'));
-    expect(find.text('An empty topic file is deleted.'), findsOneWidget);
+    expect(find.text('Ada forgets what is in it.'), findsOneWidget);
     await tapAndWait(tester, find.text('Delete'));
     expect(app.fake.memory['ada']!.keys, ['MEMORY.md']);
   });
@@ -205,13 +206,16 @@ void main() {
     files['memory/food.md'] = 'Likes oat milk';
     await tapAndWait(tester, find.byTooltip('More'));
     await tapAndWait(tester, find.text('Memory'));
-    await tapAndWait(tester, find.text('memory/food.md'));
+    await tapAndWait(tester, find.text('food.md'));
     files['memory/food.md'] = 'Likes oat milk. Allergic to nuts.'; // the bot writes meanwhile
     await tester.enterText(find.widgetWithText(TextField, 'Your text'), 'Likes rye bread');
     await tapAndWait(tester, find.text('Save'));
     expect(app.fake.memoryPuts.last['if'], FakeServer.memoryVersion('Likes oat milk'));
     expect(files['memory/food.md'], 'Likes oat milk. Allergic to nuts.', reason: 'nothing overwritten');
+    expect(find.text('This file changed while you were editing.'), findsOneWidget);
     expect(find.text('Likes oat milk. Allergic to nuts.'), findsOneWidget, reason: 'the bot\'s text is shown');
+    await tapAndWait(tester, find.text('Copy my text'));
+    expect(find.text('Your text was copied'), findsOneWidget);
     expect(find.text('Likes rye bread'), findsOneWidget, reason: 'the user\'s text is kept');
     await tester.tap(find.text('Save'));
     await frames(tester, 20);
@@ -219,17 +223,26 @@ void main() {
     expect(app.fake.memoryPuts.last['if'], FakeServer.memoryVersion('Likes oat milk. Allergic to nuts.'));
   });
 
-  testWidgets('a new topic file is saved with if "new"', (tester) async {
+  testWidgets('a new topic file is created with if "new", and gets its line in the index', (tester) async {
     final (app, _) = await openChat(tester);
+    final files = app.fake.memory['ada']!;
     await tapAndWait(tester, find.byTooltip('More'));
     await tapAndWait(tester, find.text('Memory'));
     await tapAndWait(tester, find.byTooltip('New topic file'));
-    await tester.enterText(find.byType(TextField).last, 'Health');
+    await tester.enterText(find.widgetWithText(TextField, 'File name'), 'Health.md');
+    await tester.enterText(find.widgetWithText(TextField, 'One line for the index'), 'Sport and sleep');
     await tapAndWait(tester, find.text('Create'));
-    await tester.enterText(find.widgetWithText(TextField, 'Your text'), 'Runs on Sundays');
-    await tester.tap(find.text('Save'));
-    await frames(tester, 20);
-    expect(app.fake.memoryPuts.single, {'name': 'memory/health.md', 'content': 'Runs on Sundays', 'if': 'new'});
+    expect(app.fake.memoryPuts.first, {'name': 'memory/health.md', 'content': '# health\n\n', 'if': 'new'});
+    expect(files['MEMORY.md'], '# Memory index\n- [health](memory/health.md): Sport and sleep\n');
+    expect(find.text('health.md'), findsOneWidget);
+    expect(find.textContaining('Not in the index'), findsNothing);
+
+    // An invalid name is refused, not rewritten.
+    await tapAndWait(tester, find.byTooltip('New topic file'));
+    await tester.enterText(find.widgetWithText(TextField, 'File name'), 'my notes');
+    await tapAndWait(tester, find.text('Create'));
+    expect(find.text('Use letters, digits and dashes.'), findsOneWidget);
+    expect(files.keys, ['MEMORY.md', 'memory/health.md']);
   });
 
   testWidgets('switching the model mid-chat: Start fresh keeps the old messages above a divider', (tester) async {
@@ -277,7 +290,7 @@ void main() {
     await tapAndWait(tester, find.text('Clear conversation'));
     await frames(tester, 20);
     expect(app.fake.deleted, ['c1']);
-    expect(find.text('Ask Ada anything, or show it a photo.'), findsOneWidget);
+    expect(find.text('Hi, I\'m Ada.'), findsOneWidget);
     expect(find.text('Conversation cleared'), findsOneWidget);
     expect(app.fake.memory['ada']!['memory/food.md'], 'oat milk', reason: 'memory is untouched');
     await tester.tap(find.text('Undo'));

@@ -3,6 +3,54 @@ import 'json.dart';
 /// The thinking levels a reasoning model accepts, in order.
 const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high'];
 
+/// How a thinking level reads in the editor, as in the web UI.
+String thinkingLabel(String level) => level == 'off' ? 'Off (fastest)' : level;
+
+/// The quiet line in the conversation after a chat's level was changed.
+String thinkingNote(String level) => 'Thinking: ${thinkingLabel(level)}';
+
+/// What a bot may use, as the editor offers it: a named set of disabled
+/// tools. The same three as the web UI (web/src/pages.ts).
+class ToolPreset {
+  const ToolPreset(this.id, this.label, this.help, this.disabled);
+  final String id;
+  final String label;
+  final String help;
+  final List<String> disabled;
+}
+
+const _fileTools = ['read', 'write', 'edit', 'grep', 'find', 'ls'];
+const toolPresets = [
+  ToolPreset('full', 'Everything',
+      'Files and a shell in its own sandbox. Needed for memory, attachments and the other bots\' knowledge.', []),
+  ToolPreset('noshell', 'No shell',
+      'Reads and writes its files (memory and attachments work), runs no commands. Cannot ask the other bots.', ['bash']),
+  ToolPreset('chat', 'Chat only',
+      'No tools: it cannot remember anything new or open attached files. Images still work.', ['bash', ..._fileTools]),
+];
+
+/// Said under every preset's own help.
+const toolsNote =
+    'Commands run without asking, inside the bots\' container, which can reach the internet but not your network.';
+
+/// The preset whose tools are exactly [disabled], or null for a set
+/// chosen through the API ("Custom": the editor keeps it as it is).
+ToolPreset? presetOf(List<String> disabled) {
+  String key(List<String> l) => ([...l]..sort()).join(',');
+  for (final p in toolPresets) {
+    if (key(p.disabled) == key(disabled)) return p;
+  }
+  return null;
+}
+
+/// The accent colours to choose from, and the first as a new bot's: the
+/// web UI's palette, so the same swatch is selected in both.
+const accentChoices = ['#4f6bed', '#0e9f8e', '#d9480f', '#b5179e', '#2f9e44', '#e0a100', '#5f3dc4', '#c2255c'];
+
+/// A bot as the editor starts a new one: the web UI's defaults (web
+/// access on, the "bots" skill, every tool, the first accent).
+const newBot = Bot(id: '', name: '', web: true, skills: ['bots'], accent: '#4f6bed');
+
 /// Longest persona the editor accepts (the counter's limit).
 const personaLimit = 8000;
 
@@ -92,6 +140,7 @@ class Bot {
         'thinking': thinking,
         'web': web,
         'skills': skills,
+        'disabled_tools': disabledTools,
         'accent': accent,
       };
 
@@ -102,6 +151,7 @@ class Bot {
     String? thinking,
     bool? web,
     List<String>? skills,
+    List<String>? disabledTools,
     String? accent,
   }) =>
       Bot(
@@ -112,7 +162,7 @@ class Bot {
         thinking: thinking ?? this.thinking,
         web: web ?? this.web,
         skills: skills ?? this.skills,
-        disabledTools: disabledTools,
+        disabledTools: disabledTools ?? this.disabledTools,
         accent: accent ?? this.accent,
         created: created,
         avatarVersion: avatarVersion,

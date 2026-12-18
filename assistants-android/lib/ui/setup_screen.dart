@@ -159,6 +159,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
               ],
             ),
             if (!widget.firstRun) const EditorKeysSetting(),
+            if (!widget.firstRun) const SignOut(),
           ],
         ),
       ),
@@ -190,9 +191,19 @@ class _Notice extends StatelessWidget {
 }
 
 /// "Editor keys": Vi or Helix modal editing in the multi-line fields
-/// with a hardware keyboard. Stored and applied at once, without Save.
+/// with a hardware keyboard. Stored and applied at once, without Save,
+/// on the phone and on the server (so the other clients follow).
 class EditorKeysSetting extends ConsumerWidget {
   const EditorKeysSetting({super.key});
+
+  /// A server that did not take the change is said once; the choice
+  /// still applies on this phone.
+  Future<void> _choose(BuildContext context, WidgetRef ref, EditorKeys keys) async {
+    final messenger = ScaffoldMessenger.of(context);
+    final error = await ref.read(editorKeysProvider.notifier).set(keys);
+    if (error == null) return;
+    messenger.showSnackBar(SnackBar(content: Text('Not saved on the server ($error). It applies on this phone only.')));
+  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -216,12 +227,51 @@ class EditorKeysSetting extends ConsumerWidget {
               ButtonSegment(value: EditorKeys.helix, label: Text('Helix')),
             ],
             selected: {keys},
-            onSelectionChanged: (s) => unawaited(ref.read(editorKeysProvider.notifier).set(s.single)),
+            onSelectionChanged: (s) => unawaited(_choose(context, ref, s.single)),
           ),
         ],
       ),
     );
   }
+}
+
+/// "Sign out": the app forgets the server and its password and shows
+/// the setup screen again. Asked first: the password is not kept
+/// anywhere else on the phone.
+class SignOut extends ConsumerWidget {
+  const SignOut({super.key});
+
+  Future<void> _signOut(BuildContext context, WidgetRef ref) async {
+    final nav = Navigator.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('Sign out?'),
+        content: const Text('The app forgets this server and its password. Your bots and chats stay on the server.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sign out')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    // Every screen above the home goes first: they belong to the server.
+    nav.popUntil((r) => r.isFirst);
+    await ref.read(serverProvider.notifier).forget();
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Padding(
+        padding: const EdgeInsets.only(top: 32),
+        child: Align(
+          alignment: Alignment.centerLeft,
+          child: TextButton.icon(
+            onPressed: () => unawaited(_signOut(context, ref)),
+            icon: const Icon(Icons.logout),
+            label: const Text('Sign out'),
+          ),
+        ),
+      );
 }
 
 /// Opens the setup screen from the home screen's menu.

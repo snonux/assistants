@@ -24,6 +24,8 @@ func (s *Server) resourceRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/uploads", s.upload)
 	mux.HandleFunc("GET /api/uploads/{id}", s.getUpload)
 	mux.HandleFunc("GET /api/models", s.models)
+	mux.HandleFunc("GET /api/settings", s.getSettings)
+	mux.HandleFunc("PUT /api/settings", s.putSettings)
 	mux.HandleFunc("GET /api/files", s.files)
 	for _, kind := range []string{"skills", "prompts"} {
 		mux.HandleFunc("GET /api/"+kind, func(w http.ResponseWriter, _ *http.Request) { s.listResources(w, kind) })

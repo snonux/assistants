@@ -5,7 +5,9 @@ import { api, type Bot, type MemoryFile, type Model, type Resource } from "./api
 import { add, clear, confirmDialog, h, icon, iconButton, toast } from "./dom.js";
 import { current, INDEX, indexLine, isConflict, precondition, updateIndex, withIndexLine, withoutIndexLine } from "./memory.js";
 import { attachModal } from "./modalbind.js";
+import { sidebarToggle } from "./settings.js";
 import { avatar } from "./render.js";
+import { THINKING_LEVELS, thinkingLabel } from "./texts.js";
 
 export interface PageHost {
 	models: Model[];
@@ -17,6 +19,7 @@ export interface PageHost {
 function page(title: string, host: PageHost, back?: string): { el: HTMLElement; body: HTMLElement } {
 	const body = h("div", { class: "page" });
 	const head = h("header", { class: "chat-head" },
+		sidebarToggle(),
 		iconButton("back", "Back", () => (back ? host.navigate(back) : host.showSidebar()), back ? "" : "only-phone"),
 		h("div", { class: "title" }, h("b", {}, title)));
 	return { el: h("div", { style: "display:flex;flex-direction:column;flex:1;min-height:0" }, head, body), body };
@@ -58,7 +61,7 @@ export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
 
 	const model = modelSelect(host.models, draft.model ?? "");
 	const thinking = h("select", {});
-	for (const level of ["off", "minimal", "low", "medium", "high"]) thinking.appendChild(h("option", { value: level }, level === "off" ? "Off (fastest)" : level));
+	for (const level of THINKING_LEVELS) thinking.appendChild(h("option", { value: level }, thinkingLabel(level)));
 	thinking.value = draft.thinking || "off";
 	const thinkingField = field("Thinking", thinking, "More thinking gives better answers to hard questions and longer waits.");
 	const modelHelp = h("div", { class: "help" });

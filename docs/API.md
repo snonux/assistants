@@ -6,7 +6,7 @@ everywhere.
 `GET /api/info` says what the client talks to and whether it can work:
 
 ```json
-{"name":"assistants","api":1,"version":"0.2.1",
+{"name":"assistants","api":1,"version":"0.3.0",
  "ready":true,
  "providers":{"ollama":true,"openrouter":false},
  "usage":{"day":"2026-12-18","requests":212,"tokens":4100000},
@@ -80,8 +80,9 @@ is switched (`PUT …/model` or `/model`).
 
 ## Chats
 
-A chat is a pi session. Info: `{"id","name","created","modified","preview","last_preview","last_role","messages","model"}`;
-in lists also `running` and `run_started`.
+A chat is a pi session. Info: `{"id","name","created","modified","preview","last_preview","last_role","messages","model","thinking"}`;
+in lists also `running` and `run_started`. `thinking` is the level
+chosen last in this chat with `/thinking` (absent: the bot's own).
 
 A chat appears in the list with its first message. Clients keep "new
 chat" as a draft of their own and create the chat when the user sends.
@@ -96,6 +97,7 @@ chat" as a draft of their own and create the chat when the user sends.
 | `POST /api/bots/{bot}/chats/{chat}/restore` | take it back out (undo) |
 | `GET /api/bots/{bot}/chats/{chat}/messages` | info plus `"entries"` |
 | `PUT /api/bots/{bot}/chats/{chat}/model` | `{"model":"provider/id"}`; 409 while answering, 400 for a model not written that way |
+| `PUT /api/bots/{bot}/chats/{chat}/thinking` | `{"thinking":"off|minimal|low|medium|high"}`: how much the model reasons in this chat from the next message on (the bot's profile keeps its own level, which new chats start with); 409 while answering, 400 for another word |
 | `GET /api/bots/{bot}/chats/{chat}/commands` | the commands as the chat's pi reports them (starts it); use the bot's list for autocomplete |
 
 An entry: `{"id","type","timestamp","message"}`. `type` is `message`
@@ -104,6 +106,51 @@ An entry: `{"id","type","timestamp","message"}`. `type` is `message`
 System messages are left out. Message shapes are pi's (see pi's
 `docs/message-types.md`), with two changes, in history and in events
 alike:
+
+An assistant message says who wrote it: `"provider":"ollama-cloud"` and
+`"model":"gemma4:31b-cloud"`, pi's own fields, passed through unchanged
+in history and in events. `provider/model` is the id of that model in
+`GET /api/models`, where its `name` is; clients label each answer with
+it, so a chat whose model was switched shows which model said what. (A
+model that is no longer configured has no entry there: show the bare
+`model` then.)
+
+The server adds `"stats"` to an assistant message, the figures of that
+one request to the model (an answer with tool calls is several
+messages, each with its own):
+
+```json
+{"ttft_ms":820,"duration_ms":3650,"input_tokens":1528,"output_tokens":118,
+ "tokens_per_second":41.7,"prefill_tokens_per_second":1863.4,"context_tokens":1646}
+```
+
+| Field | |
+|---|---|
+| `ttft_ms` | from the request's start to the first token (text, thinking or tool call). The start is the last event before the answer: the run or turn began, the user's message or a tool's result was complete |
+| `duration_ms` | from the request's start to the end of the message |
+| `input_tokens` | the whole prompt: pi's `usage.input + cacheRead + cacheWrite` |
+| `output_tokens` | pi's `usage.output` |
+| `tokens_per_second` | `output_tokens` over `duration_ms - ttft_ms`. Without `ttft_ms` it is over the whole `duration_ms`, the prompt's reading included, and so lower |
+| `prefill_tokens_per_second` | the prompt tokens the model had to read, `usage.input + cacheWrite` (what came from the provider's cache is not counted), over `ttft_ms` |
+| `context_tokens` | `input_tokens + output_tokens`: the size of the context after this message. The newest one is the chat's context size; show it against the model's `context_window` |
+
+A field that cannot be computed is absent, never 0: no usage from the
+provider, no first token, a prompt served from the cache alone. A
+message that ended in an error (`stopReason: "error"`) has no `stats`.
+What the figures are worth:
+
+- The server measures them as pi's events arrive, so `ttft_ms` holds
+  the network and the provider's queue as well as the model reading the
+  prompt. `prefill_tokens_per_second` is therefore a lower bound.
+- In the **history** the times come from the session file: `duration_ms`
+  is pi's own `durationMs`, and there is no `ttft_ms` and no
+  `prefill_tokens_per_second` (pi stores no time of the first token, and
+  the server keeps none). A client that watched an answer arrive shows
+  more than one that loads it later.
+- After a compaction the context is smaller by an amount nobody
+  reports: the size is unknown until the next answer.
+- The simulated models are paced on purpose; their figures are those
+  of the simulated machine, not of the provider behind it.
 
 - Image blocks carry no data: `{"type":"image","mimeType":"…","omitted":true}`.
 - A user message has its files as `"attachments":[{"id","name","kind"}]`
@@ -143,6 +190,11 @@ upgrades to a websocket. The server sends, in order:
    which ends a run. `agent_end` and `turn_end` arrive without their
    message lists. Notes on these:
 
+   - `message_start` and `message_end` of an **assistant** message
+     carry `"provider"` and `"model"`, as in the history (see Chats);
+     its `message_end` also carries the `"stats"` described there, with
+     the measured `ttft_ms`.
+
    - `message_update` carries the delta only, never the whole message
      so far; `message_end` carries the whole message.
    - `message_start` and `message_end` of a **user** message carry
@@ -164,6 +216,7 @@ upgrades to a websocket. The server sends, in order:
    |---|---|
    | `{"type":"starting"}` | the assistant's process is being started (a few seconds) |
    | `{"type":"model_changed","model":"provider/id"}` | after `/model` or `PUT …/model` |
+   | `{"type":"thinking_changed","thinking":"high"}` | after `/thinking`, `/effort` or `PUT …/thinking`; show it as a quiet note |
    | `{"type":"queue_cleared","steering":[…],"followUp":[…]}` | stop removed these queued messages; their author puts them back in the composer |
    | `{"type":"dialog_closed","id":"…"}` | another client answered this dialog |
    | `{"type":"error","code":"process_died","fatal":true,"message":"…","detail":"…"}` | the assistant's process died; the chat works again with the next prompt, the answer in flight is lost |
@@ -195,8 +248,9 @@ Dialogs are cancelled when the last client disconnects; a dialog that
 is no longer open answers with an error notice (without `client_id`:
 a dialog answer has none).
 
-Slash commands are prompts. `/compact`, `/model provider/id` and
-`/name title` are run by the server (`builtin`); `/new` is the client's
+Slash commands are prompts. `/compact`, `/model provider/id`,
+`/thinking level` (also spelled `/effort`) and `/name title` are run by
+the server (`builtin`); `/new` is the client's
 (a new draft), and so is `/clear` (delete the current chat, which moves
 it to the trash, then a new draft; offer `restore` as undo). Everything else in the command list is a prompt template
 (`/remember`, `/memory`, `/bots`, `/nutrition`, `/research`), a skill
@@ -214,7 +268,19 @@ report their pacing there (key `mac-studio-sim`), for example
 | `POST /api/uploads` | multipart field `file`, up to 25 MB (more: 413 `too_large`) → `{"id","name","kind","mime","size"}`; `kind` is `image`, `text`, `document` (PDF, docx, …: converted to text for the bot; `"extracted":false` when no text was found, usually a scan) or `file` |
 | `GET /api/uploads/{id}` | the file: an image with its type, anything else as a download; immutable |
 | `GET /api/models` | `{"models":[{"id","name","provider","vision","reasoning","simulated","available","reason","context_window","web_builtin"}]}`. A model without `vision` gets no image: the bot is told it cannot see it, so warn before sending. `available: false`: the server has no key for the provider. `simulated`: paced like a Mac Studio, slow on purpose. |
+| `GET /api/settings` | `{"editor_keys":"standard","sidebar_hidden":false,"theme":"system"}`: the person's preferences, kept on the server so that they follow to every client, browser and address |
+| `PUT /api/settings` | the fields to change, for example `{"editor_keys":"vi"}` → the settings as they are now; a field that is not sent stays. 400 for an `editor_keys` that is not `standard`, `vi` or `helix` |
 | `GET /api/files?path=` | the agent's home: a directory as `{"path","entries":[{"name","dir","size","modified"}]}`, a file as a download |
 | `GET /api/skills`, `GET /api/prompts` | `{"skills":[{"name","content"}]}`, `{"prompts":[…]}` |
 | `PUT /api/skills/{name}`, `PUT /api/prompts/{name}` | `{"content"}` |
 | `DELETE /api/skills/{name}`, `DELETE /api/prompts/{name}` | |
+
+Settings: every client reads them after sign-in and writes a setting
+when the user changes it. `editor_keys` is the key set of the text
+boxes (the message box; in the web UI the other editors too). A client
+may keep a copy to start with (the web UI does, per browser) and may
+let a local configuration win for its machine (the terminal client's
+`editor_keys` in its config file), but the server's value is the one
+that is shared. `sidebar_hidden` is the web UI's: its side panel with
+bots and chats is folded away on a wide screen. `theme` is `system`
+(follow the device), `light` or `dark`; 400 for another word.

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../models/bot.dart';
 import '../models/catalog.dart';
 import '../state/providers.dart';
 import 'auth_image.dart';
@@ -62,11 +63,11 @@ class ModelTile extends StatelessWidget {
     );
   }
 
+  /// What a model can do, in the web UI's words.
   static List<String> badges(ModelInfo m) => [
-        if (m.vision) 'vision',
-        if (m.reasoning) 'reasoning',
-        if (m.webBuiltin) 'web',
-        if (m.simulated) 'simulated, slow',
+        m.vision ? 'sees images' : 'text only',
+        if (m.webBuiltin) 'web built in',
+        if (m.simulated) 'simulated Mac, slow',
       ];
 }
 
@@ -88,3 +89,24 @@ class _Badge extends StatelessWidget {
     );
   }
 }
+
+/// Asks how much the model should reason in this chat; null when
+/// dismissed. The levels read as in the bot editor.
+Future<String?> pickThinking(BuildContext context, {required String current}) => showDialog<String>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Thinking level'),
+        children: [
+          for (final level in thinkingLevels)
+            ListTile(
+              title: Text(thinkingLabel(level)),
+              trailing: level == current ? const Icon(Icons.check) : null,
+              onTap: () => Navigator.pop(context, level),
+            ),
+          const Padding(
+            padding: EdgeInsets.fromLTRB(24, 8, 24, 0),
+            child: Text('For this chat, from the next message on. New chats start with the bot\'s level.'),
+          ),
+        ],
+      ),
+    );

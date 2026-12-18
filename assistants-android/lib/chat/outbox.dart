@@ -24,13 +24,17 @@ enum SendState {
 }
 
 class Outgoing {
-  Outgoing(this.text, {this.attachments = const [], String? clientId, DateTime? at})
+  Outgoing(this.text, {this.attachments = const [], this.followUp = false, String? clientId, DateTime? at})
       : clientId = clientId ?? newClientId(),
         at = at ?? clock.now();
 
   final String clientId;
   final String text;
   final List<Attachment> attachments;
+
+  /// While a run is in flight: wait for its end instead of steering it
+  /// (docs/API.md, "follow_up").
+  final bool followUp;
   final DateTime at;
   SendState state = SendState.sending;
   String error = '';
@@ -40,6 +44,7 @@ class Outgoing {
         'client_id': clientId,
         'text': text,
         'attachments': [for (final a in attachments) a.id],
+        'follow_up': followUp,
       };
 }
 

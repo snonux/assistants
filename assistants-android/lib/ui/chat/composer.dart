@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../../chat/composer_controller.dart';
@@ -12,6 +14,7 @@ class Composer extends StatelessWidget {
     super.key,
     required this.controller,
     required this.onSend,
+    required this.onSendLater,
     required this.onAttach,
     required this.onCamera,
     this.onMic,
@@ -21,6 +24,11 @@ class Composer extends StatelessWidget {
 
   final ComposerController controller;
   final VoidCallback onSend;
+
+  /// "Send after this answer": the message waits for the end of the
+  /// answer in flight instead of steering it (a long press on Send, or
+  /// Alt+Enter on a hardware keyboard).
+  final VoidCallback onSendLater;
   final VoidCallback onAttach;
   final VoidCallback onCamera;
 
@@ -46,34 +54,44 @@ class Composer extends StatelessWidget {
               child: ModalBinding(
                 controller: controller.text,
                 keySet: keySet,
-                onSend: () {
-                  if (!controller.isEmpty) onSend();
+                enterSends: true,
+                onSend: ({bool followUp = false}) {
+                  if (!controller.isEmpty) followUp ? onSendLater() : onSend();
                 },
                 builder: (context, indicator) => Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     if (indicator != null)
                       Padding(padding: const EdgeInsets.only(left: 12, bottom: 2), child: indicator),
-                    _field(),
+                    _field(context),
                   ],
                 ),
               ),
             ),
-            _action(),
+            _action(context),
           ],
         ),
       ),
     );
   }
 
-  /// A hardware Enter types a line break, as it always did; Send is the
-  /// button (or Enter in the Vi/Helix normal mode).
-  Widget _field() => TextField(
+  /// The on-screen keyboard's Enter types a line break and the button
+  /// sends; a hardware Enter sends and Shift+Enter is the line break
+  /// (see [ModalBinding.enterSends]).
+  Widget _field(BuildContext context) => TextField(
     controller: controller.text,
     minLines: 1,
     maxLines: 6,
     textCapitalization: TextCapitalization.sentences,
     keyboardType: TextInputType.multiline,
+    // A very long paste becomes a file.
+    inputFormatters: [LongPasteFormatter((text) => _longPaste(context, text))],
+    // A picture pasted from the clipboard or sent by the keyboard (a
+    // GIF, a screenshot) is attached.
+    contentInsertionConfiguration: ContentInsertionConfiguration(
+      allowedMimeTypes: const ['image/png', 'image/jpeg', 'image/gif', 'image/webp'],
+      onContentInserted: controller.addInserted,
+    ),
     decoration: InputDecoration(
       hintText: listening ? 'Listening…' : 'Message',
       border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
@@ -82,8 +100,18 @@ class Composer extends StatelessWidget {
     ),
   );
 
+  /// Attaches a long paste as a file and says so. After the edit in
+  /// progress: the formatter runs in the middle of it.
+  void _longPaste(BuildContext context, String text) {
+    final messenger = ScaffoldMessenger.of(context);
+    scheduleMicrotask(() {
+      controller.addPasted(text);
+      messenger.showSnackBar(const SnackBar(content: Text(longPasteNotice)));
+    });
+  }
+
   /// Send, or the mic when the composer is empty.
-  Widget _action() {
+  Widget _action(BuildContext context) {
     if (controller.isEmpty && onMic != null) {
       return IconButton(
         tooltip: listening ? 'Stop dictation' : 'Dictate',
@@ -91,6 +119,32 @@ class Composer extends StatelessWidget {
         onPressed: onMic,
       );
     }
-    return IconButton(tooltip: 'Send', icon: const Icon(Icons.send), onPressed: controller.isEmpty ? null : onSend);
+    // The tooltip names the button but never pops up: a long press here
+    // means "send later".
+    return Tooltip(
+      message: 'Send',
+      triggerMode: TooltipTriggerMode.manual,
+      child: GestureDetector(
+        onLongPress: controller.isEmpty ? null : () => _sendMenu(context),
+        child: IconButton(icon: const Icon(Icons.send), onPressed: controller.isEmpty ? null : onSend),
+      ),
+    );
+  }
+
+  void _sendMenu(BuildContext context) {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: ListTile(
+          leading: const Icon(Icons.schedule_send_outlined),
+          title: const Text('Send after this answer'),
+          subtitle: const Text('It waits until the bot has finished, instead of being read after the current step.'),
+          onTap: () {
+            Navigator.pop(sheet);
+            onSendLater();
+          },
+        ),
+      ),
+    );
   }
 }

@@ -65,6 +65,9 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
   @override
   Widget build(BuildContext context) {
     final configured = ref.watch(serverProvider) != null;
+    // Kept alive from the start, so the server's "Editor keys" are read
+    // when the app connects, not when the first text field opens.
+    ref.listen(editorKeysProvider, (_, _) {});
     return MaterialApp(
       navigatorKey: _navigator,
       title: 'Assistants',

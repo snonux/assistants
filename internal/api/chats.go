@@ -22,6 +22,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("DELETE /api/bots/{bot}/chats/{chat}", s.deleteChat)
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/messages", s.getMessages)
 	mux.HandleFunc("PUT /api/bots/{bot}/chats/{chat}/model", s.putModel)
+	mux.HandleFunc("PUT /api/bots/{bot}/chats/{chat}/thinking", s.putThinking)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/restore", s.restoreChat)
 	mux.HandleFunc("GET /api/bots/{bot}/commands", s.botCommands)
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/commands", s.getCommands)
@@ -152,6 +153,17 @@ func (s *Server) putModel(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.withChat(w, r, func(ctx context.Context, c *chats.Chat) error { return c.SetModel(ctx, body.Model) })
+}
+
+// putThinking is /thinking for clients with a picker.
+func (s *Server) putThinking(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Thinking string `json:"thinking"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	s.withChat(w, r, func(ctx context.Context, c *chats.Chat) error { return c.SetThinking(ctx, body.Thinking) })
 }
 
 // trashDir is where a bot's deleted chats go, in the agent's home.

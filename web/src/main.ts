@@ -1,16 +1,19 @@
 // The app shell: login, the sidebar with bots and chats, and the
 // router that puts a chat or a page into the main pane.
 
+import { budgetLevel, budgetShare, budgetText } from "./budget.js";
 import { api, ApiError, setUnauthorizedHandler, type Bot, type ChatInfo, type Info, type Model, type SearchHit } from "./api.js";
 import { ChatView } from "./chatview.js";
 import { add, clear, h, iconButton, relativeTime, toast } from "./dom.js";
 import { editorKeysSelect } from "./modalbind.js";
 import { botEditor, filesPage, libraryPage, memoryPage } from "./pages.js";
 import { avatar } from "./render.js";
+import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, syncSettings, themeSelect, toggleSidebar } from "./settings.js";
+import { isTextBox, shortcutOf, toggleShortcuts, type Action } from "./shortcuts.js";
 import { latest } from "./util.js";
 
 const app = document.querySelector<HTMLElement>("#app")!;
-const sidebar = h("aside", { class: "sidebar" });
+const sidebar = h("aside", { class: "sidebar", id: "sidebar" });
 const main = h("main", { class: "main" });
 
 const state = {
@@ -179,20 +182,32 @@ async function deleteChat(bot: Bot, chat: ChatInfo): Promise<void> {
 
 function footer(): HTMLElement {
 	const foot = h("div", { class: "side-foot" });
-	const info = state.info;
-	if (info && info.limits.requests > 0) {
-		const used = Math.max(info.usage.requests / info.limits.requests, info.limits.tokens > 0 ? info.usage.tokens / info.limits.tokens : 0);
-		const meter = h("div", { class: `meter ${used >= 1 ? "full" : used >= 0.8 ? "warn" : ""}` }, h("div", {}));
-		(meter.firstChild as HTMLElement).style.width = `${Math.min(100, used * 100)}%`;
-		const resets = new Date(info.resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
-		add(foot, used >= 1 ? `Today's budget is used up. It resets at ${resets}.` : `Today: ${info.usage.requests} of ${info.limits.requests} requests`, meter);
-	}
+	if (state.info) budgetLine(foot, state.info);
 	add(foot, h("div", { class: "row" },
 		h("button", { class: "link", type: "button", onclick: () => host.navigate("#/library") }, "Skills and prompts"),
 		h("span", { class: "grow" }),
 		h("button", { class: "link", type: "button", onclick: () => void api.logout().then(() => location.reload()) }, "Sign out")));
-	add(foot, h("label", { class: "row editor-keys" }, "Editor keys", h("span", { class: "grow" }), editorKeysSelect()));
+	add(foot, h("label", { class: "row editor-keys" }, "Editor keys", h("span", { class: "grow" }), editorKeysSelect((keys) => saveSetting({ editor_keys: keys }, "The editor keys"))));
+	add(foot, h("label", { class: "row editor-keys" }, "Theme", h("span", { class: "grow" }), themeSelect()));
+	// A phone has no keys to list.
+	add(foot, h("div", { class: "row editor-keys only-wide" },
+		h("button", { class: "link shortcuts-link", type: "button", onclick: () => toggleShortcuts() }, "Keyboard shortcuts"), h("span", { class: "grow" }), h("kbd", {}, "?")));
 	return foot;
+}
+
+// budgetLine: today's requests and tokens against the day's caps, in
+// amber from 80 % of either, as the Android app shows them; under it
+// the meter of the fuller cap, when there is a cap. A budget that is
+// used up says when it comes back, with the figures as the tooltip.
+function budgetLine(foot: HTMLElement, info: Info): void {
+	const level = budgetLevel(info);
+	const text = budgetText(info);
+	const resets = new Date(info.resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+	foot.appendChild(h("div", { class: `budget ${level}`.trim(), title: text }, level === "full" ? `Today's budget is used up. It resets at ${resets}.` : text));
+	if (info.limits.requests <= 0 && info.limits.tokens <= 0) return;
+	const meter = h("div", { class: `meter ${level}`.trim() }, h("div", {}));
+	(meter.firstChild as HTMLElement).style.width = `${Math.min(100, budgetShare(info) * 100)}%`;
+	foot.appendChild(meter);
 }
 
 // --- data ---
@@ -289,6 +304,9 @@ function home(unknown: boolean): void {
 		route();
 		return;
 	}
+	// This screen has no head and so no button for the side panel: it
+	// shows, whatever the setting, or there would be no way on.
+	showSidebarHere();
 	setMain(h("div", { class: "welcome" }, h("img", { src: "logo.svg", alt: "", width: 72, height: 72 }),
 		h("h1", {}, state.bots.length ? "Pick a bot" : "No bots yet"),
 		state.bots.length ? null : h("button", { class: "primary", type: "button", onclick: () => host.navigate("#/new-bot") }, "Create a bot")));
@@ -299,7 +317,9 @@ function home(unknown: boolean): void {
 
 async function start(): Promise<void> {
 	try {
-		[state.info, state.bots, state.models] = await Promise.all([api.info(), api.bots(), api.models()]);
+		// The settings with the rest, so that the first drawing after
+		// sign-in already has the server's editor keys and side panel.
+		[state.info, state.bots, state.models] = await Promise.all([api.info(), api.bots(), api.models(), syncSettings()]);
 	} catch (err) {
 		if (!(err instanceof ApiError && err.status === 401)) showFatal((err as Error).message);
 		return;
@@ -322,6 +342,55 @@ function showFatal(message: string): void {
 		h("button", { type: "button", onclick: () => void start() }, "Try again")));
 }
 
+// --- keyboard ---
+
+// focusSearch goes to the search box of the bot in view, bringing the
+// side panel back first if it is folded away (or, on a phone, behind
+// the chat).
+function focusSearch(): void {
+	if (sidebarHidden() && matchMedia("(min-width: 761px)").matches) toggleSidebar();
+	host.showSidebar();
+	const box = sidebar.querySelector<HTMLInputElement>("input[type=search]");
+	box?.focus();
+	box?.select();
+}
+
+function runShortcut(action: Action): void {
+	switch (action) {
+		case "help":
+			return toggleShortcuts();
+		case "new-chat":
+			if (state.bot) host.navigate(`#/b/${state.bot}/new`);
+			return;
+		case "search":
+			return focusSearch();
+		case "composer":
+			return state.view?.focusComposer();
+		case "stop":
+			return state.view?.stop();
+	}
+}
+
+// onKey is the page's keyboard: see shortcuts.ts for the keys. It
+// listens before the text boxes do (capture), so that a chord is not
+// first taken for a Vi or Helix command. While a dialog is open the
+// keys are the dialog's; only "?" still closes its own list.
+function onKey(e: KeyboardEvent): void {
+	if (e.isComposing || document.querySelector(".login")) return;
+	const action = shortcutOf(e, isTextBox(e.target as HTMLElement | null));
+	if (!action) return;
+	const dialog = document.querySelector("dialog[open]");
+	if (dialog && !(action === "help" && dialog.classList.contains("shortcuts"))) return;
+	// Esc with nothing to stop stays the browser's (and a popup's).
+	if (action !== "stop") {
+		e.preventDefault();
+		e.stopPropagation();
+	}
+	runShortcut(action);
+}
+
+initTheme();
+initSidebar();
 app.append(sidebar, main);
 setUnauthorizedHandler(() => showLogin());
 window.addEventListener("hashchange", route);
@@ -329,10 +398,5 @@ window.addEventListener("hashchange", route);
 // who answered on another device.
 setInterval(() => { if (document.visibilityState === "visible" && !document.querySelector(".login")) void refresh(); }, 10000);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void refresh(); });
-window.addEventListener("keydown", (e) => {
-	if ((e.ctrlKey || e.metaKey) && e.shiftKey && e.key.toLowerCase() === "o" && state.bot) {
-		e.preventDefault();
-		host.navigate(`#/b/${state.bot}/new`);
-	}
-});
+window.addEventListener("keydown", onKey, true);
 void start();

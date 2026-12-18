@@ -19,6 +19,7 @@ type switchEntry struct {
 	label     string
 	bot, chat string
 	newChat   bool
+	isBot     bool // the bot's own row: opens its recent chat, or a new one
 	running   bool
 }
 
@@ -51,8 +52,8 @@ func newInput(placeholder string) textinput.Model {
 func (m *Model) switchEntries() []switchEntry {
 	var out []switchEntry
 	for _, b := range m.bots {
-		out = append(out, switchEntry{label: b.Name, bot: b.ID, chat: b.LastChat, running: b.Running > 0})
-		out = append(out, switchEntry{label: b.Name + " / new chat", bot: b.ID, newChat: true})
+		out = append(out, switchEntry{label: b.Name, bot: b.ID, chat: m.continueChat(b), isBot: true, running: b.Running > 0})
+		out = append(out, switchEntry{label: b.Name + " / New chat", bot: b.ID, newChat: true})
 		for _, c := range m.chats[b.ID] {
 			out = append(out, switchEntry{label: b.Name + " / " + chatTitle(c), bot: b.ID, chat: c.ID, running: c.Running})
 		}
@@ -130,6 +131,12 @@ func (m *Model) switcherKey(msg tea.KeyMsg) tea.Cmd {
 			return m.openChat(e.bot, chat)
 		}
 		return nil
+	case "ctrl+r", "ctrl+d":
+		if m.switcher.sel < len(list) {
+			cmd, _ := m.switcherAdmin(msg.String(), list[m.switcher.sel])
+			return cmd
+		}
+		return nil
 	}
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
@@ -157,7 +164,7 @@ func (m *Model) switcherLines() []string {
 	if len(list) == 0 {
 		lines = append(lines, m.st.dim.Render("  nothing matches"))
 	}
-	return lines
+	return append(lines, m.st.dim.Render(truncate("Enter opens · on a chat: Ctrl-R renames, Ctrl-D deletes · Esc", m.mainWidth())))
 }
 
 // ---- Ctrl-R: search in the bot's chats ----
@@ -168,6 +175,7 @@ type searchState struct {
 	showing bool // results are on screen (Enter now opens one)
 	busy    bool
 	err     string
+	query   string // what the hits on screen (or on their way) answer
 }
 
 func (m *Model) openSearch() {
@@ -196,24 +204,54 @@ func (m *Model) searchKey(msg tea.KeyMsg) tea.Cmd {
 			m.reveal = h.EntryID // set after openChat, which clears it
 			return cmd
 		}
-		q := strings.TrimSpace(m.input.Value())
-		if q == "" {
-			return nil
-		}
-		m.search.busy, m.search.err = true, ""
-		be, bot := m.be, m.botID
-		return func() tea.Msg {
-			hits, err := be.Search(bot, q)
-			return searchMsg{hits: hits, err: err}
-		}
+		return m.runSearch() // Enter does not wait for the pause
 	}
-	m.search.showing = false
+	before := m.input.Value()
 	var cmd tea.Cmd
 	m.input, cmd = m.input.Update(msg)
-	return cmd
+	if m.input.Value() == before {
+		return cmd // a cursor key: the hits stay
+	}
+	// The search runs by itself once the typing pauses, as in the web
+	// UI: not per letter, which would send a request for every prefix.
+	m.search.showing = false
+	m.searchID++
+	id := m.searchID
+	return tea.Batch(cmd, tea.Tick(searchPause, func(time.Time) tea.Msg { return searchTickMsg{id: id} }))
+}
+
+// searchPause is how long the typing must rest before the search runs.
+const searchPause = 300 * time.Millisecond
+
+func (m *Model) onSearchTick(msg searchTickMsg) tea.Cmd {
+	if msg.id != m.searchID || m.mode != modeSearch {
+		return nil // more was typed meanwhile, or the search was closed
+	}
+	return m.runSearch()
+}
+
+// runSearch asks the server for what the input holds now.
+func (m *Model) runSearch() tea.Cmd {
+	q := strings.TrimSpace(m.input.Value())
+	if q == "" {
+		m.search.hits, m.search.showing, m.search.query = nil, false, ""
+		return nil
+	}
+	if q == m.search.query && (m.search.busy || m.search.showing) {
+		return nil // already asked
+	}
+	m.search.busy, m.search.err, m.search.query = true, "", q
+	be, bot := m.be, m.botID
+	return func() tea.Msg {
+		hits, err := be.Search(bot, q)
+		return searchMsg{hits: hits, err: err, query: q}
+	}
 }
 
 func (m *Model) onSearch(msg searchMsg) {
+	if msg.query != m.search.query {
+		return // the answer to an older question
+	}
 	m.search.busy = false
 	if msg.err != nil {
 		m.search.err = client.Printable(msg.err.Error())
@@ -373,18 +411,24 @@ func (m *Model) dialogLines() []string {
 
 var helpLines = []string{
 	"Enter send · Alt-Enter or Ctrl-J new line · Esc stop the run",
-	"Ctrl-N new chat · Ctrl-K switch bot or chat · Ctrl-R search chats",
-	"Ctrl-B sidebar · Alt-↑/↓ previous/next chat",
-	"Ctrl-O tool output · Ctrl-T thinking · Ctrl-Y copy last answer",
-	"Ctrl-E or /edit: write the message in $EDITOR · PgUp/PgDn/Home/End scroll",
+	"Ctrl-L or /later <text>: send for after the answer in flight (Enter during a run steers it)",
+	"Ctrl-N new chat · Ctrl-K switch bot or chat (there: Ctrl-R rename, Ctrl-D delete) · Ctrl-R search",
+	"Ctrl-B sidebar · Alt-↑/↓ previous/next chat · PgUp/PgDn/Home/End scroll",
+	"Ctrl-O tool output and links · Ctrl-T thinking · Ctrl-Y copy last answer",
+	"Ctrl-X or /copy: choose a message, code block or link to copy; opens a remembered file",
+	"r (empty composer) or /retry: send again what failed or got no answer · /discard drops it",
+	"Ctrl-E or /edit: write the message in $EDITOR · /attach <path>",
+	"Alt-M or /model: pick a model · /model <id> · /thinking <off|minimal|low|medium|high> (or /effort)",
+	"/bot edit this bot · /bot new <name> | duplicate | delete | avatar <picture>",
+	"/skills · /prompts · /mem [topic] memory files · /files [path] · /usage",
 	"/keys vi|helix|standard: modal editing of the message (Esc leaves insert mode;",
-	"  in normal mode Enter sends, Esc stops the run, U redoes in vi, ? and r as usual when empty)",
-	"/ commands (Tab completes) · /attach <path> · /new · /model <id>",
-	"/clear deletes this chat and starts fresh · /undo or Ctrl-Z brings it back",
+	"  in normal mode Enter sends, Esc stops the run, U redoes in vi, ? and r as usual when empty);",
+	"  the choice is saved on the server for all your clients (editor_keys in config.toml wins here)",
+	"/ commands (Tab completes) · /new · /clear deletes this chat and starts fresh · /undo or Ctrl-Z",
 	"Ctrl-C twice quits · ? shows this (with an empty composer)",
 }
 
 func (m *Model) helpOverlay() []string {
-	lines := []string{m.st.accent.Render("keys (any key closes)")}
+	lines := []string{m.st.accent.Render("Keys (any key closes)")}
 	return append(lines, helpLines...)
 }

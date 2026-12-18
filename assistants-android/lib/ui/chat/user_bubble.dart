@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,6 +7,7 @@ import '../../chat/outbox.dart';
 import '../../models/catalog.dart';
 import '../../state/providers.dart';
 import '../auth_image.dart';
+import '../file_viewer.dart';
 
 /// A message of the user, settled or on its way. [state] is null for a
 /// message the chat already has.
@@ -68,7 +71,7 @@ class _StateLine extends StatelessWidget {
       case SendState.sending:
         return Text('Sending…', style: style);
       case SendState.queued:
-        return Text('Queued', style: style);
+        return Text('Queued: read after the current step', style: style);
       case SendState.sent:
         return const SizedBox.shrink();
       case SendState.failed:
@@ -80,7 +83,8 @@ class _StateLine extends StatelessWidget {
   }
 }
 
-/// A user message's files: images as thumbnails, the rest as chips.
+/// A user message's files: images as thumbnails, the rest as chips;
+/// a tap opens them.
 class AttachmentStrip extends ConsumerWidget {
   const AttachmentStrip(this.attachments, {super.key});
   final List<Attachment> attachments;
@@ -93,12 +97,23 @@ class AttachmentStrip extends ConsumerWidget {
       child: Wrap(spacing: 6, runSpacing: 6, children: [
         for (final a in attachments)
           if (a.isImage && api != null)
-            ClipRRect(
-              borderRadius: BorderRadius.circular(8),
-              child: SizedBox.square(dimension: 120, child: AuthImage(api.uploadPath(a.id), semanticLabel: a.name)),
+            // A tap shows the picture full screen.
+            InkWell(
+              onTap: () => unawaited(openServerFile(context, ref, path: api.uploadPath(a.id), name: a.name, image: true)),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox.square(dimension: 120, child: AuthImage(api.uploadPath(a.id), semanticLabel: a.name)),
+              ),
             )
           else
-            Chip(avatar: const Icon(Icons.description_outlined, size: 18), label: Text(a.name)),
+            // A tap opens the file (text) or saves it.
+            ActionChip(
+              avatar: const Icon(Icons.description_outlined, size: 18),
+              label: Text(a.name),
+              onPressed: api == null
+                  ? null
+                  : () => unawaited(openServerFile(context, ref, path: api.uploadPath(a.id), name: a.name)),
+            ),
       ]),
     );
   }

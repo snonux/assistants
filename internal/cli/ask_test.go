@@ -61,7 +61,7 @@ func TestAskSeparatesMessagesAndReportsTools(t *testing.T) {
 	if res.Text != "Let me look.\n\nDone." || res.Bot != "Ada" || res.ChatID != "chat-1" || res.Error != "" || res.Aborted {
 		t.Errorf("result = %+v", res)
 	}
-	if len(res.Tools) != 1 || res.Tools[0].Label != "searched: go 1.27" || !res.Tools[0].IsError {
+	if len(res.Tools) != 1 || res.Tools[0].Label != "Searched the web: go 1.27" || !res.Tools[0].IsError {
 		t.Errorf("tools = %+v", res.Tools)
 	}
 }

@@ -8,7 +8,12 @@ a unit test cannot: that the page loads without script errors under its
 Content-Security-Policy, that a streamed answer is drawn, that markup in
 a message stays text, and that the phone layout shows one pane at a
 time, that /clear, the model-switch question and the Vi editor keys do
-what they say. Needs google-chrome (or $CHROME). Talks to a real model.
+what they say, that an answer names its model and its speed, that the
+context size shows, that the editor keys and the hidden side panel
+are settings of the server, not of this browser's storage, that a sent
+message can be copied and asked again, that Undo after /clear reopens
+the chat, that "?" lists the keyboard shortcuts and they work, and that
+/thinking leaves its note. Needs google-chrome (or $CHROME). Talks to a real model.
 """
 import json
 import sys
@@ -82,6 +87,7 @@ def chat(cdp, bot):
     check('walnut' in answers(cdp), 'the streamed answer is shown')
     check(cdp.js('!!document.querySelector(".msg.assistant .md strong")'), 'Markdown is rendered (bold)')
     check('/c/' in cdp.js('location.hash'), 'the draft became a chat with its own address')
+    answer_meta(cdp, bot, live=True)
     cdp.wait('!!document.querySelector(".chat-row.current")', 'the chat in the sidebar', 20)
 
     # Markup in a message, mine or the model's, must stay text.
@@ -95,6 +101,29 @@ def chat(cdp, bot):
     cdp.call('Page.reload')
     cdp.wait('document.querySelectorAll(".msg").length >= %d' % before, 'the conversation after a reload')
     check('walnut' in answers(cdp), 'a reload shows the same conversation')
+    answer_meta(cdp, bot, live=False)
+
+
+FOOT = '[...document.querySelectorAll(".msg.assistant")][0].querySelector(".msg-foot %s")'
+
+
+def answer_meta(cdp, bot, live):
+    """The first answer's foot: its model and speed; the head: the context size."""
+    when = 'while it is live' if live else 'after a reload'
+    models = api(cdp, 'GET', '/api/models')['models']
+    name = next((m['name'] for m in models if m['id'] == bot['model']), bot['model'].split('/')[-1])
+    cdp.wait('!!' + FOOT % '.msg-model', 'the model label of the answer', 20)
+    label = cdp.js(FOOT % '.msg-model' + '.textContent')
+    check(label == name, 'the answer names its model as the picker does, %s: %s' % (when, label))
+    check(cdp.js('[...document.querySelectorAll(".msg.assistant")].every(m => m.querySelectorAll(".msg-foot .msg-model:not(.msg-speed)").length === 1)'),
+          'one model label per answer, %s' % when)
+    speed = cdp.js('(%s || {}).textContent || ""' % (FOOT % '.msg-speed'))
+    check('tok/s' in speed, 'the answer shows its speed, %s: %s' % (when, speed))
+    if live:  # the time to the first token is measured, not stored
+        check('first token' in speed, 'a live answer shows the time to its first token')
+    cdp.wait('document.querySelector(".chat-head .context-size").textContent.length > 0', 'the context size in the head', 20)
+    size = cdp.js('document.querySelector(".chat-head .context-size").textContent')
+    check(('%)' in size and ' / ' in size) or 'tokens' in size, 'the context size is shown, %s: %s' % (when, size))
 
 
 def chat_id(cdp):
@@ -146,9 +175,122 @@ def clear_command(cdp, bot):
     cdp.wait(listed(bot, old), 'the chat back in the list', 20)
     cdp.wait('[...document.querySelectorAll(".chat-row")].length > 0', 'the chat back in the sidebar', 20)
     check(True, 'Undo restores the cleared chat')
-    # The draft is usable: a message sent now makes a chat of its own.
+    cdp.wait('location.hash.endsWith("/c/" + %s) && [...document.querySelectorAll(".msg.assistant .md")].some(e => e.innerText.includes("hazelnut"))'
+             % json.dumps(old), 'the restored chat on screen again', 30)
+    check(True, 'Undo reopens the cleared chat with its messages')
+    # Cleared again and left so: the draft is usable, a message sent
+    # now makes a chat of its own.
+    send(cdp, '/clear ')
+    cdp.wait('location.hash.endsWith("/new") && !!document.querySelector(".welcome")', 'the cleared screen again', 20)
     say(cdp, 'pecan')
     check(chat_id(cdp) not in ('', old), 'after /clear the next message starts a new chat')
+
+
+def message_actions(cdp, bot):
+    """A sent message has its two buttons: copy it, ask it again."""
+    new_chat(cdp, bot)
+    say(cdp, 'chestnut')
+    mine = '[...document.querySelectorAll(".msg.user")]'
+    labels = cdp.js('[...%s[0].querySelectorAll(".msg-foot button")].map(b => b.getAttribute("aria-label")).join("|")' % mine)
+    check(labels == 'Ask again|Copy message', 'a sent message offers to be asked again and copied: %s' % labels)
+    cdp.js('{ %s[0].querySelector(".copy-message").click() }' % mine)
+    # A headless browser may refuse the clipboard: either way it says so.
+    cdp.wait('[...document.querySelectorAll(".toast")].some(t => t.textContent === "Copied" || t.textContent.startsWith("Copying"))',
+             'the notice of the copy', 10)
+    check(True, 'the copy button of a message of mine answers')
+    before = cdp.js('document.querySelectorAll(".msg.assistant").length')
+    cdp.js('{ %s[0].querySelector(".ask-again").click() }' % mine)
+    cdp.wait('%s.length === 2 && !document.querySelector(".msg.user.pending")' % mine, 'the message sent again', 30)
+    check(cdp.js('(b => b[0] === b[1])(%s.map(m => m.querySelector(".bubble").textContent))' % mine),
+          '"Ask again" sends the same message as a new one')
+    cdp.wait('document.querySelectorAll(".msg.assistant").length > %d' % before, 'the second answer', 120)
+    settled(cdp)
+    check(answers(cdp).count('chestnut') >= 2, '"Ask again" is answered again')
+
+
+def press(cdp, target, **key):
+    """A key press as the page's shortcuts hear it, on the element the expression names."""
+    cdp.js('{ %s.dispatchEvent(new KeyboardEvent("keydown", Object.assign(%s, {bubbles: true, cancelable: true}))) }' % (target, json.dumps(key)))
+
+
+def shortcuts(cdp, bot):
+    """"?" lists the keys; each of them does what the list says."""
+    new_chat(cdp, bot)
+    say(cdp, 'filbert')
+    old = chat_id(cdp)
+    listing = 'document.querySelector("dialog.shortcuts[open]")'
+    box = 'document.querySelector(".composer textarea")'
+    # In a text box "?" is a character, not a command.
+    cdp.js(box + '.focus()')
+    press(cdp, box, key='?', shiftKey=True)
+    check(not cdp.js('!!' + listing), '"?" typed in the message box opens nothing')
+    cdp.js('{ document.activeElement.blur() }')
+    press(cdp, 'document.body', key='?', shiftKey=True)
+    cdp.wait('!!' + listing, 'the list of shortcuts', 5)
+    text = cdp.js(listing + '.innerText')
+    check(all(k in text for k in ('Ctrl+Shift+O', 'Ctrl+K', 'Ctrl+\\', 'Esc', 'sidebar', 'new chat', 'Search', 'Stop', 'message box')),
+          '"?" lists the shortcuts: sidebar, new chat, search, stop, message box')
+    press(cdp, listing, key='?', shiftKey=True)
+    check(not cdp.js('!!document.querySelector("dialog.shortcuts")'), '"?" again closes the list')
+    cdp.click('.shortcuts-link')
+    check(cdp.js('!!' + listing), 'the sidebar has a link to the list')
+    cdp.js('{ %s.close() }' % listing)
+
+    cdp.js('{ document.activeElement.blur() }')
+    press(cdp, 'document.body', key='/')
+    check(cdp.js('document.activeElement === ' + box), '"/" goes to the message box')
+    press(cdp, box, key='k', ctrlKey=True)
+    check(cdp.js('document.activeElement === document.querySelector(".sidebar input[type=search]")'), 'Ctrl+K goes to the search of the chats')
+    cdp.js('{ document.activeElement.blur() }')
+    press(cdp, box, key='O', ctrlKey=True, shiftKey=True)
+    cdp.wait('location.hash.endsWith("/new") && !!document.querySelector(".welcome")', 'the new chat of Ctrl+Shift+O', 10)
+    check(chat_id(cdp) != old, 'Ctrl+Shift+O starts a new chat')
+
+
+def thinking_level(cdp, bot):
+    """/thinking completes its levels and leaves a quiet note; the head follows."""
+    new_chat(cdp, bot)
+    say(cdp, 'macadamia')
+    cdp.js('document.querySelector(".composer textarea").focus()')
+    cdp.type('/thinking l')
+    cdp.wait('!!document.querySelector(".suggest:not(.hidden) button")', 'the levels of /thinking')
+    check(cdp.js('document.querySelector(".suggest").innerText').split() == ['low'], '/thinking completes its levels')
+    cdp.type('ow')  # the whole level: Enter sends it
+    cdp.enter()
+    cdp.wait('[...document.querySelectorAll(".msg.note")].some(n => n.innerText.trim() === "Thinking: low")', 'the note of /thinking', 30)
+    check(True, '/thinking low shows the note "Thinking: low"')
+    check(cdp.js('document.querySelector(".chat-head .thinking-select").value') == 'low', 'the thinking select in the head follows')
+    # The select uses the route; its change comes back as a note too.
+    cdp.js('{ const s = document.querySelector(".chat-head .thinking-select"); s.value = "medium"; s.dispatchEvent(new Event("change")) }')
+    cdp.wait('[...document.querySelectorAll(".msg.note")].some(n => n.innerText.trim() === "Thinking: medium")', 'the note of the select', 30)
+    check(True, 'the thinking select changes the level of the chat')
+    # The chat's info carries its level: a reload shows it, not the bot's.
+    cdp.call('Page.reload')
+    cdp.wait('!!document.querySelector(".msg.assistant .md") && document.querySelector(".chat-head .thinking-select").value === "medium"',
+             'the thinking level after a reload', 30)
+    check(True, 'the thinking select is right after a reload')
+
+
+def theme_choice(cdp, bot):
+    """Light or dark by choice, kept on the server like the other settings."""
+    new_chat(cdp, bot)
+    bg = 'getComputedStyle(document.body).backgroundColor'
+    pick = '{ const s = document.querySelector(".theme-select"); s.value = %s; s.dispatchEvent(new Event("change")) }'
+    try:
+        cdp.js(pick % '"dark"')
+        check(cdp.js(bg) == 'rgb(20, 22, 28)' and cdp.js('document.documentElement.dataset.theme') == 'dark', 'the theme "Dark" is dark')
+        server_setting(cdp, 'theme', 'dark')
+        cdp.js('localStorage.clear()')
+        cdp.call('Page.reload')
+        cdp.wait('!!document.querySelector(".theme-select") && document.querySelector(".theme-select").value === "dark"', 'the theme after the reload', 30)
+        check(cdp.js(bg) == 'rgb(20, 22, 28)' and cdp.js('localStorage.getItem("assistants.theme")') == 'dark',
+              'the theme survives a cleared localStorage and a reload')
+        cdp.js(pick % '"light"')
+        check(cdp.js(bg) == 'rgb(246, 247, 251)', 'the theme "Light" is light')
+    finally:
+        cdp.js(pick % '"system"')
+        api(cdp, 'PUT', '/api/settings', {'theme': 'system'})
+    check(not cdp.js('document.documentElement.hasAttribute("data-theme")'), '"System" leaves the choice to the system')
 
 
 def pick_model(cdp, model):
@@ -215,7 +357,8 @@ def model_switch(cdp, bot):
 def vi_keys(cdp, bot):
     mode = 'document.querySelector(".composer .modal-mode").dataset.mode'
     value = 'document.querySelector(".composer textarea").value'
-    cdp.js('localStorage.setItem("assistants.editorKeys", "vi")')
+    # The setting is the server's; what the browser stores is a copy.
+    api(cdp, 'PUT', '/api/settings', {'editor_keys': 'vi'})
     try:
         new_chat(cdp, bot)
         cdp.call('Page.reload')
@@ -241,9 +384,66 @@ def vi_keys(cdp, bot):
         cdp.wait('%s.trim() === "" && %s === "insert"' % (value, mode), 'the command taken in normal mode')
         check(cdp.js('location.hash.endsWith("/new") && !!document.querySelector(".welcome")'), 'Vi keys: /clear sent from normal mode leaves a clean draft')
     finally:
-        cdp.js('localStorage.removeItem("assistants.editorKeys")')
+        standard_keys(cdp)
+
+
+def standard_keys(cdp):
+    api(cdp, 'PUT', '/api/settings', {'editor_keys': 'standard'})
+    cdp.js('localStorage.removeItem("assistants.editorKeys")')
+    cdp.call('Page.reload')
+    cdp.wait('!!document.querySelector(".composer textarea")', 'the page with standard keys again', 30)
+
+
+def server_setting(cdp, name, value):
+    cdp.wait('fetch("/api/settings").then(r => r.json()).then(s => s[%s] === %s)' % (json.dumps(name), json.dumps(value)),
+             'the server to have %s = %s' % (name, value), 15)
+
+
+def keys_setting(cdp, bot):
+    """The choice in the sidebar is kept on the server: it survives an emptied browser."""
+    new_chat(cdp, bot)
+    try:
+        cdp.js('{ const s = document.querySelector(".editor-keys-select"); s.value = "helix"; s.dispatchEvent(new Event("change")) }')
+        server_setting(cdp, 'editor_keys', 'helix')
+        check(True, 'choosing editor keys saves them on the server')
+        cdp.js('localStorage.clear()')
         cdp.call('Page.reload')
-        cdp.wait('!!document.querySelector(".composer textarea")', 'the page with standard keys again', 30)
+        cdp.wait('!!document.querySelector(".composer .modal-mode:not(.hidden)")', 'the mode indicator after the reload', 30)
+        check(cdp.js('document.querySelector(".editor-keys-select").value') == 'helix'
+              and cdp.js('localStorage.getItem("assistants.editorKeys")') == 'helix',
+              'the editor keys survive a cleared localStorage and a reload')
+    finally:
+        standard_keys(cdp)
+
+
+def sidebar_toggle(cdp, bot):
+    """Hiding the side panel gives the chat the width, and stays hidden."""
+    new_chat(cdp, bot)
+    shown = 'getComputedStyle(document.querySelector(".sidebar")).display !== "none"'
+    width = 'document.querySelector(".main").getBoundingClientRect().width'
+    toggle = 'document.querySelector(".chat-head .side-toggle")'
+    try:
+        before = cdp.js(width)
+        check(cdp.js(shown) and cdp.js(toggle + '.getAttribute("aria-label")') == 'Hide sidebar'
+              and cdp.js(toggle + '.getAttribute("aria-expanded")') == 'true', 'the side panel shows, with a button to hide it')
+        cdp.click('.chat-head .side-toggle')
+        check(not cdp.js(shown) and cdp.js(width) > before, 'hiding the side panel gives the chat the width')
+        check(cdp.js(toggle + '.getAttribute("aria-label")') == 'Show sidebar' and cdp.js(toggle + '.getAttribute("aria-expanded")') == 'false',
+              'the button stays in reach and offers to show it')
+        server_setting(cdp, 'sidebar_hidden', True)
+        cdp.js('localStorage.clear()')
+        cdp.call('Page.reload')
+        cdp.wait('!!document.querySelector(".composer textarea") && !!%s' % toggle, 'the chat after the reload', 30)
+        check(not cdp.js(shown), 'the side panel is still hidden after a cleared localStorage and a reload')
+        cdp.click('.chat-head .side-toggle')
+        check(cdp.js(shown) and cdp.js(toggle + '.getAttribute("aria-label")') == 'Hide sidebar', 'the button shows the side panel again')
+        cdp.js('{ window.dispatchEvent(new KeyboardEvent("keydown", {key: "\\\\", code: "Backslash", ctrlKey: true, bubbles: true, cancelable: true})) }')
+        check(not cdp.js(shown), 'Ctrl+\\ hides the side panel')
+        cdp.js('{ window.dispatchEvent(new KeyboardEvent("keydown", {key: "\\\\", code: "Backslash", ctrlKey: true, bubbles: true, cancelable: true})) }')
+        check(cdp.js(shown), 'Ctrl+\\ shows it again')
+        server_setting(cdp, 'sidebar_hidden', False)
+    finally:
+        api(cdp, 'PUT', '/api/settings', {'sidebar_hidden': False})
 
 
 def tools_and_stop(cdp, bot):
@@ -255,7 +455,8 @@ def tools_and_stop(cdp, bot):
           'a tool call shows as one quiet line')
     check(cdp.js('!document.querySelector(".composer .stop").classList.contains("hidden")'), 'stop is offered while it answers')
     send(cdp, 'and then say pineapple')
-    cdp.wait('!!document.querySelector(".msg.user.pending")', 'the queued bubble', 15)
+    # The bubble reads "Sending…" until the server's ack makes it "Queued".
+    cdp.wait('(document.querySelector(".msg.user.pending")?.innerText || "").includes("Queued")', 'the queued bubble', 15)
     check('Queued' in cdp.js('document.querySelector(".msg.user.pending").innerText'), 'a message sent meanwhile shows as queued')
     cdp.click('.composer .stop')
     cdp.wait('document.querySelector(".composer .stop").classList.contains("hidden")', 'the run to stop', 30)
@@ -300,9 +501,15 @@ def main():
                                              'persona': 'You follow instructions exactly and answer in one short line.'})
         try:
             chat(cdp, bot)
+            message_actions(cdp, bot)
             clear_command(cdp, bot)
+            shortcuts(cdp, bot)
+            thinking_level(cdp, bot)
+            theme_choice(cdp, bot)
             model_switch(cdp, bot)
             vi_keys(cdp, bot)
+            keys_setting(cdp, bot)
+            sidebar_toggle(cdp, bot)
             tools_and_stop(cdp, bot)
             pages(cdp, bot)
             phone(cdp, bot)

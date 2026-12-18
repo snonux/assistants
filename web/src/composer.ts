@@ -3,12 +3,15 @@
 
 import { api, type Command, type Model, type Upload } from "./api.js";
 import { add, clear, h, icon, iconButton, toast } from "./dom.js";
+import { canDictate, Dictation, joinDictated } from "./dictate.js";
 import { ModalBinding } from "./modalbind.js";
+import { THINKING_LEVELS, thinkingLabel } from "./texts.js";
 
 export interface Pending {
 	file: File;
 	upload?: Upload;
 	error?: string;
+	final?: boolean; // the error is one a second try cannot mend (too large)
 	preview?: string; // object URL of an image
 }
 
@@ -39,6 +42,8 @@ export class Composer {
 	private active = 0;
 	private matches: { insert: string; label: string; hint: string }[] = [];
 	private modal: ModalBinding; // Vi or Helix keys, if chosen
+	// Dictation, where the browser can do it; the button is not drawn elsewhere.
+	private dictation: Dictation | null = null;
 
 	constructor(private host: ComposerHost) {
 		this.text = h("textarea", { rows: 1, placeholder: "Message", "aria-label": "Message", enterkeyhint: touch ? "enter" : "send" });
@@ -56,6 +61,7 @@ export class Composer {
 		const buttons = h("div", { class: "buttons" },
 			iconButton("clip", "Attach files", () => picker.click()),
 			touch ? iconButton("camera", "Take a photo", () => camera.click()) : null,
+			this.mic(),
 			this.modal.indicator, h("span", { class: "grow" }), this.stopButton, this.sendButton);
 		this.el = h("div", { class: "composer" }, this.suggest,
 			h("div", { class: "composer-box" }, this.tray, this.text, buttons), picker, camera);
@@ -65,8 +71,40 @@ export class Composer {
 
 	camera: () => void;
 
-	focus(): void {
-		if (!touch) this.text.focus();
+	// focus puts the cursor in the box. Not on a touch screen, where it
+	// would raise the keyboard over the conversation, unless the user
+	// asked for it (always).
+	focus(always = false): void {
+		if (always || !touch) this.text.focus();
+	}
+
+	// destroy: the view is going away; a microphone must not stay open.
+	destroy(): void {
+		this.dictation?.cancel();
+	}
+
+	// mic makes the dictation button, or nothing where the browser has
+	// no speech recognition. What is said is added to the end of the
+	// text, phrase by phrase, and can be edited before it is sent.
+	private mic(): HTMLButtonElement | null {
+		if (!canDictate()) return null;
+		const button = iconButton("mic", "Dictate", () => this.dictation?.toggle(), "mic");
+		button.setAttribute("aria-pressed", "false");
+		button.title = "Dictate (the browser's speech recognition)";
+		this.dictation = new Dictation({
+			said: (phrase) => {
+				this.text.value = joinDictated(this.text.value, phrase);
+				this.changed();
+				this.text.scrollTop = this.text.scrollHeight;
+			},
+			listening: (on) => {
+				button.classList.toggle("on", on);
+				button.setAttribute("aria-pressed", String(on));
+				button.setAttribute("aria-label", on ? "Stop dictating" : "Dictate");
+			},
+			failed: (message) => toast(message),
+		});
+		return button;
 	}
 
 	setRunning(on: boolean): void {
@@ -147,6 +185,8 @@ export class Composer {
 	}
 
 	private reset(): void {
+		// What is still being said belonged to the message that just went.
+		this.dictation?.cancel();
 		this.text.value = "";
 		for (const f of this.files) if (f.preview) URL.revokeObjectURL(f.preview);
 		this.files = [];
@@ -181,13 +221,21 @@ export class Composer {
 			this.files.push(p);
 			if (file.size > MAX_BYTES) {
 				p.error = "Larger than 25 MB";
+				p.final = true;
 				continue;
 			}
-			shrink(file).then((f) => api.upload(f)).then(
-				(up) => { p.upload = up; this.drawTray(); },
-				(err: Error) => { p.error = err.message; this.drawTray(); });
+			this.upload(p);
 		}
 		this.drawTray();
+	}
+
+	// upload sends one file; called again for a retry. The chip may
+	// have been removed meanwhile: its result is then drawn nowhere.
+	private upload(p: Pending): void {
+		p.error = undefined;
+		shrink(p.file).then((f) => api.upload(f)).then(
+			(up) => { p.upload = up; this.drawTray(); },
+			(err: Error) => { p.error = err.message; this.drawTray(); });
 	}
 
 	private drawTray(): void {
@@ -198,6 +246,14 @@ export class Composer {
 				h("span", {}, p.error ? `${p.file.name}: ${p.error}` : p.file.name),
 				!p.upload && !p.error ? h("span", { class: "spinner" }) : null);
 			if (p.upload?.extracted === false) add(chip, h("span", { class: "muted" }, "(no text found)"));
+			// A failed upload (the connection, the server) can be tried
+			// again in place; a file that is too large cannot.
+			if (p.error && !p.final) {
+				chip.appendChild(h("button", { class: "link retry-upload", type: "button", "aria-label": `Retry ${p.file.name}`, onclick: () => {
+					this.upload(p);
+					this.drawTray();
+				} }, "Retry"));
+			}
 			chip.appendChild(h("button", { type: "button", "aria-label": `Remove ${p.file.name}`, onclick: () => {
 				this.files = this.files.filter((x) => x !== p);
 				this.drawTray();
@@ -228,10 +284,16 @@ export class Composer {
 		const value = this.text.value;
 		this.matches = [];
 		const model = /^\/model\s+(\S*)$/.exec(value);
+		const thinking = /^\/(thinking|effort)\s+(\S*)$/i.exec(value);
 		if (model) {
 			const q = model[1]!.toLowerCase();
 			this.matches = this.host.models().filter((m) => m.available && (m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)))
 				.map((m) => ({ insert: `/model ${m.id}`, label: m.name, hint: m.id }));
+		} else if (thinking) {
+			// The levels after /thinking (or /effort), like the ids after /model.
+			const q = thinking[2]!.toLowerCase();
+			this.matches = THINKING_LEVELS.filter((l) => l.startsWith(q))
+				.map((l) => ({ insert: `/${thinking[1]} ${l}`, label: l, hint: l === "off" ? thinkingLabel(l) : "" }));
 		} else if (/^\/[\w:-]*$/.test(value)) {
 			const q = value.slice(1).toLowerCase();
 			const rank = (c: Command) => (["remember", "memory"].includes(c.name) ? 0 : 1);

@@ -329,6 +329,32 @@ func (c *Chat) Rename(ctx context.Context, name string) error {
 	return nil
 }
 
+// ThinkingLevels are the levels /thinking takes. pi knows two more
+// (xhigh, max) that only a few models have; a bot's profile does not
+// offer them either.
+var ThinkingLevels = []string{"off", "minimal", "low", "medium", "high"}
+
+// SetThinking changes how much the model reasons in this chat, from
+// the next message on, and tells the clients. The bot's profile keeps
+// its own level, which new chats start with.
+func (c *Chat) SetThinking(ctx context.Context, level string) error {
+	level = strings.ToLower(strings.TrimSpace(level))
+	if !slices.Contains(ThinkingLevels, level) {
+		return fmt.Errorf("%w: the thinking level is one of %s", errInvalid, strings.Join(ThinkingLevels, ", "))
+	}
+	rpc, err := c.idle(ctx)
+	if err != nil {
+		return err
+	}
+	if err := rpc.SetThinkingLevel(ctx, level); err != nil {
+		return err
+	}
+	c.mu.Lock()
+	c.noteLocked(false, "thinking_changed", map[string]any{"thinking": level})
+	c.mu.Unlock()
+	return nil
+}
+
 // SetModel switches the chat's model ("provider/id") and tells the
 // clients, so every device shows the model that will answer next.
 func (c *Chat) SetModel(ctx context.Context, model string) error {

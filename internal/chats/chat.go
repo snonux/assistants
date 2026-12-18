@@ -71,6 +71,7 @@ type Chat struct {
 	dialogs    map[string]bool // dialog requests no client has answered yet
 	lastUsed   time.Time
 	created    time.Time
+	meter      meter // times the model request in flight, for the answer's stats
 }
 
 // Snapshot is what a subscriber needs to draw the chat before live
@@ -225,6 +226,9 @@ func (c *Chat) onRecord(rpc *pirpc.Client, rec *pirpc.Record) {
 	data, ok := slim(rec)
 	if !ok {
 		return
+	}
+	if timing, done := c.meter.observe(rec, time.Now()); done {
+		data = sessions.EventWithStats(data, timing)
 	}
 	c.emitLocked(c.echoLocked(rec, data), c.running)
 	if rec.Type == "agent_settled" {

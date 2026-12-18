@@ -69,3 +69,20 @@ func TestPlainPreview(t *testing.T) {
 		t.Errorf("preview %q", got)
 	}
 }
+
+// The clients label each answer with its model: pi's provider and model
+// of an assistant message must come through, in the rewritten form too
+// (the event here holds an image, so Lean decodes and encodes it).
+func TestLeanKeepsWhoAnswered(t *testing.T) {
+	in := []byte(`{"type":"message_end","message":{"role":"assistant","provider":"ollama-cloud","model":"gemma4:31b-cloud",` +
+		`"content":[{"type":"text","text":"hi"},{"type":"image","mimeType":"image/png","data":"AAAA"}]}}`)
+	var ev struct {
+		Message struct{ Provider, Model string }
+	}
+	if err := json.Unmarshal(Lean(in), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ev.Message.Provider != "ollama-cloud" || ev.Message.Model != "gemma4:31b-cloud" {
+		t.Errorf("lost: %+v", ev.Message)
+	}
+}

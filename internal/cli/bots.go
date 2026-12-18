@@ -83,9 +83,12 @@ func (l *local) Messages(botID, chatID string) (*sessions.Session, error) {
 	return l.store.Read(botID, chatID)
 }
 
-func runBots(args []string, out io.Writer) error {
+func runBots(args []string, stdin io.Reader, out, stderr io.Writer) error {
 	if len(args) == 0 {
-		return usagef("usage: assistants bots list | memory <bot> | search <bot> <words> | show <bot> [chat-id]")
+		return usagef("usage: assistants bots list | memory <bot> | search <bot> <words> | show <bot> [chat-id] | create | edit | duplicate | delete | avatar")
+	}
+	if isBotAdmin(args[0]) {
+		return runBotAdmin(args, stdin, out, stderr)
 	}
 	src, isLocal, err := newSource()
 	if err != nil {

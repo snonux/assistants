@@ -21,6 +21,12 @@ func TestExtraMethodsHitTheDocumentedRoutes(t *testing.T) {
 			io.WriteString(w, `{"bots":[{"id":"b","name":"Ada","chats":3,"running":1,"last_chat":"c9"}]}`)
 		case "/api/bots/b/commands":
 			io.WriteString(w, `{"commands":[{"name":"memory","description":"d","argument_hint":"[topic]","source":"prompt"}]}`)
+		case "/api/settings":
+			if r.Method == "PUT" {
+				io.WriteString(w, `{"editor_keys":"vi","sidebar_hidden":true}`)
+			} else {
+				io.WriteString(w, `{"editor_keys":"helix","sidebar_hidden":true}`)
+			}
 		case "/healthz":
 			w.Header().Set("WWW-Authenticate", `Basic realm="x"`)
 			w.WriteHeader(401)
@@ -42,6 +48,15 @@ func TestExtraMethodsHitTheDocumentedRoutes(t *testing.T) {
 	if err := c.SetModel("b", "c", "p/m"); err != nil {
 		t.Error(err)
 	}
+	if set, err := c.Settings(); err != nil || set.EditorKeys != "helix" {
+		t.Errorf("Settings = %+v, %v", set, err)
+	}
+	// Only the field the terminal client owns goes out: the server
+	// keeps what is not sent.
+	set, err := c.PutSettings(Settings{EditorKeys: "vi"})
+	if last := got[len(got)-1]; err != nil || set.EditorKeys != "vi" || last.method != "PUT" || last.path != "/api/settings" || last.body != `{"editor_keys":"vi"}` {
+		t.Errorf("PutSettings = %+v, %v, sent %+v", set, err, last)
+	}
 	if err := c.RenameChat("b", "c", "New name"); err != nil {
 		t.Error(err)
 	}
@@ -54,6 +69,8 @@ func TestExtraMethodsHitTheDocumentedRoutes(t *testing.T) {
 	}
 	want := []call{
 		{"PUT", "/api/bots/b/chats/c/model", `{"model":"p/m"}`, "tok"},
+		{"GET", "/api/settings", ``, "tok"},
+		{"PUT", "/api/settings", `{"editor_keys":"vi"}`, "tok"},
 		{"PATCH", "/api/bots/b/chats/c", `{"name":"New name"}`, "tok"},
 		{"PUT", "/api/bots/b/memory", `{"name":"memory/x.md","content":"text"}`, "tok"},
 	}

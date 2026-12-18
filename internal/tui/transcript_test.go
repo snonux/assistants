@@ -81,7 +81,7 @@ func TestReducerLiveAndHistoryAgree(t *testing.T) {
 	apply(t, live, liveRun...)
 	loaded := NewTranscript()
 	loaded.LoadEntries(liveHistory())
-	want := "U:find go news | A:Searching… | T:searched: go news | A:Go 1.27 is out."
+	want := "U:find go news | A:Searching… | T:Searched the web: go news | A:Go 1.27 is out."
 	if got := kinds(live); got != want {
 		t.Errorf("live    = %s", got)
 	}
@@ -122,7 +122,7 @@ func TestReducerToolPairingByCallID(t *testing.T) {
 		`{"type":"tool_execution_end","toolCallId":"b","toolName":"web_fetch","result":{"content":[{"type":"text","text":"page"}]},"isError":false}`,
 		`{"type":"tool_execution_end","toolCallId":"a","toolName":"bash","result":{"content":[{"type":"text","text":"boom"}]},"isError":true}`,
 	)
-	if len(tr.Items) != 2 || tr.Items[0].Label != "ran ls" || tr.Items[1].Label != "read example.org/x" {
+	if len(tr.Items) != 2 || tr.Items[0].Label != "Ran ls" || tr.Items[1].Label != "Read example.org/x" {
 		t.Fatalf("items: %s", kinds(tr))
 	}
 	if a := tr.Items[0]; a.Output != "boom" || !a.IsError || !a.Finished {
@@ -260,7 +260,7 @@ func TestReducerBashExecutionCompactionAndCustom(t *testing.T) {
 		{ID: "2", Type: "compaction", Summary: "s"},
 		{ID: "3", Type: "custom_message", Message: json.RawMessage(`{"role":"custom","content":"note to self"}`)},
 	})
-	if kinds(tr) != "T:ran git status | N:earlier messages were summarised | N:note to self" {
+	if kinds(tr) != "T:Ran git status | N:Earlier messages were summarised to make room. | N:note to self" {
 		t.Errorf("got %s", kinds(tr))
 	}
 	if !tr.Items[0].IsError || tr.Items[0].Output != "clean" {
@@ -271,12 +271,14 @@ func TestReducerBashExecutionCompactionAndCustom(t *testing.T) {
 func TestReducerCompactionAndRetryNotices(t *testing.T) {
 	tr := NewTranscript()
 	apply(t, tr, `{"type":"compaction_start"}`, `{"type":"compaction_end"}`, `{"type":"auto_retry_start","attempt":1}`, `{"type":"auto_retry_start","attempt":2}`)
-	if kinds(tr) != "N:chat compacted | N:the model failed; retrying…" {
+	// A compaction leaves one line; that it runs, and a retry of the
+	// provider, are states of the status line and leave none.
+	if kinds(tr) != "N:"+textCompacted {
 		t.Errorf("got %s", kinds(tr))
 	}
-	apply(t, tr, `{"type":"auto_retry_end"}`)
-	if kinds(tr) != "N:chat compacted" {
-		t.Errorf("retry notice should go: %s", kinds(tr))
+	apply(t, tr, `{"type":"auto_retry_end"}`, `{"type":"compaction_end"}`, `{"type":"thinking_changed","thinking":"high"}`, `{"type":"thinking_changed","thinking":"off"}`)
+	if kinds(tr) != "N:"+textCompacted+" | N:Thinking: Off (fastest)" {
+		t.Errorf("one line each, the newest: %s", kinds(tr))
 	}
 }
 

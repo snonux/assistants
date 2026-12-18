@@ -15,6 +15,9 @@ import (
 // handleKey routes a key press: an open overlay gets it first, then the
 // global shortcuts, then the autocomplete popup, then the composer.
 func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
+	if m.mode == modeAsk && m.signingIn {
+		return m, m.askKey(msg) // the password question works without a chat, too
+	}
 	if m.err != "" || m.noBots {
 		if msg.String() == "ctrl+c" || msg.String() == "q" || msg.String() == "esc" {
 			return m, tea.Quit
@@ -36,6 +39,14 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.offerKey(msg)
 	case modeModelAsk:
 		return m, m.modelAskKey(msg)
+	case modePicker:
+		return m, m.pickerKey(msg)
+	case modeAsk:
+		return m, m.askKey(msg)
+	case modeConfirm:
+		return m, m.confirmKey(msg)
+	case modeSelect:
+		return m, m.selectKey(msg)
 	}
 	if cmd, handled := m.modalKey(msg); handled {
 		return m, cmd
@@ -70,14 +81,8 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	case "ctrl+r":
 		m.openSearch()
 		return nil, true
-	case "ctrl+e":
-		return m.editComposer(), true
-	case "ctrl+y":
-		return m.copyAnswer(), true
-	case "ctrl+z":
-		if m.undo != nil { // only right after /clear; otherwise the key is not ours
-			return m.undoClear(), true
-		}
+	case "ctrl+e", "ctrl+y", "ctrl+x", "ctrl+l", "alt+m", "ctrl+z":
+		return m.messageKey(msg.String())
 	case "ctrl+o":
 		m.showTools = !m.showTools
 		m.refreshView(false)
@@ -99,8 +104,30 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 			return nil, true
 		}
 	case "r":
-		if empty && m.fatal != "" && m.lastPrompt != "" {
-			return m.retry(), true
+		if empty {
+			return m.retryKey()
+		}
+	}
+	return nil, false
+}
+
+// messageKey handles the shortcuts about a message: writing it,
+// copying one, sending it for later, choosing who answers it.
+func (m *Model) messageKey(key string) (tea.Cmd, bool) {
+	switch key {
+	case "ctrl+e":
+		return m.editComposer(), true
+	case "ctrl+y":
+		return m.copyAnswer(), true
+	case "ctrl+x":
+		return m.enterSelect(), true
+	case "ctrl+l":
+		return m.submit(true), true // "later": after the run, not into it
+	case "alt+m":
+		return m.pickChatModel(), true
+	case "ctrl+z":
+		if m.undo != nil { // only right after a delete; otherwise the key is not ours
+			return m.undoClear(), true
 		}
 	}
 	return nil, false
@@ -115,6 +142,7 @@ func (m *Model) scrollKey(key string, composerEmpty bool) bool {
 		m.vp.ScrollUp(max(1, m.vp.Height-1))
 	case "pgdown":
 		m.vp.ScrollDown(max(1, m.vp.Height-1))
+		m.unseen = m.unseen && !m.vp.AtBottom()
 	case "home", "end":
 		if !composerEmpty {
 			return false
@@ -123,6 +151,7 @@ func (m *Model) scrollKey(key string, composerEmpty bool) bool {
 			m.vp.GotoTop()
 		} else {
 			m.vp.GotoBottom()
+			m.unseen = false
 		}
 	}
 	return true
@@ -133,6 +162,7 @@ func (m *Model) scrollKey(key string, composerEmpty bool) bool {
 // answer.
 func (m *Model) ctrlC() tea.Cmd {
 	if m.quitArmed {
+		m.saveDraftNow()
 		m.closeConn()
 		return tea.Quit
 	}
@@ -152,7 +182,7 @@ func (m *Model) escape() tea.Cmd {
 		// Disconnected: remember the Stop and send it after the next
 		// opening that shows the run still going.
 		m.abortWanted = true
-		return m.setNotify("stopping when reconnected", 5*time.Second)
+		return m.setNotify(textStopPending, 5*time.Second)
 	}
 	if (m.running || m.starting) && m.conn != nil {
 		conn := m.conn
@@ -164,7 +194,7 @@ func (m *Model) escape() tea.Cmd {
 // composerKey handles Enter and passes everything else to the textarea.
 func (m *Model) composerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.Type == tea.KeyEnter && !msg.Alt {
-		return m, m.submit()
+		return m, m.submit(false)
 	}
 	if m.modalNormal() {
 		return m, nil // the textarea only stores the text outside insert mode
@@ -216,27 +246,29 @@ func expandHome(p string) string {
 }
 
 // submit sends the composer's text, or runs a local slash command.
-func (m *Model) submit() tea.Cmd {
-	text := strings.TrimSpace(m.ta.Value())
+// followUp (Ctrl-L) makes a message sent during a run wait for the
+// run's end instead of steering it.
+func (m *Model) submit(followUp bool) tea.Cmd {
+	raw := m.ta.Value()
+	text := strings.TrimSpace(raw)
 	if text == "" && len(m.atts) == 0 {
 		return nil
 	}
-	if cmd, local := m.localCommand(text); local {
-		m.ta.Reset()
-		m.resetKeys()
-		m.popup = nil
-		m.layout()
-		return cmd
-	}
 	for _, a := range m.atts {
-		if a.state == attUploading {
-			return m.setNotify("an upload is still running", 3*time.Second)
+		if a.state == attUploading && !strings.HasPrefix(text, "/") {
+			return m.setNotify("Still uploading…", 3*time.Second)
 		}
 	}
+	// The composer is emptied first: a command that opens another chat
+	// files what the composer holds as this chat's draft, and that must
+	// not be the command itself.
 	m.ta.Reset()
 	m.resetKeys()
 	m.popup = nil
-	cmd := m.sendText(text)
+	cmd, local := m.localCommand(text)
+	if !local {
+		cmd = m.sendWith(text, m.takeAttachments(), followUp)
+	}
 	m.layout()
 	return cmd
 }
@@ -249,9 +281,22 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 	case "/new":
 		return m.openChat(m.botID, ""), true
 	case "/model":
-		if arg != "" {
-			return m.modelCommand(arg)
+		if arg == "" {
+			return m.pickChatModel(), true
 		}
+		return m.modelCommand(arg)
+	case "/later", "/retry", "/discard", "/copy":
+		return m.messageCommand(name, arg), true
+	case "/usage":
+		return m.setNotify(usageText(m.info), 2*noticeTime), true
+	case "/bot":
+		return m.botCommand(arg), true
+	case "/skills", "/prompts":
+		return m.openLibrary(name[1:]), true
+	case "/files":
+		return m.openFiles(arg), true
+	case "/mem":
+		return m.openMemory(arg), true
 	case "/keys":
 		return m.keysCommand(arg), true
 	case "/edit":
@@ -261,6 +306,7 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 	case "/undo":
 		return m.undoClear(), true
 	case "/quit", "/exit":
+		m.saveDraftNow()
 		m.closeConn()
 		return tea.Quit, true
 	case "/attach":
@@ -272,22 +318,60 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 	return nil, false
 }
 
-// sendText puts the message on screen as "sending" and sends it; a
-// draft creates its chat first.
-func (m *Model) sendText(text string) tea.Cmd {
-	var ids []string
+// messageCommand is the commands about one message: send it later,
+// send it again, drop it, copy it.
+func (m *Model) messageCommand(name, arg string) tea.Cmd {
+	switch name {
+	case "/later":
+		if arg == "" {
+			return m.setNotify("usage: /later <text>  (sent after the answer in flight; Ctrl-L does the same for the composer)", noticeTime)
+		}
+		return m.sendWith(arg, m.takeAttachments(), true)
+	case "/retry":
+		if cmd, ok := m.retryKey(); ok {
+			return cmd
+		}
+		return m.setNotify("nothing to retry", 3*time.Second)
+	case "/discard":
+		return m.discardFailed()
+	}
+	return m.enterSelect() // /copy
+}
+
+// takeAttachments empties the tray: the uploaded files go with the
+// message that is being sent.
+func (m *Model) takeAttachments() []Attachment {
 	var shown []Attachment
 	for _, a := range m.atts {
 		if a.state == attReady {
-			ids = append(ids, a.id)
 			shown = append(shown, Attachment{ID: a.id, Name: a.name, Kind: a.kind})
 		}
 	}
 	m.atts = nil
+	return shown
+}
+
+// sendText sends a message without attachments.
+func (m *Model) sendText(text string) tea.Cmd { return m.sendWith(text, nil, false) }
+
+// sendWith puts the message on screen as "sending" and sends it; a
+// draft creates its chat first.
+func (m *Model) sendWith(text string, shown []Attachment, followUp bool) tea.Cmd {
+	var ids []string
+	for _, a := range shown {
+		ids = append(ids, a.ID)
+	}
 	clientID := newClientID()
 	m.fatal, m.lastPrompt = "", text
+	m.tr.RemoveNotice("fatal")
 	m.tr.AddLocalUser(clientID, text, shown)
-	m.outbox[clientID] = outgoing{text: text, atts: ids}
+	if followUp {
+		m.tr.MarkFollowUp(clientID)
+	}
+	m.outbox[clientID] = outgoing{text: text, atts: ids, followUp: followUp}
+	if !m.running {
+		m.phase = textSending
+	}
 	m.refreshView(true)
 	if m.chatID == "" {
 		return m.createChatFor(clientID)
@@ -319,15 +403,21 @@ func (m *Model) onChatCreated(msg chatCreatedMsg) tea.Cmd {
 		return nil
 	}
 	if msg.err != nil {
-		m.draftSent = false
+		// The bubbles stay, marked as not sent: r sends them again, and
+		// with them creates the chat.
+		m.draftSent, m.phase = false, ""
 		for id := range m.outbox {
-			m.tr.FailSend(id, msg.err.Error())
+			m.tr.FailSend(id, errText(msg.err))
 		}
 		m.outbox = map[string]outgoing{}
 		m.refreshView(true)
-		return m.setNotify("could not create the chat: "+msg.err.Error(), 8*time.Second)
+		if client.IsAuth(msg.err) {
+			return m.authLost()
+		}
+		return m.setNotify("could not create the chat: "+errText(msg.err), 8*time.Second)
 	}
 	m.chatID = msg.info.ID
+	m.draftMoved(m.botID, m.chatID)
 	if m.opts.SaveLast != nil {
 		m.opts.SaveLast(m.botID, m.chatID)
 	}
@@ -343,6 +433,47 @@ func (m *Model) retry() tea.Cmd {
 	return m.sendText(text)
 }
 
+// retryKey is r with an empty composer (and /retry): whatever on screen
+// asks to be tried again. ok is false when nothing does, and the key
+// is typed.
+func (m *Model) retryKey() (cmd tea.Cmd, ok bool) {
+	switch {
+	case m.fatal != "" && m.lastPrompt != "":
+		return m.retry(), true
+	case m.tr.LastFailed() != nil:
+		// A new message with the same words: the old id may have reached
+		// the server, which would only ack it again without running it.
+		it := *m.tr.LastFailed()
+		m.tr.RemoveLocal(it.ClientID)
+		return m.sendWith(it.Text, it.Attachments, it.FollowUp), true
+	case m.unanswered() != nil:
+		it := *m.unanswered()
+		return m.sendWith(it.Text, it.Attachments, false), true
+	}
+	return nil, false
+}
+
+// discardFailed is /discard: drop the newest message that was not sent.
+func (m *Model) discardFailed() tea.Cmd {
+	it := m.tr.LastFailed()
+	if it == nil {
+		return m.setNotify("nothing to discard", 3*time.Second)
+	}
+	m.tr.RemoveLocal(it.ClientID)
+	m.refreshView(false)
+	return nil
+}
+
+// unanswered is the question at the end of the chat that nothing
+// answered, when the screen can be sure of it: connected, nothing
+// running or on its way, and no other error already saying what to do.
+func (m *Model) unanswered() *Item {
+	if m.running || m.starting || !m.connected || m.phase != "" || m.fatal != "" || m.chatID == "" {
+		return nil
+	}
+	return m.tr.Unanswered()
+}
+
 // editComposer opens $EDITOR on the composer's text.
 func (m *Model) editComposer() tea.Cmd {
 	name, err := tempFile(m.ta.Value())
@@ -352,14 +483,18 @@ func (m *Model) editComposer() tea.Cmd {
 	return m.runEditor(name, "")
 }
 
-// runEditor suspends the TUI and runs the editor on a file.
-func (m *Model) runEditor(file, dialogID string) tea.Cmd {
+// editorCmd is the editor's command line for a file.
+func (m *Model) editorCmd(file string) *exec.Cmd {
 	editor := strings.Fields(m.opts.Editor)
 	if len(editor) == 0 {
 		editor = []string{"vi"}
 	}
-	cmd := exec.Command(editor[0], append(editor[1:], file)...)
-	return tea.ExecProcess(cmd, func(err error) tea.Msg {
+	return exec.Command(editor[0], append(editor[1:], file)...)
+}
+
+// runEditor suspends the TUI and runs the editor on a file.
+func (m *Model) runEditor(file, dialogID string) tea.Cmd {
+	return tea.ExecProcess(m.editorCmd(file), func(err error) tea.Msg {
 		data, rerr := os.ReadFile(file)
 		_ = os.Remove(file)
 		if err == nil {
@@ -370,6 +505,9 @@ func (m *Model) runEditor(file, dialogID string) tea.Cmd {
 }
 
 func (m *Model) onEditorDone(msg editorDoneMsg) tea.Cmd {
+	if msg.then != nil {
+		return msg.then(msg.text, msg.err)
+	}
 	if msg.id != "" {
 		return m.answerDialog(msg.id, msg.err, map[string]any{"value": msg.text})
 	}

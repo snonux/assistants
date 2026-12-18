@@ -7,6 +7,8 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/snonux/assistants/internal/client"
 )
 
 type attState int
@@ -23,6 +25,17 @@ type attachment struct {
 	path, name, id, kind string
 	state                attState
 	err                  string
+	// noText: a document the server found no text in (usually a scan),
+	// so the bot will get nothing out of it.
+	noText bool
+}
+
+// imageExts are the files taken for pictures before the server has
+// said what they are, for the warning about a model that cannot see.
+var imageExts = map[string]bool{".jpg": true, ".jpeg": true, ".png": true, ".gif": true, ".webp": true}
+
+func (a *attachment) isImage() bool {
+	return a.kind == "image" || (a.kind == "" && imageExts[strings.ToLower(filepath.Ext(a.name))])
 }
 
 // attach starts the upload of a file.
@@ -34,6 +47,12 @@ func (m *Model) attach(path string) tea.Cmd {
 	a := &attachment{path: path, name: filepath.Base(path)}
 	m.atts = append(m.atts, a)
 	m.layout()
+	if st.Size() > client.MaxUpload {
+		// Said at once: the server would refuse it after the whole
+		// file has travelled.
+		a.state, a.err = attFailed, "Larger than 25 MB"
+		return nil
+	}
 	be := m.be
 	return func() tea.Msg {
 		up, err := be.UploadFile(path)
@@ -41,15 +60,46 @@ func (m *Model) attach(path string) tea.Cmd {
 	}
 }
 
-func (m *Model) onUploaded(msg uploadedMsg) {
+func (m *Model) onUploaded(msg uploadedMsg) tea.Cmd {
 	if msg.err != nil {
-		msg.att.state, msg.att.err = attFailed, msg.err.Error()
-	} else {
-		msg.att.state, msg.att.id, msg.att.kind = attReady, msg.up.ID, msg.up.Kind
-		if msg.up.Name != "" {
-			msg.att.name = msg.up.Name
+		msg.att.state, msg.att.err = attFailed, client.Printable(errText(msg.err))
+		return nil
+	}
+	msg.att.state, msg.att.id, msg.att.kind = attReady, msg.up.ID, msg.up.Kind
+	msg.att.noText = msg.up.NoText()
+	if msg.up.Name != "" {
+		msg.att.name = client.Printable(msg.up.Name)
+	}
+	return m.offerVision(msg.att)
+}
+
+// blindTo reports that the chat's model is known not to take images
+// while a picture waits in the tray. The server would tell the bot it
+// cannot see it; better to know before sending.
+func (m *Model) blindTo() (client.Model, bool) {
+	md, ok := m.modelByID(m.currentModelID())
+	if !ok || md.Vision {
+		return md, false
+	}
+	for _, a := range m.atts {
+		if a.state != attFailed && a.isImage() {
+			return md, true
 		}
 	}
+	return md, false
+}
+
+// offerVision asks, once a picture is uploaded for a model that cannot
+// see, whether to switch to one that can. The warning itself stays in
+// the tray either way.
+func (m *Model) offerVision(a *attachment) tea.Cmd {
+	md, blind := m.blindTo()
+	other, ok := m.visionModel()
+	if !blind || !ok || !a.isImage() || m.mode != modeChat {
+		return nil
+	}
+	m.openConfirm(m.nameOf(md.ID)+" cannot see images. Use "+m.nameOf(other.ID)+"?", "", func() tea.Cmd { return m.switchModel(other.ID) })
+	return nil
 }
 
 // offerKey answers "attach this file?" for a pasted path.
@@ -76,12 +126,22 @@ func (m *Model) chipsLine() string {
 		switch a.state {
 		case attReady:
 			mark = "✓"
+			if a.noText {
+				mark += " (no text found)"
+			}
 		case attFailed:
 			mark = "✗ " + a.err
 		}
 		parts = append(parts, m.st.chip.Render("["+a.name+" "+mark+"]"))
 	}
-	return strings.Join(parts, " ")
+	if md, blind := m.blindTo(); blind {
+		warn := m.nameOf(md.ID) + " cannot see images."
+		if _, ok := m.visionModel(); ok {
+			warn += " Alt-M picks another model."
+		}
+		parts = append(parts, m.st.errText.Render(warn))
+	}
+	return truncate(strings.Join(parts, " "), m.mainWidth())
 }
 
 // completePath lists the files that continue a partly typed path.

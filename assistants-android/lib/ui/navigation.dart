@@ -25,8 +25,11 @@ void openBot(BuildContext context, Bot bot) => openChat(context, bot.id, chatId:
 
 /// Opens a chat of [botId]; without [chatId] a new draft. [shared] fills
 /// the composer (never sent by itself).
-void openChat(BuildContext context, String botId, {String? chatId, SharedContent? shared, bool replace = false}) {
-  final route = MaterialPageRoute<void>(builder: (_) => ChatScreen(botId: botId, chatId: chatId, shared: shared));
+/// [reveal] is the history entry of a search hit to scroll to.
+void openChat(BuildContext context, String botId,
+    {String? chatId, SharedContent? shared, bool replace = false, String reveal = ''}) {
+  final route = MaterialPageRoute<void>(
+      builder: (_) => ChatScreen(botId: botId, chatId: chatId, shared: shared, reveal: reveal));
   final nav = Navigator.of(context);
   unawaited(replace ? nav.pushReplacement(route) : nav.push(route));
 }

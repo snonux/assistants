@@ -147,3 +147,105 @@ test("a fresh start keeps the earlier messages for the screen only", async () =>
 	fresh.addMessage(user("again"), true);
 	assert.ok(!kept.some((i) => i.key === fresh.items[0].key));
 });
+
+// --- which model gave which answer ---
+
+const { modelLabel } = await import("../dist/transcript.js");
+const by = (provider, model, ...content) => ({ role: "assistant", provider, model, content });
+const picker = [{ id: "ollama-cloud/gemma4:31b-cloud", name: "gemma4 31B" }, { id: "ollama-cloud/kimi-k3:cloud", name: "kimi k3 2.8T" },
+	{ id: "mac-studio-sim/qwen4-35b-a3b", name: "Qwen4 (sim)" }];
+
+test("an answer carries its model, one for all its messages, in history and live", () => {
+	const messages = [user("find it"), by("ollama-cloud", "gemma4:31b-cloud", { type: "text", text: "Looking. " }, call("c1", "web_search", { query: "x" })),
+		result("c1", "found"), by("ollama-cloud", "gemma4:31b-cloud", { type: "text", text: "Here." }),
+		user("and you?"), by("ollama-cloud", "kimi-k3:cloud", { type: "text", text: "Me too." })];
+	const history = new Transcript();
+	history.reset(messages.map((message, n) => ({ id: String(n), type: "message", timestamp: "", message })));
+	const live = new Transcript();
+	for (const m of messages) live.addMessage(m, true);
+	for (const t of [history, live]) {
+		const answers = t.items.filter((i) => i.role === "assistant");
+		assert.equal(answers.length, 2); // the tool call in between does not split the first
+		assert.deepEqual(answers.map((i) => modelLabel(i, picker)), ["gemma4 31B", "kimi k3 2.8T"]);
+	}
+});
+
+test("the label is the picker's name, or the bare id of a model it does not know", () => {
+	const item = (provider, model) => ({ role: "assistant", provider, model });
+	assert.equal(modelLabel(item("mac-studio-sim", "qwen4-35b-a3b"), picker), "Qwen4 (sim)");
+	// Written under another provider name: found by the model id alone.
+	assert.equal(modelLabel(item("ollama", "gemma4:31b-cloud"), picker), "gemma4 31B");
+	assert.equal(modelLabel(item("ollama-cloud", "gone:1b"), picker), "gone:1b");
+	assert.equal(modelLabel(item(undefined, "gemma4:31b-cloud"), []), "gemma4:31b-cloud");
+	// The same id under two providers and neither is the message's: no guess.
+	assert.equal(modelLabel(item("x", "m"), [{ id: "a/m", name: "A" }, { id: "b/m", name: "B" }]), "m");
+	assert.equal(modelLabel({ role: "assistant" }, picker), "");
+	// A streamed answer has no model before its first message ends.
+	const t = new Transcript();
+	t.delta("text", "Hel");
+	assert.equal(modelLabel(t.items[0], picker), "");
+});
+
+// --- speed and context size ---
+
+const { answerFigures, speedText, shortCount, contextText } = await import("../dist/transcript.js");
+
+test("an answer's figures: all tokens over all writing time, the first request's wait", () => {
+	const requests = [
+		{ ttft_ms: 800, duration_ms: 2800, output_tokens: 80, tokens_per_second: 40, prefill_tokens_per_second: 1900, context_tokens: 1600 },
+		{ ttft_ms: 300, duration_ms: 1300, output_tokens: 20, tokens_per_second: 20, prefill_tokens_per_second: 500, context_tokens: 1700 },
+	];
+	const f = answerFigures(requests);
+	assert.equal(f.tokens, 100);
+	assert.ok(Math.abs(f.speed - 100 / 3) < 1e-9); // 100 tokens in 2 s + 1 s
+	assert.equal(speedText(requests), "33 tok/s · first token 0.8 s · prefill 1.9k tok/s");
+});
+
+test("figures that are not known are not shown", () => {
+	assert.equal(speedText(undefined), "");
+	assert.equal(speedText([]), "");
+	// From the history: no first token, so no prefill either.
+	assert.equal(speedText([{ duration_ms: 4000, output_tokens: 120, tokens_per_second: 30, context_tokens: 1720 }]), "30 tok/s");
+	assert.equal(speedText([{ duration_ms: 700 }]), "");
+	assert.equal(speedText([{ ttft_ms: 1200, duration_ms: 1200 }]), "first token 1.2 s");
+	assert.equal(speedText([{ duration_ms: 2000, output_tokens: 9, tokens_per_second: 4.5 }]), "4.5 tok/s");
+});
+
+test("token counts are written short", () => {
+	assert.deepEqual([950, 1000, 1940, 12345, 128000, 262144, 999999, 1048576].map(shortCount), ["950", "1k", "1.9k", "12.3k", "128k", "262k", "1M", "1M"]);
+	assert.equal(contextText(12345, 128000), "12.3k / 128k (10%)");
+	assert.equal(contextText(12345, undefined), "12.3k tokens");
+	assert.equal(contextText(undefined, 128000), "");
+});
+
+test("the context size is the newest answer's, unknown after a compaction", () => {
+	const answer = (text, context_tokens) => ({ role: "assistant", content: [{ type: "text", text }], stats: { context_tokens, output_tokens: 5 } });
+	const entries = [user("a"), answer("one", 1000), user("b"), answer("two", 2500)].map((message, n) => ({ id: String(n), type: "message", timestamp: "", message }));
+	const t = new Transcript();
+	assert.equal(t.context, undefined);
+	t.reset(entries);
+	assert.equal(t.context, 2500);
+	assert.deepEqual(t.items[3].requests, [{ context_tokens: 2500, output_tokens: 5 }]);
+	t.addMessage(answer("three", 3100), true);
+	assert.equal(t.context, 3100);
+	t.note("Earlier messages were summarised to make room.", "compaction"); // compaction_end
+	assert.equal(t.context, undefined);
+	t.addMessage(answer("four", 900), true);
+	assert.equal(t.context, 900);
+	// A history that ends in a compaction: unknown until the next answer.
+	t.reset([...entries, { id: "c", type: "compaction", timestamp: "", summary: "s" }]);
+	assert.equal(t.context, undefined);
+	t.reset([]);
+	assert.equal(t.context, undefined);
+});
+
+test("a changed thinking level is remembered and said in a quiet line", async () => {
+	const { Transcript } = await import("../dist/transcript.js");
+	const t = new Transcript();
+	assert.equal(t.thinking, undefined);
+	t.setThinking("high");
+	t.setThinking("off");
+	t.setThinking(""); // nothing said, nothing changed
+	assert.equal(t.thinking, "off");
+	assert.deepEqual(t.items.map((i) => `${i.role}:${i.noteKind}:${i.text}`), ["note:info:Thinking: high", "note:info:Thinking: Off (fastest)"]);
+});

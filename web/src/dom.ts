@@ -54,6 +54,7 @@ const ICONS: Record<string, string> = {
 	edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
 	trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
 	search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+	sidebar: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/>',
 	menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
 	brain: '<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 0V7a3 3 0 0 0-3-3zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 0"/>',
 	folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',

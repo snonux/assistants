@@ -42,3 +42,26 @@ test("an item that cannot be drawn becomes one line, not an exception", async ()
 		console.error = quiet;
 	}
 });
+
+test("a finished answer names its model in its foot, a live one not yet", () => {
+	// A tool call for a body: the test's DOM cannot draw Markdown.
+	const answer = (live) => ({ ...fetched("https://example.org/"), live, model: "m" });
+	const named = { ...actions, answeredBy: () => "gemma4 31B" };
+	const done = renderItem(answer(false), bot, named);
+	assert.equal(done.textContent.split("gemma4 31B").length - 1, 1);
+	assert.ok(!renderItem(answer(true), bot, named).textContent.includes("gemma4 31B"));
+	assert.ok(!renderItem(answer(false), bot, actions).textContent.includes("gemma4"));
+});
+
+test("a sent message can be asked again and copied; one on its way cannot", () => {
+	const mine = (state) => ({ key: "u1", role: "user", text: "What is 2 + 2?", attachments: [], parts: [], state });
+	const labels = (n) => [n.attrs?.["aria-label"], ...(n.children ?? []).flatMap(labels)].filter(Boolean);
+	const asking = { ...actions, askAgain() {} };
+	assert.deepEqual(labels(renderItem(mine(undefined), bot, asking)), ["Ask again", "Copy message"]);
+	// A view that cannot send (no askAgain) still lets the text be copied.
+	assert.deepEqual(labels(renderItem(mine(undefined), bot, actions)), ["Copy message"]);
+	for (const state of ["sending", "queued", "failed"]) assert.deepEqual(labels(renderItem(mine(state), bot, asking)), [], state);
+	// A picture without words: nothing to copy, but it can be asked again.
+	const photo = { ...mine(undefined), text: "", attachments: [{ id: "f1", name: "meal.jpg", kind: "image" }] };
+	assert.deepEqual(labels(renderItem(photo, bot, asking)), ["Ask again"]);
+});

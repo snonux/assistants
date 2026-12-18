@@ -1,12 +1,15 @@
 // One chat on screen: header, transcript, status line, composer.
 
-import { api, type Bot, type ChatInfo, type Command, type Model, type Upload } from "./api.js";
+import { api, type Attachment, type Bot, type ChatInfo, type Command, type Model, type Upload } from "./api.js";
 import { Composer } from "./composer.js";
 import { add, chooseDialog, clear, h, iconButton, toast } from "./dom.js";
 import { avatar, safeItem, signature, type ItemActions } from "./render.js";
 import { ChatStream, type Dialog, type StreamEvents } from "./stream.js";
-import { carryOver, type Item } from "./transcript.js";
-import { shared } from "./util.js";
+import { sidebarToggle } from "./settings.js";
+// The words of a chat are in texts.ts: the other clients copy them.
+import { ASK_AGAIN, CHAT_DELETED, CLEARED, earlierConversation, NO_ANSWER, readingConversation, RECONNECTING, SIM_HINT, switchChoices, switchTitle, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
+import { carryOver, contextText, modelLabel, type Item } from "./transcript.js";
+import { chatThinking, shared } from "./util.js";
 
 export interface ChatHost {
 	models: Model[];
@@ -44,7 +47,13 @@ export class ChatView implements StreamEvents, ItemActions {
 	private pill: HTMLButtonElement;
 	private titleEl = h("b", {});
 	private subEl = h("span", {});
+	// How full the context is, "12.3k / 128k (10%)"; empty while unknown.
+	private contextEl = h("span", { class: "context-size", title: "Context: tokens in this conversation / the model's window" });
 	private modelSelect = h("select", { "aria-label": "Model", title: "The model that answers in this chat" });
+	// How much the model reasons in this chat: the bot's level for a
+	// draft, the chat's own once its info has arrived (see info).
+	private thinkingSelect = h("select", { class: "thinking-select", "aria-label": "Thinking", title: "How much the model reasons before it answers, in this chat" });
+	private thinking: string;
 	private composer: Composer;
 	private commands: Command[] = LOCAL;
 	// What stays on screen from before a "Start fresh": the earlier
@@ -69,6 +78,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	constructor(private bot: Bot, chatID: string | null, private host: ChatHost) {
 		this.chatID = chatID;
 		this.model = bot.model;
+		this.thinking = bot.thinking || "off";
 		this.composer = new Composer({
 			send: (text, uploads, followUp) => void this.send(text, uploads, followUp),
 			stop: () => this.stream?.abort(),
@@ -99,6 +109,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	destroy(): void {
 		this.destroyed = true;
 		this.stream?.close();
+		this.composer.destroy();
 		clearInterval(this.clock);
 		cancelAnimationFrame(this.frame);
 		window.removeEventListener("dragover", this.dragOver);
@@ -112,10 +123,15 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.titleEl.textContent = b.name;
 		this.subEl.textContent = "New chat";
 		this.modelSelect.addEventListener("change", () => void this.pickModel(this.modelSelect.value));
+		for (const level of THINKING_LEVELS) this.thinkingSelect.appendChild(h("option", { value: level }, thinkingLabel(level)));
+		this.thinkingSelect.addEventListener("change", () => void this.pickThinking(this.thinkingSelect.value));
+		this.drawThinking();
 		return h("header", { class: "chat-head" },
 			iconButton("back", "Bots and chats", () => this.host.showSidebar(), "only-phone"),
+			sidebarToggle(),
 			avatar(b), h("div", { class: "title" }, this.titleEl, this.subEl),
-			this.modelSelect,
+			this.contextEl,
+			this.modelSelect, this.thinkingSelect,
 			iconButton("plus", "New chat", () => this.newChat()),
 			iconButton("brain", `What ${b.name} remembers`, () => this.host.navigate(`#/b/${b.id}/memory`)),
 			iconButton("gear", `Edit ${b.name}`, () => this.host.navigate(`#/b/${b.id}/edit`)));
@@ -156,10 +172,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		if (!this.stream || this.stream.transcript.items.length === 0) return this.setModel(id);
 		this.modelSelect.value = this.model; // not switched until the question is answered
 		const name = this.modelName(id);
-		const choice = await chooseDialog(`Switch to ${name}?`, "", [
-			{ id: "continue", label: "Continue this conversation", hint: `${name} takes over and reads everything said so far.` },
-			{ id: "fresh", label: "Start fresh", hint: `${name} starts with an empty context in a new chat. The messages so far stay on screen.` },
-		]);
+		const choice = await chooseDialog(switchTitle(name), "", switchChoices(name));
 		if (this.destroyed) return;
 		if (choice === "continue") await this.setModel(id);
 		else if (choice === "fresh") this.startFresh(id);
@@ -170,6 +183,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		const before = this.model;
 		this.model = id;
 		this.modelSelect.value = id;
+		this.drawThinking();
 		this.composer.refresh();
 		if (!this.chatID) return; // a draft: applied when the chat is created
 		try {
@@ -177,9 +191,39 @@ export class ChatView implements StreamEvents, ItemActions {
 		} catch (err) {
 			this.model = before;
 			this.modelSelect.value = before;
+			this.drawThinking();
 			this.composer.refresh();
 			toast((err as Error).message);
 		}
+	}
+
+	// drawThinking shows the chat's level in the head. A model that
+	// does not reason has no levels: no select then, as in the bot editor.
+	private drawThinking(): void {
+		this.thinkingSelect.value = this.thinking;
+		this.thinkingSelect.classList.toggle("hidden", this.currentModel()?.reasoning !== true);
+	}
+
+	// pickThinking: the user chose a level in the head. A draft keeps it
+	// for the chat it becomes (createChat). In a chat the server is
+	// asked; its thinking_changed then writes the note and comes back
+	// here through thinkingSet, as it does on every other device.
+	private async pickThinking(level: string): Promise<void> {
+		const before = this.thinking;
+		this.thinking = level;
+		if (!this.chatID) return;
+		try {
+			await api.setThinking(this.bot.id, this.chatID, level);
+		} catch (err) {
+			this.thinking = before;
+			this.drawThinking();
+			toast((err as Error).message); // answering just now, most likely: the server says so
+		}
+	}
+
+	thinkingSet(level: string): void {
+		this.thinking = level;
+		this.drawThinking();
 	}
 
 	// startFresh gives the chosen model an empty context: the view
@@ -189,10 +233,10 @@ export class ChatView implements StreamEvents, ItemActions {
 	// the new context. The old chat is untouched and stays in the list;
 	// if it is still answering, it goes on doing so there.
 	private startFresh(id: string): void {
-		const label = `Earlier conversation with ${this.modelName(this.model)}, not in the context`;
-		const earlier = carryOver(this.stream?.transcript.items ?? [], `old${++this.fresh}-`, label);
+		const earlier = carryOver(this.stream?.transcript.items ?? [], `old${++this.fresh}-`, earlierConversation(this.modelName(this.model)));
 		this.model = id;
 		this.modelSelect.value = id;
+		this.drawThinking();
 		this.toDraft([...this.carried, ...earlier]);
 		this.composer.refresh();
 		this.composer.focus();
@@ -229,8 +273,8 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	// clearConversation is /clear: the conversation goes to the trash
 	// and a new one begins, so the bot starts without the old context
-	// (its memory files stay). Undo brings the conversation back into
-	// the list.
+	// (its memory files stay). Undo takes the conversation out of the
+	// trash and opens it again.
 	private async clearConversation(): Promise<void> {
 		const bot = this.bot.id, chat = this.chatID;
 		if (!chat) return this.toDraft(); // a draft: only what is carried on screen goes
@@ -245,7 +289,22 @@ export class ChatView implements StreamEvents, ItemActions {
 		}
 		if (this.destroyed || this.chatID !== chat) return; // the user moved on meanwhile
 		this.toDraft();
-		toast("Conversation cleared", { label: "Undo", run: () => void api.restoreChat(bot, chat).then(() => this.host.refreshLists(), (e: Error) => toast(e.message)) }, 7000);
+		toast(CLEARED, { label: UNDO, run: () => void this.undoClear(chat) }, 7000);
+	}
+
+	// undoClear restores the cleared chat and shows it again, as it was
+	// before /clear. If the user has moved on meanwhile (wrote in the
+	// new draft and sent, or opened something else), the chat only
+	// returns to the list: what they are doing now is not taken away.
+	private async undoClear(chat: string): Promise<void> {
+		try {
+			await api.restoreChat(this.bot.id, chat);
+		} catch (err) {
+			toast((err as Error).message);
+			return;
+		}
+		this.host.refreshLists();
+		if (!this.destroyed && !this.chatID) this.host.navigate(`#/b/${this.bot.id}/c/${chat}`);
 	}
 
 	private open(chatID: string): void {
@@ -266,6 +325,8 @@ export class ChatView implements StreamEvents, ItemActions {
 			const chat = await api.createChat(this.bot.id);
 			// The model first, so that the stream's opening already names it.
 			if (this.model !== this.bot.model) await api.setModel(this.bot.id, chat.id, this.model).catch(() => {});
+			// Likewise a thinking level chosen on the draft.
+			if (this.thinking !== (this.bot.thinking || "off")) await api.setThinking(this.bot.id, chat.id, this.thinking).catch(() => {});
 			if (this.destroyed) return false;
 			localStorage.removeItem(`draft:new:${this.bot.id}`);
 			this.open(chat.id);
@@ -279,8 +340,12 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	// send delivers a message. A draft becomes a chat here, with the
 	// first message: a chat nobody wrote in never reaches the list.
-	private async send(text: string, uploads: Upload[], followUp: boolean): Promise<void> {
-		const attachments = uploads.map((u) => ({ id: u.id, name: u.name, kind: u.kind === "image" ? "image" : "file" }));
+	private send(text: string, uploads: Upload[], followUp: boolean): Promise<void> {
+		return this.post(text, uploads.map((u) => ({ id: u.id, name: u.name, kind: u.kind === "image" ? "image" : "file" })), followUp);
+	}
+
+	// post is send with the attachments as a message carries them.
+	private async post(text: string, attachments: Attachment[], followUp: boolean): Promise<void> {
 		if (!this.stream && !(await this.create())) {
 			this.composer.insert(text);
 			return;
@@ -292,10 +357,21 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	// --- ItemActions ---
 
+	answeredBy(item: Item): string {
+		return modelLabel(item, this.host.models);
+	}
+
 	retry(item: Item): void {
 		this.discard(item);
 		this.follow = true;
 		this.stream?.prompt(item.text, item.attachments);
+	}
+
+	// askAgain sends an earlier message once more, with its files, as a
+	// new message at the end: the conversation is not rewound. From what
+	// "Start fresh" left on screen it asks the new model the old question.
+	askAgain(item: Item): void {
+		void this.post(item.text, item.attachments, false);
 	}
 
 	discard(item: Item): void {
@@ -330,13 +406,16 @@ export class ChatView implements StreamEvents, ItemActions {
 	connection(state: "connecting" | "open" | "reconnecting"): void {
 		this.connected = state === "open";
 		this.banner.classList.toggle("hidden", state !== "reconnecting");
-		this.banner.textContent = state === "reconnecting" ? "Reconnecting… the answer keeps being written on the server." : "";
+		this.banner.textContent = state === "reconnecting" ? RECONNECTING : "";
 		this.changed();
 	}
 
 	info(chat: ChatInfo, model: string): void {
 		this.subEl.textContent = chat.name || "New chat";
 		document.title = `${chat.name || this.bot.name} · assistants`;
+		// The level before the model: modelChanged draws both.
+		this.thinking = chatThinking(chat, this.bot);
+		this.drawThinking();
 		if (model) this.modelChanged(model);
 	}
 
@@ -344,9 +423,19 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.modelChanged(model);
 	}
 
+	// drawContext shows the context size of the newest answer against
+	// the window of the chat's model. Called whenever the transcript or
+	// the model changed: after each answer, a reload, a compaction.
+	private drawContext(): void {
+		const text = contextText(this.stream?.transcript.context, this.currentModel()?.context_window);
+		if (this.contextEl.textContent !== text) this.contextEl.textContent = text;
+	}
+
 	private modelChanged(model: string): void {
 		this.model = model;
 		this.fillModels();
+		this.drawContext();
+		this.drawThinking();
 		this.composer.refresh();
 	}
 
@@ -382,7 +471,7 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	// gone: the chat was deleted elsewhere, or its stream was refused
 	// because it does not exist. The view goes on as a new chat.
-	gone(message = "This chat was deleted."): void {
+	gone(message = CHAT_DELETED): void {
 		if (this.clearing) return; // /clear did it and says so itself
 		toast(message);
 		this.toDraft();
@@ -396,6 +485,7 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	private draw(): void {
 		const t = this.stream?.transcript;
+		this.drawContext();
 		const items = t ? [...this.carried, ...t.items] : this.carried;
 		if (items.length === 0) {
 			if (!this.list.querySelector(".welcome")) {
@@ -442,8 +532,8 @@ export class ChatView implements StreamEvents, ItemActions {
 	// restart, a crash) and its partial answer was never saved.
 	private stub(item: Item | undefined): void {
 		if (!item || this.running || !this.connected || this.phaseText) return;
-		this.list.appendChild(h("div", { class: "stub" }, "No answer: it was interrupted. ",
-			h("button", { class: "link", type: "button", onclick: () => this.stream?.prompt(item.text, item.attachments) }, "Ask again")));
+		this.list.appendChild(h("div", { class: "stub" }, NO_ANSWER,
+			h("button", { class: "link", type: "button", onclick: () => this.stream?.prompt(item.text, item.attachments) }, ASK_AGAIN)));
 	}
 
 	private welcome(): HTMLElement {
@@ -467,11 +557,11 @@ export class ChatView implements StreamEvents, ItemActions {
 		// The simulated models report how long reading the conversation
 		// takes ("prefill ~24s"): say that instead of a bare spinner.
 		const prefill = /prefill\s*~?\s*(\d+)\s*s/i.exec(this.simStatus);
-		if (prefill && this.phaseText === "Thinking…") text = `Reading the conversation, about ${prefill[1]} s…`;
+		if (prefill && this.phaseText === THINKING) text = readingConversation(prefill[1]!);
 		if (!text) return; // text is streaming: the cursor says enough
 		add(this.statusEl, h("span", { class: "spinner" }), text, secs >= 3 ? h("span", { class: "muted" }, `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`) : null);
 		if (secs >= 30 && this.currentModel()?.simulated) {
-			add(this.statusEl, h("span", { class: "hint" }, "This model is paced like a local Mac. You can leave; the answer will be here."));
+			add(this.statusEl, h("span", { class: "hint" }, SIM_HINT));
 		}
 	}
 
@@ -485,6 +575,16 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.follow = true;
 		this.pill.classList.add("hidden");
 		this.list.scrollTop = this.list.scrollHeight;
+	}
+
+	// --- for the page's keyboard shortcuts (main.ts) ---
+
+	stop(): void {
+		this.stream?.abort();
+	}
+
+	focusComposer(): void {
+		this.composer.focus(true);
 	}
 
 	// reveal shows one message (a search hit) and flashes it. The hit

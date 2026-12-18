@@ -59,24 +59,24 @@ func TestSendShowsSendingThenSentAndRendersTheAnswer(t *testing.T) {
 	d.open()
 	d.typeText("what is 2+2?")
 	d.key("enter")
-	d.wantView("› what is 2+2?", "sending…")
+	d.wantView("› what is 2+2?", "Sending…")
 	if got := d.be.conn.prompts; len(got) != 1 || got[0].text != "what is 2+2?" || got[0].id == "" {
 		t.Fatalf("prompts = %+v", got)
 	}
 	id := d.be.conn.prompts[0].id
 	d.feed(`{"type":"ack","client_id":"` + id + `","disposition":"started"}`)
-	d.wantNotView("sending…")
+	d.wantNotView("› what is 2+2?  Sending…")
 	d.event(6, `{"type":"agent_start"}`)
 	d.event(7, `{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"what is 2+2?"}]}}`)
 	d.event(8, `{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"what is 2+2?"}]}}`)
 	d.event(9, `{"type":"message_start","message":{"role":"assistant","content":[]}}`)
-	d.wantView("answering 0:00")
+	d.wantView("Thinking… 0:00")
 	d.event(10, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"- four"}}`)
 	d.wantView("- four") // while streaming the open block is raw text
 	d.event(11, `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"- four"}],"stopReason":"stop"}}`)
 	d.event(12, `{"type":"agent_settled","aborted":false}`)
 	d.wantView("• four")
-	d.wantNotView("- four", "answering") // rendered as Markdown once finished
+	d.wantNotView("- four", "Answering", "Thinking…") // rendered as Markdown once finished
 	if strings.Count(d.view(), "what is 2+2?") != 1 {
 		t.Errorf("the echo must not duplicate the message:\n%s", d.view())
 	}
@@ -90,7 +90,7 @@ func TestMessageDuringRunIsShownQueued(t *testing.T) {
 	d.key("enter")
 	id := d.be.conn.prompts[0].id
 	d.feed(`{"type":"ack","client_id":"` + id + `","disposition":"queued"}`)
-	d.wantView("and one more thing", "queued", "1 queued")
+	d.wantView("and one more thing", textQueued, "1 queued")
 }
 
 func TestFailedSendKeepsTheTextInTheComposer(t *testing.T) {
@@ -100,9 +100,16 @@ func TestFailedSendKeepsTheTextInTheComposer(t *testing.T) {
 	d.key("enter")
 	id := d.be.conn.prompts[0].id
 	d.feed(`{"type":"error","client_id":"` + id + `","code":"busy","message":"a run is in flight"}`)
-	d.wantView("not sent: a run is in flight")
-	if d.m.ta.Value() != "hello?" {
-		t.Errorf("composer = %q", d.m.ta.Value())
+	// The words stay in the bubble with the reason; r sends them again
+	// (as a new message: the old id may have reached the server).
+	d.wantView("› hello?", "Not sent: a run is in flight", "r retries")
+	d.key("r")
+	if got := d.be.conn.prompts; len(got) != 2 || got[1].text != "hello?" || got[1].id == id {
+		t.Fatalf("prompts = %+v", got)
+	}
+	d.wantNotView("Not sent")
+	if strings.Count(d.view(), "› hello?") != 1 {
+		t.Errorf("the failed bubble is replaced, not kept beside the new one:\n%s", d.view())
 	}
 }
 
@@ -165,13 +172,13 @@ func TestReconnectBacksOffAndResumes(t *testing.T) {
 	if !first.isClosed() {
 		t.Error("the dead connection is closed")
 	}
-	d.wantView("answering") // still shown; no modal
+	d.wantView("Thinking…") // still shown; no modal
 	// the second failure waits (1 s): no dial until the tick
 	d.send(recMsg{gen: d.m.gen, err: errClosed})
 	if len(d.be.opens) != 2 || !d.m.reconnecting {
 		t.Errorf("should be waiting: %d opens", len(d.be.opens))
 	}
-	d.wantView("reconnecting…")
+	d.wantView("Reconnecting…")
 	d.send(reconnectMsg{gen: d.m.gen})
 	if len(d.be.opens) != 3 {
 		t.Fatalf("opens = %d", len(d.be.opens))
@@ -221,8 +228,8 @@ func TestFatalErrorShowsRetryHintAndRetrySends(t *testing.T) {
 	d.key("enter")
 	d.event(6, `{"type":"agent_start"}`)
 	d.event(7, `{"type":"error","code":"process_died","fatal":true,"message":"the assistant's process died"}`)
-	d.wantView("the assistant stopped: the assistant's process died", "press r to retry")
-	d.wantNotView("answering")
+	d.wantView("The assistant stopped: the assistant's process died", "press r to retry")
+	d.wantNotView("Thinking…")
 	d.key("r")
 	if d.be.conn.promptCount() != 2 || d.be.conn.prompts[1].text != "do it" {
 		t.Errorf("prompts = %+v", d.be.conn.prompts)
@@ -234,9 +241,9 @@ func TestStartingShowsWaking(t *testing.T) {
 	d := newDriver(t, 80)
 	d.open()
 	d.event(6, `{"type":"starting"}`)
-	d.wantView("waking Ada…")
+	d.wantView("Waking up… 0:00")
 	d.event(7, `{"type":"agent_start"}`)
-	d.wantNotView("waking")
+	d.wantNotView("Waking")
 }
 
 func TestModelChangedStatusAndNotify(t *testing.T) {
@@ -257,7 +264,7 @@ func TestToolLinesAreQuietAndCtrlOShowsOutput(t *testing.T) {
 	d.open()
 	d.event(6, `{"type":"tool_execution_start","toolCallId":"c","toolName":"web_search","args":{"query":"go 1.27"}}`)
 	d.event(7, `{"type":"tool_execution_end","toolCallId":"c","toolName":"web_search","result":{"content":[{"type":"text","text":"RESULT BODY"}]},"isError":false}`)
-	d.wantView("searched: go 1.27")
+	d.wantView("Searched the web: go 1.27")
 	d.wantNotView("RESULT BODY")
 	d.key("ctrl+o")
 	d.wantView("RESULT BODY")
@@ -290,7 +297,7 @@ func TestDraftChatIsCreatedOnFirstSend(t *testing.T) {
 	if d.m.chatID != "" || d.be.created != 0 {
 		t.Fatal("a new chat is a local draft")
 	}
-	d.wantView("new chat")
+	d.wantView("New chat")
 	d.typeText("first words")
 	d.key("enter")
 	if d.be.created != 1 || d.m.chatID != "new-chat" {
@@ -348,8 +355,8 @@ func TestModelCompletionUsesAvailableModels(t *testing.T) {
 	d := newDriver(t, 80)
 	d.open()
 	d.typeText("/model ")
-	d.wantView("ollama-cloud/gemma4:31b-cloud", "mac-studio-sim/gemma4-31b", "simulated")
-	d.wantNotView("other/unavailable")
+	// A model without a key is listed with the reason, not hidden.
+	d.wantView("ollama-cloud/gemma4:31b-cloud", "mac-studio-sim/gemma4-31b", "simulated", "other/unavailable", "unavailable: no key for other")
 	d.typeText("mac")
 	d.key("tab")
 	if d.m.ta.Value() != "/model mac-studio-sim/gemma4-31b" {
@@ -466,9 +473,9 @@ func TestHelpWithEmptyComposer(t *testing.T) {
 	d := newDriver(t, 80)
 	d.open()
 	d.key("?")
-	d.wantView("keys (any key closes)", "Ctrl-K")
+	d.wantView("Keys (any key closes)", "Ctrl-K")
 	d.key("x") // any key closes it
-	d.wantNotView("keys (any key closes)")
+	d.wantNotView("Keys (any key closes)")
 	d.key("x")
 	d.key("?") // with text in the composer a question mark is just text
 	if d.m.ta.Value() != "x?" {
@@ -502,7 +509,7 @@ func TestPastedFilePathOffersAttachAndUploads(t *testing.T) {
 	d := newDriver(t, 80)
 	d.open()
 	d.send(pasteMsg(file))
-	d.wantView("attach " + file)
+	d.wantView("Attach " + file)
 	d.key("y")
 	if len(d.be.uploads) != 1 {
 		t.Fatalf("uploads = %v", d.be.uploads)
@@ -546,7 +553,7 @@ func TestChatDeletedAndGoneFallBackToDraft(t *testing.T) {
 	if d.m.chatID != "" {
 		t.Errorf("chat = %q", d.m.chatID)
 	}
-	d.wantView("this chat was deleted")
+	d.wantView(textChatDeleted)
 	d.send(recMsg{gen: d.m.gen, err: &client.Error{Status: 401}})
 	d.wantView("run `assistants login`")
 }
@@ -576,7 +583,7 @@ func TestStatusLineFormat(t *testing.T) {
 	d.open()
 	d.event(6, `{"type":"agent_start"}`)
 	d.m.now = func() time.Time { return time.Unix(1042, 0) }
-	if line := d.m.statusLine(); !strings.Contains(line, "Ada · gemma4 31B · answering 0:42") {
+	if line := d.m.statusLine(); !strings.Contains(line, "Ada · gemma4 31B · Thinking… 0:42") {
 		t.Errorf("status = %q", line)
 	}
 }
@@ -632,7 +639,7 @@ func TestClearDeletesChatAndUndoRestoresIt(t *testing.T) {
 	if d.m.botID != "b1" || d.m.chatID != "" {
 		t.Errorf("a draft with the same bot: %s/%q", d.m.botID, d.m.chatID)
 	}
-	d.wantView("chat cleared", "/undo")
+	d.wantView(textCleared, "/undo")
 	d.key("ctrl+z")
 	if len(d.be.restored) != 1 || d.be.restored[0] != "b1/c1" || d.m.chatID != "c1" {
 		t.Errorf("restored = %v, chat %q", d.be.restored, d.m.chatID)
@@ -648,7 +655,10 @@ func TestClearInADraftDoesNothingAndUndoNeedsAClear(t *testing.T) {
 	if len(d.be.deleted) != 0 {
 		t.Errorf("a draft has nothing to delete: %v", d.be.deleted)
 	}
-	d.wantView("nothing to clear")
+	// It resets without a word, as in the web UI.
+	if d.m.notify != "" || d.m.chatID != "" {
+		t.Errorf("notify %q, chat %q", d.m.notify, d.m.chatID)
+	}
 	d.typeText("/undo")
 	d.key("enter")
 	d.wantView("nothing to undo")
@@ -676,7 +686,7 @@ func TestModelSwitchAsksAndStartFreshKeepsEarlierMessagesOnScreen(t *testing.T) 
 	d.open()
 	d.typeText("/model ollama-cloud/gemma4:31b-cloud")
 	d.key("enter")
-	d.wantView("continue this conversation", "start fresh")
+	d.wantView("Switch to gemma4 31B?", "Continue this conversation", "Start fresh")
 	if d.be.conn.promptCount() != 0 {
 		t.Fatal("nothing is sent before the answer")
 	}
@@ -684,7 +694,7 @@ func TestModelSwitchAsksAndStartFreshKeepsEarlierMessagesOnScreen(t *testing.T) 
 	if d.m.chatID != "" || d.m.freshModel != "ollama-cloud/gemma4:31b-cloud" {
 		t.Fatalf("draft expected: chat %q model %q", d.m.chatID, d.m.freshModel)
 	}
-	d.wantView("hello there", "Hi! How can I help?", "earlier conversation with gemma4 31B, not in the context")
+	d.wantView("hello there", "Hi! How can I help?", "Earlier conversation with gemma4 31B, not in the context")
 	d.typeText("new question")
 	d.key("enter")
 	waitFor(func() bool { d.be.mu.Lock(); defer d.be.mu.Unlock(); return len(d.be.models_set) == 1 })
@@ -695,7 +705,7 @@ func TestModelSwitchAsksAndStartFreshKeepsEarlierMessagesOnScreen(t *testing.T) 
 		t.Errorf("the new chat gets the model before the first prompt: %v", got)
 	}
 	d.key("ctrl+n") // another chat: the earlier text is gone
-	d.wantNotView("earlier conversation")
+	d.wantNotView("Earlier conversation")
 }
 
 func TestModelSwitchContinueSendsTheServerCommand(t *testing.T) {

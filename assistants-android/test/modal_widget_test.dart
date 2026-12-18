@@ -49,7 +49,7 @@ void main() {
     expect(find.text('NORMAL'), findsNothing, reason: 'no chip before a hardware key');
     await esc(tester);
     expect(find.text('NORMAL'), findsOneWidget);
-    expect(find.text('Ask Ada anything, or show it a photo.'), findsOneWidget, reason: 'Esc only left insert mode');
+    expect(find.text('Hi, I\'m Ada.'), findsOneWidget, reason: 'Esc only left insert mode');
     await keys(tester, 'b');
     expect(_controller.selection, const TextSelection(baseOffset: 12, extentOffset: 13), reason: 'a block on "w"');
     await keys(tester, 'dw');
@@ -70,14 +70,25 @@ void main() {
     expect(find.text('INSERT'), findsOneWidget, reason: 'a sent message returns to insert mode');
   });
 
-  testWidgets('Vi: Enter in insert mode keeps typing a line break', (tester) async {
-    _tester = tester;
-    final app = await composerWith(tester, EditorKeys.vi, 'one');
-    await key(tester, LogicalKeyboardKey.enter);
-    expect(app.fake.prompts, isEmpty);
-    await esc(tester);
-    await keys(tester, 'x');
-    expect(_controller.text, 'on');
+  testWidgets('a hardware Enter sends while typing, Shift+Enter does not, Alt+Enter sends as follow-up', (tester) async {
+    for (final keySet in [EditorKeys.standard, EditorKeys.vi, EditorKeys.helix]) {
+      _tester = tester;
+      final app = await composerWith(tester, keySet, 'one');
+      await simulateKeyDownEvent(LogicalKeyboardKey.shiftLeft, platform: 'android');
+      await key(tester, LogicalKeyboardKey.enter);
+      await simulateKeyUpEvent(LogicalKeyboardKey.shiftLeft, platform: 'android');
+      expect(app.fake.prompts, isEmpty, reason: '$keySet: Shift+Enter is the line break');
+      await key(tester, LogicalKeyboardKey.enter);
+      await frames(tester);
+      expect([app.fake.prompts.single['text'], app.fake.prompts.single['follow_up']], ['one', false], reason: '$keySet');
+      await tester.enterText(composer, 'two');
+      await simulateKeyDownEvent(LogicalKeyboardKey.altLeft, platform: 'android');
+      await key(tester, LogicalKeyboardKey.enter);
+      await simulateKeyUpEvent(LogicalKeyboardKey.altLeft, platform: 'android');
+      await frames(tester);
+      expect([app.fake.prompts.last['text'], app.fake.prompts.last['follow_up']], ['two', true], reason: '$keySet');
+      await tester.pumpWidget(const SizedBox());
+    }
   });
 
   testWidgets('Helix: select a word, delete it, undo, insert, Enter sends', (tester) async {

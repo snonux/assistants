@@ -11,6 +11,7 @@ import '../state/providers.dart';
 import 'auth_image.dart';
 import 'avatar_crop.dart';
 import 'bot_editor_fields.dart';
+import 'files_screen.dart';
 import 'model_picker.dart';
 import 'persona_editor.dart';
 
@@ -28,7 +29,7 @@ class BotEditorScreen extends ConsumerStatefulWidget {
 }
 
 class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
-  late Bot _draft = widget.bot ?? const Bot(id: '', name: '');
+  late Bot _draft = widget.bot ?? newBot;
   late final _name = TextEditingController(text: _draft.name);
   Uint8List? _avatar;
   bool _busy = false;
@@ -44,11 +45,20 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
 
   void _set(Bot b) => setState(() => _draft = b);
 
+  /// The bot's model; for a new bot none is chosen yet, and it gets the
+  /// first one that can answer and is not a simulated (slow) one, as in
+  /// the web UI.
+  String get _model {
+    if (_draft.model.isNotEmpty) return _draft.model;
+    final models = ref.read(modelsProvider).value ?? const <ModelInfo>[];
+    return models.where((m) => m.available && !m.simulated).firstOrNull?.id ?? '';
+  }
+
   Future<void> _save() async {
     final name = _name.text.trim();
     if (name.isEmpty) return _snack('Give the bot a name');
-    final profile = _draft.copyWith(name: name).toProfile();
-    if (_draft.model.isEmpty) profile.remove('model'); // the server picks its default
+    final profile = _draft.copyWith(name: name, model: _model).toProfile();
+    if (_model.isEmpty) profile.remove('model'); // the models did not load: the server picks its default
     await _run(() async {
       final saved = _isNew ? await _api.createBot(profile) : await _api.updateBot(_draft.id, profile);
       final avatar = _avatar;
@@ -87,7 +97,7 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   }
 
   Future<void> _pickModel() async {
-    final m = await pickModel(context, current: _draft.model);
+    final m = await pickModel(context, current: _model);
     if (m != null) _set(_draft.copyWith(model: m.id, thinking: m.reasoning ? _draft.thinking : 'off'));
   }
 
@@ -99,37 +109,32 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
-    final model = findModel(models, _draft.model);
+    final model = findModel(models, _model);
     return Scaffold(
       appBar: AppBar(title: Text(_isNew ? 'New bot' : 'Edit ${_draft.name}'), actions: [
+        if (!_isNew)
+          IconButton(
+              tooltip: 'Files', icon: const Icon(Icons.folder_outlined), onPressed: () => openFiles(context, widget.bot!)),
         if (!_isNew) IconButton(tooltip: 'Duplicate', icon: const Icon(Icons.copy_all_outlined), onPressed: _busy ? null : _duplicate),
         if (!_isNew) IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline), onPressed: _busy ? null : _delete),
         TextButton(onPressed: _busy ? null : _save, child: const Text('Save')),
       ]),
-      body: ListView(padding: const EdgeInsets.symmetric(vertical: 8), children: [
+      // A column, not a lazy list: the form is short, and all of it is
+      // there for a screen reader and for a jump to any field.
+      body: SingleChildScrollView(
+          padding: const EdgeInsets.symmetric(vertical: 8),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _avatarRow(),
-        _section('Persona'),
-        ListTile(
-          title: Text(_draft.persona.isEmpty ? 'Not set' : _draft.persona, maxLines: 3, overflow: TextOverflow.ellipsis),
-          subtitle: Text('${_draft.persona.length}/$personaLimit'),
-          trailing: const Icon(Icons.edit_outlined),
-          onTap: _editPersona,
-        ),
-        _section('Model'),
-        ListTile(
-          title: Text(model?.label ?? (_draft.model.isEmpty ? 'Server default' : _draft.model)),
-          subtitle: model == null ? null : Text(ModelTile.badges(model).join(' · ')),
-          trailing: const Icon(Icons.chevron_right),
-          onTap: _pickModel,
-        ),
+        ..._personaAndModel(model),
         if (model?.reasoning ?? false)
           ThinkingPicker(value: _draft.thinking, onChanged: (v) => _set(_draft.copyWith(thinking: v))),
         SwitchListTile(
           title: const Text('Web access'),
-          subtitle: const Text('Search the web and read pages'),
+          subtitle: const Text('It can search the web and read pages.'),
           value: _draft.web,
           onChanged: (v) => _set(_draft.copyWith(web: v)),
         ),
+        ToolsPicker(disabled: _draft.disabledTools, onChanged: (d) => _set(_draft.copyWith(disabledTools: d))),
         _section('Skills'),
         SkillsList(selected: _draft.skills, onChanged: (s) => _set(_draft.copyWith(skills: s))),
         _section('Colour'),
@@ -138,8 +143,29 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
           child: AccentPicker(value: _draft.accent, onChanged: (c) => _set(_draft.copyWith(accent: c))),
         ),
         const SizedBox(height: 24),
-      ]),
+      ])),
     );
+  }
+
+  /// Who the bot is, and which model answers for it.
+  List<Widget> _personaAndModel(ModelInfo? model) {
+    final help = modelHelp(model, existing: !_isNew);
+    return [
+      _section('Persona'),
+      ListTile(
+        title: Text(_draft.persona.isEmpty ? 'Not set' : _draft.persona, maxLines: 3, overflow: TextOverflow.ellipsis),
+        subtitle: Text('${_draft.persona.length} of $personaLimit characters. Who the bot is and how it talks.'),
+        trailing: const Icon(Icons.edit_outlined),
+        onTap: _editPersona,
+      ),
+      _section('Model'),
+      ListTile(
+        title: Text(model?.label ?? (_model.isEmpty ? 'Server default' : _model)),
+        subtitle: help.isEmpty ? null : Text(help),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: _pickModel,
+      ),
+    ];
   }
 
   Widget _section(String title) => Padding(

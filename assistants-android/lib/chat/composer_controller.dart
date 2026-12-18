@@ -3,7 +3,9 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 import '../models/catalog.dart';
@@ -27,6 +29,43 @@ class DraftAttachment {
   bool get isImage => file.isImage;
   bool get done => uploaded != null;
   bool get failed => error.isNotEmpty;
+}
+
+/// A paste longer than this becomes a text file: the bot reads a file
+/// with its tools instead of carrying it in every request. The web UI's
+/// threshold.
+const longPaste = 20000;
+const longPasteNotice = 'The long text was attached as pasted.txt';
+
+/// Turns one long insertion into the composer (a paste; nobody types
+/// 20000 characters in one edit) into an attachment and leaves the text
+/// as it was.
+class LongPasteFormatter extends TextInputFormatter {
+  LongPasteFormatter(this.onLongPaste);
+  final void Function(String text) onLongPaste;
+
+  @override
+  TextEditingValue formatEditUpdate(TextEditingValue oldValue, TextEditingValue newValue) {
+    final added = newValue.text.length - oldValue.text.length;
+    if (added <= longPaste) return newValue;
+    onLongPaste(insertedText(oldValue.text, newValue.text));
+    return oldValue;
+  }
+}
+
+/// What [after] has that [before] has not: the text between their
+/// common start and common end.
+String insertedText(String before, String after) {
+  var start = 0;
+  while (start < before.length && before.codeUnitAt(start) == after.codeUnitAt(start)) {
+    start++;
+  }
+  var end = 0;
+  while (end < before.length - start &&
+      before.codeUnitAt(before.length - 1 - end) == after.codeUnitAt(after.length - 1 - end)) {
+    end++;
+  }
+  return after.substring(start, after.length - end);
 }
 
 class ComposerController extends ChangeNotifier {
@@ -71,6 +110,20 @@ class ComposerController extends ChangeNotifier {
       a.error = e.message;
     }
     _changed();
+  }
+
+  /// A long paste, as the file "pasted.txt".
+  void addPasted(String text) =>
+      add(PickedFile('pasted.txt', Uint8List.fromList(utf8.encode(text)), 'text/plain'));
+
+  /// A picture from the keyboard or the clipboard (Android's content
+  /// insertion): attached like a picked one. False for anything else.
+  bool addInserted(KeyboardInsertedContent content) {
+    final data = content.data;
+    if (data == null || !content.mimeType.startsWith('image/')) return false;
+    final type = content.mimeType.substring('image/'.length).split(RegExp(r'[;+]')).first;
+    add(PickedFile('pasted.${type == 'jpeg' ? 'jpg' : type}', data, content.mimeType));
+    return true;
   }
 
   void retry(DraftAttachment a) {

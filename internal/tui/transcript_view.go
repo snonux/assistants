@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"sort"
 	"strconv"
+	"time"
 )
 
 func itoa(n int) string { return strconv.Itoa(n) }
@@ -28,11 +29,49 @@ const maxToolLines = 30
 // still streaming renders its finished blocks as Markdown and shows
 // the open block as plain text, because glamour is too slow per token.
 func (m *Model) renderTranscript(width int) string {
-	items := append(append([]Item(nil), m.earlier...), m.tr.Items...)
+	text := m.renderItems(m.allItems(), -1, width)
+	if m.unanswered() != nil {
+		text = strings.TrimLeft(text+"\n\n", "\n") + m.st.dim.Render(ansi.Wrap("— "+textNoAnswer+"Press r to ask again.", width-1, ""))
+	}
+	return text
+}
+
+// allItems is everything on screen: what a "start fresh" kept above
+// the divider, then the open chat.
+func (m *Model) allItems() []Item {
+	return append(append([]Item(nil), m.earlier...), m.tr.Items...)
+}
+
+// lineOfItem is the screen line at which item i begins.
+func (m *Model) lineOfItem(i int) int {
+	if i <= 0 {
+		return 0
+	}
+	return strings.Count(m.renderItems(m.allItems(), i, m.vp.Width), "\n") + 2 // the blank line between items
+}
+
+// renderItems draws the first upto items (all of them for -1). The
+// line under an answer needs the items after it too, so the whole list
+// is passed either way.
+func (m *Model) renderItems(items []Item, upto, width int) string {
 	var b strings.Builder
 	prev := KindNotice
+	marked := m.selectedItem()
 	for i, it := range items {
+		if upto >= 0 && i >= upto {
+			break
+		}
 		text := m.renderItem(it, width)
+		// The live transcript begins after the earlier items; only it
+		// can still be running.
+		if meta := answerMeta(items, i, m.tr.Running && i >= len(m.earlier), m.models); meta != "" {
+			// Under the answer; alone when the item itself draws nothing.
+			text = strings.TrimLeft(strings.TrimRight(text, "\n")+"\n"+m.st.dim.Render(truncate("  "+meta, width-1)), "\n")
+		}
+		if i == marked && text != "" {
+			// Ctrl-X: a bar down the side of what is chosen.
+			text = m.st.accent.Render("▌") + strings.ReplaceAll(text, "\n", "\n"+m.st.accent.Render("▌"))
+		}
 		if text == "" {
 			continue
 		}
@@ -79,11 +118,17 @@ func (m *Model) renderUser(it Item, width int) string {
 	}
 	switch it.State {
 	case Sending:
-		text += m.st.dim.Render("  sending…")
+		text += m.st.dim.Render("  " + textSending)
 	case Queued:
-		text += m.st.dim.Render("  queued")
+		text += m.st.dim.Render("  " + map[bool]string{false: textQueued, true: textQueuedLater}[it.FollowUp])
 	case Failed:
-		text += m.st.errText.Render("  not sent: " + it.FailMsg)
+		// The text stays in the bubble: nothing typed is lost, and r
+		// sends it again.
+		why := it.FailMsg
+		if why == "" {
+			why = textNotSent
+		}
+		text += "\n" + m.st.errText.Render("  Not sent: "+why) + m.st.dim.Render("  r retries · /discard drops it")
 	}
 	return text
 }
@@ -126,11 +171,28 @@ func (m *Model) renderTool(it Item, width int) string {
 	case !it.Finished:
 		mark = "…"
 	}
-	line := m.st.dim.Render(truncate("  "+mark+" "+it.Label, width-1))
-	if it.IsError {
-		line = m.st.errText.Render(truncate("  "+mark+" "+it.Label, width-1))
+	label := it.Label
+	if it.Took > 0 {
+		// Whole seconds, at least one: "0 s" would read as "did nothing".
+		label += " · " + itoa(max(1, int(it.Took.Round(time.Second)/time.Second))) + " s"
 	}
-	if !m.showTools || strings.TrimSpace(it.Output) == "" {
+	style := m.st.dim
+	if it.IsError {
+		style = m.st.errText
+	}
+	line := style.Render(truncate("  "+mark+" "+label, width-1))
+	address := toolURL(it)
+	if address != "" && m.opts.Links {
+		line = hyperlink(address, line) // the page a bot read, one click away
+	}
+	if !m.showTools {
+		return line
+	}
+	if address != "" {
+		// The label shows host and path only; here is the whole address.
+		line += "\n" + m.st.dim.Render(ansi.Wrap("    "+address, width-1, ""))
+	}
+	if strings.TrimSpace(it.Output) == "" {
 		return line
 	}
 	lines := strings.Split(strings.TrimRight(it.Output, "\n"), "\n")

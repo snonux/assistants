@@ -144,7 +144,11 @@ export default function (pi: ExtensionAPI) {
 		const memory = readCapped(join(ctx.cwd, "MEMORY.md"), MEMORY_CAP);
 
 		// Sections, not a replaced prompt: pi then sends only what changed
-		// (the memory index, usually) as a patch and keeps the prompt cache.
+		// (the memory index, usually) as a patch message at the end of the
+		// conversation, and the prompt cache of everything before it
+		// survives. That needs supportsMidConvoSystemMessages on the model
+		// (models.json); without it pi folds the patch into the first
+		// message and the whole chat is read again.
 		options.customPrompt = BASE_PROMPT;
 		options.sections.persona = `${name}${persona}`.trim() || null;
 		options.sections.memory_index = memory.trim() || "(empty: you have not saved anything yet)";

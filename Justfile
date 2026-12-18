@@ -55,7 +55,7 @@ test: web
     cmp assets/logo.svg web/static/logo.svg
     go vet -tags e2e ./...
     go test ./...
-    node --test web/test/md_test.mjs web/test/transcript_test.mjs web/test/modal_test.mjs web/test/render_test.mjs web/test/stream_test.mjs web/test/util_test.mjs
+    node --test web/test/md_test.mjs web/test/transcript_test.mjs web/test/modal_test.mjs web/test/render_test.mjs web/test/stream_test.mjs web/test/util_test.mjs web/test/texts_test.mjs web/test/shell_test.mjs
     python3 -m unittest -q tests/chart_test.py
     helm lint deploy/helm/assistants
 
@@ -85,3 +85,12 @@ android-test:
 # Android app: its API client over real sockets against the local pod.
 android-e2e:
     cd assistants-android && ASSISTANTS_URL=http://127.0.0.1:{{PORT}} ASSISTANTS_TOKEN={{DEV_TOKEN}} flutter test test_e2e
+
+# Android app: retake the store listing's screenshots in an emulator
+# against the local pod (`just run` first). Creates and deletes the bots
+# "Coach" and "Chef" there and asks a real model two short questions.
+android-screenshots device:
+    cd assistants-android && flutter drive --driver=test_driver/integration_test.dart \
+        --target=integration_test/screenshots_test.dart -d {{device}} \
+        --dart-define=ASSISTANTS_URL=http://10.0.2.2:{{PORT}} \
+        --dart-define=ASSISTANTS_TOKEN={{DEV_TOKEN}}

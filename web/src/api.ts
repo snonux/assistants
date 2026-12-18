@@ -32,6 +32,8 @@ export interface ChatInfo {
 	last_role?: string;
 	messages: number;
 	model: string;
+	// The thinking level chosen last in this chat; absent: the bot's own.
+	thinking?: string;
 	running?: boolean;
 	run_started?: string;
 }
@@ -69,6 +71,18 @@ export interface Attachment {
 	kind: string; // image, document, file
 }
 
+// The server's figures of one assistant message (one request to the
+// model). A figure it could not compute is absent, never 0.
+export interface Stats {
+	ttft_ms?: number; // request start to first token; live answers only
+	duration_ms?: number;
+	input_tokens?: number;
+	output_tokens?: number;
+	tokens_per_second?: number;
+	prefill_tokens_per_second?: number;
+	context_tokens?: number; // prompt plus answer: the context after it
+}
+
 // A pi message, as stored in the session file and sent in events.
 export interface Message {
 	role: string; // user, assistant, toolResult, custom, bashExecution, …
@@ -76,6 +90,9 @@ export interface Message {
 	timestamp?: number;
 	stopReason?: string;
 	errorMessage?: string;
+	// Who wrote an assistant message: pi's provider id and the model's
+	// id there; together "provider/model", a model id of /api/models.
+	provider?: string;
 	model?: string;
 	toolCallId?: string;
 	toolName?: string;
@@ -84,6 +101,7 @@ export interface Message {
 	command?: string;
 	output?: string;
 	attachments?: Attachment[];
+	stats?: Stats; // assistant messages: added by the server
 	details?: unknown;
 }
 
@@ -149,6 +167,14 @@ export interface Info {
 	resets_at: string;
 	providers: Record<string, boolean>;
 	ready: boolean;
+}
+
+// The preferences the server keeps, so that they are the same in every
+// browser and under every address the server is reached by.
+export interface Settings {
+	editor_keys: string; // standard, vi, helix
+	sidebar_hidden: boolean;
+	theme: string; // system, light, dark
 }
 
 export class ApiError extends Error {
@@ -223,10 +249,15 @@ export const api = {
 	renameChat: (bot: string, chat: string, name: string) => request<void>("PATCH", `/api/bots/${bot}/chats/${chat}`, { name }),
 	deleteChat: (bot: string, chat: string) => request<void>("DELETE", `/api/bots/${bot}/chats/${chat}`),
 	setModel: (bot: string, chat: string, model: string) => request<void>("PUT", `/api/bots/${bot}/chats/${chat}/model`, { model }),
+	// How much the model reasons in this chat, from the next message on.
+	setThinking: (bot: string, chat: string, thinking: string) => request<void>("PUT", `/api/bots/${bot}/chats/${chat}/thinking`, { thinking }),
 	restoreChat: (bot: string, chat: string) => request<void>("POST", `/api/bots/${bot}/chats/${chat}/restore`),
 	commands: async (bot: string) => (await request<{ commands: Command[] }>("GET", `/api/bots/${bot}/commands`)).commands,
 
 	models: async () => (await request<{ models: Model[] }>("GET", "/api/models")).models,
+	settings: () => request<Settings>("GET", "/api/settings"),
+	// Only the fields sent are changed; the answer is all of them.
+	putSettings: (fields: Partial<Settings>) => request<Settings>("PUT", "/api/settings", fields),
 	upload: (file: File) => {
 		const form = new FormData();
 		form.append("file", file, file.name || "pasted.png");

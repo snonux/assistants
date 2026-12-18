@@ -95,6 +95,10 @@ class ChatSession extends ChangeNotifier {
   /// The model to set when the draft becomes a chat.
   String? draftModel;
 
+  /// The thinking level picked before the chat exists; set on the chat
+  /// when the first message creates it.
+  String? draftThinking;
+
   int seq = 0;
   String epoch = '';
 
@@ -135,8 +139,10 @@ class ChatSession extends ChangeNotifier {
   }
 
   /// Sends a message; a draft first becomes a chat on the server.
-  Future<void> send(String text, {List<Attachment> attachments = const []}) async {
-    final o = Outgoing(text, attachments: attachments, at: _now());
+  /// [followUp]: if the bot is answering, the message waits for the end
+  /// of that answer instead of steering it.
+  Future<void> send(String text, {List<Attachment> attachments = const [], bool followUp = false}) async {
+    final o = Outgoing(text, attachments: attachments, followUp: followUp, at: _now());
     outbox.add(o);
     _changed();
     if (chatId == null) return _createChat();
@@ -160,6 +166,8 @@ class ChatSession extends ChangeNotifier {
     if (_disposed) return;
     await _draftModel();
     if (_disposed) return;
+    await _draftThinking();
+    if (_disposed) return;
     unawaited(_connect());
   }
 
@@ -174,6 +182,18 @@ class ChatSession extends ChangeNotifier {
     } on ApiException catch (e) {
       _signals.add(ShowEffect(Notice('The model could not be switched (${e.message}); the chat uses the bot\'s model.',
           level: 'warning')));
+    }
+  }
+
+  /// The same for the thinking level picked in the draft.
+  Future<void> _draftThinking() async {
+    final level = draftThinking;
+    if (level == null) return;
+    try {
+      await api.setChatThinking(botId, chatId!, level);
+    } on ApiException catch (e) {
+      _signals.add(ShowEffect(
+          Notice('The thinking level could not be set (${e.message}); the chat uses the bot\'s.', level: 'warning')));
     }
   }
 
@@ -357,7 +377,7 @@ class ChatSession extends ChangeNotifier {
     final chat = ChatInfo.fromJson(obj(rec, 'chat'));
     final running = flag(rec, 'running');
     transcript.loadHistory(objects(rec, 'entries'),
-        running: running, model: str(rec, 'model'), name: chat.name, runStarted: time(rec, 'run_started'));
+        running: running, model: str(rec, 'model'), thinking: chat.thinking, name: chat.name, runStarted: time(rec, 'run_started'));
     // The opening's seq is the last event sent so far; the run in
     // flight's events (all at or below it) follow as the replay and
     // raise seq as they are applied. Without a run there is no replay.

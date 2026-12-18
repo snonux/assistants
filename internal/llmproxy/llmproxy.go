@@ -18,6 +18,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -236,11 +237,27 @@ func (p *Proxy) readBody(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	body = asPNG(body)
+	p.dump(body)
 	r.Body = io.NopCloser(bytes.NewReader(body))
 	r.ContentLength = int64(len(body))
 	r.Header.Del("Transfer-Encoding")
 	r.TransferEncoding = nil
 	return true
+}
+
+// dump writes a request body to the directory named by
+// ASSISTANTS_DEBUG_REQUESTS, for looking at what pi really sends (is
+// the prompt a stable prefix, so that provider caches hit?). Off unless
+// set: the bodies are whole conversations.
+func (p *Proxy) dump(body []byte) {
+	dir := os.Getenv("ASSISTANTS_DEBUG_REQUESTS")
+	if dir == "" {
+		return
+	}
+	name := filepath.Join(dir, time.Now().UTC().Format("20060102-150405.000000")+".json")
+	if err := os.WriteFile(name, body, 0o600); err != nil {
+		log.Printf("llmproxy: debug dump: %v", err)
+	}
 }
 
 // forward proxies one request. requestBytes and reserved are its size

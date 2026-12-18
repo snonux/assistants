@@ -53,7 +53,13 @@ type Event struct {
 	StatusText string   `json:"statusText"`
 	NotifyType string   `json:"notifyType"`
 
-	Attempt int `json:"attempt"` // auto_retry_start
+	// auto_retry_start: which try comes next, of how many, and after
+	// how long a wait.
+	Attempt     int `json:"attempt"`
+	MaxAttempts int `json:"maxAttempts"`
+	DelayMs     int `json:"delayMs"`
+
+	Thinking string `json:"thinking"` // thinking_changed: the chat's new level
 }
 
 // DecodeEvent parses a record's "event" member. A malformed event
@@ -72,7 +78,7 @@ func DecodeEvent(raw json.RawMessage) Event {
 func DecodeEventSafe(raw json.RawMessage) Event {
 	e := DecodeEvent(raw)
 	for _, p := range []*string{&e.AME.Delta, &e.AME.Content, &e.ToolName, &e.Code, &e.Detail, &e.Name,
-		&e.Model, &e.Title, &e.Prefill, &e.StatusKey, &e.StatusText, &e.NotifyType, &e.Method} {
+		&e.Model, &e.Thinking, &e.Title, &e.Prefill, &e.StatusKey, &e.StatusText, &e.NotifyType, &e.Method} {
 		*p = client.Printable(*p)
 	}
 	for i := range e.Options {

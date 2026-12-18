@@ -51,7 +51,7 @@ Future<String?> _health(Endpoint endpoint, Transport transport) async {
 
 /// Step 2: GET /api/info with the password.
 String _tokenMessage(ApiException e) => switch (e.kind) {
-      ApiFailure.tokenAuth => '$wrongPassword.',
+      ApiFailure.tokenAuth => '${e.message}.',
       ApiFailure.proxyAuth => e.message,
       ApiFailure.network => e.message,
       _ => 'No assistants API at this address (${e.message})',

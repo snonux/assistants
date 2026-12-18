@@ -40,19 +40,48 @@ class LinkBanner extends StatelessWidget {
   }
 }
 
-/// An empty new chat: one sentence and one action.
+/// A first message to start from, as the web UI offers them
+/// (web/src/chatview.ts).
+class Starter {
+  const Starter(this.label, this.text, {this.photo = false});
+  final String label;
+
+  /// What goes into the composer; a command ends in a space, to be
+  /// completed.
+  final String text;
+
+  /// Opens the camera too.
+  final bool photo;
+}
+
+const starters = [
+  Starter('What can you do?', 'What can you do?'),
+  Starter('Remember something', '/remember '),
+  Starter('Research a question', '/research '),
+  Starter('Calories of a meal', '/nutrition ', photo: true),
+];
+
+/// An empty new chat: a greeting, the starters, and the camera.
 class DraftHint extends StatelessWidget {
-  const DraftHint({super.key, required this.botName, required this.onCamera});
+  const DraftHint({super.key, required this.botName, required this.onCamera, required this.onStarter});
   final String botName;
   final VoidCallback onCamera;
+  final void Function(Starter) onStarter;
 
   @override
   Widget build(BuildContext context) => Center(
-        child: Padding(
+        child: SingleChildScrollView(
           padding: const EdgeInsets.all(32),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('Ask $botName anything, or show it a photo.', textAlign: TextAlign.center),
+            Text('Hi, I\'m $botName.', style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
+            const SizedBox(height: 8),
+            const Text('Ask me something, send me a photo or a file, or tell me what to remember.',
+                textAlign: TextAlign.center),
             const SizedBox(height: 12),
+            Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 4, children: [
+              for (final s in starters) ActionChip(label: Text(s.label), onPressed: () => onStarter(s)),
+            ]),
+            const SizedBox(height: 8),
             OutlinedButton.icon(
                 onPressed: onCamera, icon: const Icon(Icons.photo_camera_outlined), label: const Text('Take a photo')),
           ]),
@@ -80,7 +109,9 @@ class VisionWarning extends StatelessWidget {
   Widget build(BuildContext context) {
     final current = findModel(models, modelId);
     if (!composer.hasImage || current == null || current.vision) return const SizedBox.shrink();
-    final better = models.where((m) => m.vision && m.available).firstOrNull;
+    // Not a simulated one: those are slow on purpose, nobody wants to be
+    // switched to one by a single tap.
+    final better = models.where((m) => m.vision && m.available && !m.simulated).firstOrNull;
     final amber = warningColor(context);
     return Container(
       margin: const EdgeInsets.fromLTRB(8, 4, 8, 0),
@@ -96,7 +127,7 @@ class VisionWarning extends StatelessWidget {
         if (better != null)
           Align(
             alignment: Alignment.centerRight,
-            child: TextButton(onPressed: () => onSwitch(better), child: Text('Switch this chat to ${better.label}')),
+            child: TextButton(onPressed: () => onSwitch(better), child: Text('Use ${better.label}')),
           )
         else
           const SizedBox(height: 6),

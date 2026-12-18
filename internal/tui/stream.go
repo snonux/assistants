@@ -32,7 +32,7 @@ func (m *Model) onRecord(msg recMsg) tea.Cmd {
 // final, a lagging client reconnects at once and resumes.
 func (m *Model) onClosed(reason string) tea.Cmd {
 	if reason == "deleted" {
-		return m.chatGone("this chat was deleted")
+		return m.chatGone(textChatDeleted)
 	}
 	m.attempt = 0
 	return m.connLost(errClosed)
@@ -53,6 +53,9 @@ func (m *Model) handleRecord(rec *client.Record) tea.Cmd {
 	case "ack":
 		m.tr.Ack(rec.ClientID, rec.Disposition)
 		delete(m.outbox, rec.ClientID)
+		if !m.running && m.phase == textSending && (rec.Disposition == "builtin" || rec.Disposition == "handled") {
+			m.phase = "" // a command: no run follows
+		}
 		return nil
 	case "error":
 		return m.onNoticeError(rec)
@@ -131,7 +134,7 @@ func (m *Model) sendPrompt(clientID string, out outgoing) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		_, err := conn.PromptAs(clientID, out.text, out.atts, false)
+		_, err := conn.PromptAs(clientID, out.text, out.atts, out.followUp)
 		return sentMsg{err: err}
 	}
 }
@@ -139,19 +142,26 @@ func (m *Model) sendPrompt(clientID string, out outgoing) tea.Cmd {
 // onNoticeError is the server's answer to a command of ours that
 // failed (an error notice carrying a client id), or some other error.
 func (m *Model) onNoticeError(rec *client.Record) tea.Cmd {
-	if rec.ClientID == "" {
-		return m.setNotify(rec.Message, 8*time.Second)
+	if !m.running {
+		m.phase = ""
 	}
-	msg := rec.Message
-	if rec.Code == "stopped" {
-		msg = "stopped before it was sent"
+	if rec.ClientID == "" {
+		return m.setNotify(first(rec.Message, textCmdFailed), 8*time.Second)
 	}
 	out, hadOut := m.outbox[rec.ClientID]
 	delete(m.outbox, rec.ClientID)
-	m.tr.FailSend(rec.ClientID, msg)
-	if hadOut && m.ta.Value() == "" {
-		m.ta.SetValue(out.text) // keep the user's words
+	if rec.Code == "stopped" {
+		// Stopped before delivery: as if it had not been sent yet. The
+		// bubble goes and the words are back in the composer.
+		m.tr.RemoveLocal(rec.ClientID)
+		if hadOut {
+			m.restoreToComposer([]string{out.text})
+		}
+		return nil
 	}
+	// Anything else: the bubble stays with the reason, and r sends it
+	// again. The text is on screen either way, never lost.
+	m.tr.FailSend(rec.ClientID, first(rec.Message, textSendFailed))
 	return nil
 }
 
@@ -171,12 +181,12 @@ func (m *Model) onEvent(ev Event) tea.Cmd {
 	switch ev.Type {
 	case "starting":
 		if !m.starting && !m.running {
-			m.runStarted = m.now() // the clock of "waking…" starts now
+			m.runStarted = m.now() // the clock of "Waking up…" starts now
 		}
-		m.starting = true
+		m.starting, m.phase = true, textWaking
 		cmds = append(cmds, m.startTicker())
 	case "agent_start":
-		m.starting, m.fatal = false, ""
+		m.starting, m.fatal, m.phase = false, "", textThinking
 		if !m.running {
 			m.setRunning(true, "")
 			cmds = append(cmds, m.startTicker())
@@ -186,8 +196,11 @@ func (m *Model) onEvent(ev Event) tea.Cmd {
 		m.setRunning(false, "")
 		cmds = append(cmds, m.loadChats(m.botID), m.loadBots(false))
 	case "model_changed":
-		m.chatModel = ev.Model
-		m.tr.Notice("model-"+ev.Model, "model: "+ev.Model)
+		m.chatModel = ev.Model // the status line shows it; the conversation gets no line for it
+	case "thinking_changed":
+		m.thinking = ev.Thinking // the transcript adds the quiet note
+	case "message_update", "tool_execution_start", "tool_execution_end", "compaction_start", "compaction_end", "auto_retry_start", "auto_retry_end":
+		m.phase = m.phaseAfter(ev)
 	case "dialog_closed":
 		if m.dlg != nil && m.dlg.id == ev.ID {
 			m.dlg, m.mode = nil, modeChat
@@ -210,6 +223,7 @@ func (m *Model) setRunning(running bool, since string) {
 	m.running = running
 	m.tr.Running = running
 	if !running {
+		m.phase = ""
 		return
 	}
 	m.runStarted = m.now()
@@ -225,6 +239,9 @@ func (m *Model) restoreToComposer(texts []string) {
 		joined = cur + "\n" + joined
 	}
 	m.ta.SetValue(joined)
+	if m.keys.on {
+		m.keys.st = m.keys.st.SetText(joined)
+	}
 	m.layout()
 }
 
@@ -241,6 +258,45 @@ func (m *Model) onFatal(ev Event) tea.Cmd {
 	m.fatal = text
 	m.starting = false
 	m.setRunning(false, "")
-	m.tr.Notice("fatal", "the assistant stopped: "+text)
+	if text == "" {
+		m.tr.Notice("fatal", textProcessDied)
+	} else {
+		m.tr.Notice("fatal", "The assistant stopped: "+text)
+	}
 	return nil
+}
+
+// phaseAfter is what the bot is doing once ev has happened, in the web
+// UI's words (web/src/stream.ts): the status line's answer to "why is
+// nothing appearing".
+func (m *Model) phaseAfter(ev Event) string {
+	switch ev.Type {
+	case "message_update":
+		switch ev.AME.Type {
+		case "text_delta":
+			return "" // the answer is being written: the text says enough
+		case "thinking_delta":
+			return textThinking
+		}
+		return m.phase
+	case "tool_execution_start":
+		return toolPhase(ev.ToolName)
+	case "compaction_start":
+		return textSummarising
+	case "compaction_end":
+		return ""
+	case "auto_retry_start":
+		return textProviderBusy(max(1, ev.Attempt), orInt(ev.MaxAttempts, 3), (ev.DelayMs+500)/1000)
+	}
+	if m.running {
+		return textThinking // a tool or a retry is over: the model goes on
+	}
+	return ""
+}
+
+func orInt(n, def int) int {
+	if n == 0 {
+		return def
+	}
+	return n
 }

@@ -1,6 +1,8 @@
 // The thin side of modal editing: key events of a textarea go to the
 // pure core in modal.ts, its text and selection come back. Also the
-// "Editor keys" setting, which lives on this device only.
+// "Editor keys" setting. The server keeps it (see settings.ts), so it
+// is the same in every browser; what is stored here is the copy this
+// browser starts with before the server has answered.
 
 import { h } from "./dom.js";
 import { init, keyName, label, press, reset, selection, sync, type KeySet, type State } from "./modal.js";
@@ -17,8 +19,10 @@ export function editorKeys(): KeySet {
 	return value === "vi" || value === "helix" ? value : "standard";
 }
 
-// setEditorKeys stores the choice and tells the text boxes on screen,
-// so that it applies at once. The event goes to the textareas rather
+// setEditorKeys stores the choice in this browser and tells the text
+// boxes on screen, so that it applies at once. Sending it to the server
+// is the caller's (the select below); a value that came from the server
+// is not sent back. The event goes to the textareas rather
 // than to the window: a binding then needs no listener that outlives
 // its textarea.
 export function setEditorKeys(keys: KeySet): void {
@@ -28,12 +32,17 @@ export function setEditorKeys(keys: KeySet): void {
 	for (const area of document.querySelectorAll("textarea")) area.dispatchEvent(new CustomEvent(CHANGED, { detail: keys }));
 }
 
-// editorKeysSelect is the control for the setting.
-export function editorKeysSelect(): HTMLSelectElement {
-	const select = h("select", { "aria-label": "Editor keys", title: "Keys for editing text: the browser's, Vi's or Helix's" });
+// editorKeysSelect is the control for the setting. onChange gets the
+// choice once it applies here: main.ts sends it to the server from
+// there (this module stays free of the API, for the tests' sake).
+export function editorKeysSelect(onChange: (keys: KeySet) => void = () => {}): HTMLSelectElement {
+	const select = h("select", { class: "editor-keys-select", "aria-label": "Editor keys", title: "Keys for editing text: the browser's, Vi's or Helix's" });
 	for (const [value, name] of NAMES) select.appendChild(h("option", { value }, name));
 	select.value = editorKeys();
-	select.addEventListener("change", () => setEditorKeys(select.value as KeySet));
+	select.addEventListener("change", () => {
+		setEditorKeys(select.value as KeySet);
+		onChange(select.value as KeySet);
+	});
 	return select;
 }
 

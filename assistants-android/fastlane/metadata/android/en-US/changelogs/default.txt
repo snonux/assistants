@@ -1,1 +1,3 @@
-First release: bots, streaming chats, attachments and photos, share into a chat, dictation, model picker, bot editor and memory.
+First release.
+
+Chat with the bots of your own assistants server: streaming answers, photos and files, memory, skills and prompts, a file browser, search, model and thinking level per chat, per-answer speed figures, and Vi or Helix keys with a hardware keyboard.

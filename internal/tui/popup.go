@@ -7,6 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/client"
 )
 
 // popupItem is one line of the autocomplete popup.
@@ -22,10 +23,23 @@ const maxPopup = 6
 var localCommands = []popupItem{
 	{label: "/new", desc: "Start a new chat (a draft until you send)"},
 	{label: "/edit", desc: "Edit the message in $EDITOR (same as Ctrl-E)"},
-	{label: "/keys", desc: "Editor keys: standard, vi or helix", insert: "/keys "},
-	{label: "/clear", desc: "Delete this chat and start fresh (undo with /undo)"},
-	{label: "/undo", desc: "Bring back the chat /clear deleted"},
+	{label: "/keys", desc: "Editor keys: standard, vi or helix (saved for all clients)", insert: "/keys "},
+	{label: "/clear", desc: "Clear this conversation and start with a fresh context (undo with /undo)"},
+	{label: "/undo", desc: "Bring back the chat that was cleared or deleted"},
 	{label: "/attach", desc: "Attach a file", insert: "/attach "},
+	{label: "/later", desc: "Send for after the answer in flight (same as Ctrl-L)", insert: "/later "},
+	{label: "/retry", desc: "Send again what failed or got no answer (same as r)"},
+	{label: "/discard", desc: "Drop the message that was not sent"},
+	{label: "/copy", desc: "Choose a message, code block or link to copy (same as Ctrl-X)"},
+	{label: "/model", desc: "Pick a model (Alt-M), or /model <id>", insert: "/model "},
+	{label: "/thinking", desc: "How much the model reasons in this chat", insert: "/thinking "},
+	{label: "/effort", desc: "Same as /thinking", insert: "/effort "},
+	{label: "/bot", desc: "Edit this bot; new <name>, duplicate, delete, avatar <picture>", insert: "/bot "},
+	{label: "/skills", desc: "List and edit the skills"},
+	{label: "/prompts", desc: "List and edit the prompts (the slash commands)"},
+	{label: "/mem", desc: "The bot's memory files: read, edit, new, delete", insert: "/mem "},
+	{label: "/files", desc: "Browse what the bots have written", insert: "/files "},
+	{label: "/usage", desc: "Today's requests and tokens against the limits"},
 }
 
 // updatePopup recomputes the autocomplete lines from the composer.
@@ -41,6 +55,10 @@ func (m *Model) updatePopup() {
 		m.popup = m.commandItems(name)
 	case name == "/model":
 		m.popup = m.modelItems(arg)
+	case name == "/thinking" || name == "/effort":
+		m.popup = wordItems(name, arg, client.ThinkingLevels, thinkingLabel)
+	case name == "/bot":
+		m.popup = wordItems(name, arg, []string{"edit", "new", "duplicate", "delete", "avatar"}, func(string) string { return "" })
 	case name == "/attach":
 		for _, p := range completePath(strings.TrimSpace(arg)) {
 			m.popup = append(m.popup, popupItem{label: p, insert: "/attach " + p})
@@ -87,14 +105,28 @@ func (m *Model) modelItems(typed string) []popupItem {
 	want := strings.ToLower(strings.TrimSpace(typed))
 	var items []popupItem
 	for _, md := range m.models {
-		if !md.Available || !strings.Contains(strings.ToLower(md.ID+" "+md.Name), want) {
+		if !strings.Contains(strings.ToLower(md.ID+" "+md.Name), want) {
 			continue
 		}
-		desc := md.Name
-		if md.Simulated {
-			desc += " (simulated, slow)"
+		desc := md.Name + " · " + md.Flags()
+		if why := unavailable(md); why != "" {
+			// Listed with the reason, not hidden: "where is my model" has
+			// an answer this way. Choosing it is refused by /model.
+			desc += " · unavailable: " + why
 		}
 		items = append(items, popupItem{label: md.ID, desc: desc, insert: "/model " + md.ID})
+	}
+	return items
+}
+
+// wordItems completes a command's one argument from a fixed list.
+func wordItems(cmd, typed string, words []string, describe func(string) string) []popupItem {
+	typed = strings.ToLower(strings.TrimSpace(typed))
+	var items []popupItem
+	for _, w := range words {
+		if strings.HasPrefix(w, typed) && w != typed {
+			items = append(items, popupItem{label: w, desc: describe(w), insert: cmd + " " + w})
+		}
 	}
 	return items
 }

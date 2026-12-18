@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'package:assistants/chat/outbox.dart';
 import 'package:assistants/chat/phase.dart';
+import 'package:assistants/chat/memory.dart';
 import 'package:assistants/chat/tool_labels.dart';
 import 'package:assistants/models/bot.dart';
 import 'package:assistants/models/server_info.dart';
@@ -14,7 +15,6 @@ import 'package:assistants/ui/budget_line.dart';
 import 'package:assistants/ui/chat/command_suggestions.dart';
 import 'package:assistants/models/catalog.dart';
 import 'package:assistants/ui/format.dart';
-import 'package:assistants/ui/memory_screen.dart';
 import 'package:assistants/ui/navigation.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -96,11 +96,28 @@ void main() {
 
   group('labels', () {
     test('tool rows in words', () {
-      expect(toolLabel('bash', {'command': 'ls -la\necho hi'}), 'Ran `ls -la`');
-      expect(toolLabel('edit', {'path': 'notes/todo.md'}), 'Edited notes/todo.md');
-      expect(toolLabel('write', {'path': '/home/agent/bots/x/MEMORY.md'}), 'Remembered → MEMORY.md');
-      expect(toolLabel('read', {'path': 'a.txt'}), 'Read a.txt');
-      expect(toolLabel('mystery', {}), 'Used mystery');
+      String row(String name, Map<String, dynamic> args) {
+        final l = toolLabel(name, args);
+        return '${l.verb}|${l.detail}|${l.group}';
+      }
+
+      expect(row('bash', {'command': 'ls -la'}), 'Ran|ls -la|command');
+      expect(row('bash', {'command': 'assistants bots search "oat milk"'}), 'Asked the other bots|search "oat milk"|bots');
+      expect(row('edit', {'path': 'notes/todo.md'}), 'Edited|notes/todo.md|file');
+      expect(row('write', {'path': '/home/agent/bots/x/MEMORY.md'}), 'Remembered|MEMORY.md|memory');
+      expect(row('write', {'file_path': 'memory/family.md'}), 'Remembered|family.md|memory');
+      expect(row('read', {'path': 'a.txt'}), 'Read|a.txt|file');
+      expect(row('grep', {'pattern': 'oat', 'path': '.'}), 'Looked through files|oat|file');
+      expect(row('mystery', {}), 'mystery||other');
+      final page = toolLabel('web_fetch', {'url': 'https://www.example.org/a?q=1'});
+      expect([page.verb, page.detail, page.host, page.url], ['Read', 'example.org/a', 'example.org', 'https://www.example.org/a?q=1']);
+      expect(toolLabel('web_fetch', {'url': 'not an address'}).host, '', reason: 'nothing links to it');
+      expect(
+          toolSummary([
+            ('web_search', {}), ('web_search', {}), ('web_fetch', {}), ('read', {}), ('ls', {}),
+            ('bash', {'command': 'assistants bots list'}), ('bash', {'command': 'date'}), ('mystery', {}),
+          ]),
+          'Searched the web 2 times · read 1 page · asked the other bots · used 2 files · ran 1 command · used 1 tool');
       expect(shortUrl('https://example.org/'), 'example.org');
     });
 
@@ -178,15 +195,29 @@ void main() {
 
     test('slash commands match a bare /word', () {
       const all = [CommandInfo(name: 'new'), CommandInfo(name: 'nutrition'), CommandInfo(name: 'remember')];
-      expect(CommandSuggestions.matching(all, '/n').map((c) => c.name), ['new', 'nutrition']);
-      expect(CommandSuggestions.matching(all, '/nutrition now'), isEmpty);
-      expect(CommandSuggestions.matching(all, 'n'), isEmpty);
+      List<String> names(String typed) => [for (final s in suggestionsFor(typed, all, const [])) s.insert.trim()];
+      expect(names('/n'), ['/new', '/nutrition']);
+      expect(names('/nutrition now'), isEmpty);
+      expect(names('n'), isEmpty);
     });
 
-    test('topic file names are made safe', () {
-      expect(topicFileName(' My Health.md '), 'my-health');
-      expect(topicFileName('../x'), 'x');
-      expect(topicFileName('  '), isNull);
+    test('topic file names: the web UI\'s rule, refused when invalid, never rewritten', () {
+      expect(typedTopic(' Health.md '), 'health');
+      expect(topicName.hasMatch('family-2'), isTrue);
+      expect(topicName.hasMatch(typedTopic('My Health')), isFalse);
+      expect(topicName.hasMatch('../x'), isFalse);
+      expect(topicName.hasMatch('-x'), isFalse);
+    });
+
+    test('the index gains and loses a topic\'s line by its exact link target', () {
+      final line = indexLine('family.md', '');
+      expect(line, '- [family](memory/family.md): family');
+      final index = withIndexLine('# Index\n- [extended-family](memory/extended-family.md): cousins\n\n', line);
+      expect(index, '# Index\n- [extended-family](memory/extended-family.md): cousins\n$line\n');
+      expect(withoutIndexLine(index, 'family.md'), '# Index\n- [extended-family](memory/extended-family.md): cousins\n');
+      expect(withIndexLine('', line), '$line\n');
+      expect(inIndex(index, 'family.md'), isTrue);
+      expect(inIndex('see extended-family.md', 'family.md'), isFalse);
     });
 
     test('the multipart body carries the file under "file"', () {

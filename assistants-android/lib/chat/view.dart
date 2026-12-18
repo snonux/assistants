@@ -11,12 +11,15 @@ import 'transcript.dart';
 enum ToolState { running, done, failed }
 
 class ToolRow {
-  const ToolRow(this.label, this.state, {this.memory = false});
-  final String label;
+  const ToolRow(this.label, this.state, {this.output = '', this.seconds});
+  final ToolLabel label;
   final ToolState state;
 
-  /// A write to the bot's memory.
-  final bool memory;
+  /// What the tool returned (or why it failed); empty while it runs.
+  final String output;
+
+  /// How long it took, for a call this client watched; null otherwise.
+  final int? seconds;
 }
 
 sealed class ViewItem {
@@ -34,6 +37,10 @@ class AnswerView extends ViewItem {
     this.thinking = '',
     this.tools = const [],
     this.summary = '',
+    this.entries = const {},
+    this.model = '',
+    this.modelName = '',
+    this.stats,
     this.error = '',
     this.stopped = false,
     this.live = false,
@@ -46,6 +53,24 @@ class AnswerView extends ViewItem {
 
   /// The collapsed tool line, e.g. "Searched the web · read 2 pages".
   final String summary;
+
+  /// The history entries the answer is made of (a search hit names one).
+  final Set<String> entries;
+
+  /// The model that wrote the answer, "provider/id"; empty when the
+  /// server does not say. One per answer: of its last assistant message
+  /// that names one (the others of a turn are the same model's steps
+  /// between tool calls).
+  final String model;
+
+  /// The same model without its provider, as the message names it: what
+  /// to show when the server no longer lists the model.
+  final String modelName;
+
+  /// The speed figures of the answer, summed over its requests
+  /// ([AnswerStats.ofAnswer]). Null while it streams and from a server
+  /// without them.
+  final AnswerStats? stats;
 
   /// The provider's error, when the answer ended with one.
   final String error;
@@ -100,16 +125,27 @@ AnswerView _answer(List<Msg> msgs, Transcript t, {required bool live}) {
   final rows = <ToolRow>[];
   for (final b in msgs.expand((m) => m.toolCalls)) {
     calls.add((b.toolName, b.args));
-    final label = toolLabel(b.toolName, b.args);
-    rows.add(ToolRow(label, _state(b.toolCallId, results, t), memory: label.startsWith('Remembered')));
+    final run = t.tools[b.toolCallId];
+    final took = run?.started != null && run?.ended != null ? run!.ended!.difference(run.started!).inMilliseconds : null;
+    rows.add(ToolRow(toolLabel(b.toolName, b.args), _state(b.toolCallId, results, t),
+        output: results[b.toolCallId]?.resultText ?? '',
+        // At least a second, as the web UI rounds it.
+        seconds: took == null ? null : (took / 1000).round().clamp(1, 1 << 31)));
   }
   final assistants = msgs.where((m) => m.role == 'assistant');
   final last = assistants.isEmpty ? null : assistants.last;
+  // The last message that names its model: the others of a turn are
+  // the same model's steps between tool calls.
+  final writer = assistants.where((m) => m.model.isNotEmpty).lastOrNull;
   return AnswerView(
     text: assistants.map((m) => m.text).where((s) => s.trim().isNotEmpty).join('\n\n'),
     thinking: assistants.map((m) => m.thinking).where((s) => s.isNotEmpty).join('\n\n'),
     tools: rows,
-    summary: toolSummary(calls, failed: rows.where((r) => r.state == ToolState.failed).length),
+    summary: toolSummary(calls),
+    entries: {for (final m in msgs) if (m.entryId.isNotEmpty) m.entryId},
+    model: writer?.modelId ?? '',
+    modelName: writer?.model ?? '',
+    stats: AnswerStats.ofAnswer([for (final m in assistants) ?m.stats]),
     error: last?.stopReason == 'error' ? (last!.errorMessage.isEmpty ? 'The model failed' : last.errorMessage) : '',
     stopped: last?.stopReason == 'aborted',
     live: live,

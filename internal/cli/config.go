@@ -35,7 +35,8 @@ type Config struct {
 	BasicPass    string `json:"basic_pass,omitempty"`
 	BasicPassCmd string `json:"basic_pass_cmd,omitempty"`
 	// EditorKeys is the key set of the TUI composer: standard, vi or
-	// helix. Empty means standard. Not a secret, but it lives here so
+	// helix. Empty means the setting kept on the server (what the
+	// web UI or /keys chose); a value here wins on this machine. Not a secret, but it lives here so
 	// one file holds the client's settings.
 	EditorKeys string `json:"-"`
 }

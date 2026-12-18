@@ -23,8 +23,11 @@
 	--side: 300px;
 	font: 16px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
 }
+/* The dark colours stand twice: once for a system that is dark and no
+   choice against it, once for the choice "Dark" (data-theme on the root
+   element, set by settings.ts). Change both blocks together. */
 @media (prefers-color-scheme: dark) {
-	:root {
+	:root:not([data-theme=light]) {
 		--bg: #14161c;
 		--panel: #1c1f28;
 		--panel-2: #252935;
@@ -41,6 +44,25 @@
 		--shadow: 0 6px 24px rgb(0 0 0 / 45%);
 	}
 }
+:root[data-theme=dark] {
+	--bg: #14161c;
+	--panel: #1c1f28;
+	--panel-2: #252935;
+	--line: #2f3442;
+	--text: #e8eaf1;
+	--muted: #9aa1b4;
+	--user: #2a3358;
+	--warn: #ffc866;
+	--warn-bg: #3a2e12;
+	--bad: #ff8a80;
+	--bad-bg: #3b1d1b;
+	--good: #7bd89a;
+	--code: #12141a;
+	--shadow: 0 6px 24px rgb(0 0 0 / 45%);
+}
+/* the browser's own parts (scroll bars, form controls) follow the choice */
+:root[data-theme=light] { color-scheme: light; }
+:root[data-theme=dark] { color-scheme: dark; }
 * { box-sizing: border-box; }
 html, body { height: 100%; margin: 0; }
 body { background: var(--bg); color: var(--text); overscroll-behavior: none; }
@@ -77,7 +99,13 @@ textarea { resize: vertical; }
 	#app:not(.show-main) .main { display: none; }
 	.sidebar { border-right: 0; }
 }
-@media (min-width: 761px) { .only-phone { display: none !important; } }
+@media (min-width: 761px) {
+	.only-phone { display: none !important; }
+	/* the side panel folded away (the button in the head, Ctrl+\): the conversation takes the width */
+	#app.side-hidden { grid-template-columns: 1fr; }
+	#app.side-hidden .sidebar { display: none; }
+}
+@media (max-width: 760px) { .only-wide { display: none !important; } }
 
 .brand { display: flex; align-items: center; gap: .6rem; padding: .8rem 1rem .4rem; font-weight: 700; letter-spacing: .01em; }
 .brand img { width: 28px; height: 28px; }
@@ -106,6 +134,10 @@ textarea { resize: vertical; }
 .side-foot { border-top: 1px solid var(--line); padding: .6rem .9rem calc(.6rem + env(safe-area-inset-bottom)); font-size: .82rem; color: var(--muted); }
 .editor-keys { margin-top: .45rem; }
 .editor-keys select { width: auto; padding: .2rem .4rem; font-size: .82rem; }
+/* today's usage: amber from 80 % of a cap, red when it is reached */
+.budget.warn { color: var(--warn); }
+.budget.full { color: var(--bad); }
+kbd { font: .78rem ui-monospace, Menlo, Consolas, monospace; border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 6px; padding: .05rem .4rem; background: var(--panel-2); color: var(--text); white-space: nowrap; }
 .meter { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; margin: .3rem 0 .5rem; }
 .meter > div { height: 100%; background: var(--accent); }
 .meter.warn > div { background: #e0a100; }
@@ -116,7 +148,13 @@ textarea { resize: vertical; }
 .chat-head .title { min-width: 0; flex: 1; }
 .chat-head .title b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-head .title span { display: block; font-size: .8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head .context-size { font-size: .78rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.chat-head .context-size:empty { display: none; }
+@media (max-width: 760px) { .chat-head .context-size { display: none; } }
 .chat-head select { width: auto; max-width: 15rem; padding: .35rem .5rem; font-size: .85rem; }
+/* the thinking level: small, and not on a phone, where the head has no room (/thinking does it there) */
+.chat-head select.thinking-select { max-width: 7.5rem; }
+@media (max-width: 760px) { .chat-head select.thinking-select { display: none; } }
 @media (max-width: 760px) { .chat-head select { max-width: 8.5rem; } }
 .banner { padding: .4rem .9rem; font-size: .85rem; background: var(--warn-bg); color: var(--warn); text-align: center; }
 .banner.bad { background: var(--bad-bg); color: var(--bad); }
@@ -144,6 +182,7 @@ textarea { resize: vertical; }
 .file-chip.bad { border-color: var(--bad); color: var(--bad); }
 .file-chip img { width: 28px; height: 28px; object-fit: cover; border-radius: 6px; }
 .file-chip button { border: 0; background: none; padding: 0 0 0 .2rem; min-height: 0; color: var(--muted); }
+.file-chip button.retry-upload { color: inherit; text-decoration: underline; flex: none; }
 
 /* rendered Markdown */
 .md > :first-child { margin-top: 0; }
@@ -191,6 +230,9 @@ details[open].tools > summary::after, details[open].thinking > summary::after { 
 .msg-foot .icon-button { min-width: 2rem; min-height: 2rem; padding: .25rem; opacity: 0; }
 .msg:hover .msg-foot .icon-button, .msg-foot .icon-button:focus-visible { opacity: 1; }
 @media (hover: none) { .msg-foot .icon-button { opacity: 1; } }
+/* which model gave the answer: after the time, quiet */
+.msg-foot .msg-model { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
+.msg-foot .msg-model:not(:first-child)::before { content: "· "; }
 .errbox { background: var(--bad-bg); color: var(--bad); border-radius: 10px; padding: .5rem .75rem; font-size: .9rem; margin-top: .4rem; display: flex; gap: .6rem; align-items: center; flex-wrap: wrap; }
 .stub { align-self: center; text-align: center; color: var(--muted); font-size: .9rem; }
 
@@ -213,6 +255,8 @@ details[open].tools > summary::after, details[open].thinking > summary::after { 
 .composer .buttons { display: flex; align-items: center; gap: .1rem; }
 .composer .send { background: var(--accent); color: var(--accent-ink); border-radius: 50%; }
 .composer .send:hover { background: var(--accent); filter: brightness(1.1); }
+/* dictation is on: the microphone is listening */
+.composer .mic.on { background: var(--bad-bg); color: var(--bad); }
 .composer .stop { background: var(--bad); color: #fff; border-radius: 50%; }
 /* the mode of the Vi or Helix keys: quiet while typing, the accent
    when keys are commands, the warning colours while selecting */
@@ -262,6 +306,8 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius); background
 dialog::backdrop { background: rgb(10 12 20 / 45%); }
 dialog h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
 dialog .options { display: grid; gap: .4rem; margin: .6rem 0; }
+dialog.shortcuts dl { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1rem; margin: .8rem 0; align-items: baseline; }
+dialog.shortcuts dd { margin: 0; }
 dialog.choose .options button { display: grid; gap: .15rem; text-align: left; padding: .6rem .8rem; }
 #toasts { position: fixed; left: 50%; translate: -50% 0; bottom: calc(5.5rem + env(safe-area-inset-bottom)); display: grid; gap: .4rem; z-index: 200; width: max-content; max-width: calc(100vw - 2rem); }
 .toast { background: var(--text); color: var(--bg); border-radius: 12px; padding: .55rem .9rem; box-shadow: var(--shadow); display: flex; gap: .8rem; align-items: center; font-size: .92rem; }

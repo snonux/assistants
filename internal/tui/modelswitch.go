@@ -26,6 +26,9 @@ func (m *Model) hasMessages() bool {
 // (pi continues the conversation on the new model), which may not be
 // wanted, so ask. Without messages it just switches.
 func (m *Model) modelCommand(id string) (tea.Cmd, bool) {
+	if md, ok := m.modelByID(id); ok && unavailable(md) != "" {
+		return m.setNotify(m.nameOf(id)+" is unavailable: "+unavailable(md), noticeTime), true
+	}
 	if !m.hasMessages() {
 		return m.switchWithoutAsking(id)
 	}
@@ -40,7 +43,7 @@ func (m *Model) modelCommand(id string) (tea.Cmd, bool) {
 func (m *Model) switchWithoutAsking(id string) (tea.Cmd, bool) {
 	if m.chatID == "" {
 		m.freshModel, m.chatModel = id, id
-		return m.setNotify("model: "+id, 4*time.Second), true
+		return m.setNotify("Model: "+m.nameOf(id), 4*time.Second), true
 	}
 	return nil, false // an empty existing chat: the server's /model command
 }
@@ -67,9 +70,9 @@ func (m *Model) startFresh(id string) tea.Cmd {
 	old := m.modelName()
 	kept := append(append([]Item(nil), m.earlier...), m.tr.Items...)
 	kept = append(kept, Item{Kind: KindNotice, Key: dividerKey, Done: true,
-		Text: "earlier conversation with " + old + ", not in the context"})
+		Text: textEarlierConversation(old)})
 	cmd := m.openChat(m.botID, "")
 	m.earlier, m.freshModel, m.chatModel = kept, id, id
 	m.refreshView(true)
-	return tea.Batch(cmd, m.setNotify("new chat with "+id, 4*time.Second))
+	return tea.Batch(cmd, m.setNotify("New chat with "+m.nameOf(id), 4*time.Second))
 }

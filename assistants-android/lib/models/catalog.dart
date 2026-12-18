@@ -65,6 +65,18 @@ ModelInfo? findModel(List<ModelInfo> models, String id) {
   return null;
 }
 
+/// What to call the model [id] ("provider/id") under an answer, as the
+/// web UI does: its name when the server lists it; else the name of the
+/// one listed model with the same bare id ([name], the id without its
+/// provider), when there is exactly one; else the bare id.
+String modelLabel(List<ModelInfo> models, String id, {String name = ''}) {
+  final exact = findModel(models, id);
+  if (exact != null) return exact.label;
+  final bare = name.isEmpty ? id : name;
+  final same = models.where((m) => m.id.endsWith('/$bare')).toList();
+  return same.length == 1 && same.single.name.isNotEmpty ? same.single.name : bare;
+}
+
 /// A slash command for the composer's autocomplete.
 class CommandInfo {
   const CommandInfo({required this.name, this.description = '', this.argumentHint = '', this.source = ''});
@@ -96,6 +108,16 @@ class NamedText {
   final String version;
 
   factory NamedText.fromJson(Json j) => NamedText(str(j, 'name'), str(j, 'content'), version: str(j, 'version'));
+}
+
+/// An entry of a directory in the agent's home (GET /api/files).
+class FileEntry {
+  const FileEntry({required this.name, this.dir = false, this.size = 0});
+  final String name;
+  final bool dir;
+  final int size;
+
+  factory FileEntry.fromJson(Json j) => FileEntry(name: str(j, 'name'), dir: flag(j, 'dir'), size: integer(j, 'size'));
 }
 
 /// The index file every bot has; the rest live under memory/.

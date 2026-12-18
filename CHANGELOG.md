@@ -1,5 +1,26 @@
 # Changelog
 
+## 0.3.0
+
+- Every answer shows its model, tokens per second, time to first token
+  and prefill speed; the chat shows its context size. All clients.
+- `/thinking` (or `/effort`) changes the thinking level of a chat.
+- Settings (editor keys, theme, hidden sidebar) are kept on the server
+  and follow you to every client and browser.
+- The web UI's side panel can be hidden (Ctrl+\); keyboard shortcut
+  list (`?`); theme choice; dictation where the browser has it.
+- The three clients have the same features: bots, library, files,
+  memory, search, tool details, follow-up messages, drafts, sign-out and
+  more in the terminal client and the Android app; ask-again and copy on
+  every message in the web UI.
+- Prompt caching: a changed memory index or date no longer rewrites the
+  start of the prompt (which made the model read the whole chat again);
+  it is appended as a patch. OpenRouter chats stay on the upstream that
+  holds their cache.
+- `ASSISTANTS_DEBUG_REQUESTS=dir` writes the model requests to a
+  directory, for looking at what is really sent.
+- A photo sent with `/nutrition` shows in the message again.
+
 ## 0.2.1
 
 - A GIF or WebP picture in a chat no longer makes providers refuse

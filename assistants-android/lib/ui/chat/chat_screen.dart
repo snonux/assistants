@@ -14,6 +14,7 @@ import '../../platform/share_intake.dart';
 import '../../state/providers.dart';
 import '../auth_image.dart';
 import '../bot_editor.dart';
+import '../format.dart';
 import '../memory_screen.dart';
 import '../model_picker.dart';
 import '../navigation.dart';
@@ -37,6 +38,7 @@ class ChatScreen extends ConsumerStatefulWidget {
     this.draftModel,
     this.earlier,
     this.earlierModel = '',
+    this.reveal = '',
   });
   final String botId;
   final String? chatId;
@@ -48,6 +50,9 @@ class ChatScreen extends ConsumerStatefulWidget {
   /// divider for this visit only, and the model it was with.
   final Transcript? earlier;
   final String earlierModel;
+
+  /// The history entry of a search hit: shown once the history is there.
+  final String reveal;
 
   /// Content shared from another app, put into the composer.
   final SharedContent? shared;
@@ -61,6 +66,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   late final ChatSession session = ChatSession(api: _api, botId: widget.botId, chatId: widget.chatId);
   late final ComposerController composer = ComposerController(_api, prepare: ref.read(prepareProvider));
   StreamSubscription<SessionSignal>? _signals;
+  late String _reveal = widget.reveal;
   bool _speech = false;
   bool _listening = false;
   String? _openDialog;
@@ -74,6 +80,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     composer.text.addListener(_rebuild);
     _signals = session.signals.listen(_signal);
     session.start();
+    _restoreDraft();
     _fillShared(widget.shared);
     unawaited(ref.read(speechProvider).available().then((ok) {
       if (mounted) setState(() => _speech = ok);
@@ -84,9 +91,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
+  /// Where this chat's unsent text is kept: per chat, and per bot for a
+  /// chat not created yet (the web UI's keys).
+  String get _draftKey => 'draft:${session.chatId ?? 'new:${widget.botId}'}';
+
+  /// What was typed here and not sent comes back, also after the app
+  /// was closed; from then on every change is stored.
+  void _restoreDraft() {
+    final store = ref.read(storeProvider);
+    var key = _draftKey;
+    composer.text.text = store.draft(key);
+    composer.text.addListener(() {
+      // The first message turns a draft into a chat: what is typed from
+      // then on is that chat's, and nothing stays behind for the next
+      // new chat.
+      if (key != _draftKey) unawaited(store.setDraft(key, ''));
+      key = _draftKey;
+      unawaited(store.setDraft(key, composer.text.text));
+    });
+  }
+
   void _fillShared(SharedContent? shared) {
     if (shared == null) return;
-    composer.text.text = shared.text;
+    if (shared.text.isNotEmpty) composer.text.text = shared.text;
     for (final f in shared.files) {
       composer.add(f);
     }
@@ -150,8 +177,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   /// Sends the composer's content, after its uploads; [command] goes in
-  /// front ("/nutrition" for the calories quick action).
-  Future<void> _send({String command = ''}) async {
+  /// front ("/nutrition" for the calories quick action). [followUp]: it
+  /// waits for the end of the answer in flight.
+  Future<void> _send({String command = '', bool followUp = false}) async {
     final typed = composer.text.text.trim();
     if (typed == '/new' || typed == '/clear') {
       composer.clear();
@@ -163,7 +191,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (!mounted) return;
     if (attachments == null) return _snack('An attachment did not upload. Retry or remove it.');
     composer.clear();
-    await session.send(text, attachments: attachments);
+    await session.send(text, attachments: attachments, followUp: followUp);
     unawaited(ref.read(botsProvider.notifier).refresh());
   }
 
@@ -174,10 +202,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// "/clear" and "Clear conversation": the chat goes to the server's
   /// trash and a new draft takes its place, so the bot starts with a
   /// fresh context (its memory stays). Undo restores the chat and opens
-  /// it again. A draft has nothing to clear.
+  /// it again. A draft has nothing on the server to clear: it only
+  /// drops, without a word, what "Start fresh" kept on screen.
   Future<void> _clear() async {
     final chat = session.chatId;
-    if (chat == null) return;
+    if (chat == null) return widget.earlier == null ? null : _newChat();
     final api = _api, bot = widget.botId;
     final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
@@ -196,9 +225,37 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ));
   }
 
-  void _openOther(String chatId) {
-    if (chatId == session.chatId) return Navigator.of(context).pop(); // the drawer
-    openChat(context, widget.botId, chatId: chatId, replace: true);
+  /// Opens another chat of the bot; [entry] is a search hit's message,
+  /// which the chat scrolls to (in this chat too).
+  void _openOther(String chatId, {String entry = ''}) {
+    if (chatId != session.chatId) {
+      return openChat(context, widget.botId, chatId: chatId, replace: true, reveal: entry);
+    }
+    Navigator.of(context).pop(); // the drawer
+    // A new value even for the same hit again, so the list asks again.
+    if (entry.isNotEmpty) setState(() => _reveal = _reveal == entry ? '$entry ' : entry);
+  }
+
+  /// The chat's thinking level: its own once one was chosen, else the
+  /// one picked in the draft, else the bot's.
+  String get _thinking {
+    final own = session.transcript.thinking;
+    return own.isNotEmpty ? own : session.draftThinking ?? _bot.thinking;
+  }
+
+  /// "Thinking level" of the menu. A draft keeps the choice for the chat
+  /// it becomes. In a chat the server is asked; its thinking_changed
+  /// then writes the note, here as on every other device.
+  Future<void> _pickThinking() async {
+    final level = await pickThinking(context, current: _thinking);
+    if (level == null || !mounted || level == _thinking) return;
+    final chat = session.chatId;
+    if (chat == null) return setState(() => session.draftThinking = level);
+    try {
+      await _api.setChatThinking(widget.botId, chat, level);
+    } on ApiException catch (e) {
+      _snack(e.kind == ApiFailure.busy ? 'The chat is answering. Change the thinking level when it is done.' : e.message);
+    }
   }
 
   Future<void> _pickModel() async {
@@ -272,7 +329,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     return Scaffold(
       appBar: _appBar(bot, models),
       endDrawer: ChatListDrawer(
-          botId: widget.botId, currentChat: session.chatId, onOpen: _openOther, onNew: _newChat),
+          botId: widget.botId,
+          currentChat: session.chatId,
+          onOpen: _openOther,
+          onOpenHit: (chat, entry) => _openOther(chat, entry: entry),
+          onNew: _newChat),
       body: Column(children: [
         LinkBanner(session),
         Expanded(
@@ -280,9 +341,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             session: session,
             onAction: (a) => showMessageActions(context, ref, a, onRetry: _resend),
             onResend: _resend,
-            empty: DraftHint(botName: bot.name, onCamera: _camera),
+            empty: DraftHint(botName: bot.name, onCamera: _camera, onStarter: _starter),
             earlier: widget.earlier,
             earlierModel: widget.earlierModel,
+            models: models,
+            reveal: _reveal.trim(),
+            revealNonce: _reveal,
+            onMemory: (file) => openMemory(context, bot, open: file),
           ),
         ),
         StatusLine(session: session, botName: bot.name, onStop: session.abort),
@@ -292,6 +357,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         Composer(
           controller: composer,
           onSend: _send,
+          onSendLater: () => _send(followUp: true),
           onAttach: _attach,
           onCamera: _camera,
           onMic: _speech ? _mic : null,
@@ -302,15 +368,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  void _pickCommand(CommandInfo c) {
-    composer.text.text = '/${c.name} ';
+  /// A starter chip: its text goes into the composer, and the one about
+  /// a meal opens the camera too.
+  void _starter(Starter s) {
+    composer.restore(s.text);
+    if (s.photo) unawaited(_camera());
+  }
+
+  void _pickCommand(Suggestion s) {
+    composer.text.text = s.insert;
     composer.text.selection = TextSelection.collapsed(offset: composer.text.text.length);
   }
 
   PreferredSizeWidget _appBar(Bot bot, List<ModelInfo> models) {
     final model = findModel(models, _modelId);
     final name = session.transcript.name;
+    final context_ = contextSize(session.transcript.contextTokens, model?.contextWindow ?? 0);
     return AppBar(
+      bottom: context_.isEmpty ? null : ContextLine(context_),
       titleSpacing: 0,
       title: Row(children: [
         BotAvatar(bot, radius: 16),
@@ -335,15 +410,42 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           onSelected: (v) => switch (v) {
             'memory' => openMemory(context, bot),
             'clear' => unawaited(_clear()),
+            'thinking' => unawaited(_pickThinking()),
             _ => openBotEditor(context, bot: bot),
           },
           itemBuilder: (_) => [
             PopupMenuItem(value: 'clear', enabled: session.chatId != null, child: const Text('Clear conversation')),
+            const PopupMenuItem(value: 'thinking', child: Text('Thinking level')),
             const PopupMenuItem(value: 'memory', child: Text('Memory')),
             const PopupMenuItem(value: 'edit', child: Text('Edit bot')),
           ],
         ),
       ],
+    );
+  }
+}
+
+/// A thin line under the app bar: how full the chat's context is, after
+/// each answer ("Context 12.3k / 128k (10%)"). Its own line, since the
+/// title's row is too narrow for it beside four buttons.
+class ContextLine extends StatelessWidget implements PreferredSizeWidget {
+  const ContextLine(this.text, {super.key});
+  final String text;
+
+  @override
+  Size get preferredSize => const Size.fromHeight(20);
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Container(
+      height: 20,
+      alignment: Alignment.centerLeft,
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      child: Text('Context $text',
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
     );
   }
 }

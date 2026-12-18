@@ -15,7 +15,8 @@ import 'fakes.dart';
 const testServer = ServerSettings(url: 'https://bots.example.org/', token: 'tok');
 
 class App {
-  App(this.fake, this.container, this.picker, this.secrets);
+  App(this.fake, this.container, this.picker, this.secrets, this.saver);
+  final FakeSaver saver;
   final FakeServer fake;
   final ProviderContainer container;
   final FakePicker picker;
@@ -23,16 +24,19 @@ class App {
 }
 
 /// Starts the app; [configured] false starts on the setup screen.
-Future<App> pumpApp(WidgetTester tester, {FakeServer? fake, bool configured = true}) async {
+/// [prefs] is what the phone has stored (a second start of the app).
+Future<App> pumpApp(WidgetTester tester,
+    {FakeServer? fake, bool configured = true, Map<String, Object> prefs = const {}}) async {
   // A phone's portrait screen, not the test's default landscape window.
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.625;
   addTearDown(tester.view.reset);
-  SharedPreferences.setMockInitialValues({});
+  SharedPreferences.setMockInitialValues(prefs);
   final secrets = MemorySecrets();
   final store = SettingsStore(await SharedPreferences.getInstance(), secrets);
   final server = fake ?? FakeServer();
   final picker = FakePicker();
+  final saver = FakeSaver();
   final container = ProviderContainer(
     retry: (_, _) => null,
     overrides: [
@@ -40,6 +44,7 @@ Future<App> pumpApp(WidgetTester tester, {FakeServer? fake, bool configured = tr
       initialServerProvider.overrideWithValue(configured ? testServer : null),
       transportProvider.overrideWithValue(server),
       pickerProvider.overrideWithValue(picker),
+      saverProvider.overrideWithValue(saver),
       prepareProvider.overrideWithValue((f) async => f),
       speechProvider.overrideWithValue(const NoSpeech()),
       shareProvider.overrideWithValue(FakeShare()),
@@ -48,7 +53,7 @@ Future<App> pumpApp(WidgetTester tester, {FakeServer? fake, bool configured = tr
   addTearDown(container.dispose);
   await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const AssistantsApp()));
   await frames(tester);
-  return App(server, container, picker, secrets);
+  return App(server, container, picker, secrets, saver);
 }
 
 /// Pumps a few frames, letting the fake server's answers arrive. Not

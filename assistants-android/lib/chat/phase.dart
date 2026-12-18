@@ -7,7 +7,7 @@ import '../models/json.dart';
 enum PhaseKind { idle, sending, waking, reading, thinking, tool, streaming, compacting, retrying }
 
 class Phase {
-  const Phase(this.kind, {this.tool = '', this.args = const {}, this.seconds = 0});
+  const Phase(this.kind, {this.tool = '', this.args = const {}, this.seconds = 0, this.attempt = 1, this.attempts = 3});
 
   static const idle = Phase(PhaseKind.idle);
 
@@ -20,17 +20,22 @@ class Phase {
   /// reading: the simulated prefill's estimate; retrying: the wait.
   final int seconds;
 
-  /// The status line's text; empty while the answer streams in, since
+  /// retrying: which try comes next, of how many.
+  final int attempt;
+  final int attempts;
+
+  /// The status line's text, worded as in the web UI (web/src/stream.ts);
+  /// [bot] is not named in any of them today. Empty while the answer streams in, since
   /// the text itself shows progress then.
   String label(String bot) => switch (kind) {
         PhaseKind.idle || PhaseKind.streaming => '',
         PhaseKind.sending => 'Sending…',
-        PhaseKind.waking => 'Waking $bot…',
-        PhaseKind.reading => 'Reading the conversation, about $seconds s',
+        PhaseKind.waking => 'Waking up…',
+        PhaseKind.reading => 'Reading the conversation, about $seconds s…',
         PhaseKind.thinking => 'Thinking…',
         PhaseKind.tool => toolPhase(tool, args),
         PhaseKind.compacting => 'Summarising earlier messages…',
-        PhaseKind.retrying => 'The provider is busy, trying again in $seconds s…',
+        PhaseKind.retrying => 'The provider is busy. Retry $attempt of $attempts in $seconds s…',
       };
 }
 

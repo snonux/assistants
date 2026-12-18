@@ -234,3 +234,15 @@ test("B-16: the watchdog leaves a socket alone that has just opened", () => {
 	assert.equal(FakeSocket.all.length, 1);
 	s.stream.close();
 });
+
+test("thinking_changed becomes a note and tells the view the level", () => {
+	const s = start();
+	const levels = [];
+	s.stream.on.thinkingSet = (level) => levels.push(level);
+	s.socket().open();
+	s.socket().deliver(history());
+	s.socket().deliver({ seq: 1, event: { type: "thinking_changed", thinking: "low" } });
+	assert.deepEqual(levels, ["low"]);
+	assert.deepEqual(shape(s.stream), ["note:Thinking: low"]);
+	assert.equal(s.stream.transcript.thinking, "low");
+});

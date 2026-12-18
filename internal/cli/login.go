@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net/http"
 	"os"
 	"strings"
 
@@ -173,49 +174,77 @@ type checkResult struct {
 // because "login failed" would not say which door is shut:
 //  1. /healthz: a 401 with WWW-Authenticate: Basic is the reverse proxy
 //     rejecting the user name or password.
-//  2. /api/info: a 401 from the app is a wrong password, or the
+//  2. the password: a 401 from the app is a wrong password, or the
 //     server throttling a source that guessed wrong ten times in a row.
 //  3. the API level against this client's.
 func checkServer(c *client.Client) checkResult {
 	var res checkResult
 	say := func(format string, args ...any) { res.lines = append(res.lines, fmt.Sprintf(format, args...)) }
-	status, hdr, _, err := c.Probe("/healthz")
-	switch {
-	case err != nil:
-		say("1/3 cannot reach %s: %v", c.URL, err)
-		res.err = err
-		return res
-	case status == 401 && strings.HasPrefix(strings.ToLower(hdr.Get("WWW-Authenticate")), "basic"):
-		say("1/3 the reverse proxy rejected the user name or password (HTTP 401 with Basic auth)")
-		res.err = &client.Error{Status: 401}
-		return res
-	case status != 200:
-		say("1/3 %s/healthz answered HTTP %d, not 200: is this the assistants server?", c.URL, status)
+	reachable, err := checkReachable(c, say)
+	if res.err = err; !reachable {
 		return res
 	}
-	say("1/3 server reachable, proxy login ok")
-	status, hdr, body, err := c.Probe("/api/info")
-	switch {
-	case err != nil:
-		say("2/3 %v", err)
-		res.err = err
-		return res
-	case status == 401 && strings.HasPrefix(strings.ToLower(hdr.Get("WWW-Authenticate")), "basic"):
-		say("2/3 the reverse proxy rejected the user name or password")
-		res.err = &client.Error{Status: 401}
-		return res
-	case status == 401 || status == 403:
-		say("2/3 wrong password, or too many wrong tries: wait a minute (HTTP %d from the server)", status)
-		res.err = &client.Error{Status: status}
-		return res
-	case status != 200:
-		say("2/3 /api/info answered HTTP %d", status)
+	body, ok, err := checkPassword(c, say)
+	if res.err = err; !ok {
 		return res
 	}
 	say("2/3 password accepted")
 	res.ok = true
 	say("%s", compareAPI(body))
 	return res
+}
+
+// isBasic reports a reverse proxy's 401: it asks for basic auth.
+func isBasic(status int, hdr http.Header) bool {
+	return status == 401 && strings.HasPrefix(strings.ToLower(hdr.Get("WWW-Authenticate")), "basic")
+}
+
+// checkReachable is step 1.
+func checkReachable(c *client.Client, say func(string, ...any)) (ok bool, err error) {
+	status, hdr, _, err := c.Probe("/healthz")
+	switch {
+	case err != nil:
+		say("1/3 cannot reach %s: %v", c.URL, err)
+		return false, err
+	case isBasic(status, hdr):
+		say("1/3 the reverse proxy rejected the user name or password (HTTP 401 with Basic auth)")
+		return false, &client.Error{Status: 401}
+	case status != 200:
+		say("1/3 %s/healthz answered HTTP %d, not 200: is this the assistants server?", c.URL, status)
+		return false, nil
+	}
+	say("1/3 server reachable, proxy login ok")
+	return true, nil
+}
+
+// checkPassword is step 2; it returns the body of /api/info for step 3.
+// The login route is asked first: its 401 carries the server's own
+// words (it knows whether the password was wrong or too many wrong
+// ones came before it), where a refused API call only says
+// "authentication required". Anything else from that route (an older
+// server, a proxy) leaves the verdict to /api/info.
+func checkPassword(c *client.Client, say func(string, ...any)) (body []byte, ok bool, err error) {
+	var refused *client.Error
+	if err := c.Login(); errors.As(err, &refused) && refused.Status == 401 && refused.Code != "" {
+		say("2/3 %s (HTTP 401 from the server)", refused.Message)
+		return nil, false, refused
+	}
+	status, hdr, body, err := c.Probe("/api/info")
+	switch {
+	case err != nil:
+		say("2/3 %v", err)
+		return nil, false, err
+	case isBasic(status, hdr):
+		say("2/3 the reverse proxy rejected the user name or password")
+		return nil, false, &client.Error{Status: 401}
+	case status == 401 || status == 403:
+		say("2/3 wrong password, or too many wrong tries: wait a minute (HTTP %d from the server)", status)
+		return nil, false, &client.Error{Status: status}
+	case status != 200:
+		say("2/3 /api/info answered HTTP %d", status)
+		return nil, false, nil
+	}
+	return body, true, nil
 }
 
 // compareAPI says how the server's API level relates to this client's.

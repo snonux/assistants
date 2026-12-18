@@ -42,7 +42,8 @@ class AttachmentChips extends StatelessWidget {
     final status = a.failed
         ? a.error
         : a.done
-            ? fileSize(a.file.bytes.length)
+            // A document without text (a scan): the bot gets no words from it.
+            ? '${fileSize(a.file.bytes.length)}${a.uploaded!.extracted ? '' : ' (no text found)'}'
             : 'Uploading ${(a.progress * 100).round()} %';
     return Padding(
       key: a.key,

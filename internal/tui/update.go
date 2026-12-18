@@ -28,9 +28,20 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.layout()
 		return m, nil
 	case tea.KeyMsg:
-		return m.handleKey(msg)
+		model, cmd := m.handleKey(msg)
+		return model, tea.Batch(cmd, m.draftChanged())
+	case actionMsg, infoMsg, signedInMsg, searchTickMsg, draftTickMsg, clearedMsg, restoredMsg, chatCreatedMsg, uploadedMsg, editorDoneMsg:
+		return m, m.onDone(msg)
 	case botsMsg, chatsMsg, commandsMsg, modelsMsg:
 		return m, m.onData(cleanData(msg))
+	case settingsMsg:
+		m.onSettings(msg)
+		return m, nil
+	case keysSavedMsg:
+		if msg.err != nil {
+			return m, m.setNotify("editor keys: kept for this run only ("+client.Printable(msg.err.Error())+")", 6*time.Second)
+		}
+		return m, nil
 	case openedMsg:
 		return m, m.onOpened(msg)
 	case recMsg:
@@ -40,20 +51,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.dial()
-	case clearedMsg:
-		return m, m.onCleared(msg)
-	case restoredMsg:
-		return m, m.onRestored(msg)
-	case chatCreatedMsg:
-		return m, m.onChatCreated(msg)
-	case uploadedMsg:
-		m.onUploaded(msg)
-		return m, nil
 	case searchMsg:
 		m.onSearch(cleanData(msg).(searchMsg))
 		return m, nil
-	case editorDoneMsg:
-		return m, m.onEditorDone(msg)
 	case tickMsg:
 		return m, m.onTick()
 	case refreshMsg:
@@ -68,6 +68,34 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	return m, nil
+}
+
+// onDone takes the results of work that ran in the background, and
+// the timers that belong to it.
+func (m *Model) onDone(msg tea.Msg) tea.Cmd {
+	switch msg := msg.(type) {
+	case actionMsg:
+		return m.onAction(msg)
+	case infoMsg:
+		return m.onInfo(msg)
+	case signedInMsg:
+		return m.onSignedIn(msg)
+	case searchTickMsg:
+		return m.onSearchTick(msg)
+	case draftTickMsg:
+		m.onDraftTick(msg)
+	case clearedMsg:
+		return m.onCleared(msg)
+	case restoredMsg:
+		return m.onRestored(msg)
+	case chatCreatedMsg:
+		return m.onChatCreated(msg)
+	case uploadedMsg:
+		return m.onUploaded(msg)
+	case editorDoneMsg:
+		return m.onEditorDone(msg)
+	}
+	return nil
 }
 
 // onData stores what the server listed (bots, chats, commands, models).
@@ -89,7 +117,7 @@ func (m *Model) onData(msg tea.Msg) tea.Cmd {
 }
 
 func (m *Model) refreshLists() tea.Cmd {
-	cmds := []tea.Cmd{m.loadBots(false)}
+	cmds := []tea.Cmd{m.loadBots(false), m.loadInfo()}
 	if m.botID != "" {
 		cmds = append(cmds, m.loadChats(m.botID))
 	}
@@ -98,18 +126,24 @@ func (m *Model) refreshLists() tea.Cmd {
 
 // onBots stores the bot list and, the first time, opens a chat.
 func (m *Model) onBots(msg botsMsg) tea.Cmd {
+	// A list that was empty at start is still the start: the bot that
+	// shows up later (the starter bot, one made elsewhere) is opened.
+	first := msg.first || m.noBots
 	if msg.err != nil {
-		if msg.first {
+		if first {
 			m.err = client.Printable(msg.err.Error())
+		}
+		if client.IsAuth(msg.err) {
+			return m.authLost()
 		}
 		return nil
 	}
 	m.bots = msg.bots
-	if !msg.first {
+	sortBots(m.bots)
+	if !first {
 		return nil
 	}
-	if len(m.bots) == 0 {
-		m.noBots = true
+	if m.noBots = len(m.bots) == 0; m.noBots {
 		return nil
 	}
 	botID, chatID, err := m.pickInitial()
@@ -117,7 +151,11 @@ func (m *Model) onBots(msg botsMsg) tea.Cmd {
 		m.err = client.Printable(err.Error())
 		return nil
 	}
-	return m.openChat(botID, chatID)
+	cmd := m.openChat(botID, chatID) // clears the status line's message
+	if m.signedNote != "" {
+		cmd, m.signedNote = tea.Batch(cmd, m.setNotify(m.signedNote, noticeTime)), ""
+	}
+	return cmd
 }
 
 // pickInitial chooses the bot and chat to open: what the command line
@@ -149,16 +187,20 @@ func (m *Model) pickInitial() (botID, chatID string, err error) {
 	case found.ID == lastBot && lastChat != "":
 		return found.ID, lastChat, nil
 	}
-	return found.ID, found.LastChat, nil
+	return found.ID, m.continueChat(*found), nil
 }
 
 // openChat switches to a chat ("" for a draft) and connects to it.
 func (m *Model) openChat(botID, chatID string) tea.Cmd {
+	m.saveDraftNow() // the composer's text stays with the chat that is left
+	m.swapDraft(botID, chatID)
 	m.closeConn()
 	m.gen++
 	m.undo, m.earlier, m.freshModel = nil, nil, ""
 	m.botID, m.chatID = botID, chatID
 	m.tr = NewTranscript()
+	m.tr.Now = m.now
+	m.phase, m.thinking, m.unseen = "", "", false
 	m.outbox = map[string]outgoing{}
 	m.lastEv, m.epoch, m.attempt, m.abortWanted = 0, "", 0, false
 	m.running, m.starting, m.reconnecting, m.fatal = false, false, false, ""
@@ -231,12 +273,9 @@ func (m *Model) connLost(err error) tea.Cmd {
 	if errors.As(err, &apiErr) {
 		switch apiErr.Status {
 		case 401, 403:
-			m.tr.Notice("conn", "run `assistants login`: the server refused the password, or there were too many wrong tries (wait a minute)")
-			m.reconnecting = false
-			m.refreshView(true)
-			return nil
+			return m.authLost()
 		case 404:
-			return m.chatGone("this chat no longer exists")
+			return m.chatGone(textChatGone)
 		}
 	}
 	m.reconnecting = true
@@ -253,7 +292,7 @@ func (m *Model) connLost(err error) tea.Cmd {
 func (m *Model) chatGone(why string) tea.Cmd {
 	bot := m.botID
 	cmd := m.openChat(bot, "")
-	m.tr.Notice("gone", why+"; this is a new chat")
+	m.tr.Notice("gone", why+" This is a new chat.")
 	m.refreshView(true)
 	return cmd
 }

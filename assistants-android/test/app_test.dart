@@ -127,7 +127,7 @@ void main() {
       await tester.pageBack();
       await frames(tester, 20); // the pop animation, then the list again
       await tapAndWait(tester, find.text('Bob'));
-      expect(find.text('Ask Bob anything, or show it a photo.'), findsOneWidget);
+      expect(find.text('Hi, I\'m Bob.'), findsOneWidget);
     });
   });
 
@@ -142,17 +142,22 @@ void main() {
       expect(find.text('19/8000'), findsOneWidget);
       await tester.tap(find.text('Done'));
       await frames(tester, 20);
-      await tapAndWait(tester, find.text('Server default'));
-      expect(find.text('simulated, slow'), findsOneWidget);
-      expect(find.textContaining('no OpenRouter key'), findsOneWidget);
+      // A new bot starts with the first model that can answer and is not
+      // simulated, as in the web UI.
       await tapAndWait(tester, find.text('Vision Model'));
+      expect(find.text('simulated Mac, slow'), findsOneWidget);
+      expect(find.text('text only'), findsWidgets);
+      expect(find.textContaining('no OpenRouter key'), findsOneWidget);
+      await tapAndWait(tester, find.text('Vision Model').last);
       expect(find.text('Thinking'), findsOneWidget, reason: 'the model has reasoning');
       await tester.ensureVisible(find.text('nutrition'));
       await tapAndWait(tester, find.text('nutrition'));
       await tapAndWait(tester, find.text('Save'));
       final bot = app.fake.bots.single;
       expect([bot['name'], bot['persona'], bot['model'], bot['skills']],
-          ['Nutri', 'You count calories.', 'ollama-cloud/vision-model', ['nutrition']]);
+          ['Nutri', 'You count calories.', 'ollama-cloud/vision-model', ['bots', 'nutrition']]);
+      expect([bot['web'], bot['disabled_tools'], bot['accent']], [true, <String>[], '#4f6bed'],
+          reason: 'the web UI\'s defaults for a new bot');
     });
 
     testWidgets('delete asks for the bot\'s name', (tester) async {

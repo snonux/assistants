@@ -263,10 +263,12 @@ var Builtins = []Command{
 	{Name: "clear", Description: "Clear this conversation and start with a fresh context", Source: "builtin"},
 	{Name: "compact", Description: "Summarise the chat so far to free context", Source: "builtin"},
 	{Name: "model", Description: "Switch this chat's model", Hint: "provider/id", Source: "builtin"},
+	{Name: "thinking", Description: "How much the model reasons before it answers, in this chat", Hint: "off|minimal|low|medium|high", Source: "builtin"},
+	{Name: "effort", Description: "The same as /thinking", Hint: "off|minimal|low|medium|high", Source: "builtin"},
 	{Name: "name", Description: "Rename this chat", Hint: "title", Source: "builtin"},
 }
 
-// builtin runs /compact, /model and /name. It reports whether the text
+// builtin runs /compact, /model, /thinking (or /effort) and /name. It reports whether the text
 // was one of them.
 func builtin(ctx context.Context, chat *chats.Chat, text string) (bool, error) {
 	cmd, arg, _ := strings.Cut(strings.TrimSpace(text), " ")
@@ -276,6 +278,8 @@ func builtin(ctx context.Context, chat *chats.Chat, text string) (bool, error) {
 		return true, chat.Compact(ctx)
 	case "/model":
 		return true, chat.SetModel(ctx, arg)
+	case "/thinking", "/effort":
+		return true, chat.SetThinking(ctx, arg)
 	case "/name":
 		if arg == "" {
 			return true, errors.New("usage: /name title")

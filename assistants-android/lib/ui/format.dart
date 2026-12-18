@@ -3,6 +3,8 @@ library;
 
 import 'package:flutter/material.dart';
 
+import '../chat/messages.dart';
+
 const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const _days = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
@@ -35,6 +37,38 @@ String compact(int n) {
 String _one(double x) {
   final s = x.toStringAsFixed(1);
   return s.endsWith('.0') ? s.substring(0, s.length - 2) : s;
+}
+
+/// A token count the short way, as the web UI writes it: 950, 1.9k,
+/// 12.3k, 128k, 1M (one decimal below a hundred thousand, unlike
+/// [compact]).
+String tokenCount(num n) {
+  if (n < 1000) return '${n.round()}';
+  if (n < 999950) return n < 100000 ? '${_one(n / 1000)}k' : '${(n / 1000).round()}k';
+  return '${_one(n / 1000000)}M';
+}
+
+/// The quiet line under an answer: the model and what the server
+/// measured, e.g. "gemma4 31B · 42 tok/s · first token 0.8 s · prefill
+/// 1.9k tok/s". What is not known (absent or zero) is left out; empty
+/// when nothing is.
+String answerFooter(String model, AnswerStats? stats) {
+  final speed = stats?.tokensPerSecond ?? 0, ttft = stats?.ttftMs ?? 0, prefill = stats?.prefillTokensPerSecond ?? 0;
+  return [
+    if (model.isNotEmpty) model,
+    if (speed > 0) '${speed < 10 ? speed.toStringAsFixed(1) : speed.round()} tok/s',
+    if (ttft > 0) 'first token ${(ttft / 1000).toStringAsFixed(1)} s',
+    if (prefill > 0) 'prefill ${tokenCount(prefill)} tok/s',
+  ].join(' · ');
+}
+
+/// The chat's context size against the model's window: "12.3k / 128k
+/// (10%)"; without a known window just "12.3k tokens"; empty when the
+/// size is not known.
+String contextSize(int? tokens, int window) {
+  if (tokens == null || tokens == 0) return '';
+  if (window <= 0) return '${tokenCount(tokens)} tokens';
+  return '${tokenCount(tokens)} / ${tokenCount(window)} (${(100 * tokens / window).round()}%)';
 }
 
 String fileSize(int bytes) {

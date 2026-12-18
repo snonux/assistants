@@ -8,12 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"mime/multipart"
 	"net/http"
 	"net/url"
-	"os"
-	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/snonux/assistants/internal/bots"
@@ -28,6 +26,23 @@ type Client struct {
 	// basic auth in front of the server.
 	BasicUser, BasicPass string
 	HTTP                 *http.Client
+	// mu guards Token once requests are running: the chat screen signs
+	// in again (SetToken) while its background requests go on.
+	mu sync.RWMutex
+}
+
+// SetToken replaces the password, for every request from now on.
+func (c *Client) SetToken(token string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.Token = token
+}
+
+// token reads the password under the lock.
+func (c *Client) token() string {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.Token
 }
 
 // New returns a client with a default HTTP client.
@@ -39,7 +54,7 @@ func New(url, token string) *Client {
 // so that Authorization stays free for the proxy's basic auth.
 func (c *Client) header() http.Header {
 	h := http.Header{}
-	h.Set("X-Assistants-Token", c.Token)
+	h.Set("X-Assistants-Token", c.token())
 	if c.BasicUser != "" {
 		req := &http.Request{Header: h}
 		req.SetBasicAuth(c.BasicUser, c.BasicPass)
@@ -75,14 +90,7 @@ func (c *Client) do(method, path string, body io.Reader, contentType string, out
 		return err
 	}
 	if resp.StatusCode >= 300 {
-		var e struct {
-			Error string `json:"error"`
-			Code  string `json:"code"`
-		}
-		if json.Unmarshal(data, &e) != nil || e.Error == "" {
-			e.Error = strings.TrimSpace(string(data))
-		}
-		return &Error{Status: resp.StatusCode, Message: e.Error, Code: e.Code}
+		return errorFrom(resp.StatusCode, data)
 	}
 	if out == nil {
 		return nil
@@ -92,6 +100,19 @@ func (c *Client) do(method, path string, body io.Reader, contentType string, out
 		return nil
 	}
 	return json.Unmarshal(data, out)
+}
+
+// errorFrom turns a non-2xx answer into an Error: the server's own
+// words when it sent its JSON, else the body as it is (a proxy's page).
+func errorFrom(status int, data []byte) *Error {
+	var e struct {
+		Error string `json:"error"`
+		Code  string `json:"code"`
+	}
+	if json.Unmarshal(data, &e) != nil || e.Error == "" {
+		e.Error = strings.TrimSpace(string(data))
+	}
+	return &Error{Status: status, Message: e.Error, Code: e.Code}
 }
 
 func (c *Client) json(method, path string, in, out any) error {
@@ -107,16 +128,58 @@ func (c *Client) json(method, path string, in, out any) error {
 	return c.do(method, path, body, contentType, out)
 }
 
-// Info is the server's identity and today's LLM usage.
+// Info is the server's identity, whether it can work, and today's LLM
+// usage against its limits.
 type Info struct {
 	Name    string `json:"name"`
 	API     int    `json:"api"`
 	Version string `json:"version"`
-	Usage   struct {
+	// Ready is false until the starter bot exists. A pointer: a server
+	// too old to say so is taken as ready.
+	Ready *bool `json:"ready"`
+	// Providers says which LLM providers the server has a key for. With
+	// none true no bot can answer.
+	Providers map[string]bool `json:"providers"`
+	Usage     struct {
 		Day      string `json:"day"`
 		Requests int64  `json:"requests"`
 		Tokens   int64  `json:"tokens"`
 	} `json:"usage"`
+	// Limits of a day; 0 means no cap.
+	Limits struct {
+		Requests int64 `json:"requests"`
+		Tokens   int64 `json:"tokens"`
+	} `json:"limits"`
+	ResetsAt time.Time `json:"resets_at"`
+}
+
+// Starting reports that the server said it is not ready yet.
+func (i *Info) Starting() bool { return i.Ready != nil && !*i.Ready }
+
+// NoProvider reports that the server listed its providers and has a key
+// for none of them. (No list at all is an older server: not known.)
+func (i *Info) NoProvider() bool {
+	for _, ok := range i.Providers {
+		if ok {
+			return false
+		}
+	}
+	return len(i.Providers) > 0
+}
+
+// Used is how much of the day's budget is gone, 0..1 and beyond: the
+// larger of the request and the token share, as the web UI's meter. ok
+// is false when the server sets no request limit (the web shows no
+// meter then either).
+func (i *Info) Used() (share float64, ok bool) {
+	if i.Limits.Requests <= 0 {
+		return 0, false
+	}
+	share = float64(i.Usage.Requests) / float64(i.Limits.Requests)
+	if i.Limits.Tokens > 0 {
+		share = max(share, float64(i.Usage.Tokens)/float64(i.Limits.Tokens))
+	}
+	return share, true
 }
 
 // Info asks the server who it is.
@@ -249,6 +312,26 @@ type Model struct {
 	Provider  string `json:"provider"`
 	Available bool   `json:"available"` // the server has a key for the provider
 	Reason    string `json:"reason"`
+	// ContextWindow is how many tokens the model takes; 0: not known.
+	ContextWindow int64 `json:"context_window"`
+	// WebBuiltin: the model searches the web by itself.
+	WebBuiltin bool `json:"web_builtin"`
+}
+
+// Flags describes a model the way the web UI's model list does: "sees
+// images" or "text only", then "web built in" and "simulated".
+func (m Model) Flags() string {
+	flags := []string{"text only"}
+	if m.Vision {
+		flags[0] = "sees images"
+	}
+	if m.WebBuiltin {
+		flags = append(flags, "web built in")
+	}
+	if m.Simulated {
+		flags = append(flags, "simulated")
+	}
+	return strings.Join(flags, ", ")
 }
 
 // Models lists the models a bot can use.
@@ -261,22 +344,11 @@ func (c *Client) Models() ([]Model, error) {
 
 // Upload sends a file and returns its attachment id.
 func (c *Client) Upload(file string) (string, error) {
-	data, err := os.ReadFile(file)
+	up, err := c.UploadFile(file)
 	if err != nil {
 		return "", err
 	}
-	var body bytes.Buffer
-	mw := multipart.NewWriter(&body)
-	part, err := mw.CreateFormFile("file", filepath.Base(file))
-	if err != nil {
-		return "", err
-	}
-	_, _ = part.Write(data)
-	_ = mw.Close()
-	var out struct {
-		ID string `json:"id"`
-	}
-	return out.ID, c.do("POST", "/api/uploads", &body, mw.FormDataContentType(), &out)
+	return up.ID, nil
 }
 
 // RestoreChat takes a deleted chat back out of the trash.

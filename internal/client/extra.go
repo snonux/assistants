@@ -55,6 +55,26 @@ func (c *Client) SetModel(botID, chatID, model string) error {
 	return c.json("PUT", "/api/bots/"+botID+"/chats/"+chatID+"/model", map[string]string{"model": model}, nil)
 }
 
+// Settings are the preferences the server keeps for every client. The
+// terminal client knows the editor keys; a field it does not name (the
+// web UI's side panel) is neither read nor changed by it.
+type Settings struct {
+	EditorKeys string `json:"editor_keys,omitempty"` // standard, vi or helix
+}
+
+// Settings reads the preferences.
+func (c *Client) Settings() (Settings, error) {
+	var out Settings
+	return out, c.json("GET", "/api/settings", nil, &out)
+}
+
+// PutSettings changes the fields that are set (the server keeps the
+// others) and returns the settings as they are then.
+func (c *Client) PutSettings(change Settings) (Settings, error) {
+	var out Settings
+	return out, c.json("PUT", "/api/settings", change, &out)
+}
+
 // RenameChat sets a chat's name.
 func (c *Client) RenameChat(botID, chatID, name string) error {
 	return c.json("PATCH", "/api/bots/"+botID+"/chats/"+chatID, map[string]string{"name": name}, nil)
@@ -101,7 +121,20 @@ type Upload struct {
 	Kind string `json:"kind"` // image, text, document, file
 	Mime string `json:"mime"`
 	Size int64  `json:"size"`
+	// Extracted is set for a document: whether its text could be read
+	// (false is usually a scan, and the bot gets nothing from it).
+	Extracted *bool `json:"extracted,omitempty"`
 }
+
+// NoText reports a document the server could not get any text out of.
+func (u *Upload) NoText() bool { return u.Extracted != nil && !*u.Extracted }
+
+// MaxUpload is the server's limit for one upload (docs/API.md).
+const MaxUpload = 25 << 20
+
+// ErrTooLarge is a file over MaxUpload: refused here, before 25 MB and
+// more travel to a server that will only answer 413.
+var ErrTooLarge = errors.New("larger than 25 MB")
 
 // UploadBytes sends data as a file called name. `git diff | assistants
 // ask "…"` uses it for the piped text.
@@ -118,13 +151,23 @@ func (c *Client) UploadBytes(name string, data []byte) (*Upload, error) {
 	return &out, c.do("POST", "/api/uploads", &body, mw.FormDataContentType(), &out)
 }
 
-// UploadFile is Upload that returns everything the server says.
+// UploadFile is Upload that returns everything the server says. A file
+// over the limit is not read at all; a large photo is scaled down first
+// (ShrinkImage), as the web UI does.
 func (c *Client) UploadFile(path string) (*Upload, error) {
+	st, err := os.Stat(path)
+	if err != nil {
+		return nil, err
+	}
+	if st.Size() > MaxUpload {
+		return nil, ErrTooLarge
+	}
 	data, err := readFile(path)
 	if err != nil {
 		return nil, err
 	}
-	return c.UploadBytes(baseName(path), data)
+	name, data := ShrinkImage(baseName(path), data)
+	return c.UploadBytes(name, data)
 }
 
 // Probe makes one unauthenticated-or-authenticated GET and returns the

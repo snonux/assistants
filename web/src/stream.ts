@@ -3,6 +3,8 @@
 
 import { api, ApiError, type ChatInfo, type Entry, type Message } from "./api.js";
 import { resultText, Transcript, type Item } from "./transcript.js";
+// The status texts are in texts.ts: the other clients copy them.
+import { CHAT_GONE, COMMAND_FAILED, COMPACTED, PROCESS_DIED, providerBusy, SENDING, SEND_FAILED, STOP_PENDING, SUMMARISING, THINKING, toolPhase, WAKING } from "./texts.js";
 
 // A record as the server sends it; docs/API.md has the protocol.
 interface Rec {
@@ -36,6 +38,7 @@ interface PiEvent {
 	fatal?: boolean;
 	detail?: string;
 	model?: string;
+	thinking?: string; // thinking_changed: the chat's new level
 	steering?: string[];
 	followUp?: string[];
 	name?: string;
@@ -73,6 +76,7 @@ export interface StreamEvents {
 	connection(state: "connecting" | "open" | "reconnecting"): void;
 	info(chat: ChatInfo, model: string): void;
 	modelSet(model: string): void;
+	thinkingSet?(level: string): void; // the chat's thinking level changed; its note is in the transcript
 	renamed(name: string): void;
 	restore(text: string): void; // queued text that stop took back
 	dialog(d: Dialog): void;
@@ -184,7 +188,7 @@ export class ChatStream {
 		} catch (err) {
 			if (this.closed || !(err instanceof ApiError) || err.status !== 404) return;
 			this.close();
-			this.on.gone("This chat no longer exists.");
+			this.on.gone(CHAT_GONE);
 		}
 	}
 
@@ -213,7 +217,7 @@ export class ChatStream {
 		const item = this.transcript.pending(clientID) ?? this.transcript.addPending(clientID, text, attachments, followUp);
 		this.write(promptOf(item));
 		this.on.changed();
-		if (!this.isRunning) this.on.phase("Sending…");
+		if (!this.isRunning) this.on.phase(SENDING);
 	}
 
 	// resend sends the prompts again that no ack has confirmed.
@@ -251,7 +255,7 @@ export class ChatStream {
 		const sent = this.write({ type: "abort" });
 		if (!this.isRunning) return; // nothing known to stop, nothing to remember
 		this.abortWanted = true;
-		if (!sent) this.on.phase("Stopping as soon as the connection is back…");
+		if (!sent) this.on.phase(STOP_PENDING);
 	}
 
 	answer(id: string, answer: { value?: string; confirmed?: boolean; cancelled?: boolean }): void {
@@ -353,9 +357,9 @@ export class ChatStream {
 			this.on.restore(item.text);
 		} else if (item) {
 			item.state = "failed";
-			item.error = r.message ?? "This message could not be sent.";
+			item.error = r.message ?? SEND_FAILED;
 		} else {
-			this.on.notify(r.message ?? "That did not work.", "error");
+			this.on.notify(r.message ?? COMMAND_FAILED, "error");
 		}
 		if (!this.isRunning) this.on.phase("");
 		this.on.changed();
@@ -365,11 +369,11 @@ export class ChatStream {
 		const t = this.transcript;
 		switch (ev.type) {
 			case "starting":
-				this.on.phase("Waking up…");
+				this.on.phase(WAKING);
 				return;
 			case "agent_start":
 				this.setRunning(true);
-				this.on.phase("Thinking…");
+				this.on.phase(THINKING);
 				return;
 			case "message_update":
 				this.update(ev);
@@ -383,7 +387,7 @@ export class ChatStream {
 				break;
 			case "tool_execution_end":
 				t.toolEnd(ev.toolCallId ?? "", resultText(ev.result?.content), ev.isError === true);
-				this.on.phase("Thinking…");
+				this.on.phase(THINKING);
 				break;
 			case "agent_settled":
 				t.settle(ev.aborted === true, this.runStart ? { ms: Date.now() - this.runStart, tokens: this.tokens } : undefined);
@@ -393,7 +397,7 @@ export class ChatStream {
 				break;
 			case "error":
 				if (ev.fatal) {
-					t.fail(typeof ev.message === "string" ? ev.message : "The assistant stopped unexpectedly.");
+					t.fail(typeof ev.message === "string" ? ev.message : PROCESS_DIED);
 					this.setRunning(false);
 				}
 				break;
@@ -421,19 +425,25 @@ export class ChatStream {
 			case "model_changed":
 				this.on.modelSet(ev.model ?? "");
 				return;
+			case "thinking_changed":
+				if (!ev.thinking) return;
+				this.transcript.setThinking(ev.thinking);
+				this.on.thinkingSet?.(ev.thinking);
+				this.on.changed();
+				return;
 			case "session_info_changed":
 				if (ev.name) this.on.renamed(ev.name);
 				return;
 			case "compaction_start":
-				this.on.phase("Summarising earlier messages…");
+				this.on.phase(SUMMARISING);
 				return;
 			case "compaction_end":
-				this.transcript.note("Earlier messages were summarised to make room.", "compaction");
+				this.transcript.note(COMPACTED, "compaction");
 				this.on.phase("");
 				this.on.changed();
 				return;
 			case "auto_retry_start":
-				this.on.phase(`The provider is busy. Retry ${ev.attempt ?? 1} of ${ev.maxAttempts ?? 3} in ${Math.round((ev.delayMs ?? 0) / 1000)} s…`);
+				this.on.phase(providerBusy(ev.attempt ?? 1, ev.maxAttempts ?? 3, Math.round((ev.delayMs ?? 0) / 1000)));
 				return;
 			case "extension_ui_request":
 				this.ui(ev);
@@ -453,7 +463,7 @@ export class ChatStream {
 			this.on.phase("");
 		} else if (d.type === "thinking_delta") {
 			this.transcript.delta("thinking", d.delta);
-			this.on.phase("Thinking…");
+			this.on.phase(THINKING);
 		} else {
 			return;
 		}
@@ -484,21 +494,4 @@ export class ChatStream {
 // promptOf is the message that sends a pending bubble.
 function promptOf(item: Item): object {
 	return { type: "prompt", client_id: item.clientID, text: item.text, attachments: item.attachments.map((a) => a.id), follow_up: item.followUp === true };
-}
-
-function toolPhase(name: string): string {
-	switch (name) {
-		case "web_search":
-			return "Searching the web…";
-		case "web_fetch":
-			return "Reading a page…";
-		case "bash":
-			return "Running a command…";
-		case "write":
-		case "edit":
-			return "Writing…";
-		case "read":
-			return "Reading a file…";
-	}
-	return "Working…";
 }

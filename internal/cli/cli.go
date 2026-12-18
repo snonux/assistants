@@ -30,11 +30,20 @@ const usage = `assistants: talk to your bots from the terminal
       Exit codes: 0 ok, 1 failed, 2 usage, 3 auth, 4 server unreachable,
       124 timeout, 130 interrupted.
   assistants login                   set up the server URL and password
+  assistants logout                  forget the stored password
   assistants memory <bot> [file] [--edit]
+  assistants memory <bot> --new <topic> [--about text]   a topic file and its index line
+  assistants memory <bot> --rm <topic>                   delete both
   assistants bots list
   assistants bots memory <bot>
   assistants bots search <bot> <words...>
   assistants bots show <bot> [chat-id]
+  assistants bots create <name> | edit <bot> | duplicate <bot> | delete <bot> | avatar <bot> <picture>
+      --persona ($EDITOR), --persona-file, --model, --thinking, --web=false,
+      --skills a,b, --tools full|noshell|chat, --accent '#rrggbb'; edit also --name
+  assistants skills  list | show <name> | edit <name> | rm <name>
+  assistants prompts list | show <name> | edit <name> | rm <name>
+  assistants files [path] [-o file]  list the agent's home, or download a file
   assistants version
 
 Settings live in ~/.config/assistants/config.toml (url, password, password_cmd,
@@ -57,10 +66,16 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return runAsk(args, stdin, stdout, stderr)
 	case "login":
 		err = runLogin(stdin, stdout)
+	case "logout":
+		err = runLogout(stdout)
+	case "skills", "prompts":
+		err = runLibrary(cmd, args, stdout)
+	case "files":
+		err = runFiles(args, stdout, stderr)
 	case "memory":
 		err = runMemory(args, stdin, stdout, stderr)
 	case "bots":
-		err = runBots(args, stdout)
+		err = runBots(args, stdin, stdout, stderr)
 	case "config":
 		// A password on the command line lands in ps output and shell history.
 		err = usagef("`assistants config` is gone: run `assistants login`, which asks for the password without echoing it")

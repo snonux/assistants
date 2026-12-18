@@ -6,14 +6,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/bot.dart';
+import '../models/catalog.dart';
 import '../state/providers.dart';
 import 'format.dart';
-
-/// Accent colours to choose from: mid tones that carry white text.
-const accentChoices = [
-  '#5b8def', '#4f6bed', '#7c5cdb', '#c2185b', '#d84343', '#e07b1a', //
-  '#b8860b', '#2e8b57', '#0f8a8a', '#3a7ca5', '#6d6d6d', '#8d6e63',
-];
 
 class AccentPicker extends StatelessWidget {
   const AccentPicker({super.key, required this.value, required this.onChanged});
@@ -24,7 +19,7 @@ class AccentPicker extends StatelessWidget {
   Widget build(BuildContext context) => Wrap(spacing: 8, runSpacing: 8, children: [
         for (final hex in accentChoices)
           Semantics(
-            label: 'Accent $hex',
+            label: 'Colour $hex',
             selected: hex == value.toLowerCase(),
             button: true,
             child: InkWell(
@@ -82,13 +77,54 @@ class ThinkingPicker extends StatelessWidget {
   @override
   Widget build(BuildContext context) => ListTile(
         title: const Text('Thinking'),
+        subtitle: const Text('More thinking gives better answers to hard questions and longer waits.'),
         trailing: DropdownButton<String>(
           value: thinkingLevels.contains(value) ? value : 'off',
-          items: [for (final l in thinkingLevels) DropdownMenuItem(value: l, child: Text(l))],
+          items: [for (final l in thinkingLevels) DropdownMenuItem(value: l, child: Text(thinkingLabel(l)))],
           onChanged: (v) => onChanged(v ?? 'off'),
         ),
       );
 }
+
+/// "Tools": what the bot may use, as one of the presets. A set that is
+/// none of them (made through the API) shows as "Custom" and stays as
+/// it is unless a preset is chosen.
+class ToolsPicker extends StatelessWidget {
+  const ToolsPicker({super.key, required this.disabled, required this.onChanged});
+  final List<String> disabled;
+  final ValueChanged<List<String>> onChanged;
+
+  @override
+  Widget build(BuildContext context) {
+    final preset = presetOf(disabled);
+    final help = preset?.help ?? 'A set of tools chosen through the API.';
+    return ListTile(
+      title: const Text('Tools'),
+      subtitle: Text('$help $toolsNote'),
+      trailing: DropdownButton<String>(
+        value: preset?.id ?? 'custom',
+        items: [
+          for (final p in toolPresets) DropdownMenuItem(value: p.id, child: Text(p.label)),
+          if (preset == null) const DropdownMenuItem(value: 'custom', child: Text('Custom')),
+        ],
+        onChanged: (id) {
+          for (final p in toolPresets) {
+            if (p.id == id) onChanged(p.disabled);
+          }
+        },
+      ),
+    );
+  }
+}
+
+/// What the editor says under the model, as the web UI does: whether it
+/// sees images, that a simulated one is slow, and (for a bot that
+/// exists) that open chats keep their model.
+String modelHelp(ModelInfo? m, {required bool existing}) => [
+      m == null ? '' : (m.vision ? 'Sees images.' : 'Text only: it cannot see photos.'),
+      if (m?.simulated ?? false) 'Paced like a Mac Studio: answers start after 20 s or more.',
+      if (existing) 'Applies to new chats; open chats keep their model until you switch them.',
+    ].where((s) => s.isNotEmpty).join(' ');
 
 /// Deleting asks for the bot's name, typed: it takes its chats and memory
 /// along (to the server's trash).

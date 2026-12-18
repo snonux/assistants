@@ -33,6 +33,21 @@ abstract class AttachmentPicker {
   Future<PickedFile?> avatar();
 }
 
+/// Saving a file of the server on the phone: the system's "save as".
+/// An interface so widget tests need no system dialog.
+abstract class FileSaver {
+  /// False when the user gave up.
+  Future<bool> save(String name, Uint8List bytes, String mime);
+}
+
+class DeviceSaver implements FileSaver {
+  const DeviceSaver();
+
+  @override
+  Future<bool> save(String name, Uint8List bytes, String mime) async =>
+      await FilePicker.saveFile(fileName: name, bytes: bytes, mimeType: mime) != null;
+}
+
 /// Largest side of a photo before upload, and its JPEG quality.
 const photoMaxSide = 2000;
 const photoQuality = 85;

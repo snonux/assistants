@@ -4,12 +4,19 @@
 import { api, type Attachment, type Bot } from "./api.js";
 import { add, h, icon, iconButton, toast } from "./dom.js";
 import { renderMarkdown } from "./md.js";
-import { summarise, toolLabel, type Item, type Part, type ToolCall } from "./transcript.js";
+import { ASK_AGAIN, COPIED, COPY_ANSWER, COPY_CODE, COPY_MESSAGE, COPY_REFUSED, DISCARD, NOT_SENT, QUEUED, RETRY, SENDING, STOPPED } from "./texts.js";
+import { answerFigures, speedText, summarise, toolLabel, type Item, type Part, type ToolCall } from "./transcript.js";
 
 export interface ItemActions {
-	retry(item: Item): void; // send the user message again
+	retry(item: Item): void; // send a failed user message again, in its place
+	// askAgain sends an earlier message of the user once more, as a new
+	// message at the end. Without the method the button is not drawn.
+	askAgain?(item: Item): void;
 	discard(item: Item): void; // drop a failed bubble
 	openMemory(file: string): void;
+	// answeredBy says which model gave an answer, in the picker's words;
+	// "" (or no such method) and the answer carries no label.
+	answeredBy?(item: Item): string;
 }
 
 // avatar draws a bot's picture, or its initial on its colour while it
@@ -37,7 +44,7 @@ export function inkFor(hex: string): string {
 // signature changes when an item must be drawn again.
 export function signature(item: Item): string {
 	const parts = item.parts.map((p) => (p.kind === "tool" ? `t${p.call.state}${p.call.output.length}` : `${p.kind[0]}${p.text.length}`));
-	return [item.state ?? "", item.live ? 1 : 0, item.error ?? "", item.stopped ? 1 : 0, item.text.length, item.attachments.length, item.stats?.ms ?? "", parts.join(",")].join("|");
+	return [item.state ?? "", item.live ? 1 : 0, item.error ?? "", item.stopped ? 1 : 0, item.text.length, item.attachments.length, item.stats?.ms ?? "", item.model ?? "", item.requests?.length ?? 0, parts.join(",")].join("|");
 }
 
 export function renderItem(item: Item, bot: Bot, actions: ItemActions): HTMLElement {
@@ -64,14 +71,27 @@ function userItem(item: Item, actions: ItemActions): HTMLElement {
 	const col = h("div", { class: "grow", style: "display:flex;flex-direction:column;align-items:flex-end;min-width:0" });
 	if (item.text) col.appendChild(h("div", { class: "bubble" }, item.text));
 	if (item.attachments.length) col.appendChild(attachmentList(item.attachments));
-	if (item.state === "sending") col.appendChild(h("div", { class: "msg-state" }, "Sending…"));
-	if (item.state === "queued") col.appendChild(h("div", { class: "msg-state" }, "Queued: read after the current step"));
+	if (item.state === "sending") col.appendChild(h("div", { class: "msg-state" }, SENDING));
+	if (item.state === "queued") col.appendChild(h("div", { class: "msg-state" }, QUEUED));
 	if (item.state === "failed") {
-		col.appendChild(h("div", { class: "msg-state failed" }, `${item.error ?? "Not sent."} `,
-			h("button", { class: "link", type: "button", onclick: () => actions.retry(item) }, "Retry"), " · ",
-			h("button", { class: "link", type: "button", onclick: () => actions.discard(item) }, "Discard")));
+		col.appendChild(h("div", { class: "msg-state failed" }, `${item.error ?? NOT_SENT} `,
+			h("button", { class: "link", type: "button", onclick: () => actions.retry(item) }, RETRY), " · ",
+			h("button", { class: "link", type: "button", onclick: () => actions.discard(item) }, DISCARD)));
 	}
+	if (!item.state) userFoot(col, item, actions);
 	return h("div", { class: `msg user ${item.state ? "pending" : ""}`, "data-key": item.key }, col);
+}
+
+// userFoot: what can be done with a message that was sent: ask it
+// again (it goes out once more, as a new message at the end; the
+// answer may differ, or the first one was lost) and copy its text. A
+// bubble still on its way has its own line instead (Retry, Discard).
+function userFoot(col: HTMLElement, item: Item, actions: ItemActions): void {
+	const foot = h("div", { class: "msg-foot" });
+	const again = actions.askAgain;
+	if (again && (item.text || item.attachments.length)) foot.appendChild(iconButton("retry", ASK_AGAIN, () => again.call(actions, item), "ask-again"));
+	if (item.text) foot.appendChild(iconButton("copy", COPY_MESSAGE, () => copy(item.text), "copy-message"));
+	if (foot.childNodes.length) col.appendChild(foot);
 }
 
 export function attachmentList(list: Attachment[]): HTMLElement {
@@ -120,13 +140,13 @@ function markdown(text: string, live: boolean): HTMLElement {
 	const el = h("div", { class: `md ${live ? "cursor" : ""}` });
 	el.appendChild(renderMarkdown(text));
 	for (const block of el.querySelectorAll<HTMLElement>(".code")) {
-		block.appendChild(iconButton("copy", "Copy code", () => copy(block.querySelector("code")?.textContent ?? ""), "copy"));
+		block.appendChild(iconButton("copy", COPY_CODE, () => copy(block.querySelector("code")?.textContent ?? ""), "copy"));
 	}
 	return el;
 }
 
 export function copy(text: string): void {
-	navigator.clipboard.writeText(text).then(() => toast("Copied"), () => toast("Copying is not allowed here"));
+	navigator.clipboard.writeText(text).then(() => toast(COPIED), () => toast(COPY_REFUSED));
 }
 
 function thinking(text: string, live: boolean): HTMLElement {
@@ -188,15 +208,28 @@ function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
 	if (item.live) return;
 	const text = item.parts.filter((p) => p.kind === "text").map((p) => (p as { text: string }).text).join("\n\n");
 	const foot = h("div", { class: "msg-foot" });
-	if (item.stopped) add(foot, "Stopped");
-	if (item.stats && !item.stopped) add(foot, statsLine(item.stats));
-	if (text) foot.appendChild(iconButton("copy", "Copy answer", () => copy(text)));
+	if (item.stopped) add(foot, STOPPED);
+	if (item.stats && !item.stopped) add(foot, statsLine(item.stats, item.requests ? answerFigures(item.requests).tokens : 0));
+	// One label per answer, however many messages and tool calls it
+	// took: in a chat whose model was switched it says who said what.
+	const model = actions.answeredBy?.(item) ?? "";
+	if (model) foot.appendChild(h("span", { class: "msg-model", title: "The model that gave this answer" }, model));
+	// The server's figures, the same in every client. The first token
+	// waits for the network and the provider too, so the prefill speed
+	// is a lower bound; the title says so.
+	const speed = speedText(item.requests);
+	if (speed) foot.appendChild(h("span", { class: "msg-model msg-speed", title: "Generation speed, time to the first token (network and provider queue included) and prompt reading speed (at least)" }, speed));
+	if (text) foot.appendChild(iconButton("copy", COPY_ANSWER, () => copy(text)));
 	if (foot.childNodes.length) body.appendChild(foot);
 }
 
-function statsLine(stats: { ms: number; tokens: number }): string {
+// statsLine: how long the answer took, as this page watched it, and
+// its tokens: the server's count when there is one (exact), else this
+// page's estimate from the text that streamed.
+function statsLine(stats: { ms: number; tokens: number }, counted: number): string {
 	const s = stats.ms / 1000;
 	const parts = [s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`];
-	if (stats.tokens > 20) parts.push(`about ${Math.round(stats.tokens)} tokens`);
+	if (counted > 0) parts.push(`${counted} tokens`);
+	else if (stats.tokens > 20) parts.push(`about ${Math.round(stats.tokens)} tokens`);
 	return parts.join(" · ");
 }

@@ -8,23 +8,24 @@ import (
 
 func TestToolLabels(t *testing.T) {
 	cases := []struct{ name, args, want string }{
-		{"web_search", `{"query":"best espresso grinder"}`, "searched: best espresso grinder"},
-		{"web_fetch", `{"url":"https://www.example.org/a/b/?x=1#f"}`, "read www.example.org/a/b"},
-		{"web_fetch", `{"url":"https://example.org/"}`, "read example.org"},
-		{"bash", `{"command":"ls -la\ncat x"}`, "ran ls -la …"},
-		{"read", `{"path":"notes/todo.md"}`, "read notes/todo.md"},
-		{"write", `{"path":"report.txt"}`, "wrote report.txt"},
-		{"edit", `{"path":"src/main.go"}`, "edited src/main.go"},
-		{"write", `{"path":"memory/recipes.md"}`, "remembered → memory/recipes.md"},
-		{"edit", `{"path":"MEMORY.md"}`, "remembered → MEMORY.md"},
-		{"edit", `{"path":"/home/agent/bots/abc/memory/people.md"}`, "remembered → memory/people.md"},
-		{"write", `{"path":"/home/agent/bots/abc/MEMORY.md"}`, "remembered → MEMORY.md"},
-		{"read", `{"path":"memory/recipes.md"}`, "read memory/recipes.md"}, // only writes are "remembered"
-		{"write", `{"path":"memoryfoo/x.md"}`, "wrote memoryfoo/x.md"},
-		{"grep", `{"pattern":"TODO"}`, "grep TODO"},
-		{"ls", `{"path":"."}`, "ls ."},
+		{"web_search", `{"query":"best espresso grinder"}`, "Searched the web: best espresso grinder"},
+		{"web_fetch", `{"url":"https://www.example.org/a/b/?x=1#f"}`, "Read www.example.org/a/b"},
+		{"web_fetch", `{"url":"https://example.org/"}`, "Read example.org"},
+		{"bash", `{"command":"ls -la\ncat x"}`, "Ran ls -la …"},
+		{"read", `{"path":"notes/todo.md"}`, "Read notes/todo.md"},
+		{"write", `{"path":"report.txt"}`, "Wrote report.txt"},
+		{"edit", `{"path":"src/main.go"}`, "Edited src/main.go"},
+		{"write", `{"path":"memory/recipes.md"}`, "Remembered → memory/recipes.md"},
+		{"edit", `{"path":"MEMORY.md"}`, "Remembered → MEMORY.md"},
+		{"edit", `{"path":"/home/agent/bots/abc/memory/people.md"}`, "Remembered → memory/people.md"},
+		{"write", `{"path":"/home/agent/bots/abc/MEMORY.md"}`, "Remembered → MEMORY.md"},
+		{"read", `{"path":"memory/recipes.md"}`, "Read memory/recipes.md"}, // only writes are "remembered"
+		{"write", `{"path":"memoryfoo/x.md"}`, "Wrote memoryfoo/x.md"},
+		{"grep", `{"pattern":"TODO"}`, "Looked through files: TODO"},
+		{"bash", `{"command":"assistants bots search Ada tea"}`, "Asked the other bots: search Ada tea"},
+		{"ls", `{"path":"."}`, "Looked through files: ."},
 		{"frobnicate", `{"zeta":"z","alpha":"first"}`, "frobnicate first"},
-		{"web_search", `not json`, "searched:"},
+		{"web_search", `not json`, "Searched the web:"},
 	}
 	for _, c := range cases {
 		if got := ToolLabel(c.name, json.RawMessage(c.args)); got != c.want {

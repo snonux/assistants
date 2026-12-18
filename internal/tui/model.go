@@ -1,8 +1,10 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"io"
+	"os/exec"
 	"strings"
 	"time"
 
@@ -26,12 +28,28 @@ type Options struct {
 	SaveLast func(bot, chat string)
 	Dark     bool   // the terminal background is dark
 	Editor   string // $EDITOR for Ctrl-E
-	// EditorKeys is the composer key set: standard (default), vi or helix.
+	// EditorKeys is the composer key set: standard, vi or helix. Set,
+	// it is this machine's own choice (its config file) and stands;
+	// empty, the setting kept on the server is used.
 	EditorKeys string
 	Out        io.Writer
 	Now        func() time.Time
 	URL        string // shown when there are no bots
+	// SignIn is called with the password typed after the server refused
+	// the old one. It checks it, makes the backend use it and returns a
+	// note for the user (where it was saved). nil: the chat screen can
+	// only say to run `assistants login`.
+	SignIn func(password string) (note string, err error)
+	// LoadDraft and SaveDraft keep the unsent text of each chat between
+	// runs. The key is the chat id, or "new:<bot>" for a bot's draft.
+	LoadDraft func(key string) string
+	SaveDraft func(key, text string)
+	// Links: the terminal gets OSC 8 hyperlinks for the pages a bot read.
+	Links bool
 }
+
+// noticeTime is how long a passing message stays in the status line.
+const noticeTime = 6 * time.Second
 
 // Model is the Bubble Tea model of the chat screen.
 type Model struct {
@@ -54,6 +72,7 @@ type Model struct {
 	conn          Conn
 	gen           int       // bumped whenever the connection is replaced; stale messages are dropped
 	keys          keyState  // modal composer editing (vi, helix)
+	keysChosen    bool      // /keys was used in this run: the server's answer at start no longer applies
 	switchTo      string    // the model /model asks about (modeModelAsk)
 	freshModel    string    // the model a fresh draft chat gets when it is created
 	earlier       []Item    // display-only items above the divider after "start fresh"
@@ -97,12 +116,39 @@ type Model struct {
 	err                     string // a startup failure, shown instead of the chat
 	reveal                  string // entry id to scroll to once the history is shown (search)
 	input                   textinput.Model
+
+	// the shared overlays (picker.go)
+	pick    *picker
+	ask     *asker
+	confirm *confirmer
+
+	info       *client.Info // readiness, providers, usage (info.go)
+	saidNoKey  bool         // the "no LLM key" notice was shown once
+	phase      string       // what the bot is doing right now (stream.go)
+	unseen     bool         // the transcript grew while the view was scrolled up
+	contentLen int          // the rendered transcript's size at the last refresh
+	sel        selectState  // Ctrl-X: choosing what to copy (selectmode.go)
+	searchID   int          // the search debounce in flight
+	draftID    int          // the draft-save debounce in flight
+	draftKey   string       // which draft the composer holds
+	draftSaved string       // its text as last written
+	thinking   string       // the chat's level after /thinking, "" when not told
+	signingIn  bool         // the password question is open or being checked
+	signedNote string       // what to say once the first chat is open after signing in at start
+	form       *botForm     // /bot: the bot being edited (botform.go)
+	// execProcess runs the editor; nil means Bubble Tea's own way
+	// (suspend the screen, run, resume). Tests put a fake editor here.
+	execProcess func(c *exec.Cmd, done func(error) tea.Msg) tea.Cmd
+	memFiles    []client.MemoryFile
 }
 
 // outgoing is a prompt that has not been acknowledged yet.
 type outgoing struct {
 	text string
 	atts []string
+	// followUp: sent during a run, it waits for the run's end instead
+	// of steering it.
+	followUp bool
 }
 
 type mode int
@@ -115,6 +161,10 @@ const (
 	modeDialog
 	modeOffer
 	modeModelAsk // /model on a chat that has messages: continue or start fresh
+	modePicker   // a list to pick from (picker.go)
+	modeAsk      // a one-line question
+	modeConfirm  // a yes/no question
+	modeSelect   // Ctrl-X: choose a message or code block to copy
 )
 
 // New builds the model. Init loads the bots and opens a chat.
@@ -143,13 +193,14 @@ func New(opts Options) *Model {
 		tr: NewTranscript(), ta: ta, vp: viewport.New(80, 20), input: in,
 		width: 80, height: 24,
 	}
+	m.tr.Now = opts.Now
 	m.setKeys(opts.EditorKeys)
 	return m
 }
 
 // Init loads the bots and the model list.
 func (m *Model) Init() tea.Cmd {
-	return tea.Batch(m.loadBots(true), m.loadModels(), tea.Tick(20*time.Second, func(time.Time) tea.Msg { return refreshMsg{} }))
+	return tea.Batch(m.loadBots(true), m.loadModels(), m.loadSettings(), m.loadInfo(), tea.Tick(20*time.Second, func(time.Time) tea.Msg { return refreshMsg{} }))
 }
 
 // Messages. Each result of background work is a message; the stream
@@ -170,7 +221,11 @@ type (
 		cmds []client.Command
 	}
 	modelsMsg struct{ models []client.Model }
-	openedMsg struct {
+	// settingsMsg: the server's editor keys at start. keysSavedMsg: the
+	// answer to sending /keys there.
+	settingsMsg  struct{ keys string }
+	keysSavedMsg struct{ err error }
+	openedMsg    struct {
 		gen  int
 		conn Conn
 		err  error
@@ -193,14 +248,32 @@ type (
 		err error
 	}
 	searchMsg struct {
-		hits []sessions.Hit
-		err  error
+		hits  []sessions.Hit
+		err   error
+		query string // what was asked: an answer to an older question is dropped
 	}
 	editorDoneMsg struct {
 		text string
 		err  error
 		id   string // set when the editor answers an extension dialog
+		// then, when set, gets the file as it was saved (a file edited
+		// for the server: a skill, a memory file, a persona).
+		then func(text string, err error) tea.Cmd
 	}
+	// actionMsg is the result of backend work started by do: then runs
+	// on the UI goroutine when it worked.
+	actionMsg struct {
+		what string
+		then func() tea.Cmd
+		err  error
+	}
+	infoMsg     struct{ info *client.Info }
+	signedInMsg struct {
+		note string
+		err  error
+	}
+	searchTickMsg   struct{ id int }
+	draftTickMsg    struct{ id int }
 	tickMsg         struct{}
 	refreshMsg      struct{}
 	expireNotifyMsg struct{ id int }
@@ -276,6 +349,21 @@ func (m *Model) modelName() string {
 	return id
 }
 
+// contextWindow is how many tokens the chat's model takes, 0 when the
+// model list does not say.
+func (m *Model) contextWindow() int64 {
+	id := m.chatModel
+	if b := m.bot(); id == "" && b != nil {
+		id = b.Model
+	}
+	for _, md := range m.models {
+		if md.ID == id {
+			return md.ContextWindow
+		}
+	}
+	return 0
+}
+
 // chatTitle is how a chat is listed.
 func chatTitle(c client.ChatInfo) string {
 	switch {
@@ -300,4 +388,39 @@ func elapsed(d time.Duration) string {
 	}
 	s := int(d.Seconds())
 	return fmt.Sprintf("%d:%02d", s/60, s%60)
+}
+
+// do runs backend work off the UI goroutine. work returns what to do
+// with its result, which then runs on the UI goroutine, where the model
+// may be changed. what names the work for the message when it fails.
+func (m *Model) do(what string, work func() (func() tea.Cmd, error)) tea.Cmd {
+	return func() tea.Msg {
+		then, err := work()
+		return actionMsg{what: what, then: then, err: err}
+	}
+}
+
+// onAction finishes work started by do. A refused password asks for
+// the password again instead of reporting an error the user cannot
+// act on.
+func (m *Model) onAction(msg actionMsg) tea.Cmd {
+	switch {
+	case client.IsAuth(msg.err):
+		return m.authLost()
+	case msg.err != nil:
+		return m.setNotify(msg.what+": "+errText(msg.err), 8*time.Second)
+	case msg.then != nil:
+		return msg.then()
+	}
+	return nil
+}
+
+// errText is an error as a person reads it: the server's own words
+// without the "HTTP 409:" in front, else the error as it is.
+func errText(err error) string {
+	var apiErr *client.Error
+	if errors.As(err, &apiErr) && apiErr.Message != "" {
+		return apiErr.Message
+	}
+	return err.Error()
 }

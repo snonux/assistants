@@ -204,3 +204,35 @@ func TestCreatedAnswersAreJSON(t *testing.T) {
 		t.Errorf("%d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
 	}
 }
+
+// A setting changed in one client is there for every other one.
+func TestSettingsAreKeptOnTheServer(t *testing.T) {
+	e := newEnv(t)
+	var set Settings
+	if e.do("GET", "/api/settings", nil, &set); set.EditorKeys != "standard" {
+		t.Fatalf("default: %+v", set)
+	}
+	if code := e.do("PUT", "/api/settings", map[string]string{"editor_keys": "helix"}, nil); code != 200 {
+		t.Fatal(code)
+	}
+	if e.do("GET", "/api/settings", nil, &set); set.EditorKeys != "helix" {
+		t.Errorf("not kept: %+v", set)
+	}
+	if code := e.do("PUT", "/api/settings", map[string]string{"editor_keys": "emacs"}, nil); code != 400 {
+		t.Errorf("an unknown key set: %d", code)
+	}
+	if code := e.do("PUT", "/api/settings", map[string]string{}, nil); code != 200 {
+		t.Errorf("an empty change: %d", code)
+	}
+	if e.do("GET", "/api/settings", nil, &set); set.EditorKeys != "helix" {
+		t.Errorf("an empty change lost it: %+v", set)
+	}
+	// Each field is changed on its own: the side panel's state does
+	// not touch the keys, and the other way round.
+	if code := e.do("PUT", "/api/settings", map[string]bool{"sidebar_hidden": true}, &set); code != 200 || !set.SidebarHidden || set.EditorKeys != "helix" {
+		t.Errorf("sidebar_hidden: %d %+v", code, set)
+	}
+	if e.do("PUT", "/api/settings", map[string]string{"editor_keys": "vi"}, &set); !set.SidebarHidden || set.EditorKeys != "vi" {
+		t.Errorf("the keys changed the side panel: %+v", set)
+	}
+}

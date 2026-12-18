@@ -82,6 +82,13 @@ func (c *Client) SetModel(ctx context.Context, provider, modelID string) error {
 	return err
 }
 
+// SetThinkingLevel sets how much the model reasons before it answers,
+// for the rest of this session.
+func (c *Client) SetThinkingLevel(ctx context.Context, level string) error {
+	_, err := c.Call(ctx, map[string]any{"type": "set_thinking_level", "level": level})
+	return err
+}
+
 // SetSessionName sets the chat's display name; pi stores it in the
 // session file, which is why there is no separate chat registry.
 func (c *Client) SetSessionName(ctx context.Context, name string) error {

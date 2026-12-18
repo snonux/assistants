@@ -1,22 +1,29 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../chat/memory.dart';
 import '../models/bot.dart';
 import '../models/catalog.dart';
 import '../net/api.dart';
 import '../state/providers.dart';
 import 'auth_image.dart';
+import 'format.dart';
 import 'modal_area.dart';
 
-void openMemory(BuildContext context, Bot bot) =>
-    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MemoryScreen(bot: bot))));
+/// Opens the bot's memory; with [open] ("family.md", "MEMORY.md") at
+/// that file's editor, as a "Remembered" chip asks.
+void openMemory(BuildContext context, Bot bot, {String open = ''}) => unawaited(
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MemoryScreen(bot: bot, open: open))));
 
-/// A bot's memory: MEMORY.md (the index) first, then the topic files.
+/// A bot's memory: the index (MEMORY.md) first, with how full it is,
+/// then the topic files.
 class MemoryScreen extends ConsumerStatefulWidget {
-  const MemoryScreen({super.key, required this.bot});
+  const MemoryScreen({super.key, required this.bot, this.open = ''});
   final Bot bot;
+  final String open;
 
   @override
   ConsumerState<MemoryScreen> createState() => _MemoryScreenState();
@@ -27,70 +34,59 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
   String? _error;
 
   ApiClient get _api => ref.read(apiProvider)!;
+  Bot get _bot => widget.bot;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_load());
+    unawaited(_load(first: true));
   }
 
-  Future<void> _load() async {
+  Future<void> _load({bool first = false}) async {
     try {
-      final files = await _api.memory(widget.bot.id);
-      // The index on top, topics by name.
-      files.sort(
-        (a, b) => a.name == memoryIndex
-            ? -1
-            : b.name == memoryIndex
-            ? 1
-            : a.name.compareTo(b.name),
-      );
-      if (mounted) setState(() => _files = files);
+      final files = await _api.memory(_bot.id);
+      files.sort((a, b) => a.name.compareTo(b.name));
+      if (!mounted) return;
+      setState(() => _files = files);
+      final wanted = first && widget.open.isNotEmpty
+          ? files.where((f) => f.name == widget.open || f.name == 'memory/${widget.open}').firstOrNull
+          : null;
+      if (wanted != null) await _open(wanted);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
   }
 
   Future<void> _open(NamedText file) async {
-    final saved = await Navigator.of(context).push(
-      MaterialPageRoute<bool>(
-        builder: (_) => MemoryEditor(botId: widget.bot.id, file: file),
-      ),
-    );
-    if (saved == true) await _load();
+    await Navigator.of(context).push(MaterialPageRoute<bool>(builder: (_) => MemoryEditor(bot: _bot, file: file)));
+    if (mounted) await _load();
   }
 
+  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  /// Creates a topic file and its line in the index. Both writes carry
+  /// their precondition: the file must not exist yet, and the line is
+  /// added to the index as it is now ([updateIndex]), not to the copy
+  /// this screen loaded, which the bot may have added to since.
   Future<void> _newTopic() async {
-    final name = await _askTopic();
-    if (name == null) return;
-    // "new": the save fails if the bot created the file meanwhile.
-    await _open(NamedText('memory/$name.md', '', version: 'new'));
-  }
-
-  Future<String?> _askTopic() {
-    final c = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('New topic file'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: 'e.g. health'),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, topicFileName(c.text)), child: const Text('Create')),
-        ],
-      ),
-    );
+    final asked = await askTopic(context);
+    if (asked == null || !mounted) return;
+    final (name, about) = asked;
+    if (!topicName.hasMatch(name)) return _snack('Use letters, digits and dashes.');
+    try {
+      await _api.putMemory(_bot.id, 'memory/$name.md', '# $name\n\n', ifVersion: 'new');
+      await updateIndex(_api, _bot.id, (index) => withIndexLine(index, indexLine(name, about)));
+    } on ApiException catch (e) {
+      if (mounted) _snack(isConflict(e) ? 'There is a file $name.md already.' : e.message);
+    }
+    if (mounted) await _load();
   }
 
   @override
   Widget build(BuildContext context) {
     final files = _files;
     return Scaffold(
-      appBar: AppBar(title: Text('${widget.bot.name}’s memory')),
+      appBar: AppBar(title: Text('What ${_bot.name} remembers')),
       floatingActionButton: FloatingActionButton(
         tooltip: 'New topic file',
         onPressed: _newTopic,
@@ -98,38 +94,134 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
       ),
       body: files == null
           ? Center(child: _error == null ? const CircularProgressIndicator() : Text(_error!))
-          : ListView(
-              children: [
-                for (final f in files)
-                  ListTile(
-                    leading: Icon(f.name == memoryIndex ? Icons.list_alt : Icons.description_outlined),
-                    title: Text(f.name),
-                    subtitle: Text(
-                      f.content.trim().isEmpty ? 'Empty' : f.content.trim(),
-                      maxLines: 2,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    onTap: () => _open(f),
-                  ),
-              ],
-            ),
+          : _list(files),
+    );
+  }
+
+  Widget _list(List<NamedText> files) {
+    final index = files.where((f) => f.name == memoryIndex).firstOrNull ?? const NamedText(memoryIndex, '');
+    final topics = files.where((f) => f.name != memoryIndex).toList();
+    final name = _bot.name;
+    return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
+      Padding(
+        padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+        child: Text('$name reads the index before every answer and opens the topic files when they matter. '
+            'Tell it "remember that…" in a chat, or edit here.'),
+      ),
+      IndexCard(index: index, onTap: () => _open(index)),
+      if (topics.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+          child: Text('Topic files', style: Theme.of(context).textTheme.titleMedium),
+        ),
+      for (final f in topics) _topic(f, index.content),
+    ]);
+  }
+
+  Widget _topic(NamedText f, String index) {
+    final short = f.name.replaceFirst(RegExp(r'^memory/'), '');
+    final text = f.content.trim();
+    return ListTile(
+      leading: const Icon(Icons.description_outlined),
+      title: Text(short),
+      subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (!inIndex(index, short))
+          Text('Not in the index: ${_bot.name} will not find this file. Add a line for it to the index.',
+              style: TextStyle(color: warningColor(context))),
+        Text(text.isEmpty ? 'Empty' : text, maxLines: 2, overflow: TextOverflow.ellipsis),
+      ]),
+      onTap: () => _open(f),
     );
   }
 }
 
-/// A safe file name from what the user typed: lower case, dashes, no
-/// extension; null when nothing usable is left.
-String? topicFileName(String typed) {
-  final name = typed.trim().toLowerCase().replaceAll(RegExp(r'\.md$'), '').replaceAll(RegExp(r'[^a-z0-9_-]+'), '-');
-  final clean = name.replaceAll(RegExp(r'^-+|-+$'), '');
-  return clean.isEmpty ? null : clean;
+/// The index, with how much of its 16 KB is used: past the cap the end
+/// is cut off before the bot sees it.
+class IndexCard extends StatelessWidget {
+  const IndexCard({super.key, required this.index, required this.onTap});
+  final NamedText index;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final size = indexBytes(index.content);
+    final over = size > indexCap;
+    final color = over ? theme.colorScheme.error : (size > indexCap * 0.8 ? warningColor(context) : null);
+    final text = index.content.trim();
+    return Card(
+      margin: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: InkWell(
+        onTap: onTap,
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('The index', style: theme.textTheme.titleSmall),
+            Text(
+                '${(size / 1024).toStringAsFixed(1)} of 16 KB. '
+                        '${over ? 'Too long: the end is cut off before the bot sees it.' : ''}'
+                    .trim(),
+                style: theme.textTheme.bodySmall?.copyWith(color: color)),
+            const SizedBox(height: 6),
+            LinearProgressIndicator(value: (size / indexCap).clamp(0, 1).toDouble(), color: color),
+            const SizedBox(height: 8),
+            Text(text.isEmpty ? 'Empty so far.' : text,
+                maxLines: 6, overflow: TextOverflow.ellipsis, style: theme.textTheme.bodySmall),
+          ]),
+        ),
+      ),
+    );
+  }
 }
 
-/// One memory file as Markdown text, saved only on Save. Emptying a file
-/// asks first: an empty topic file is deleted.
+/// Asks for a new topic's name and its line in the index; null when
+/// cancelled. The name comes back as typed (trimmed, lower case, without
+/// ".md"): the caller refuses an invalid one.
+Future<(String, String)?> askTopic(BuildContext context) {
+  final name = TextEditingController();
+  final about = TextEditingController();
+  return showDialog<(String, String)>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('New topic file'),
+      content: Column(mainAxisSize: MainAxisSize.min, children: [
+        TextField(
+          controller: name,
+          autofocus: true,
+          autocorrect: false,
+          decoration: const InputDecoration(
+              labelText: 'File name', helperText: 'Letters, digits, dashes, for example: family'),
+        ),
+        TextField(
+          controller: about,
+          decoration: const InputDecoration(labelText: 'One line for the index', helperText: 'What is in this file?'),
+        ),
+      ]),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(
+          onPressed: () {
+            final typed = typedTopic(name.text);
+            Navigator.pop(context, typed.isEmpty ? null : (typed, about.text.trim()));
+          },
+          child: const Text('Create'),
+        ),
+      ],
+    ),
+  );
+  // The controllers are not disposed: the closing animation still shows
+  // the fields.
+}
+
+/// One memory file as text, saved only on Save. The bot writes these
+/// files too ("remember that…" in a chat on another device), so a save
+/// says which version it is based on. When the file has changed since,
+/// nothing is written: the file as it is now is shown above the editor,
+/// the user's text stays in the editor, and the next save is based on
+/// what was shown.
 class MemoryEditor extends ConsumerStatefulWidget {
-  const MemoryEditor({super.key, required this.botId, required this.file});
-  final String botId;
+  const MemoryEditor({super.key, required this.bot, required this.file});
+  final Bot bot;
   final NamedText file;
 
   @override
@@ -138,12 +230,16 @@ class MemoryEditor extends ConsumerStatefulWidget {
 
 class _MemoryEditorState extends ConsumerState<MemoryEditor> {
   late final _text = TextEditingController(text: widget.file.content);
-  late String _version = widget.file.version;
+  late String _based = precondition(widget.file);
   bool _busy = false;
 
-  /// The server's text after a save found the file changed by the bot
-  /// (409 conflict); null otherwise. The editor keeps the user's text.
-  String? _theirs;
+  /// The file as it is on the server after a save found it changed
+  /// (409 conflict); null otherwise.
+  NamedText? _theirs;
+
+  ApiClient get _api => ref.read(apiProvider)!;
+  String get _name => widget.file.name;
+  bool get _topic => _name != memoryIndex;
 
   @override
   void dispose() {
@@ -151,72 +247,104 @@ class _MemoryEditorState extends ConsumerState<MemoryEditor> {
     super.dispose();
   }
 
-  Future<bool> _confirmEmpty() async {
-    final topic = widget.file.name != memoryIndex;
+  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  /// Saves or (with empty [content]) deletes; false: not written.
+  Future<bool> _write(String content) async {
+    setState(() => _busy = true);
+    try {
+      await _api.putMemory(widget.bot.id, _name, content, ifVersion: _based);
+      return true;
+    } on ApiException catch (e) {
+      if (!mounted) return false;
+      if (isConflict(e)) {
+        await _conflict();
+      } else {
+        _snack(errorText(e));
+      }
+      if (mounted) setState(() => _busy = false);
+      return false;
+    }
+  }
+
+  /// The file changed meanwhile: load it as it is now to show next to
+  /// the user's text, and base the next save on it, so that save is a
+  /// deliberate overwrite.
+  Future<void> _conflict() async {
+    try {
+      final files = await _api.memory(widget.bot.id);
+      final now = files.where((f) => f.name == _name).firstOrNull ?? NamedText(_name, '');
+      if (!mounted) return;
+      setState(() {
+        _theirs = now;
+        _based = precondition(now);
+      });
+    } on ApiException {
+      if (mounted) _snack('The file changed, and its new text could not be loaded. Try again.');
+    }
+  }
+
+  Future<void> _save() async {
+    // An emptied topic file is a deleted one: asked first, and its
+    // index line goes with it.
+    if (_topic && _text.text.trim().isEmpty) return _delete();
+    final messenger = ScaffoldMessenger.of(context);
+    if (!await _write(_text.text)) return;
+    messenger.showSnackBar(const SnackBar(content: Text('Saved')));
+    if (mounted) Navigator.of(context).pop(true);
+  }
+
+  /// Deletes a topic file, and its line in the index: a line that
+  /// points nowhere misleads the bot.
+  Future<void> _delete() async {
     final ok = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('Empty this file?'),
-        content: Text(topic ? 'An empty topic file is deleted.' : 'The bot loses its memory index.'),
+        title: Text('Delete $_name?'),
+        content: Text('${widget.bot.name} forgets what is in it.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: Text(topic ? 'Delete' : 'Empty')),
+          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Delete')),
         ],
       ),
     );
-    return ok ?? false;
+    if (ok != true || !mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (!await _write('')) return;
+    final short = _name.replaceFirst(RegExp(r'^memory/'), '');
+    try {
+      await updateIndex(_api, widget.bot.id, (index) => withoutIndexLine(index, short));
+    } on ApiException catch (e) {
+      messenger.showSnackBar(
+          SnackBar(content: Text('The file is deleted, but its line is still in the index: ${e.message}')));
+    }
+    if (mounted) Navigator.of(context).pop(true);
   }
 
-  /// Saves (an empty topic file is deleted) on the condition that the
-  /// file is still the version loaded.
-  Future<void> _save() async {
-    final content = _text.text;
-    if (content.trim().isEmpty && widget.file.content.trim().isNotEmpty && !await _confirmEmpty()) return;
-    setState(() => _busy = true);
-    try {
-      await ref
-          .read(apiProvider)!
-          .putMemory(widget.botId, widget.file.name, content.trim().isEmpty ? '' : content, ifVersion: _version);
-      if (mounted) Navigator.of(context).pop(true);
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      if (isConflict(e)) return _conflict();
-      setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
-    }
-  }
-
-  /// The bot changed the file meanwhile: load its text to show next to
-  /// the user's, and take its version, so the next Save is a deliberate
-  /// overwrite.
-  Future<void> _conflict() async {
-    try {
-      final files = await ref.read(apiProvider)!.memory(widget.botId);
-      final now = files.where((f) => f.name == widget.file.name).firstOrNull;
-      if (!mounted) return;
-      setState(() {
-        _theirs = now?.content ?? '';
-        _version = now?.version ?? 'new';
-        _busy = false;
-      });
-    } on ApiException catch (e) {
-      if (!mounted) return;
-      setState(() => _busy = false);
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(errorText(e))));
-    }
+  void _copyMine() {
+    unawaited(Clipboard.setData(ClipboardData(text: _text.text)));
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Your text was copied')));
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(widget.file.name),
-      actions: [TextButton(onPressed: _busy ? null : _save, child: const Text('Save'))],
-    ),
-    body: Padding(
-      padding: const EdgeInsets.all(12),
-      child: Column(
-        children: [
-          if (_theirs != null) _ConflictPanel(theirs: _theirs!, onTake: () => setState(() => _text.text = _theirs!)),
+  Widget build(BuildContext context) {
+    final theirs = _theirs;
+    return Scaffold(
+      appBar: AppBar(title: Text(_name), actions: [
+        if (_topic)
+          IconButton(tooltip: 'Delete file', icon: const Icon(Icons.delete_outline), onPressed: _busy ? null : _delete),
+        TextButton(onPressed: _busy ? null : _save, child: const Text('Save')),
+      ]),
+      body: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Column(children: [
+          if (theirs != null)
+            ConflictPanel(
+              botName: widget.bot.name,
+              now: theirs,
+              onCopyMine: _copyMine,
+              onTake: () => setState(() => _text.text = theirs.content),
+            ),
           Expanded(
             child: ModalArea(
               controller: _text,
@@ -230,48 +358,55 @@ class _MemoryEditorState extends ConsumerState<MemoryEditor> {
               ),
             ),
           ),
-        ],
+        ]),
       ),
-    ),
-  );
+    );
+  }
 }
 
-/// The bot's current text after a conflict, above the user's: Save
-/// again keeps the user's, "Use the bot's text" takes the other.
-class _ConflictPanel extends StatelessWidget {
-  const _ConflictPanel({required this.theirs, required this.onTake});
-  final String theirs;
+/// The file as it is on the server, above the editor, whose text is the
+/// user's and is not touched unless they ask. Worded as in the web UI.
+class ConflictPanel extends StatelessWidget {
+  const ConflictPanel(
+      {super.key, required this.botName, required this.now, required this.onCopyMine, required this.onTake});
+  final String botName;
+  final NamedText now;
+  final VoidCallback onCopyMine;
   final VoidCallback onTake;
 
   @override
   Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
+    final theme = Theme.of(context);
+    final gone = now.version.isEmpty;
     return Container(
       margin: const EdgeInsets.only(bottom: 12),
       padding: const EdgeInsets.all(8),
-      decoration: BoxDecoration(border: Border.all(color: scheme.error), borderRadius: BorderRadius.circular(8)),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const Text('The bot changed this file while you edited it. Its text now:'),
+      decoration:
+          BoxDecoration(border: Border.all(color: theme.colorScheme.error), borderRadius: BorderRadius.circular(8)),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text(gone ? 'This file was deleted while you were editing.' : 'This file changed while you were editing.',
+            style: theme.textTheme.titleSmall),
+        Text(
+            gone
+                ? 'Nothing was saved. Your text is still in the editor below: Save writes it as a new file.'
+                : 'Nothing was saved. $botName (or another window) wrote to it meanwhile. Its text now is shown '
+                    'here, yours is still in the editor below: bring over what you want to keep, then save again. '
+                    'Save then replaces the text shown here.',
+            style: theme.textTheme.bodySmall),
+        if (!gone) ...[
           const SizedBox(height: 6),
           ConstrainedBox(
-            constraints: const BoxConstraints(maxHeight: 160),
+            constraints: const BoxConstraints(maxHeight: 140),
             child: SingleChildScrollView(
-              child: SelectableText(
-                theirs.isEmpty ? '(deleted)' : theirs,
-                style: const TextStyle(fontFamily: 'monospace'),
-              ),
+              child: SelectableText(now.content, style: const TextStyle(fontFamily: 'monospace')),
             ),
           ),
-          Row(
-            children: [
-              const Expanded(child: Text('Save again to keep your text.')),
-              TextButton(onPressed: onTake, child: const Text('Use the bot\'s text')),
-            ],
-          ),
+          Wrap(spacing: 8, children: [
+            TextButton(onPressed: onCopyMine, child: const Text('Copy my text')),
+            TextButton(onPressed: onTake, child: const Text('Use the text shown here')),
+          ]),
         ],
-      ),
+      ]),
     );
   }
 }

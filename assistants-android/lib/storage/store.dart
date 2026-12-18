@@ -59,6 +59,15 @@ const _editorKeysKey = 'editor_keys';
 const _tokenKey = 'token';
 const _passwordKey = 'proxy_password';
 
+/// The key set called [name] ("standard", "vi", "helix"), in the
+/// preferences and in the server's settings alike; null for anything else.
+EditorKeys? editorKeysNamed(Object? name) {
+  for (final k in EditorKeys.values) {
+    if (k.name == name) return k;
+  }
+  return null;
+}
+
 /// Reads and writes [ServerSettings], each part where it belongs.
 class SettingsStore {
   SettingsStore(this._prefs, this._secrets);
@@ -99,10 +108,33 @@ class SettingsStore {
 
   /// "Editor keys": Standard, Vi or Helix for the multi-line text
   /// fields with a hardware keyboard; Standard when unset or unknown.
-  EditorKeys editorKeys() =>
-      EditorKeys.values.firstWhere((k) => k.name == _prefs.getString(_editorKeysKey), orElse: () => EditorKeys.standard);
+  EditorKeys editorKeys() => editorKeysNamed(_prefs.getString(_editorKeysKey)) ?? EditorKeys.standard;
 
   Future<void> setEditorKeys(EditorKeys keys) => _prefs.setString(_editorKeysKey, keys.name);
+
+  /// The unsent text of a chat ([key]: "draft:" and the chat's id, or
+  /// "draft:new:" and the bot's id), kept across restarts.
+  String draft(String key) => _prefs.getString(key) ?? '';
+
+  Future<void> setDraft(String key, String text) async {
+    if (text.isEmpty) {
+      await _prefs.remove(key);
+    } else {
+      await _prefs.setString(key, text);
+    }
+  }
+
+  /// Sign out: the address, the password and the proxy login are gone;
+  /// the next start asks for a server again. "Editor keys" stay.
+  Future<void> forget() async {
+    await _secrets.write(_tokenKey, '');
+    await _secrets.write(_passwordKey, '');
+    await _prefs.remove(_serverKey);
+    // Unsent texts belong to that server's chats.
+    for (final key in _prefs.getKeys().where((k) => k.startsWith('draft:')).toList()) {
+      await _prefs.remove(key);
+    }
+  }
 
   Future<void> save(ServerSettings s) async {
     await _secrets.write(_tokenKey, s.token);

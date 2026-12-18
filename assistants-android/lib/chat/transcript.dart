@@ -9,6 +9,7 @@ library;
 
 import 'package:clock/clock.dart';
 
+import '../models/bot.dart';
 import '../models/json.dart';
 import 'messages.dart';
 import 'phase.dart';
@@ -71,11 +72,16 @@ class RunSettled extends Effect {
 
 /// A tool call while and after it runs.
 class ToolRun {
-  ToolRun(this.name, this.args);
+  ToolRun(this.name, this.args, {this.started});
   final String name;
   final Json args;
   bool done = false;
   bool failed = false;
+
+  /// When it started and ended, as this client watched it; a call read
+  /// back from the history has neither.
+  final DateTime? started;
+  DateTime? ended;
 }
 
 class Transcript {
@@ -95,12 +101,27 @@ class Transcript {
   final tools = <String, ToolRun>{};
 
   bool running = false;
+
+  /// The chat's context size in tokens: what the newest answer that
+  /// says so reports. Null when no answer does (an older server, a new
+  /// chat). From the history too, so it is right after reopening.
+  int? get contextTokens {
+    for (final m in messages.reversed) {
+      final tokens = m.stats?.contextTokens;
+      if (m.role == 'assistant' && tokens != null) return tokens;
+    }
+    return null;
+  }
   DateTime? runStarted;
   Phase phase = Phase.idle;
   DateTime phaseSince = DateTime.fromMillisecondsSinceEpoch(0);
 
   /// The model that answers the next message ("provider/id").
   String model = '';
+
+  /// The chat's thinking level when it has one of its own (/thinking,
+  /// the chat's menu); empty: the bot's.
+  String thinking = '';
   String name = '';
 
   /// Why the last run died (a fatal error); cleared by the next run.
@@ -110,12 +131,15 @@ class Transcript {
   final statuses = <String, String>{};
 
   void _phase(Phase p) {
-    if (p.kind != phase.kind || p.tool != phase.tool || p.seconds != phase.seconds) phaseSince = _now();
+    if (p.kind != phase.kind || p.tool != phase.tool || p.seconds != phase.seconds || p.attempt != phase.attempt) {
+      phaseSince = _now();
+    }
     phase = p;
   }
 
   /// Replaces everything with the stream's "history" opening.
-  void loadHistory(List<Json> entries, {bool running = false, String model = '', String name = '', DateTime? runStarted}) {
+  void loadHistory(List<Json> entries,
+      {bool running = false, String model = '', String thinking = '', String name = '', DateTime? runStarted}) {
     messages
       ..clear()
       ..addAll(entries.map(entryMessage).whereType<Msg>());
@@ -126,6 +150,7 @@ class Transcript {
     this.running = running;
     this.runStarted = running ? (runStarted ?? _now()) : null;
     if (model.isNotEmpty) this.model = model;
+    if (thinking.isNotEmpty) this.thinking = thinking;
     if (name.isNotEmpty) this.name = name;
     _phase(running ? const Phase(PhaseKind.thinking) : Phase.idle);
   }
@@ -162,6 +187,13 @@ class Transcript {
     switch (str(ev, 'type')) {
       case 'model_changed':
         model = str(ev, 'model', model);
+      case 'thinking_changed':
+        // Every device of the chat gets this, so the note is written
+        // here and not where the level was picked.
+        final level = str(ev, 'thinking');
+        if (level.isEmpty) break;
+        thinking = level;
+        messages.add(Msg.note('note', thinkingNote(level)));
       case 'session_info_changed':
         name = str(ev, 'name', name);
       case 'queue_cleared':
@@ -176,7 +208,10 @@ class Transcript {
         messages.add(Msg.note('compaction', 'Earlier messages were summarised to make room.'));
         if (running) _phase(const Phase(PhaseKind.thinking));
       case 'auto_retry_start':
-        _phase(Phase(PhaseKind.retrying, seconds: (integer(ev, 'delayMs') / 1000).round()));
+        _phase(Phase(PhaseKind.retrying,
+            seconds: (integer(ev, 'delayMs') / 1000).round(),
+            attempt: integer(ev, 'attempt', 1),
+            attempts: integer(ev, 'maxAttempts', 3)));
       case 'auto_retry_end':
         _phase(const Phase(PhaseKind.thinking));
     }
@@ -262,7 +297,7 @@ class Transcript {
   void _toolStart(Json ev) {
     final name = str(ev, 'toolName');
     final args = obj(ev, 'args');
-    tools[str(ev, 'toolCallId')] = ToolRun(name, args);
+    tools[str(ev, 'toolCallId')] = ToolRun(name, args, started: _now());
     _phase(Phase(PhaseKind.tool, tool: name, args: args));
   }
 
@@ -271,6 +306,7 @@ class Transcript {
     if (run != null) {
       run.done = true;
       run.failed = flag(ev, 'isError');
+      run.ended ??= _now();
     }
     _phase(const Phase(PhaseKind.thinking));
   }

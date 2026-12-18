@@ -3,6 +3,7 @@ package tui
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/sessions"
@@ -50,8 +51,11 @@ type Item struct {
 	ClientID    string // set for messages typed here
 	State       SendState
 	FailMsg     string
-	echoed      bool
-	open        bool // between message_start and message_end of an echo
+	// FollowUp: sent to wait for the end of the run in flight instead of
+	// steering it; kept so a resend goes the same way.
+	FollowUp bool
+	echoed   bool
+	open     bool // between message_start and message_end of an echo
 	// dupOfHistory marks a kept, unacknowledged message whose text the
 	// reloaded history shows too; see Reset.
 	dupOfHistory bool
@@ -59,6 +63,11 @@ type Item struct {
 	// assistant
 	Thinking string
 	Err      string // the model's error, when the answer ended in one
+	Stopped  bool   // the user stopped the run during this answer
+	// Who answered (pi's provider and model id) and the server's
+	// figures of this message, one request to the model.
+	Provider, Model string
+	Stats           *sessions.Stats
 
 	// tool
 	ToolName string
@@ -67,6 +76,10 @@ type Item struct {
 	Output   string
 	IsError  bool
 	Finished bool
+	// Started and Took time a call that this client watched; a call
+	// from the history has neither (the session file keeps no times).
+	Started time.Time
+	Took    time.Duration
 }
 
 // Transcript reduces history entries and stream events to Items.
@@ -74,6 +87,19 @@ type Transcript struct {
 	Items   []Item
 	Running bool // between agent_start and agent_settled
 	cur     int  // index of the assistant item being streamed, or -1
+	// Context is the chat's context size in tokens: that of the newest
+	// answer. 0: not known, as before the first answer and after a
+	// compaction (it shrinks the context by an amount nobody reports).
+	Context int64
+	// Now is the clock for tool durations; nil means time.Now.
+	Now func() time.Time
+}
+
+func (t *Transcript) now() time.Time {
+	if t.Now != nil {
+		return t.Now()
+	}
+	return time.Now()
 }
 
 // NewTranscript returns an empty transcript.
@@ -82,6 +108,9 @@ func NewTranscript() *Transcript { return &Transcript{cur: -1} }
 // message is the part of a pi message the reducer reads.
 type message struct {
 	Role         string          `json:"role"`
+	Provider     string          `json:"provider"`
+	Model        string          `json:"model"`
+	Stats        *sessions.Stats `json:"stats"`
 	Content      json.RawMessage `json:"content"`
 	Attachments  []Attachment    `json:"attachments"`
 	StopReason   string          `json:"stopReason"`
@@ -110,6 +139,7 @@ func parseMessage(raw json.RawMessage) message {
 	var m message
 	_ = json.Unmarshal(raw, &m)
 	m.ErrorMessage = client.Printable(m.ErrorMessage)
+	m.Provider, m.Model = client.Printable(m.Provider), client.Printable(m.Model)
 	m.ToolName = client.Printable(m.ToolName)
 	m.Command = client.Printable(m.Command)
 	m.Output = client.Printable(m.Output)
@@ -157,7 +187,7 @@ func (t *Transcript) Reset(entries []sessions.Entry) {
 			keep = append(keep, it)
 		}
 	}
-	*t = Transcript{cur: -1}
+	*t = Transcript{cur: -1, Now: t.Now}
 	t.LoadEntries(entries)
 	for _, it := range keep {
 		it.dupOfHistory = t.recentUser(it.Text)
@@ -182,7 +212,8 @@ func (t *Transcript) LoadEntries(entries []sessions.Entry) {
 	for _, e := range entries {
 		switch e.Type {
 		case "compaction":
-			t.notice("compaction-"+e.ID, "earlier messages were summarised")
+			t.notice("compaction-"+e.ID, textCompacted)
+			t.Context = 0
 		case "custom_message":
 			if text := client.Printable(sessions.Text(e.Message)); text != "" {
 				t.notice("custom-"+e.ID, text)
@@ -234,10 +265,16 @@ func (t *Transcript) finishAssistant(idx int, id string, m message) {
 		it.Thinking = thinking
 	}
 	it.Done = true
+	if m.Model != "" {
+		it.Provider, it.Model = m.Provider, m.Model
+	}
+	if it.Stats = m.Stats; m.Stats != nil && m.Stats.ContextTokens > 0 {
+		t.Context = m.Stats.ContextTokens
+	}
 	if m.StopReason == "error" {
 		it.Err = m.ErrorMessage
 		if it.Err == "" {
-			it.Err = "the model returned an error"
+			it.Err = "The model returned an error."
 		}
 	}
 	for _, b := range m.blocks() {
@@ -264,6 +301,9 @@ func (t *Transcript) ensureTool(id, name string, args json.RawMessage) *Item {
 // endTool pairs a result with its call by id.
 func (t *Transcript) endTool(id, name string, args json.RawMessage, output string, isErr bool) {
 	it := t.ensureTool(id, name, args)
+	if !it.Started.IsZero() && it.Took == 0 {
+		it.Took = max(t.now().Sub(it.Started), time.Nanosecond)
+	}
 	it.Output, it.IsError, it.Finished = output, isErr, true
 }
 
@@ -298,7 +338,7 @@ func (t *Transcript) Apply(ev Event) Result {
 	case "agent_start":
 		t.Running = true
 	case "agent_settled":
-		t.settle()
+		t.settle(ev.Aborted)
 		res.Settled = true
 	case "message_start":
 		t.messageStart(parseMessage(ev.Message), ev.ClientID)
@@ -309,20 +349,26 @@ func (t *Transcript) Apply(ev Event) Result {
 	case "tool_execution_start":
 		it := t.ensureTool(ev.ToolCallID, ev.ToolName, ev.Args)
 		it.Finished = false
+		if it.Started.IsZero() {
+			it.Started = t.now()
+		}
 	case "tool_execution_update":
 		if out := resultText(ev.PartialResult); out != "" {
 			t.ensureTool(ev.ToolCallID, ev.ToolName, ev.Args).Output = out
 		}
 	case "tool_execution_end":
 		t.endTool(ev.ToolCallID, ev.ToolName, ev.Args, resultText(ev.Result), ev.IsError)
-	case "compaction_start":
-		t.notice("compaction", "compacting the chat…")
 	case "compaction_end":
-		t.notice("compaction", "chat compacted")
-	case "auto_retry_start":
-		t.notice("retry", "the model failed; retrying…")
-	case "auto_retry_end":
-		t.dropNotice("retry")
+		// (While it runs, and while the provider is retried, the status
+		// line says so: those are states, not parts of the conversation.)
+		// The line goes where the conversation stands now, so an earlier
+		// one of this session is replaced by it.
+		t.dropNotice("compaction")
+		t.notice("compaction", textCompacted)
+		t.Context = 0
+	case "thinking_changed":
+		t.dropNotice("thinking")
+		t.notice("thinking", thinkingNote(ev.Thinking))
 	case "queue_cleared":
 		res.Restored = t.restoreQueued()
 	}
@@ -339,9 +385,17 @@ func (t *Transcript) dropNotice(key string) {
 	}
 }
 
-// settle ends the run: nothing streams any more.
-func (t *Transcript) settle() {
+// settle ends the run: nothing streams any more. A run the user
+// stopped marks its last answer, so the cut-off text is not taken for
+// the whole answer.
+func (t *Transcript) settle(aborted bool) {
 	t.Running = false
+	for i := len(t.Items) - 1; aborted && i >= 0 && !delivered(t.Items[i]); i-- {
+		if t.Items[i].Kind == KindAssistant {
+			t.Items[i].Stopped = true
+			break
+		}
+	}
 	if t.cur >= 0 && t.cur < len(t.Items) {
 		t.Items[t.cur].Done = true
 	}
@@ -549,3 +603,39 @@ func (t *Transcript) LastAnswer() string {
 
 // RemoveNotice deletes the notice with this key.
 func (t *Transcript) RemoveNotice(key string) { t.dropNotice(key) }
+
+// MarkFollowUp records that a local message was sent as a follow-up.
+func (t *Transcript) MarkFollowUp(clientID string) {
+	if it := t.local(clientID); it != nil {
+		it.FollowUp = true
+	}
+}
+
+// LastFailed returns the newest message of this client that was not
+// sent, or nil.
+func (t *Transcript) LastFailed() *Item {
+	for i := len(t.Items) - 1; i >= 0; i-- {
+		if t.Items[i].Kind == KindUser && t.Items[i].State == Failed {
+			return &t.Items[i]
+		}
+	}
+	return nil
+}
+
+// Unanswered returns the last message of the conversation if it is a
+// question nothing answered: the run was interrupted (a restart, a
+// crash) and its partial answer was never saved. Lines of the client's
+// own after it do not count; a message still on its way does.
+func (t *Transcript) Unanswered() *Item {
+	for i := len(t.Items) - 1; i >= 0; i-- {
+		it := &t.Items[i]
+		switch {
+		case it.Kind == KindNotice:
+			continue
+		case delivered(*it) && it.State != Failed:
+			return it
+		}
+		return nil
+	}
+	return nil
+}

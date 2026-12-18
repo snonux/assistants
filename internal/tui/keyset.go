@@ -9,6 +9,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-runewidth"
 
+	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/modal"
 )
 
@@ -244,14 +245,60 @@ func (m *Model) copyToClipboard(text string) tea.Cmd {
 	return func() tea.Msg { _, _ = out.Write([]byte(seq)); return nil }
 }
 
-// keysCommand is /keys [standard|vi|helix].
+// loadSettings asks the server for the editor keys, unless this
+// machine's config file names its own: then the file wins here. A
+// server that does not answer (or has no settings yet) leaves the
+// standard keys, without a word: nothing the user asked for failed.
+func (m *Model) loadSettings() tea.Cmd {
+	if m.opts.EditorKeys != "" {
+		return nil
+	}
+	return func() tea.Msg {
+		set, err := m.be.Settings()
+		if err != nil {
+			return settingsMsg{}
+		}
+		return settingsMsg{keys: set.EditorKeys}
+	}
+}
+
+// onSettings applies the server's keys. A /keys typed before the
+// answer came is newer and stays.
+func (m *Model) onSettings(msg settingsMsg) {
+	if _, ok := parseKeysetName(msg.keys); ok && !m.keysChosen {
+		m.setKeys(msg.keys)
+	}
+}
+
+// parseKeysetName reports whether name is one of the three key sets.
+func parseKeysetName(name string) (string, bool) {
+	switch name {
+	case "standard", "vi", "helix":
+		return name, true
+	}
+	return "", false
+}
+
+// saveKeys sends the choice to the server, so that it is there at the
+// next start and in the other clients.
+func (m *Model) saveKeys(name string) tea.Cmd {
+	return func() tea.Msg {
+		_, err := m.be.PutSettings(client.Settings{EditorKeys: name})
+		return keysSavedMsg{err: err}
+	}
+}
+
+// keysCommand is /keys [standard|vi|helix]. The choice applies at once
+// and is saved on the server; if that fails it still holds for this
+// run, and a notice says so.
 func (m *Model) keysCommand(arg string) tea.Cmd {
 	switch arg {
 	case "":
 		return m.setNotify("editor keys: "+m.keysName()+" (/keys standard|vi|helix)", 5*time.Second)
 	case "standard", "vi", "helix":
 		m.setKeys(arg)
-		return m.setNotify("editor keys: "+arg, 4*time.Second)
+		m.keysChosen = true
+		return tea.Batch(m.setNotify("editor keys: "+arg, 4*time.Second), m.saveKeys(arg))
 	}
 	return m.setNotify("usage: /keys standard|vi|helix", 4*time.Second)
 }

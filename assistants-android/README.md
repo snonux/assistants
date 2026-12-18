@@ -20,12 +20,24 @@ per open chat.
 - **Streaming chats.** The answer is Markdown, rendered as it arrives
   (code blocks scroll sideways and have a copy button, tables scroll,
   links open in the browser, raw HTML is never rendered). Under a pending
-  answer a status line says what happens ("Waking Ada…", "Reading the
-  conversation, about 24 s", "Thinking…", "Searching the web…"), with the
-  elapsed time after 3 s, and Stop. Tool calls fold into one line per
-  answer ("Searched the web · read 2 pages ▸"); thinking into "Thought ▸".
-- **Never blocked.** A message sent while the bot answers is queued; Stop
-  ends the run and puts queued messages back in the composer. A lost
+  answer a status line says what happens ("Waking up…", "Reading the
+  conversation, about 24 s…", "Thinking…", "Searching the web…", "The
+  provider is busy. Retry 1 of 3 in 4 s…"), with the elapsed time after
+  3 s, and Stop. Tool calls fold into one line per answer ("Searched the
+  web · read 2 pages ▸"), in the web UI's words; unfolded, each call is a
+  row with what it did, how long it took, and its result (or what went
+  wrong) behind another tap. Thinking folds into "Thought about it ▸".
+  Under the answer a chip per page read opens it in the browser, and
+  "Remembered → family.md" opens the bot's memory at that file.
+  A small line under each answer names the model that wrote it and how
+  fast it was ("gemma4 31B · 42 tok/s · first token 0.8 s"), and a line
+  under the title says how full the chat's context is ("Context 12.3k /
+  128k (10%)"), as far as the server reports them.
+- **Never blocked.** A message sent while the bot answers is queued and
+  read after the current step; a long press on Send offers "Send after
+  this answer" instead. Stop ends the run and puts queued messages back
+  in the composer. What you typed and did not send is kept per chat, also
+  across a restart of the app. A lost
   connection reconnects (at once when the app returns to the front, else
   after 0, 1, 2, 4, 8, then every 15 s) and resumes the run where it left
   off; unsent messages go out again with the same id, so the server never
@@ -33,7 +45,19 @@ per open chat.
 - **Attachments.** Files, gallery pictures, and the camera (photos are
   scaled to at most 2000 px, JPEG quality 85, before upload). "Estimate
   calories" sends `/nutrition` with the photo. If the chat's model cannot
-  see images, an amber line offers to switch the chat to one that can.
+  see images, an amber line offers to switch the chat to one that can
+  (never a simulated one). A picture pasted from the clipboard or sent by
+  the keyboard is attached; a paste of more than 20000 characters becomes
+  the file `pasted.txt`. A document in which no text was found says so
+  on its chip. In the conversation a tap shows a sent picture full
+  screen and opens a sent file (text is shown, anything else is saved
+  with the system's "save as").
+- **Slash commands** complete as you type: every command that contains
+  the word, those that start with it first; the model ids after `/model `
+  and the levels after `/thinking ` (or `/effort `).
+- **An empty chat** offers four starters and the camera.
+- **Search** in the chat list; a hit opens its chat at that message and
+  marks it for a moment.
 - **Share into a chat** from any app: text, links, pictures, PDFs, several
   files. Pick the bot and "New chat" or "Continue last"; the content lands
   in the composer and is only sent when you send it.
@@ -48,12 +72,24 @@ per open chat.
   messages asks: "Continue this conversation" (the new model reads it) or
   "Start fresh" (a new chat with that model; the earlier messages stay on
   screen above a divider, not in the context, for this visit). A draft
-  just switches.
+  just switches. "Thinking level" in the chat's menu sets how much the
+  model reasons in this chat from the next message on (as `/thinking`
+  does); a change, from any device, is a quiet "Thinking: high" in the
+  conversation.
 - **Bots and memory.** Create, edit, duplicate and delete bots (persona,
-  model, thinking level, web access, skills, colour, avatar). Read and
-  correct a bot's memory files. The bot writes them too: a save names
-  the version it loaded, and if the bot changed the file meanwhile the
-  editor shows the bot's text above yours; save again to keep yours.
+  model, thinking level, web access, tools, skills, colour, avatar);
+  "Tools" is one of three sets (everything, no shell, chat only), a set
+  made elsewhere is kept. Read and correct a bot's memory: the index
+  with how much of its 16 KB is used, then the topic files, flagged when
+  the index does not name them. A new topic file gets its line in the
+  index, a deleted one loses it. The bot writes these files too: a save
+  names the version it loaded, and if the file changed meanwhile nothing
+  is saved and the editor shows the file's text above yours ("Copy my
+  text", "Use the text shown here"); save again to replace it.
+- **Files.** "Files" in the bot editor browses what the bot has written
+  in its home, read-only; a file is shown or saved.
+- **Skills and prompts** (the book button on the home screen): read,
+  change, add and delete the skills and the slash-command prompts.
 - Light and dark follow the system. Icon buttons have TalkBack labels.
 
 The app keeps no background service and shows no notifications: chats
@@ -61,18 +97,26 @@ live on the server, so the app can let Android close its socket.
 
 ## Editor keys
 
-Settings → "Editor keys" switches the message box, the persona and the
-memory file editor between Standard (the default), Vi and Helix keys.
+Settings → "Editor keys" switches the message box, the persona, the
+memory file editor and the skill and prompt editor between Standard (the default), Vi and Helix keys.
 They only apply to a hardware keyboard: the on-screen keyboard and IME
 composition are never intercepted, and without a hardware keyboard
-nothing changes. The setting is stored on the phone and applies at once.
+nothing changes. The setting applies at once and follows you: the server
+keeps it, so the web UI and your other devices use the same keys, and the
+app takes the server's value when it connects. The phone keeps a copy for
+when the server cannot be reached; a server too old to keep settings
+leaves the choice on the phone.
 
 The fields start in insert mode, so typing works as before. Esc goes to
 normal mode, and a small indicator above the field shows NORMAL, INSERT,
 VISUAL (Vi) or NOR, INS, SEL (Helix), with a count or operator still
-being typed. A hardware Enter in insert mode still types a line break, as
-it always did; in normal mode it sends the message. After a message is
-sent the box is back in insert mode.
+being typed. After a message is sent the box is back in insert mode.
+
+In the message box a hardware Enter sends, Shift+Enter is a line break
+and Alt+Enter sends "after this answer", with every key set (in Vi and
+Helix: in insert mode, and Enter in normal mode sends too). The
+on-screen keyboard's Enter stays a line break. The other editors
+(persona, memory, skills and prompts) keep Enter as a line break.
 
 Vi: h j k l, w b e W B E, 0 ^ $, gg G, f t F T and ;, counts; i a I A o
 O; x X D dd d{motion}, s S C cc c{motion}, yy Y y{motion}, p P, r, J, u,
@@ -107,7 +151,9 @@ refused for a few seconds), so the message for a refused password says
 to wait a minute. **Save** stores the settings without testing. Both
 passwords are kept in Android's keystore-backed storage; the address and
 the proxy user name in shared preferences.
-Change them later under Settings (the button on the home screen).
+Change them later under Settings (the button on the home screen);
+"Sign out" there makes the app forget the server, its passwords and the
+unsent texts. A refused password is reported in the server's own words.
 
 ## Layout
 
@@ -118,7 +164,7 @@ Change them later under Settings (the button on the home screen).
 | `lib/models/` | The API's JSON as Dart types, read leniently. |
 | `lib/platform/` | File, gallery and camera pickers, image downscaling, the share sheet and speech channel. |
 | `lib/state/`, `lib/storage/` | Riverpod providers; preferences and the keystore. |
-| `lib/ui/` | Setup, home, chat (`lib/ui/chat/`), bot editor, memory, share sheet. |
+| `lib/ui/` | Setup, home, chat (`lib/ui/chat/`), bot editor, memory, the library, the file browser and viewer, share sheet. |
 | `android/.../MainActivity.kt` | The one platform channel: shares in and out, and whether a speech recogniser exists. |
 | `test/` | Unit tests (reducer, protocol, session) and widget tests on a scripted fake server (`test/fakes.dart`, `test/harness.dart`). |
 | `test_e2e/` | The client code over real sockets against a running server. |

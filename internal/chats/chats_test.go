@@ -651,3 +651,26 @@ func TestSweep(t *testing.T) {
 	}
 	next(t, sub2, "agent_settled")
 }
+
+// /thinking changes the level for the chat and every client hears it;
+// a word that is no level is the request's fault, and a running chat
+// is busy.
+func TestThinkingLevel(t *testing.T) {
+	m, _, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	a, _ := c.Subscribe(0, "")
+	if err := c.SetThinking(context.Background(), " High "); err != nil {
+		t.Fatal(err)
+	}
+	if ev := next(t, a, "thinking_changed"); !strings.Contains(string(ev.Data), `"thinking":"high"`) {
+		t.Errorf("%s", ev.Data)
+	}
+	if err := c.SetThinking(context.Background(), "enormous"); !ErrInvalid(err) {
+		t.Errorf("an unknown level: %v", err)
+	}
+	_, _ = c.Prompt(context.Background(), "hold", nil, false)
+	next(t, a, "agent_start")
+	if err := c.SetThinking(context.Background(), "low"); !ErrBusy(err) {
+		t.Errorf("while answering: %v", err)
+	}
+}

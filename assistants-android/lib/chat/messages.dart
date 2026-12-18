@@ -32,6 +32,86 @@ class Block {
   }
 }
 
+/// What the server measured of one answer (`stats` on an assistant
+/// message, docs/API.md). Every figure is optional: the server leaves
+/// out what it cannot compute, and so null here means "not known".
+class AnswerStats {
+  const AnswerStats({
+    this.ttftMs,
+    this.durationMs,
+    this.outputTokens,
+    this.tokensPerSecond,
+    this.prefillTokensPerSecond,
+    this.contextTokens,
+  });
+
+  /// From the request's start to the end of the message, and the tokens
+  /// written in it: what an answer of several requests is summed from.
+  final num? durationMs;
+  final num? outputTokens;
+
+  /// Time to the first token, in milliseconds.
+  final num? ttftMs;
+
+  /// Output speed.
+  final num? tokensPerSecond;
+
+  /// How fast the model read its input.
+  final num? prefillTokensPerSecond;
+
+  /// The size of the chat's context after this answer.
+  final int? contextTokens;
+
+  /// Null when the message has no usable `stats`. A figure that is not
+  /// a number, or is negative, counts as absent.
+  static AnswerStats? fromMessage(Json m) {
+    final s = obj(m, 'stats');
+    num? n(String key) {
+      final v = s[key];
+      return v is num && v >= 0 ? v : null;
+    }
+
+    final stats = AnswerStats(
+      ttftMs: n('ttft_ms'),
+      durationMs: n('duration_ms'),
+      outputTokens: n('output_tokens'),
+      tokensPerSecond: n('tokens_per_second'),
+      prefillTokensPerSecond: n('prefill_tokens_per_second'),
+      contextTokens: n('context_tokens')?.toInt(),
+    );
+    return stats.isEmpty ? null : stats;
+  }
+
+  bool get isEmpty =>
+      ttftMs == null && tokensPerSecond == null && prefillTokensPerSecond == null && contextTokens == null;
+
+  /// The figures of one answer from those of its requests (an answer
+  /// with tool calls is several), summed as the web UI does
+  /// (web/src/transcript.ts answerFigures): the speed is all tokens
+  /// written over all the time spent writing, not the last request's
+  /// alone (a closing line of ten tokens says little); the first token
+  /// and the prefill speed are the first request's, the wait after
+  /// sending and the one prompt read cold. Null without any request.
+  static AnswerStats? ofAnswer(List<AnswerStats> requests) {
+    if (requests.isEmpty) return null;
+    num written = 0, ms = 0;
+    for (final r in requests) {
+      final speed = r.tokensPerSecond ?? 0, tokens = r.outputTokens ?? 0, took = r.durationMs ?? 0;
+      if (speed == 0 || tokens == 0 || took == 0) continue;
+      written += tokens;
+      ms += took - (r.ttftMs ?? 0);
+    }
+    return AnswerStats(
+      ttftMs: requests.first.ttftMs,
+      // A lone request that gives its speed but not what it is made of
+      // keeps it.
+      tokensPerSecond: ms > 0 ? written / ms * 1000 : (requests.length == 1 ? requests.first.tokensPerSecond : null),
+      prefillTokensPerSecond: requests.first.prefillTokensPerSecond,
+      contextTokens: requests.last.contextTokens,
+    );
+  }
+}
+
 /// A message of any role: user, assistant, toolResult, bashExecution, and
 /// two of the app's own for entries that are not messages: "custom"
 /// (an extension's message) and "compaction".
@@ -45,6 +125,9 @@ class Msg {
     this.isError = false,
     this.stopReason = '',
     this.errorMessage = '',
+    this.provider = '',
+    this.model = '',
+    this.stats,
     this.entryId = '',
     this.command = '',
   }) : blocks = blocks ?? [];
@@ -61,6 +144,19 @@ class Msg {
   /// assistant: stop, toolUse, error, aborted (or pending while streaming).
   String stopReason;
   final String errorMessage;
+
+  /// assistant: who wrote it, as pi names them ("ollama-cloud",
+  /// "gemma4:31b-cloud"). Empty from a server that does not say.
+  final String provider;
+  final String model;
+
+  /// The writer as /api/models names it: "provider/model"; empty when
+  /// the message does not say.
+  String get modelId => model.isEmpty || provider.isEmpty ? model : '$provider/$model';
+
+  /// assistant: the server's measurements, once the answer has ended.
+  final AnswerStats? stats;
+
   final String entryId;
 
   /// bashExecution: the command the user ran.
@@ -80,6 +176,12 @@ class Msg {
   String get thinking =>
       blocks.where((b) => b.kind == BlockKind.thinking).map((b) => b.text).where((t) => t.isNotEmpty).join('\n\n');
 
+  /// toolResult: what the tool returned, for display: its text, with
+  /// images named.
+  String get resultText => blocks
+      .map((b) => b.kind == BlockKind.text ? b.text : (b.kind == BlockKind.image ? '[image]' : ''))
+      .join('\n');
+
   Iterable<Block> get toolCalls => blocks.where((b) => b.kind == BlockKind.toolCall);
 
   factory Msg.fromJson(Json m, {String entryId = ''}) {
@@ -98,6 +200,9 @@ class Msg {
       isError: flag(m, 'isError'),
       stopReason: str(m, 'stopReason'),
       errorMessage: str(m, 'errorMessage'),
+      provider: str(m, 'provider'),
+      model: str(m, 'model'),
+      stats: AnswerStats.fromMessage(m),
       entryId: entryId,
       command: str(m, 'command'),
     );

@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 
 	"github.com/snonux/assistants/internal/client"
@@ -25,17 +26,22 @@ func memoryName(arg string) string {
 	return "memory/" + arg
 }
 
-// runMemory implements `assistants memory <bot> [file] [--edit]`.
+// runMemory implements `assistants memory <bot> [file] [--edit]`, and
+// `--new <topic>` and `--rm <topic>`, which keep the index in step with
+// the topic files as the web UI's memory page does.
 func runMemory(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("memory", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	edit := fs.Bool("edit", false, "open the file in $EDITOR and save the result")
+	newTopic := fs.String("new", "", "create this topic file and its line in the index")
+	about := fs.String("about", "", "with --new: the index line's text (what is in the file)")
+	rm := fs.String("rm", "", "delete this topic file and its line in the index")
 	words, err := parseInterleaved(fs, args)
 	if err != nil {
 		return err
 	}
-	if len(words) < 1 || len(words) > 2 {
-		return usagef("usage: assistants memory <bot> [file] [--edit]")
+	if len(words) < 1 || len(words) > 2 || ((*newTopic != "" || *rm != "") && (len(words) != 1 || *edit)) || (*newTopic != "" && *rm != "") {
+		return usagef("usage: assistants memory <bot> [file] [--edit] | --new <topic> [--about text] | --rm <topic>")
 	}
 	c, err := connect()
 	if err != nil {
@@ -45,6 +51,12 @@ func runMemory(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if err != nil {
 		return err
 	}
+	switch {
+	case *newTopic != "":
+		return newMemoryTopic(c, bot.ID, *newTopic, *about, stdout)
+	case *rm != "":
+		return removeMemoryTopic(c, bot.ID, *rm, stdout)
+	}
 	files, err := c.Memory(bot.ID)
 	if err != nil {
 		return err
@@ -52,7 +64,70 @@ func runMemory(args []string, stdin io.Reader, stdout, stderr io.Writer) error {
 	if *edit {
 		return editMemory(c, bot.ID, memoryName(strings.Join(words[1:], "")), files, stdout)
 	}
+	if len(words) == 1 {
+		for _, w := range client.MemoryWarnings(files, bot.Name) {
+			fmt.Fprintln(stderr, client.Printable(w))
+		}
+	}
 	return printMemoryFiles(files, words[1:], bot.Name, stdout)
+}
+
+// topicOf turns "family", "family.md" or "memory/family.md" into
+// "family", and refuses what cannot be a topic file.
+func topicOf(arg string) (string, error) {
+	name := strings.TrimSuffix(strings.TrimPrefix(strings.ToLower(strings.TrimSpace(arg)), "memory/"), ".md")
+	if !client.ValidTopic(name) {
+		return "", usagef("Use letters, digits and dashes.")
+	}
+	return name, nil
+}
+
+// newMemoryTopic creates a topic file and its line in the index. Both
+// writes carry their precondition: the file must not exist yet, and
+// the line is added to the index as it is now, which the bot may have
+// written to a moment ago.
+func newMemoryTopic(c *client.Client, botID, arg, about string, out io.Writer) error {
+	name, err := topicOf(arg)
+	if err != nil {
+		return err
+	}
+	if _, err := c.PutMemoryIf(botID, "memory/"+name+".md", "# "+name+"\n\n", client.NewMemoryFile); err != nil {
+		if client.IsConflict(err) {
+			return fmt.Errorf("there is a file %s.md already", name)
+		}
+		return err
+	}
+	line := client.IndexLine(name, strings.TrimSpace(about))
+	if err := c.UpdateIndex(botID, func(index string) string { return client.WithIndexLine(index, line) }); err != nil {
+		return fmt.Errorf("memory/%s.md was created, but its line is not in the index: %w", name, err)
+	}
+	fmt.Fprintf(out, "created memory/%s.md and its line in the index\n", name)
+	return nil
+}
+
+// removeMemoryTopic deletes a topic file (the server deletes a file
+// that is written empty) and the index lines that link to it.
+func removeMemoryTopic(c *client.Client, botID, arg string, out io.Writer) error {
+	name, err := topicOf(arg)
+	if err != nil {
+		return err
+	}
+	files, err := c.Memory(botID)
+	if err != nil {
+		return err
+	}
+	file := "memory/" + name + ".md"
+	if !slices.ContainsFunc(files, func(f client.MemoryFile) bool { return f.Name == file }) {
+		return fmt.Errorf("there is no memory file %s", file)
+	}
+	if err := c.PutMemory(botID, file, ""); err != nil {
+		return err
+	}
+	if err := c.UpdateIndex(botID, func(index string) string { return client.WithoutIndexLine(index, name+".md") }); err != nil {
+		return fmt.Errorf("the file is deleted, but its line is still in the index: %w", err)
+	}
+	fmt.Fprintf(out, "deleted %s and its line in the index\n", file)
+	return nil
 }
 
 // printMemoryFiles prints one file as it is, or all of them with

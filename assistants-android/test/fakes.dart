@@ -62,6 +62,9 @@ class FakeChat {
   final String id;
   String name;
   String model = 'ollama-cloud/vision-model';
+
+  /// The chat's own thinking level; empty: the bot's.
+  String thinking = '';
   final entries = <Json>[];
   final log = <Json>[];
   int seq = 0;
@@ -71,6 +74,29 @@ class FakeChat {
 
 class FakeServer implements Transport {
   String token = 'tok';
+
+  /// The library: skills and prompts by name.
+  final library = <String, Map<String, String>>{
+    'skills': {'nutrition': '---\ndescription: Calories from photos\n---\n'},
+    'prompts': {'remember': '---\ndescription: Remember something\n---\nRemember: \$@'},
+  };
+
+  /// The agent's home for GET /api/files: a directory is a map of its
+  /// entries' names to nothing (see [dir]), a file is its bytes; both
+  /// under their full path.
+  final files = <String, Object>{};
+
+  /// Puts a file into [files], and its directories.
+  void addFile(String path, List<int> bytes) {
+    files[path] = bytes;
+    var child = path;
+    while (child.contains('/')) {
+      final parent = child.substring(0, child.lastIndexOf('/'));
+      final entries = (files[parent] ??= <String, Object>{}) as Map<String, Object>;
+      entries[child.substring(parent.length + 1)] = files[child]!;
+      child = parent;
+    }
+  }
 
   /// Set: the reverse proxy wants this basic-auth user, with [proxyPassword].
   String? proxyUser;
@@ -103,6 +129,21 @@ class FakeServer implements Transport {
 
   /// When true, the server cannot be reached at all.
   bool offline = false;
+
+  /// The person's settings; null is a server from before /api/settings
+  /// (404).
+  Json? settings = {'editor_keys': 'standard'};
+
+  /// A status for PUT /api/settings instead of doing it.
+  int? settingsStatus;
+
+  /// What an upload answers as `extracted`: false is a document
+  /// without text (a scan).
+  bool extracted = true;
+
+  /// Added to every assistant message [answer] sends, e.g. pi's
+  /// `provider` and `model`.
+  Json answerFields = {};
 
   /// A status for PUT …/model instead of doing it (a failing switch).
   int? modelStatus;
@@ -171,7 +212,7 @@ class FakeServer implements Transport {
     }
     if (url.path == '/healthz') return HttpReply(200, utf8.encode('ok\n'));
     if (headers['X-Assistants-Token'] != token) {
-      return HttpReply(401, utf8.encode('{"error":"authentication required","code":"auth"}'),
+      return HttpReply(401, utf8.encode('{"error":"wrong password, or too many wrong tries: wait a minute","code":"auth"}'),
           {'content-type': 'application/json'});
     }
     if (body != null && onProgress != null) {
@@ -192,17 +233,58 @@ class FakeServer implements Transport {
     if (key == 'GET api/bots') return _json({'bots': bots});
     if (key == 'POST api/bots') return _createBot(_decode(body));
     if (key == 'GET api/models') return _json({'models': models});
-    if (key == 'GET api/skills') {
-      return _json({
-        'skills': [
-          {'name': 'nutrition', 'content': '---\ndescription: Calories from photos\n---\n'},
-        ]
-      });
-    }
+    if (key == 'GET api/settings' || key == 'PUT api/settings') return _settings(method, body);
+    if (p.length >= 2 && library.containsKey(p[1])) return _library(method, p[1], p.length > 2 ? p[2] : null, body);
+    if (key == 'GET api/files') return _files(url.queryParameters['path'] ?? '');
     if (key == 'POST api/uploads') return _upload(body!);
     if (p.length == 3 && p[1] == 'uploads') return HttpReply(200, uploads[p[2]] ?? const []);
     if (p.length >= 3 && p[1] == 'bots') return _botRoute(method, p.sublist(2), url, body);
     return _notFound;
+  }
+
+  /// GET and PUT /api/settings: a PUT changes the fields it names and
+  /// refuses editor keys the server does not know.
+  HttpReply _settings(String method, Uint8List? body) {
+    final now = settings;
+    if (now == null) return _notFound;
+    if (method == 'GET') return _json(now);
+    if (settingsStatus != null) return _json({'error': 'the settings were not saved', 'code': 'failed'}, settingsStatus!);
+    final fields = _decode(body);
+    if (!const ['standard', 'vi', 'helix', null].contains(fields['editor_keys'])) {
+      return _json({'error': 'unknown editor keys', 'code': 'bad_request'}, 400);
+    }
+    now.addAll(fields);
+    return _json(now);
+  }
+
+  /// GET /api/skills and /api/prompts, PUT and DELETE of one of them.
+  HttpReply _library(String method, String kind, String? name, Uint8List? body) {
+    final list = library[kind]!;
+    if (method == 'GET' && name == null) {
+      return _json({
+        kind: [
+          for (final e in list.entries) {'name': e.key, 'content': e.value},
+        ]
+      });
+    }
+    if (name == null) return _notFound;
+    if (method == 'PUT') list[name] = _decode(body)['content'] as String;
+    if (method == 'DELETE' && list.remove(name) == null) return _notFound;
+    return _json({'ok': true});
+  }
+
+  /// GET /api/files: a directory's entries, or a file's bytes.
+  HttpReply _files(String path) {
+    final at = files[path];
+    if (at is List<int>) return HttpReply(200, at);
+    if (at is! Map<String, Object>) return _notFound;
+    return _json({
+      'path': path,
+      'entries': [
+        for (final e in at.entries)
+          {'name': e.key, 'dir': e.value is Map, 'size': e.value is List<int> ? (e.value as List<int>).length : 0},
+      ],
+    });
   }
 
   Json _decode(Uint8List? body) => body == null ? {} : jsonDecode(utf8.decode(body)) as Json;
@@ -219,7 +301,14 @@ class FakeServer implements Transport {
     final type = RegExp(r'Content-Type: (\S+)').firstMatch(head)?.group(1) ?? '';
     final id = 'up${uploads.length + 1}';
     uploads[id] = body;
-    return _json({'id': id, 'name': name, 'kind': type.startsWith('image/') ? 'image' : 'text', 'mime': type, 'size': body.length});
+    return _json({
+      'id': id,
+      'name': name,
+      'kind': type.startsWith('image/') ? 'image' : 'text',
+      'mime': type,
+      'size': body.length,
+      'extracted': extracted,
+    });
   }
 
   HttpReply _botRoute(String method, List<String> p, Uri url, Uint8List? body) {
@@ -309,6 +398,15 @@ class FakeServer implements Transport {
         c.model = _decode(body)['model'] as String;
         emit(c, {'type': 'model_changed', 'model': c.model});
         return _json({'ok': true});
+      case 'PUT thinking':
+        final level = _decode(body)['thinking'];
+        if (c.running) return _json({'error': 'a run is in flight', 'code': 'busy'}, 409);
+        if (!const ['off', 'minimal', 'low', 'medium', 'high'].contains(level)) {
+          return _json({'error': 'thinking is one of off, minimal, low, medium, high', 'code': 'bad_request'}, 400);
+        }
+        c.thinking = level as String;
+        emit(c, {'type': 'thinking_changed', 'thinking': level});
+        return _json({'ok': true});
     }
     return _notFound;
   }
@@ -330,6 +428,7 @@ class FakeServer implements Transport {
         'last_role': 'assistant',
         'messages': c.entries.length,
         'model': c.model,
+        if (c.thinking.isNotEmpty) 'thinking': c.thinking,
         'running': c.running,
       };
 
@@ -447,7 +546,10 @@ class FakeServer implements Transport {
 
   /// Streams [text] as the answer, in two deltas, and ends the run.
   void answer(FakeChat c, String text, {bool settle = true}) {
-    emit(c, {'type': 'message_start', 'message': {'role': 'assistant', 'content': [], 'stopReason': 'pending'}});
+    emit(c, {
+      'type': 'message_start',
+      'message': {'role': 'assistant', 'content': [], 'stopReason': 'pending', ...answerFields},
+    });
     final half = text.length ~/ 2;
     for (final part in [text.substring(0, half), text.substring(half)]) {
       emit(c, {
@@ -461,6 +563,7 @@ class FakeServer implements Transport {
         {'type': 'text', 'text': text}
       ],
       'stopReason': 'stop',
+      ...answerFields,
     };
     emit(c, {'type': 'message_end', 'message': msg});
     c.entries.add({'id': 'e${c.entries.length}', 'type': 'message', 'timestamp': '', 'message': msg});
@@ -519,3 +622,14 @@ class FakeShare implements ShareChannel {
 
 /// Lets queued microtasks and zero-length timers run (unit tests).
 Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));
+
+/// Collects what the app saves on the phone.
+class FakeSaver implements FileSaver {
+  final saved = <String, List<int>>{};
+
+  @override
+  Future<bool> save(String name, Uint8List bytes, String mime) async {
+    saved[name] = bytes;
+    return true;
+  }
+}

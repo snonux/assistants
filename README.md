@@ -80,7 +80,7 @@ kubectl create secret generic assistants-keys \
   --from-literal=ollama-api-key="$OLLAMA_API_KEY"
 
 helm install assistants deploy/helm/assistants \
-  --set image.repository=registry.example.org/assistants --set image.tag=0.2.1 \
+  --set image.repository=registry.example.org/assistants --set image.tag=0.3.0 \
   --set secret.existingSecret=assistants-keys \
   --set persistence.enabled=true \
   --set ingress.enabled=true --set 'ingress.hosts[0]=assistants.example.org'
@@ -102,18 +102,55 @@ front of it is possible and works with all clients, but not needed.
 the left, their chats below, the conversation on the right; on a phone
 one pane at a time. Attach files by button, paste or drag and drop; type
 `/` for commands. A message sent while the bot answers is queued; Stop
-ends the run and gives queued text back.
+ends the run and gives queued text back. A failed upload can be tried
+again on its chip. Where the browser has speech recognition (Chrome,
+Edge, Safari), a microphone button dictates into the message box; the
+browser does the recognising, not this server. Under a message of yours
+are two buttons: copy it, or ask it again (it is sent once more, as a
+new message).
 
 `/clear` starts the conversation over with an empty context (the old
-chat goes to the trash; Undo brings it back). Picking another model in
+chat goes to the trash; Undo brings it back and opens it again). Picking another model in
 a chat that has messages asks whether to continue with it or to start
 fresh: fresh is a new chat with an empty context, and the earlier
 messages stay on screen above a line, so they can still be copied. All
 three clients do both.
 
+*Who answered, and how fast.* Under each answer a quiet line names the
+model that gave it (a chat's model can be switched), its speed in
+tokens per second, the time to the first token and how fast the prompt
+was read; the chat's head (the status line in the terminal) shows how
+full the context is, as `12.3k / 128k (10%)`. The server measures, so
+all clients show the same. The first token waits for the network and
+the provider too: the prompt speed is a lower bound. An answer loaded
+from the history has its tokens per second over the whole request and
+no first-token time.
+
+*Sidebar.* On a wide screen the button at the left of the head, or
+Ctrl+\, hides the list of bots and chats and shows it again; this too
+is kept on the server.
+
+*Keys.* `?` (outside a text box) lists them: Ctrl+Shift+O starts a new
+chat, Ctrl+K goes to the search of the bot's chats, Ctrl+\ folds the
+sidebar, `/` goes to the message box and Esc stops the answer.
+
+*Thinking.* Next to the model in the chat's head is the thinking level
+of this chat, for models that reason; `/thinking low` (or `/effort`)
+does the same and completes its levels. A change leaves a quiet line in
+the conversation ("Thinking: low"). The bot's own level, which new chats
+start with, is in its profile.
+
+*Budget and theme.* The sidebar's foot shows today's requests and
+tokens against the day's caps, in amber from 80 % of either, and has a
+choice of theme: System, Light or Dark, kept on the server like the
+editor keys (the browser keeps a copy to start with, so the page does
+not flash in the other theme).
+
 *Editor keys.* The sidebar's foot has a choice of Standard, Vi or Helix
 keys for the message box and the persona, memory, skill and prompt
-editors; it is kept in the browser. The box starts in insert mode and
+editors. The choice is kept on the server, so it is the same in every
+browser and device after signing in (the browser keeps a copy to start
+with). The box starts in insert mode and
 returns to it after sending; Esc leaves insert mode, Enter sends from
 normal mode too, and an indicator shows the mode and a pending count.
 Undo, redo and one register (also copied to the clipboard) are its own.
@@ -134,13 +171,36 @@ git diff | assistants ask "explain this change"
 assistants ask -b Chef -a dinner.jpg "/nutrition"
 assistants ask -c last "and in fahrenheit?"
 assistants memory Ada                 # --edit opens $EDITOR
+assistants memory Ada --new family --about "who is who"   # file + index line; --rm removes both
 assistants bots list
+assistants bots create Chef --model provider/id --thinking low --tools noshell
+assistants bots edit Chef --persona   # in $EDITOR; also duplicate, delete, avatar
+assistants skills list                # and prompts: list, show, edit, rm
+assistants files bots                 # what the bots wrote; -o saves a file
+assistants logout                     # forget the stored password
 ```
 
+The chat does what the web UI does, with keys and commands (`?` lists
+them): `/bot` edits the open bot field by field (`/bot new <name>`,
+`duplicate`, `delete`, `avatar <picture>`), Alt-M or `/model` picks a
+model from a list that says what each can do and why one is
+unavailable, `/thinking <level>` sets how much the model reasons,
+`/skills`, `/prompts`, `/mem` and `/files` open the lists the web UI
+has pages for. Ctrl-K switches bot or chat, and there Ctrl-R renames and
+Ctrl-D deletes a chat (`/undo` or Ctrl-Z brings it back). Ctrl-L or
+`/later <text>` sends a message for after the answer in flight, where
+Enter steers it. Ctrl-X chooses a message, a code block or a link to
+copy. `r` sends again what failed or got no answer. `/usage` shows the
+day's requests and tokens against the limits. The text of an unsent
+message stays with its chat and survives a restart. When the server
+refuses the password, the chat asks for it and goes on.
+
 In the chat, Ctrl-E or `/edit` writes the message in `$VISUAL` or
-`$EDITOR`. `editor_keys = "vi"` (or `"helix"`) in the config file, or
-`/keys vi` at run time, gives the message box the same Vi or Helix keys
-as the web UI; redo is `U` there, because Ctrl-R searches. What a bot
+`$EDITOR`. The message box has the same Vi or Helix keys as the web UI
+and takes the same setting from the server: `/keys vi` (or `helix`,
+`standard`) changes it there, for all clients. `editor_keys = "vi"` in
+the config file wins on that machine. Redo is `U` in the terminal,
+because Ctrl-R searches. What a bot
 or a web page sends is stripped of terminal control sequences before it
 is printed.
 
@@ -190,6 +250,7 @@ Environment of the server container:
 | `OLLAMA_API_KEY`, `OPENROUTER_API_KEY` | | at least one |
 | `ASSISTANTS_DAILY_REQUESTS` | 3000 | LLM requests per UTC day, 0 for no cap |
 | `ASSISTANTS_DAILY_TOKENS` | 30000000 | tokens per UTC day, 0 for no cap |
+| `ASSISTANTS_DEBUG_REQUESTS` | (off) | a directory the proxy writes every model request to (whole conversations): for debugging what is sent, e.g. whether prompt caches can hit |
 | `ASSISTANTS_MAX_PROCS` | 5 | idle pi processes kept (a few hundred MB each) |
 | `ASSISTANTS_LISTEN` | `:8080` | |
 | `ASSISTANTS_HOME`, `ASSISTANTS_CONFIG` | `/home/agent`, `/config` | the two volumes |

@@ -8,7 +8,12 @@ import (
 
 // undoable is the chat that /clear moved to the trash, kept until the
 // user opens or sends anything else.
-type undoable struct{ bot, chat string }
+type undoable struct {
+	bot, chat string
+	// listOnly: the chat was not the open one (deleted from the
+	// switcher); undo puts it back into the list and opens nothing.
+	listOnly bool
+}
 
 type (
 	clearedMsg struct {
@@ -17,6 +22,7 @@ type (
 	}
 	restoredMsg struct {
 		bot, chat string
+		listOnly  bool
 		err       error
 	}
 )
@@ -24,10 +30,12 @@ type (
 // clearChat is /clear: delete the open chat (it goes to the trash) and
 // start a draft with the same bot, so the bot's next answer has no
 // earlier context. The bot's memory files are not touched. A draft has
-// nothing to clear.
+// nothing to delete: it only resets.
 func (m *Model) clearChat() tea.Cmd {
 	if m.chatID == "" {
-		return m.setNotify("nothing to clear: this chat has not started", 4*time.Second)
+		// Nothing on the server to delete. What a "start fresh" left on
+		// screen goes, silently, as in the web UI.
+		return m.openChat(m.botID, "")
 	}
 	bot, chat := m.botID, m.chatID
 	return func() tea.Msg {
@@ -45,8 +53,8 @@ func (m *Model) onCleared(msg clearedMsg) tea.Cmd {
 		return nil // the user moved on while the server was working
 	}
 	cmd := m.openChat(msg.bot, "")
-	m.undo = &undoable{msg.bot, msg.chat}
-	return tea.Batch(cmd, m.setNotify("chat cleared · /undo or Ctrl-Z brings it back", 15*time.Second))
+	m.undo = &undoable{bot: msg.bot, chat: msg.chat}
+	return tea.Batch(cmd, m.setNotify(textCleared+textUndoHint, 15*time.Second))
 }
 
 // undoClear is /undo and Ctrl-Z: take the cleared chat out of the
@@ -57,13 +65,17 @@ func (m *Model) undoClear() tea.Cmd {
 		return m.setNotify("nothing to undo", 3*time.Second)
 	}
 	return func() tea.Msg {
-		return restoredMsg{bot: u.bot, chat: u.chat, err: m.be.RestoreChat(u.bot, u.chat)}
+		return restoredMsg{bot: u.bot, chat: u.chat, listOnly: u.listOnly, err: m.be.RestoreChat(u.bot, u.chat)}
 	}
 }
 
 func (m *Model) onRestored(msg restoredMsg) tea.Cmd {
 	if msg.err != nil {
 		return m.setNotify("could not restore the chat: "+msg.err.Error(), 8*time.Second)
+	}
+	if msg.listOnly {
+		m.undo = nil
+		return tea.Batch(m.loadChats(msg.bot), m.loadBots(false), m.setNotify("The chat is back in the list.", noticeTime))
 	}
 	return m.openChat(msg.bot, msg.chat) // clears m.undo
 }

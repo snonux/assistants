@@ -1,6 +1,8 @@
 /// Application state (Riverpod, as in the other apps).
 library;
 
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../editing/modal.dart';
@@ -26,6 +28,9 @@ final transportProvider = Provider<Transport>((ref) => IoTransport());
 
 final pickerProvider = Provider<AttachmentPicker>((ref) => const DevicePicker());
 
+/// Where a downloaded file goes; tests collect them instead.
+final saverProvider = Provider<FileSaver>((ref) => const DeviceSaver());
+
 /// Shrinks images before upload (in an isolate, which widget tests'
 /// fake clock never runs, so they replace it).
 final prepareProvider = Provider<Future<PickedFile> Function(PickedFile)>((ref) => downscaleIfLarge);
@@ -40,18 +45,67 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     await ref.read(storeProvider).save(settings);
     state = settings;
   }
+
+  /// Sign out: forgets the server and its password; the app is back at
+  /// the setup screen.
+  Future<void> forget() async {
+    await ref.read(storeProvider).forget();
+    state = null;
+  }
 }
 
 final serverProvider = NotifierProvider<ServerNotifier, ServerSettings?>(ServerNotifier.new);
 
 /// The "Editor keys" setting; a change applies to open fields at once.
+///
+/// The setting follows the person: the server keeps it (GET and PUT
+/// /api/settings), and its value wins over the phone's. The phone's copy
+/// in the preferences is what the fields use until the server has
+/// answered, and all there is when it cannot be reached or is too old to
+/// have the route.
 class EditorKeysNotifier extends Notifier<EditorKeys> {
-  @override
-  EditorKeys build() => ref.read(storeProvider).editorKeys();
+  /// Counts local changes, so that an answer to a read that started
+  /// before one does not undo it.
+  int _changes = 0;
 
-  Future<void> set(EditorKeys keys) async {
+  @override
+  EditorKeys build() {
+    // Read again for every server the app connects to.
+    final api = ref.watch(apiProvider);
+    if (api != null) unawaited(_load(api, _changes));
+    return ref.read(storeProvider).editorKeys();
+  }
+
+  /// Takes the server's value. Any failure (no network, 404 from a
+  /// server without the route, a value this app does not know) leaves
+  /// the local one.
+  Future<void> _load(ApiClient api, int changes) async {
+    final EditorKeys? keys;
+    try {
+      keys = editorKeysNamed((await api.settings())['editor_keys']);
+    } on ApiException {
+      return;
+    }
+    if (keys == null || !ref.mounted || changes != _changes || ref.read(apiProvider) != api) return;
     state = keys;
     await ref.read(storeProvider).setEditorKeys(keys);
+  }
+
+  /// Applies [keys] here and stores them on the phone and on the server.
+  /// Returns what went wrong on the server, or null: the local value
+  /// stays either way. A server without the route is not an error.
+  Future<String?> set(EditorKeys keys) async {
+    _changes++;
+    state = keys;
+    await ref.read(storeProvider).setEditorKeys(keys);
+    final api = ref.read(apiProvider);
+    if (api == null) return null;
+    try {
+      await api.putSettings({'editor_keys': keys.name});
+    } on ApiException catch (e) {
+      return e.kind == ApiFailure.notFound ? null : e.message;
+    }
+    return null;
   }
 }
 

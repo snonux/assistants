@@ -31,6 +31,7 @@ type fakeConn struct {
 type sentPrompt struct {
 	id, text string
 	atts     []string
+	followUp bool
 }
 
 func newFakeConn() *fakeConn { return &fakeConn{in: make(chan *client.Record)} }
@@ -42,10 +43,10 @@ func (c *fakeConn) NextIdle(time.Duration) (*client.Record, error) {
 	}
 	return rec, nil
 }
-func (c *fakeConn) PromptAs(id, text string, atts []string, _ bool) (string, error) {
+func (c *fakeConn) PromptAs(id, text string, atts []string, followUp bool) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	c.prompts = append(c.prompts, sentPrompt{id, text, atts})
+	c.prompts = append(c.prompts, sentPrompt{id, text, atts, followUp})
 	return id, nil
 }
 func (c *fakeConn) Abort() error { c.mu.Lock(); c.aborts++; c.mu.Unlock(); return nil }
@@ -97,9 +98,25 @@ type fakeBackend struct {
 	models_set        []string
 	uploads           []string
 	conn              *fakeConn
+	settings          client.Settings // what the server keeps
+	settingsErr       error           // PutSettings fails with it
+	puts              []client.Settings
+	fakeAdmin         // the routes of the bot form, the library, files and memory (parity_test.go)
 }
 
-func (b *fakeBackend) BotList() ([]client.BotSummary, error) { return b.bots, nil }
+func (b *fakeBackend) Settings() (client.Settings, error) { return b.settings, nil }
+func (b *fakeBackend) PutSettings(change client.Settings) (client.Settings, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.settingsErr != nil {
+		return client.Settings{}, b.settingsErr
+	}
+	b.puts = append(b.puts, change)
+	b.settings = change
+	return b.settings, nil
+}
+
+func (b *fakeBackend) BotList() ([]client.BotSummary, error) { return b.bots, b.botsErr }
 func (b *fakeBackend) ChatList(bot string) ([]client.ChatInfo, error) {
 	return b.chats[bot], nil
 }
@@ -130,13 +147,19 @@ func (b *fakeBackend) RestoreChat(bot, chat string) error {
 func (b *fakeBackend) Commands(string) ([]client.Command, error) { return b.cmds, nil }
 func (b *fakeBackend) Models() ([]client.Model, error)           { return b.models, nil }
 func (b *fakeBackend) Search(_, q string) ([]sessions.Hit, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.searches = append(b.searches, q)
 	return b.hits, nil
 }
 func (b *fakeBackend) UploadFile(p string) (*client.Upload, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.uploads = append(b.uploads, p)
-	return &client.Upload{ID: "up1", Name: filepath.Base(p), Kind: "text"}, nil
+	if b.upload != nil {
+		return b.upload, b.uploadErr
+	}
+	return &client.Upload{ID: "up1", Name: filepath.Base(p), Kind: "text"}, b.uploadErr
 }
 func (b *fakeBackend) Open(_ context.Context, bot, chat string, since int64, epoch string) (Conn, error) {
 	b.mu.Lock()
@@ -146,10 +169,14 @@ func (b *fakeBackend) Open(_ context.Context, bot, chat string, since int64, epo
 	return b.conn, nil
 }
 
+var recently = time.Unix(900, 0)
+
 func newBackend() *fakeBackend {
 	return &fakeBackend{
 		bots: []client.BotSummary{
-			{Bot: bots.Bot{ID: "b1", Name: "Ada", Model: "ollama-cloud/gemma4:31b-cloud"}, LastChat: "c1"},
+			// Active a moment ago (the driver's clock stands at 1000 s):
+			// opening Ada continues c1.
+			{Bot: bots.Bot{ID: "b1", Name: "Ada", Model: "ollama-cloud/gemma4:31b-cloud"}, LastChat: "c1", LastActive: &recently},
 			{Bot: bots.Bot{ID: "b2", Name: "Grace", Model: "x/y"}},
 		},
 		chats: map[string][]client.ChatInfo{
@@ -161,9 +188,11 @@ func newBackend() *fakeBackend {
 			{Name: "remember", Description: "Save a note", Source: "prompt"},
 			{Name: "model", Description: "Switch model", Hint: "provider/id", Source: "builtin"},
 		},
+		fakeAdmin: fakeAdmin{skills: map[string]string{}, prompts: map[string]string{}, memory: map[string]string{},
+			dirs: map[string][]client.FileEntry{}, homeFiles: map[string]string{}},
 		models: []client.Model{
 			{ID: "ollama-cloud/gemma4:31b-cloud", Name: "gemma4 31B", Available: true},
-			{ID: "other/unavailable", Name: "nope", Available: false},
+			{ID: "other/unavailable", Name: "nope", Available: false, Reason: "no key for other"},
 			{ID: "mac-studio-sim/gemma4-31b", Name: "gemma4 31B (sim)", Available: true, Simulated: true},
 		},
 	}
@@ -236,7 +265,10 @@ func keyMsg(s string) tea.KeyMsg {
 		"alt+enter": {Type: tea.KeyEnter, Alt: true},
 		"ctrl+c":    {Type: tea.KeyCtrlC}, "ctrl+b": {Type: tea.KeyCtrlB}, "ctrl+n": {Type: tea.KeyCtrlN},
 		"ctrl+k": {Type: tea.KeyCtrlK}, "ctrl+r": {Type: tea.KeyCtrlR}, "ctrl+o": {Type: tea.KeyCtrlO},
-		"ctrl+t": {Type: tea.KeyCtrlT}, "pgup": {Type: tea.KeyPgUp},
+		"ctrl+t": {Type: tea.KeyCtrlT}, "pgup": {Type: tea.KeyPgUp}, "pgdown": {Type: tea.KeyPgDown},
+		"ctrl+l": {Type: tea.KeyCtrlL}, "ctrl+x": {Type: tea.KeyCtrlX}, "ctrl+d": {Type: tea.KeyCtrlD},
+		"ctrl+z": {Type: tea.KeyCtrlZ}, "ctrl+s": {Type: tea.KeyCtrlS}, "ctrl+y": {Type: tea.KeyCtrlY},
+		"alt+m": {Type: tea.KeyRunes, Runes: []rune("m"), Alt: true},
 	}
 	if k, ok := named[s]; ok {
 		return k

@@ -52,7 +52,7 @@ ApiException errorOf(HttpReply reply) {
   final serverText = j == null ? '' : str(j, 'error');
   final code = j == null ? '' : str(j, 'code');
   final s = reply.status;
-  if (s == 401) return _unauthorized(reply, code);
+  if (s == 401) return _unauthorized(reply, code, serverText);
   final kind = switch (s) {
     404 => ApiFailure.notFound,
     409 => ApiFailure.busy,
@@ -63,17 +63,21 @@ ApiException errorOf(HttpReply reply) {
   return ApiException(kind, text, code: code, status: s);
 }
 
-/// The server's 401. It throttles wrong passwords per source: after ten
-/// in a row even the right one is refused for a few seconds, so the text
-/// names both causes.
-const wrongPassword = 'Wrong password, or too many wrong tries: wait a minute and try again';
+/// The server's 401, when it sends no text of its own (it does: the app
+/// shows that, like the web UI). It throttles wrong passwords per
+/// source: after ten in a row even the right one is refused for a few
+/// seconds, so the text names both causes.
+const wrongPassword = 'Wrong password, or too many wrong tries: wait a minute';
+
+String _sentence(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 
 /// A 401 is the server's when it is a JSON error (`code: auth`; before
 /// API.md said so, only `error`), and a reverse proxy's otherwise: the
 /// proxy knows nothing of the token, only of its own login.
-ApiException _unauthorized(HttpReply reply, String code) {
+ApiException _unauthorized(HttpReply reply, String code, String serverText) {
   if (reply.json != null) {
-    return ApiException(ApiFailure.tokenAuth, wrongPassword, code: code, status: 401);
+    final text = serverText.isEmpty ? wrongPassword : _sentence(serverText);
+    return ApiException(ApiFailure.tokenAuth, text, code: code, status: 401);
   }
   final basic = (reply.headers['www-authenticate'] ?? '').toLowerCase().startsWith('basic');
   return ApiException(
@@ -133,6 +137,14 @@ class ApiClient {
   // Server.
 
   Future<ServerInfo> info() async => ServerInfo.fromJson(await getJson('/api/info'));
+
+  /// The person's preferences, which the server keeps so that they
+  /// follow to every client ({"editor_keys": …}). A server from before
+  /// the route answers 404 ([ApiFailure.notFound]).
+  Future<Json> settings() => getJson('/api/settings');
+
+  /// Changes the given preferences; the others stay.
+  Future<void> putSettings(Json fields) => send('PUT', '/api/settings', json: fields);
 
   // Bots.
 
@@ -200,6 +212,11 @@ class ApiClient {
   Future<void> setChatModel(String bot, String chat, String model) =>
       send('PUT', '${_chat(bot, chat)}/model', json: {'model': model});
 
+  /// How much the model reasons in this chat from the next message on;
+  /// refused (busy) while it answers.
+  Future<void> setChatThinking(String bot, String chat, String level) =>
+      send('PUT', '${_chat(bot, chat)}/thinking', json: {'thinking': level});
+
   /// Opens the chat's stream. [since] and [epoch] resume where the last
   /// connection stopped; without them the server sends the whole history.
   Future<WireSocket> openStream(String bot, String chat, {int since = 0, String epoch = ''}) async {
@@ -219,8 +236,24 @@ class ApiClient {
   Future<List<ModelInfo>> models() async =>
       objects(await getJson('/api/models'), 'models').map(ModelInfo.fromJson).toList();
 
-  Future<List<NamedText>> skills() async =>
-      objects(await getJson('/api/skills'), 'skills').map(NamedText.fromJson).toList();
+  Future<List<NamedText>> skills() => resources('skills');
+
+  /// The library: [kind] is "skills" or "prompts" (the slash commands).
+  Future<List<NamedText>> resources(String kind) async =>
+      objects(await getJson('/api/$kind'), kind).map(NamedText.fromJson).toList();
+
+  Future<void> putResource(String kind, String name, String content) =>
+      send('PUT', '/api/$kind/${Uri.encodeComponent(name)}', json: {'content': content});
+
+  Future<void> deleteResource(String kind, String name) => send('DELETE', '/api/$kind/${Uri.encodeComponent(name)}');
+
+  /// A directory of the agent's home (a bot's is "bots/" and its id),
+  /// read-only.
+  Future<List<FileEntry>> files(String path) async =>
+      objects(await getJson(filesPath, query: {'path': path}), 'entries').map(FileEntry.fromJson).toList();
+
+  /// GET this with `path` for a file's bytes ([bytes]).
+  static const filesPath = '/api/files';
 
   /// Uploads one file (multipart field "file").
   Future<Attachment> upload(String name, List<int> bytes, String mime, {Progress? onProgress}) async {

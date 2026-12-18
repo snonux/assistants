@@ -10,6 +10,8 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 	"github.com/mattn/go-runewidth"
+
+	"github.com/snonux/assistants/internal/client"
 )
 
 const (
@@ -76,9 +78,22 @@ func (m *Model) overlayLines() []string {
 	case modeDialog:
 		return m.dialogLines()
 	case modeModelAsk:
-		return []string{m.st.accent.Render("switch to "+m.switchTo+"?") + m.st.dim.Render("  c continue this conversation · f start fresh (empty context) · Esc cancels")}
+		// The model's name, not its id: the question is the web UI's.
+		name := m.nameOf(m.switchTo)
+		return []string{m.st.accent.Render(textSwitchTitle(name)),
+			truncate("  c  Continue this conversation"+m.st.dim.Render("  "+name+" takes over and reads everything said so far."), m.mainWidth()),
+			truncate("  f  Start fresh"+m.st.dim.Render("  "+name+" starts with an empty context in a new chat. The messages so far stay on screen."), m.mainWidth()),
+			m.st.dim.Render("  Esc cancels")}
+	case modePicker:
+		return m.pickerLines()
+	case modeAsk:
+		return m.askLines()
+	case modeConfirm:
+		return m.confirmLines()
+	case modeSelect:
+		return m.selectLines()
 	case modeOffer:
-		return []string{m.st.accent.Render("attach "+m.offer+"?") + m.st.dim.Render("  y attach · any other key pastes the path · Esc cancels")}
+		return []string{m.st.accent.Render("Attach "+m.offer+"?") + m.st.dim.Render("  y attach · any other key pastes the path · Esc cancels")}
 	}
 	return m.popupLines()
 }
@@ -87,14 +102,23 @@ func (m *Model) overlayLines() []string {
 // when it was there (or when force is set), so reading older text is
 // not interrupted by new tokens.
 func (m *Model) refreshView(force bool) {
+	if m.mode == modeSelect {
+		m.showSelected() // the view stays on what is being chosen
+		return
+	}
 	atBottom := m.vp.AtBottom() || force
-	m.vp.SetContent(m.renderTranscript(m.vp.Width))
+	content := m.renderTranscript(m.vp.Width)
+	grew := len(content) > m.contentLen
+	m.contentLen = len(content)
+	m.vp.SetContent(content)
 	if m.revealEntry() {
 		return
 	}
 	if atBottom {
 		m.vp.GotoBottom()
 	}
+	// Reading older text is not interrupted; that there is more below is said.
+	m.unseen = !m.vp.AtBottom() && (m.unseen || grew)
 }
 
 // revealEntry scrolls to the entry a search hit named, once the
@@ -105,16 +129,7 @@ func (m *Model) revealEntry() bool {
 	}
 	for i, it := range m.tr.Items {
 		if it.Key == m.reveal {
-			before := &Transcript{Items: m.tr.Items[:i]}
-			saved := m.tr
-			m.tr = before
-			text := m.renderTranscript(m.vp.Width)
-			m.tr = saved
-			line := strings.Count(text, "\n") + 2 // the blank line between items
-			if i == 0 {
-				line = 0
-			}
-			m.vp.SetYOffset(line)
+			m.vp.SetYOffset(m.lineOfItem(len(m.earlier) + i))
 			m.reveal = ""
 			return true
 		}
@@ -124,18 +139,24 @@ func (m *Model) revealEntry() bool {
 
 // View draws the screen.
 func (m *Model) View() string {
+	if m.mode == modeAsk && m.signingIn && (m.err != "" || m.noBots || len(m.bots) == 0) {
+		return strings.Join(m.askLines(), "\n") // signing in before there is a chat to show
+	}
 	if m.err != "" {
 		return m.st.errText.Render("assistants: "+m.err) + "\n\n" + m.st.dim.Render("press q to quit; run `assistants login` to set up the server")
 	}
 	if m.noBots {
-		return "There are no bots yet.\n\nCreate one in the web UI" + m.webHint() + ", then run assistants again.\n\n" + m.st.dim.Render("press q to quit")
+		if m.info != nil && m.info.Starting() {
+			return textSettingUp + "\n\n" + m.st.dim.Render("this takes a few seconds · press q to quit")
+		}
+		return "There are no bots yet.\n\nCreate one with `assistants bots create <name>` or in the web UI" + m.webHint() + "; it shows up here.\n\n" + m.st.dim.Render("press q to quit")
 	}
 	parts := []string{m.vp.View()}
 	parts = append(parts, m.overlayLines()...)
 	if len(m.atts) > 0 {
 		parts = append(parts, m.chipsLine())
 	}
-	parts = append(parts, m.st.rule.Render(strings.Repeat("─", m.mainWidth())), m.composerView(), m.statusLine())
+	parts = append(parts, m.ruleLine(), m.composerView(), m.statusLine())
 	col := strings.Join(parts, "\n")
 	if !m.sidebarVisible() {
 		return col
@@ -151,36 +172,115 @@ func (m *Model) webHint() string {
 	return ""
 }
 
-// statusLine is one line: bot · model · state, and passing messages.
+// statusLine is one line: bot · model · state · how full the context
+// is, and passing messages.
 func (m *Model) statusLine() string {
-	parts := []string{m.botName(), m.modelName()}
+	lead := ""
 	if ind := m.modeIndicator(); ind != "" {
-		parts = append([]string{ind}, parts...)
+		lead = ind + " · "
 	}
+	parts := []string{m.modelName()}
+	phase, folded := m.phaseText()
 	switch {
-	case m.starting:
-		parts = append(parts, "waking "+m.botName()+"… "+elapsed(m.now().Sub(m.runStarted)))
-	case m.running:
-		parts = append(parts, "answering "+elapsed(m.now().Sub(m.runStarted)))
+	case phase != "":
+		parts = append(parts, phase)
 	case m.fatal != "":
-		parts = append(parts, "stopped: press r to retry")
+		parts = append(parts, "Stopped: press r to retry")
 	case m.chatID == "":
-		parts = append(parts, "new chat")
+		parts = append(parts, "New chat")
 	}
 	if m.reconnecting {
-		parts = append(parts, "reconnecting…")
+		// (The web's banner adds that the answer keeps being written on
+		// the server; one status row has no room for the sentence.)
+		parts = append(parts, "Reconnecting…")
+	}
+	if m.thinking != "" {
+		parts = append(parts, thinkingNote(m.thinking))
+	}
+	if ctx := contextText(m.tr.Context, m.contextWindow()); ctx != "" {
+		parts = append(parts, ctx)
 	}
 	for _, key := range sortedKeys(m.statuses) {
-		parts = append(parts, m.statuses[key])
+		if !(folded && key == simStatusKey) {
+			parts = append(parts, m.statuses[key])
+		}
 	}
 	if q := m.queuedCount(); q > 0 {
 		parts = append(parts, itoa(q)+" queued")
 	}
-	if m.notify != "" {
-		parts = append(parts, m.notify)
+	if state := m.serverState(); state != "" {
+		parts = append(parts, state)
 	}
-	line := truncate(strings.Join(parts, " · "), m.mainWidth()-2)
-	return m.st.status.Width(m.mainWidth()).Render(" " + line)
+	rest := " · " + strings.Join(parts, " · ")
+	if m.notify != "" {
+		// A passing message must be readable whole: when the row has no
+		// room for it beside the rest, it takes the row until it expires.
+		if rest += " · " + m.notify; lipgloss.Width(lead+m.botName()+rest) > m.mainWidth()-2 {
+			rest = " · " + m.notify
+		}
+	}
+	return m.statusRender(lead, m.botName(), rest)
+}
+
+// statusRender draws the line with the bot's name in its colour. The
+// name is cut out of the already truncated line, so a narrow screen
+// that has no room for it simply shows none tinted.
+func (m *Model) statusRender(lead, name, rest string) string {
+	width := m.mainWidth()
+	line := truncate(lead+name+rest, width-2)
+	accent := ""
+	if b := m.bot(); b != nil {
+		accent = b.Accent
+	}
+	if !client.ValidAccent(accent) || !strings.HasPrefix(line, lead+name) {
+		return m.st.status.Width(width).Render(" " + line)
+	}
+	head := m.st.status.Render(" " + lead)
+	tinted := m.st.status.Foreground(lipgloss.Color(accent)).Bold(true).Render(name)
+	used := lipgloss.Width(head) + lipgloss.Width(tinted)
+	return head + tinted + m.st.status.Width(max(0, width-used)).Render(line[len(lead+name):])
+}
+
+// simStatusKey is the status key of the simulated models' pacing.
+const simStatusKey = "mac-studio-sim"
+
+// phaseText is what the bot is doing, with the run's clock: "Waking
+// up… 0:03", "Searching the web… 0:12", "Answering 0:42" while the
+// text streams. folded reports that a simulated model's "prefill ~24s"
+// went into the wording, so it is not shown a second time raw.
+func (m *Model) phaseText() (text string, folded bool) {
+	busy := m.running || m.starting
+	if !busy && m.phase == "" {
+		return "", false
+	}
+	text = m.phase
+	if sim := prefillRE.FindStringSubmatch(m.statuses[simStatusKey]); sim != nil && text == textThinking {
+		text, folded = textReadingConversation(sim[1]), true
+	}
+	if !busy {
+		return text, folded // "Sending…": no run, no clock
+	}
+	if text == "" {
+		text = "Answering"
+	}
+	waited := m.now().Sub(m.runStarted)
+	text += " " + elapsed(waited)
+	if md, ok := m.modelByID(m.currentModelID()); ok && md.Simulated && waited >= 30*time.Second {
+		text += " · " + textSimHint
+	}
+	return text, folded
+}
+
+// ruleLine is the rule above the composer. Scrolled up while the
+// transcript grows, it says that there is more below.
+func (m *Model) ruleLine() string {
+	width := m.mainWidth()
+	if !m.unseen || m.vp.AtBottom() {
+		return m.st.rule.Render(strings.Repeat("─", width))
+	}
+	note := " ↓ New messages below · PgDn "
+	side := max(0, width-lipgloss.Width(note)) / 2
+	return m.st.rule.Render(strings.Repeat("─", side)) + m.st.accent.Render(note) + m.st.rule.Render(strings.Repeat("─", max(0, width-side-lipgloss.Width(note))))
 }
 
 func (m *Model) queuedCount() int {

@@ -1,10 +1,15 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 
 import '../../chat/chat_session.dart';
 import '../../chat/messages.dart';
 import '../../chat/outbox.dart';
 import '../../chat/transcript.dart';
 import '../../chat/view.dart';
+import '../../models/catalog.dart';
+import '../format.dart';
 import 'answer_tile.dart';
 import 'user_bubble.dart';
 
@@ -18,7 +23,7 @@ class MessageAction {
 
 /// The chat, newest at the bottom: settled messages, the streaming
 /// answer, messages on their way, and a box when an answer is missing.
-class TranscriptList extends StatelessWidget {
+class TranscriptList extends StatefulWidget {
   const TranscriptList({
     super.key,
     required this.session,
@@ -27,6 +32,10 @@ class TranscriptList extends StatelessWidget {
     this.empty,
     this.earlier,
     this.earlierModel = '',
+    this.models = const [],
+    this.reveal = '',
+    this.revealNonce = '',
+    this.onMemory,
   });
 
   final ChatSession session;
@@ -43,17 +52,94 @@ class TranscriptList extends StatelessWidget {
   final Transcript? earlier;
   final String earlierModel;
 
+  /// The server's models, for the model's name in the line under each
+  /// answer.
+  final List<ModelInfo> models;
+
+  /// The history entry of a search hit: the list scrolls to its message
+  /// once and flashes it. A new value asks again.
+  final String reveal;
+
+  /// Changes when the same entry is asked for again.
+  final String revealNonce;
+
+  /// Opens the bot's memory at a file (a "Remembered" chip).
+  final void Function(String file)? onMemory;
+
+  @override
+  State<TranscriptList> createState() => _TranscriptListState();
+}
+
+/// How long a revealed message stays marked.
+const revealFlash = Duration(seconds: 2);
+
+class _TranscriptListState extends State<TranscriptList> {
+  /// The entry still to be shown; it can only be found once the history
+  /// has arrived, however long that takes.
+  late String _wanted = widget.reveal;
+  String _flashing = '';
+  final _target = GlobalKey();
+  Timer? _flash;
+
+  ChatSession get session => widget.session;
+
+  @override
+  void didUpdateWidget(TranscriptList old) {
+    super.didUpdateWidget(old);
+    if (old.revealNonce != widget.revealNonce) _wanted = widget.reveal;
+  }
+
+  @override
+  void dispose() {
+    _flash?.cancel();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
     final children = _children();
-    if (children.isEmpty && empty != null) return empty!;
+    if (children.isEmpty && widget.empty != null) return widget.empty!;
+    if (_wanted.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _showWanted());
     // Reversed, so the list starts at the bottom and stays there as an
     // answer grows.
     return ListView.builder(
       reverse: true,
+      // While a message is wanted every item is laid out, so that it can
+      // be scrolled to wherever it is; lazily otherwise.
+      scrollCacheExtent: _wanted.isEmpty ? null : const ScrollCacheExtent.pixels(1e7),
       padding: const EdgeInsets.only(top: 8, bottom: 8),
       itemCount: children.length,
       itemBuilder: (_, i) => children[children.length - 1 - i],
+    );
+  }
+
+  /// Scrolls to the wanted message if it is on the list by now. Once:
+  /// later redraws leave the scroll position alone.
+  void _showWanted() {
+    final at = _target.currentContext;
+    if (!mounted || _wanted.isEmpty || at == null) return;
+    setState(() {
+      _flashing = _wanted;
+      _wanted = '';
+    });
+    unawaited(Scrollable.ensureVisible(at, alignment: 0.5));
+    _flash?.cancel();
+    _flash = Timer(revealFlash, () {
+      if (mounted) setState(() => _flashing = '');
+    });
+  }
+
+  /// Marks the message of the wanted (or just revealed) entry: the key
+  /// to scroll to, and a tint while it flashes.
+  Widget _marked(Widget child, bool Function(String entry) has) {
+    final wanted = _wanted.isNotEmpty && has(_wanted);
+    final flashing = _flashing.isNotEmpty && has(_flashing);
+    if (!wanted && !flashing) return child;
+    return AnimatedContainer(
+      key: _target,
+      duration: const Duration(milliseconds: 300),
+      color: flashing ? Theme.of(context).colorScheme.tertiaryContainer : null,
+      child: child,
     );
   }
 
@@ -70,11 +156,11 @@ class TranscriptList extends StatelessWidget {
   /// The replaced conversation and its divider; copy works, Retry does
   /// not (it is not this chat's).
   List<Widget>? _earlier() {
-    final t = earlier;
+    final t = widget.earlier;
     if (t == null) return null;
     final out = <Widget>[];
     _render(buildView(t), out, retry: false);
-    return [...out, _Divider('Earlier conversation with $earlierModel, not in the context')];
+    return [...out, _Divider('Earlier conversation with ${widget.earlierModel}, not in the context')];
   }
 
   /// Adds the widgets for [items] to [out]; returns the last user message.
@@ -84,14 +170,21 @@ class TranscriptList extends StatelessWidget {
       switch (item) {
         case UserView(:final msg):
           lastUser = msg;
-          out.add(UserBubble(
-            text: msg.shownText,
-            attachments: msg.attachments,
-            onLongPress: () => onAction(MessageAction(msg.shownText, retry ? msg : null)),
-          ));
+          out.add(_marked(
+              UserBubble(
+                text: msg.shownText,
+                attachments: msg.attachments,
+                onLongPress: () => widget.onAction(MessageAction(msg.shownText, retry ? msg : null)),
+              ),
+              (entry) => retry && msg.entryId == entry));
         case AnswerView():
           final askedBy = retry ? lastUser : null;
-          out.add(AnswerTile(item, onLongPress: () => onAction(MessageAction(item.text, askedBy))));
+          out.add(_marked(
+              AnswerTile(item,
+                  footer: answerFooter(item.model.isEmpty ? '' : modelLabel(widget.models, item.model, name: item.modelName), item.stats),
+                  onMemory: widget.onMemory,
+                  onLongPress: () => widget.onAction(MessageAction(item.text, askedBy))),
+              (entry) => retry && item.entries.contains(entry)));
         case NoteView(:final text):
           out.add(_Note(text));
       }
@@ -113,7 +206,7 @@ class TranscriptList extends StatelessWidget {
   Widget? _missingAnswer(List<ViewItem> items, Msg? lastUser) {
     final t = session.transcript;
     if (t.running || session.outbox.isNotEmpty) return null;
-    final retry = lastUser == null ? null : TextButton(onPressed: () => onResend(lastUser), child: const Text('Retry'));
+    final retry = lastUser == null ? null : TextButton(onPressed: () => widget.onResend(lastUser), child: const Text('Retry'));
     if (t.fatal != null) return Padding(padding: const EdgeInsets.all(12), child: QuietBox(t.fatal!, action: retry));
     if (items.isNotEmpty && items.last is UserView) {
       return Padding(padding: const EdgeInsets.all(12), child: QuietBox('No answer (interrupted)', action: retry));

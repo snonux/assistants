@@ -17,6 +17,11 @@ type lastState struct {
 		Bot  string `json:"bot,omitempty"`
 		Chat string `json:"chat,omitempty"`
 	} `json:"tui"`
+	// Drafts is the unsent text of the chat screen's composer per chat
+	// (chat id, or "new:<bot id>" for a chat not yet begun), so a
+	// half-written message survives a restart. Mode 0600 like the rest:
+	// a draft is private text.
+	Drafts map[string]string `json:"drafts,omitempty"`
 }
 
 func loadState() lastState {

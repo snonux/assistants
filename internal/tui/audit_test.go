@@ -82,7 +82,7 @@ func TestStopWhileDisconnectedIsSentAfterReconnect(t *testing.T) {
 	d.send(recMsg{gen: d.m.gen, err: errClosed})
 	d.send(recMsg{gen: d.m.gen, err: errClosed}) // still down
 	d.key("esc")
-	d.wantView("stopping when reconnected")
+	d.wantView(textStopPending)
 	d.send(reconnectMsg{gen: d.m.gen})
 	d.feed(`{"type":"resumed","running":true,"seq":6,"epoch":"e1"}`)
 	if !waitFor(func() bool { return d.be.conn.abortCount() == 1 }) {

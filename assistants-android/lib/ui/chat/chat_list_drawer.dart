@@ -16,10 +16,20 @@ const undoWindow = Duration(seconds: 7);
 
 /// A bot's chats: open, rename, delete with undo, and search.
 class ChatListDrawer extends ConsumerStatefulWidget {
-  const ChatListDrawer({super.key, required this.botId, this.currentChat, required this.onOpen, required this.onNew});
+  const ChatListDrawer({
+    super.key,
+    required this.botId,
+    this.currentChat,
+    required this.onOpen,
+    required this.onOpenHit,
+    required this.onNew,
+  });
   final String botId;
   final String? currentChat;
   final void Function(String chatId) onOpen;
+
+  /// A search hit: its chat, and the entry of the message to show.
+  final void Function(String chatId, String entryId) onOpenHit;
   final VoidCallback onNew;
 
   @override
@@ -194,7 +204,7 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
           title: Text(h.chatName.isEmpty ? 'Chat' : h.chatName, maxLines: 1, overflow: TextOverflow.ellipsis),
           subtitle: Text(h.snippet, maxLines: 2, overflow: TextOverflow.ellipsis),
           trailing: Text(relativeTime(h.when), style: Theme.of(context).textTheme.bodySmall),
-          onTap: () => widget.onOpen(h.chatId),
+          onTap: () => widget.onOpenHit(h.chatId, h.entryId),
         ),
     ]);
   }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"path"
+	"regexp"
 	"strings"
 	"unicode/utf8"
 
@@ -32,27 +33,48 @@ func ToolLabel(name string, rawArgs json.RawMessage) string {
 	var label string
 	switch name {
 	case "web_search":
-		label = "searched: " + str("query", "q")
+		label = "Searched the web: " + str("query", "q")
 	case "web_fetch":
-		label = "read " + hostPath(str("url"))
+		label = "Read " + hostPath(str("url"))
 	case "bash":
-		label = "ran " + firstLine(str("command", "cmd"))
+		label = bashLabel(str("command", "cmd"))
 	case "write", "edit":
 		if mem := memoryFile(filePath); mem != "" {
-			label = "remembered → " + mem
+			label = "Remembered → " + mem
 		} else {
-			label = map[string]string{"write": "wrote ", "edit": "edited "}[name] + filePath
+			label = map[string]string{"write": "Wrote ", "edit": "Edited "}[name] + filePath
 		}
 	case "read":
-		label = "read " + filePath
-	case "grep", "find":
-		label = name + " " + str("pattern", "query", "name")
-	case "ls":
-		label = "ls " + filePath
+		label = "Read " + filePath
+	case "grep", "find", "ls":
+		label = "Looked through files: " + first(str("pattern", "query", "name"), filePath)
 	default:
 		label = strings.TrimSpace(name + " " + firstArg(args))
 	}
 	return clip(client.Printable(strings.TrimSpace(label)), maxLabel)
+}
+
+// The words are the web UI's (toolLabel in web/src/transcript.ts).
+
+var otherBots = regexp.MustCompile(`(?s)^\s*assistants\s+bots\s+(list|memory|search|show)\b\s*(.*)$`)
+
+// bashLabel words a command; a look into the other bots' knowledge
+// reads as that, not as a shell line.
+func bashLabel(cmd string) string {
+	if m := otherBots.FindStringSubmatch(cmd); m != nil {
+		return "Asked the other bots: " + firstLine(strings.TrimSpace(m[1]+" "+m[2]))
+	}
+	return "Ran " + firstLine(cmd)
+}
+
+// first returns the first non-empty string.
+func first(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }
 
 // memoryFile returns the part of p that names a memory file

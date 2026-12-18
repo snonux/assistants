@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { shared, latest } = await import("../dist/util.js");
+const { shared, latest, chatThinking } = await import("../dist/util.js");
 const memory = await import("../dist/memory.js");
 
 test("two quick calls share one action", async () => {
@@ -99,4 +99,10 @@ test("a conflict is told apart from other errors", async () => {
 	assert.equal(memory.isConflict(err), true);
 	assert.equal(memory.isConflict(new Error("offline")), false);
 	assert.equal(file.content, "x");
+});
+
+test("a chat's thinking level is its own, else the bot's, else off", () => {
+	assert.equal(chatThinking({ thinking: "high" }, { thinking: "low" }), "high");
+	assert.equal(chatThinking({}, { thinking: "low" }), "low");
+	assert.equal(chatThinking({}, {}), "off");
 });

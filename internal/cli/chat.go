@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 
+	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/tui"
 )
 
@@ -44,5 +45,57 @@ func runChat(args []string, stderr io.Writer) error {
 		SaveLast: func(bot, chat string) {
 			updateState(func(s *lastState) { s.TUI.Bot, s.TUI.Chat = bot, chat })
 		},
+		SignIn:    func(password string) (string, error) { return signInAgain(c, password) },
+		LoadDraft: func(key string) string { return loadState().Drafts[key] },
+		SaveDraft: saveDraft,
+		// NO_COLOR asks for plain output; a dumb terminal would print the
+		// link sequences as text.
+		Links: os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb",
+	})
+}
+
+// signInAgain checks a password typed in the chat screen after the
+// server refused the stored one, and makes the running client use it.
+// The login route is asked because its refusal carries the server's
+// own words; a server without that answer is asked for /api/info.
+func signInAgain(c *client.Client, password string) (string, error) {
+	probe := client.New(c.URL, password)
+	probe.BasicUser, probe.BasicPass = c.BasicUser, c.BasicPass
+	if err := probe.Login(); err != nil {
+		if client.IsAuth(err) {
+			return "", err
+		}
+		if _, err := probe.Info(); err != nil {
+			return "", err
+		}
+	}
+	c.SetToken(password)
+	wrote, err := savePassword(password)
+	switch {
+	case err != nil:
+		return "The password could not be saved: " + err.Error(), nil
+	case !wrote:
+		return "Not saved: the config file uses password_cmd.", nil
+	}
+	return "", nil
+}
+
+// maxDrafts bounds the state file: drafts of chats that were deleted
+// elsewhere would otherwise stay for ever.
+const maxDrafts = 100
+
+// saveDraft keeps (or, for an empty text, forgets) one chat's unsent
+// text. When there are too many, the whole map is dropped but for this
+// one: losing old drafts is better than a file that only grows.
+func saveDraft(key, text string) {
+	updateState(func(s *lastState) {
+		if text == "" {
+			delete(s.Drafts, key)
+			return
+		}
+		if s.Drafts == nil || len(s.Drafts) >= maxDrafts {
+			s.Drafts = map[string]string{}
+		}
+		s.Drafts[key] = text
 	})
 }

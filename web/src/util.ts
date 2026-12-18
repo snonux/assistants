@@ -11,6 +11,12 @@ export function shared<T>(make: () => Promise<T>): () => Promise<T> {
 	};
 }
 
+// chatThinking is the thinking level of a chat as its info tells it:
+// the one chosen last in the chat, or, when none was, the bot's own.
+export function chatThinking(chat: { thinking?: string }, bot: { thinking?: string }): string {
+	return chat.thinking || bot.thinking || "off";
+}
+
 // latest guards answers that may arrive out of order (a search per
 // keystroke): take() numbers a question, and its answer counts only
 // while no later question was asked.

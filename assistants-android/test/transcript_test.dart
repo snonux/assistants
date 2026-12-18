@@ -180,15 +180,18 @@ void main() {
       {'type': 'agent_settled'},
     ]);
     final answer = buildView(t).last as AnswerView;
-    expect(answer.summary, 'Searched the web · read 2 pages · updated memory · 1 failed');
-    expect(answer.tools.map((r) => r.label), [
-      'Searched: Sofia weather',
+    expect(answer.summary, 'Searched the web · read 2 pages · updated its memory');
+    expect(answer.tools.map((r) => '${r.label.verb} ${r.label.detail}'), [
+      'Searched the web Sofia weather',
       'Read example.org/a',
       'Read example.org/b',
-      'Remembered → memory/sofia.md',
+      'Remembered sofia.md',
     ]);
     expect(answer.tools.map((r) => r.state), [ToolState.done, ToolState.done, ToolState.failed, ToolState.done]);
-    expect(answer.tools.last.memory, isTrue);
+    expect(answer.tools.last.label.memory, 'sofia.md');
+    expect(answer.tools.map((r) => r.output), everyElement('ok'), reason: 'the results\' text, for the rows');
+    expect(answer.tools.first.seconds, 1, reason: 'watched live: at least a second');
+    expect(answer.tools.last.seconds, isNull, reason: 'no start and end seen');
     expect(answer.text, 'Sunny.');
   });
 
@@ -205,7 +208,7 @@ void main() {
       },
       {'type': 'agent_start'},
     ]);
-    expect(t.phase.label('Ada'), 'Reading the conversation, about 24 s');
+    expect(t.phase.label('Ada'), 'Reading the conversation, about 24 s…');
     run(t, [delta('text_delta', 'Hi')]);
     run(t, [
       {

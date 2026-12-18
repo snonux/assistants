@@ -45,10 +45,11 @@ type Info struct {
 	Preview  string    `json:"preview"` // start of the first user message
 	// The end of the conversation, for a list that shows where it stands.
 	LastPreview string `json:"last_preview"`
-	LastRole    string `json:"last_role"` // user or assistant
-	Messages    int    `json:"messages"`  // user and assistant messages on the active branch
-	Model       string `json:"model"`     // "provider/id" selected last
-	File        string `json:"-"`         // base name of the session file
+	LastRole    string `json:"last_role"`          // user or assistant
+	Messages    int    `json:"messages"`           // user and assistant messages on the active branch
+	Model       string `json:"model"`              // "provider/id" selected last
+	Thinking    string `json:"thinking,omitempty"` // thinking level selected last, "" before any
+	File        string `json:"-"`                  // base name of the session file
 }
 
 // Entry is one entry of the active branch as the clients get it.
@@ -177,6 +178,7 @@ type raw struct {
 	Name      string          `json:"name"`
 	Provider  string          `json:"provider"`
 	ModelID   string          `json:"modelId"`
+	Thinking  string          `json:"thinkingLevel"`
 	Summary   string          `json:"summary"`
 	Content   json.RawMessage `json:"content"`
 	Display   *bool           `json:"display"`
@@ -311,6 +313,8 @@ func (s *Session) add(e raw) {
 		s.Name = e.Name
 	case "model_change":
 		s.Model = e.Provider + "/" + e.ModelID
+	case "thinking_level_change":
+		s.Thinking = e.Thinking
 	case "compaction":
 		s.Entries = append(s.Entries, Entry{ID: e.ID, Type: e.Type, Timestamp: e.Timestamp, Summary: e.Summary})
 	case "custom_message":
@@ -342,6 +346,12 @@ func (s *Session) addMessage(e raw) {
 				s.Preview = text
 			}
 		}
+	}
+	if role == "assistant" {
+		// The figures the file allows: tokens, pi's duration and the
+		// context size. The time to first token was only ever known to
+		// whoever watched the answer arrive.
+		msg = WithStats(msg, MessageStats(msg, Timing{}))
 	}
 	s.Entries = append(s.Entries, Entry{ID: e.ID, Type: e.Type, Timestamp: e.Timestamp, Message: msg})
 }
