@@ -5,6 +5,8 @@ class Node_ {
 	appendChild(c) { this.children.push(c); return c; }
 	setAttribute(k, v) { this.attrs[k] = v; }
 	addEventListener() {}
+	get childNodes() { return this.children; }
+	get childElementCount() { return this.children.filter((c) => c.tag !== "#text").length; }
 	set textContent(v) { this.children = [{ tag: "#text", text: v, children: [] }]; }
 	get textContent() { return this.children.map((c) => (c.tag === "#text" ? c.text : c.textContent)).join(""); }
 }

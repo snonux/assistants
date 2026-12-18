@@ -1,0 +1,236 @@
+// The chat stream against a fake socket: what is resent after a lost
+// connection, where a resume starts, and when it gives up.
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+// --- fakes: a socket the test drives, timers it runs by hand ---
+
+let timers = [];
+const listeners = {};
+globalThis.window = {
+	addEventListener: (name, fn) => { listeners[name] = fn; },
+	removeEventListener() {},
+	setInterval: () => 0,
+	setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+};
+globalThis.document = {
+	visibilityState: "visible",
+	addEventListener: (name, fn) => { listeners[name] = fn; },
+	removeEventListener() {},
+};
+globalThis.location = { protocol: "http:", host: "test" };
+let chatStatus = 200; // what GET …/chats/{chat} answers
+globalThis.fetch = async () => ({ status: chatStatus, ok: chatStatus < 300, text: async () => JSON.stringify(chatStatus < 300 ? { id: "c" } : { error: "no such chat", code: "not_found" }) });
+
+class FakeSocket {
+	static OPEN = 1;
+	static all = [];
+	constructor(url) { this.url = url; this.readyState = 0; this.sent = []; FakeSocket.all.push(this); }
+	send(text) { this.sent.push(JSON.parse(text)); }
+	close() { if (this.readyState !== 3) { this.readyState = 3; this.onclose?.(); } }
+	// The test's side:
+	open() { this.readyState = 1; this.onopen?.(); }
+	deliver(rec) { this.onmessage({ data: JSON.stringify(rec) }); }
+}
+globalThis.WebSocket = FakeSocket;
+
+const { ChatStream } = await import("../dist/stream.js");
+
+const runTimers = () => { const due = timers; timers = []; for (const t of due) t.fn(); };
+const tick = () => new Promise((ok) => setImmediate(ok));
+const history = (extra = {}) => ({ type: "history", chat: { id: "c", name: "" }, entries: [], model: "p/m", running: false, seq: 0, epoch: "e1", ...extra });
+const userEntry = (text) => ({ id: "u1", type: "message", timestamp: "", message: { role: "user", content: [{ type: "text", text }] } });
+const answerEntry = (text) => ({ id: "a1", type: "message", timestamp: "", message: { role: "assistant", content: [{ type: "text", text }] } });
+const shape = (s) => s.transcript.items.map((i) => `${i.role}:${i.text || i.parts.map((p) => p.text).join("")}${i.state ? `:${i.state}` : ""}`);
+
+// start opens a stream and returns it with what it told its view.
+function start() {
+	FakeSocket.all = [];
+	timers = [];
+	chatStatus = 200;
+	const seen = { gone: [], restored: [], phases: [], notes: [] };
+	const noop = () => {};
+	const stream = new ChatStream("b", "c", {
+		changed: noop, runState: noop, connection: noop, info: noop, modelSet: noop, renamed: noop, dialog: noop, dialogClosed: noop, status: noop, settled: noop,
+		phase: (text) => seen.phases.push(text),
+		restore: (text) => seen.restored.push(text),
+		notify: (text) => seen.notes.push(text),
+		gone: (message) => seen.gone.push(message ?? ""),
+	});
+	return { stream, seen, socket: () => FakeSocket.all[FakeSocket.all.length - 1] };
+}
+
+// reconnect drops the connection and brings up the next socket.
+function reconnect(s) {
+	s.socket().close();
+	runTimers();
+	s.socket().open();
+	return s.socket();
+}
+
+const prompts = (ws) => ws.sent.filter((m) => m.type === "prompt");
+
+test("B-03: a prompt whose socket died before the ack is sent again with the same id", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history());
+	s.stream.prompt("hello", [{ id: "up1", name: "a.png", kind: "image" }], true, "id-1");
+	assert.deepEqual(prompts(s.socket()), [{ type: "prompt", client_id: "id-1", text: "hello", attachments: ["up1"], follow_up: true }]);
+
+	const ws = reconnect(s);
+	assert.deepEqual(prompts(ws), [], "nothing goes out before the opening");
+	ws.deliver(history());
+	assert.deepEqual(prompts(ws), [{ type: "prompt", client_id: "id-1", text: "hello", attachments: ["up1"], follow_up: true }]);
+	assert.deepEqual(shape(s.stream), ["user:hello:sending"]);
+
+	// It had never arrived: the server runs it now, and its echo settles the bubble.
+	ws.deliver({ type: "ack", client_id: "id-1", disposition: "started" });
+	ws.deliver({ seq: 1, event: { type: "agent_start" } });
+	ws.deliver({ seq: 2, event: { type: "message_end", client_id: "id-1", message: { role: "user", content: [{ type: "text", text: "hello" }] } } });
+	runTimers();
+	assert.deepEqual(shape(s.stream), ["user:hello"]);
+	s.stream.close();
+});
+
+test("B-03: a resent prompt that had arrived and was answered shows once", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history());
+	s.stream.prompt("hello", [], false, "id-1");
+	const ws = reconnect(s);
+	// The run happened while this client was away: it is in the history.
+	ws.deliver(history({ entries: [userEntry("hello"), answerEntry("hi")] }));
+	assert.equal(prompts(ws).length, 1);
+	assert.deepEqual(shape(s.stream), ["user:hello", "assistant:hi", "user:hello:sending"]);
+	ws.deliver({ type: "ack", client_id: "id-1", disposition: "started" }); // acked again, not run again
+	runTimers(); // no echo followed
+	assert.deepEqual(shape(s.stream), ["user:hello", "assistant:hi"]);
+	s.stream.close();
+});
+
+test("B-03: a message typed while disconnected goes out once, after the opening", () => {
+	const s = start();
+	s.stream.prompt("early", [], false, "id-1"); // the socket is not even open
+	s.socket().open();
+	assert.deepEqual(s.socket().sent, []);
+	s.socket().deliver(history());
+	assert.equal(prompts(s.socket()).length, 1);
+	// An acked prompt is not resent by the next opening.
+	s.socket().deliver({ type: "ack", client_id: "id-1", disposition: "started" });
+	s.socket().deliver({ seq: 1, event: { type: "agent_start" } });
+	const ws = reconnect(s);
+	ws.deliver({ type: "resumed", running: true, seq: 1, epoch: "e1" });
+	assert.deepEqual(prompts(ws), []);
+	s.stream.close();
+});
+
+test("B-10: with a run in flight the resume position is the last event, not the opening's seq", () => {
+	const s = start();
+	assert.match(s.socket().url, /since=0&epoch=$/);
+	s.socket().open();
+	s.socket().deliver(history({ running: true, seq: 500 }));
+	// The connection drops before the first replayed event.
+	let ws = reconnect(s);
+	assert.match(ws.url, /since=0&epoch=e1$/);
+	ws.deliver(history({ running: true, seq: 500 }));
+	ws.deliver({ seq: 480, event: { type: "message_update", assistantMessageEvent: { type: "text_delta", delta: "x" } } });
+	ws = reconnect(s);
+	assert.match(ws.url, /since=480&epoch=e1$/);
+	// A resume keeps the position when the run is still in flight …
+	ws.deliver({ type: "resumed", running: true, seq: 500, epoch: "e1" });
+	ws = reconnect(s);
+	assert.match(ws.url, /since=480&epoch=e1$/);
+	// … and an opening without a run is where the client stands.
+	ws.deliver(history({ running: false, seq: 510 }));
+	ws = reconnect(s);
+	assert.match(ws.url, /since=510&epoch=e1$/);
+	s.stream.close();
+});
+
+test("B-09: a stream that is refused because the chat is gone is not retried", async () => {
+	const s = start();
+	chatStatus = 404;
+	s.socket().close(); // the handshake was answered 404: closed before any opening
+	await tick();
+	await tick();
+	assert.deepEqual(s.seen.gone, ["This chat no longer exists."]);
+	runTimers();
+	assert.equal(FakeSocket.all.length, 1, "no further attempt");
+});
+
+test("B-09: a connection that merely failed is tried again", async () => {
+	const s = start();
+	s.socket().close();
+	await tick();
+	await tick();
+	assert.deepEqual(s.seen.gone, []);
+	runTimers();
+	assert.equal(FakeSocket.all.length, 2);
+	// A connection lost after its opening is no reason to ask at all.
+	s.socket().open();
+	s.socket().deliver(history());
+	chatStatus = 404;
+	s.socket().close();
+	await tick();
+	await tick();
+	assert.deepEqual(s.seen.gone, []);
+	s.stream.close();
+});
+
+test("B-12: Stop pressed while disconnected is sent once the run is in reach again", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history({ running: true, seq: 3 }));
+	s.socket().close();
+	s.stream.abort();
+	assert.ok(s.seen.phases.some((p) => /stop/i.test(p)), "the user is told that the stop is pending");
+	runTimers();
+	s.socket().open();
+	assert.deepEqual(s.socket().sent, []);
+	s.socket().deliver({ type: "resumed", running: true, seq: 3, epoch: "e1" });
+	assert.deepEqual(s.socket().sent, [{ type: "abort" }]);
+	s.stream.close();
+});
+
+test("B-12: a pending Stop does not outlive its run", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history({ running: true, seq: 3 }));
+	s.socket().close();
+	s.stream.abort();
+	runTimers();
+	s.socket().open();
+	s.socket().deliver(history({ running: false, seq: 9 })); // it ended meanwhile
+	assert.deepEqual(s.socket().sent, []);
+	// The next run is not stopped by the old request.
+	s.socket().deliver({ seq: 10, event: { type: "agent_start" } });
+	const ws = reconnect(s);
+	ws.deliver(history({ running: true, seq: 12 }));
+	assert.deepEqual(ws.sent, []);
+	s.stream.close();
+});
+
+test("B-13: queue_cleared gives back this client's queued messages, not everybody's", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history({ running: true, seq: 1 }));
+	// Queued from another device: this client has no bubble for it.
+	s.socket().deliver({ seq: 2, event: { type: "queue_cleared", steering: ["from the phone"], followUp: [] } });
+	assert.deepEqual(s.seen.restored, []);
+	// Its own: what was typed comes back, not pi's expanded text.
+	s.stream.prompt("/nutrition", [], false, "id-1");
+	s.socket().deliver({ type: "ack", client_id: "id-1", disposition: "queued" });
+	s.socket().deliver({ seq: 3, event: { type: "queue_cleared", steering: ["from the phone", "Estimate the calories of the attached meal."], followUp: [] } });
+	assert.deepEqual(s.seen.restored, ["/nutrition"]);
+	assert.deepEqual(shape(s.stream), []);
+	s.stream.close();
+});
+
+test("B-16: the watchdog leaves a socket alone that has just opened", () => {
+	const s = start();
+	s.socket().open();
+	listeners.visibilitychange(); // the phone woke up: no message has arrived yet
+	assert.equal(s.socket().readyState, 1);
+	assert.equal(FakeSocket.all.length, 1);
+	s.stream.close();
+});

@@ -2,6 +2,7 @@ package client
 
 import (
 	"bytes"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"os"
@@ -63,6 +64,34 @@ func (c *Client) RenameChat(botID, chatID, name string) error {
 // the server.
 func (c *Client) PutMemory(botID, name, content string) error {
 	return c.json("PUT", "/api/bots/"+botID+"/memory", MemoryFile{Name: name, Content: content}, nil)
+}
+
+// NewMemoryFile is the precondition for a file the editor believes does
+// not exist yet.
+const NewMemoryFile = "new"
+
+// IsConflict reports whether err is the server's 409 "conflict": the
+// file changed since it was loaded, and nothing was written.
+func IsConflict(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == 409
+}
+
+// PutMemoryIf writes one memory file only if it still has the version
+// the caller loaded (or does not exist, for NewMemoryFile). The bot
+// writes these files too; on a change the server answers 409 and
+// IsConflict(err) is true. It returns the new version.
+func (c *Client) PutMemoryIf(botID, name, content, ifVersion string) (string, error) {
+	body := struct {
+		Name    string `json:"name"`
+		Content string `json:"content"`
+		If      string `json:"if"`
+	}{name, content, ifVersion}
+	var out struct {
+		Version string `json:"version"`
+	}
+	err := c.json("PUT", "/api/bots/"+botID+"/memory", body, &out)
+	return out.Version, err
 }
 
 // Upload is the server's description of an uploaded file.

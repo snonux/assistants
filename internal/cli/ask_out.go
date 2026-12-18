@@ -5,6 +5,7 @@ import (
 	"io"
 	"strings"
 
+	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/tui"
 )
 
@@ -37,8 +38,13 @@ func (a *answerWriter) newMessage() {
 	}
 }
 
+// delta prints a piece of the answer. The raw text is kept for --json,
+// which a program reads; what reaches the terminal or a pipe is made
+// printable first, because a model (or a web page behind it) can emit
+// escape sequences such as OSC 52, and glamour adds its own only after.
 func (a *answerWriter) delta(text string) {
 	a.all.WriteString(text)
+	text = client.Printable(text)
 	if a.render == nil {
 		a.emit(text)
 		return

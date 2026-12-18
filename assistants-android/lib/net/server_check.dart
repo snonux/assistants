@@ -1,5 +1,5 @@
 /// The setup screen's "Test": three steps, each with its own message, so a
-/// wrong proxy password, a wrong app token and an old server are told
+/// wrong proxy login, a wrong password and an old server are told
 /// apart instead of all being "cannot connect".
 library;
 
@@ -29,7 +29,7 @@ Future<CheckResult> checkServer(Endpoint endpoint, Transport transport) async {
   return CheckResult(true, levelMessage(info), info);
 }
 
-/// Step 1: GET /healthz, with the proxy login but before the token
+/// Step 1: GET /healthz, with the proxy login but before the password
 /// matters. Null when the server answers.
 Future<String?> _health(Endpoint endpoint, Transport transport) async {
   final HttpReply reply;
@@ -40,7 +40,7 @@ Future<String?> _health(Endpoint endpoint, Transport transport) async {
   }
   if (reply.status == 200) return null;
   final error = errorOf(reply);
-  // /healthz needs no token, so a 401 here is the proxy's (the check of
+  // /healthz needs no password, so a 401 here is the proxy's (the check of
   // the JSON body in errorOf agrees, and words it by the challenge).
   if (error.kind == ApiFailure.proxyAuth) {
     return '${error.message}. Check the user name and password, or leave both empty if there '
@@ -49,10 +49,9 @@ Future<String?> _health(Endpoint endpoint, Transport transport) async {
   return 'No assistants server at this address (HTTP ${reply.status})';
 }
 
-/// Step 2: GET /api/info with the token.
+/// Step 2: GET /api/info with the password.
 String _tokenMessage(ApiException e) => switch (e.kind) {
-      ApiFailure.tokenAuth => 'The server refused the app token. Copy it again from the server\'s '
-          'configuration.',
+      ApiFailure.tokenAuth => '$wrongPassword.',
       ApiFailure.proxyAuth => e.message,
       ApiFailure.network => e.message,
       _ => 'No assistants API at this address (${e.message})',

@@ -1,8 +1,8 @@
 // One chat's live connection: the websocket, its reconnects, and the
 // translation of stream records into transcript changes.
 
-import { api, type ChatInfo, type Entry, type Message } from "./api.js";
-import { resultText, Transcript } from "./transcript.js";
+import { api, ApiError, type ChatInfo, type Entry, type Message } from "./api.js";
+import { resultText, Transcript, type Item } from "./transcript.js";
 
 // A record as the server sends it; docs/API.md has the protocol.
 interface Rec {
@@ -79,12 +79,17 @@ export interface StreamEvents {
 	dialogClosed(id: string): void;
 	notify(text: string, kind: string): void;
 	status(key: string, text: string): void;
-	gone(): void; // the chat was deleted elsewhere
+	gone(message?: string): void; // the chat was deleted elsewhere, or cannot be opened
 	settled(): void;
 }
 
 // Like webterm's reconnect delays: quick first, then patient.
 const DELAYS = [0, 1000, 2000, 4000, 8000, 15000];
+
+// RESENT_GRACE: how long the echo of a prompt that was sent again may
+// take after its ack before the bubble counts as a leftover (see
+// sweepResent).
+const RESENT_GRACE = 1500;
 
 export class ChatStream {
 	readonly transcript = new Transcript();
@@ -96,7 +101,14 @@ export class ChatStream {
 	private timer = 0;
 	private lastHeard = 0;
 	private watchdog = 0;
-	private outbox: string[] = []; // messages typed while offline
+	// ready: this socket's opening has arrived. Nothing is written
+	// before it: a command sent into a socket that never gets that far
+	// is lost without a trace.
+	private ready = false;
+	private outbox: string[] = []; // dialog answers given while offline
+	// Prompts that an opening sent again and whose echo is still awaited.
+	private resent = new Set<Item>();
+	private abortWanted = false; // Stop was pressed and the run is not known to have ended
 	private runStart = 0;
 	private tokens = 0;
 	isRunning = false;
@@ -121,7 +133,8 @@ export class ChatStream {
 	};
 
 	// The server pings every 25 s. Silence for a minute means the
-	// connection is dead even if the browser has not noticed.
+	// connection is dead even if the browser has not noticed. The
+	// minute counts from when the socket opened (see connect).
 	private checkAlive(): void {
 		if (this.ws?.readyState === WebSocket.OPEN && Date.now() - this.lastHeard > 60000) this.ws.close();
 	}
@@ -131,7 +144,15 @@ export class ChatStream {
 		this.on.connection(this.attempt === 0 && this.seq === 0 ? "connecting" : "reconnecting");
 		const ws = new WebSocket(api.streamURL(this.bot, this.chat, this.seq, this.epoch));
 		this.ws = ws;
+		this.ready = false;
+		// A fresh socket has been heard from: without this the watchdog
+		// would judge it by the silence of the one before and close it
+		// before its opening arrives.
+		ws.onopen = () => { this.lastHeard = Date.now(); };
 		ws.onmessage = (e) => {
+			// A socket that was let go of may still deliver what was on
+			// its way: it must not reach a view that has moved on.
+			if (this.ws !== ws || this.closed) return;
 			this.lastHeard = Date.now();
 			try {
 				this.record(JSON.parse(e.data as string) as Rec);
@@ -141,11 +162,30 @@ export class ChatStream {
 		};
 		ws.onclose = () => {
 			if (this.ws !== ws || this.closed) return;
+			const refused = !this.ready; // it never got as far as its opening
 			this.ws = null;
+			this.ready = false;
 			this.on.connection("reconnecting");
 			const delay = DELAYS[Math.min(this.attempt++, DELAYS.length - 1)]!;
 			this.timer = window.setTimeout(() => this.connect(), delay);
+			if (refused) void this.probe();
 		};
+	}
+
+	// probe asks why the stream did not open. The browser gives a failed
+	// websocket handshake no status, so a chat that is gone (deleted on
+	// another device, an old address) looks like a network that is down
+	// and would be retried for ever. The chat's own route tells them
+	// apart: 404 ends it. Anything else keeps trying (a 401 has already
+	// brought the login screen up, and the retry succeeds after it).
+	private async probe(): Promise<void> {
+		try {
+			await api.chat(this.bot, this.chat);
+		} catch (err) {
+			if (this.closed || !(err instanceof ApiError) || err.status !== 404) return;
+			this.close();
+			this.on.gone("This chat no longer exists.");
+		}
 	}
 
 	close(): void {
@@ -157,27 +197,66 @@ export class ChatStream {
 		this.ws?.close();
 	}
 
-	private sendRaw(msg: object): void {
-		const text = JSON.stringify(msg);
-		if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(text);
-		else this.outbox.push(text); // goes out after the next opening
+	// write sends a message if the connection is up, and says whether it did.
+	private write(msg: object): boolean {
+		if (!this.ready || this.ws?.readyState !== WebSocket.OPEN) return false;
+		this.ws.send(JSON.stringify(msg));
+		return true;
 	}
 
-	// prompt shows the message at once and sends it. The client id makes
-	// a resend after a lost connection safe.
+	// prompt shows the message at once and sends it. Its bubble stays
+	// "sending" until the server acks it, and every opening sends the
+	// bubbles in that state again (resend): the socket may have been
+	// dead already when the message was written into it. The client id
+	// makes that safe: the server runs an id once.
 	prompt(text: string, attachments: { id: string; name: string; kind: string }[], followUp = false, clientID: string = crypto.randomUUID()): void {
-		if (!this.transcript.pending(clientID)) this.transcript.addPending(clientID, text, attachments);
-		this.sendRaw({ type: "prompt", client_id: clientID, text, attachments: attachments.map((a) => a.id), follow_up: followUp });
+		const item = this.transcript.pending(clientID) ?? this.transcript.addPending(clientID, text, attachments, followUp);
+		this.write(promptOf(item));
 		this.on.changed();
 		if (!this.isRunning) this.on.phase("Sending…");
 	}
 
+	// resend sends the prompts again that no ack has confirmed.
+	private resend(): void {
+		for (const item of this.transcript.items) {
+			if (item.state !== "sending" || !item.clientID) continue;
+			this.resent.add(item);
+			this.write(promptOf(item));
+		}
+	}
+
+	// sweepResent drops the bubbles of resent prompts that turned out to
+	// be leftovers. A prompt that had reached the server the first time
+	// is acked again but not run again, so no echo comes to settle its
+	// bubble: the message is in the history above, and the bubble would
+	// show it a second time. It is a leftover when the ack is in, the
+	// echo is not, and no run is in flight that could still bring it.
+	// (Should an echo come after all, it adds the message as a new item.)
+	private sweepResent(): void {
+		if (this.isRunning) return;
+		for (const item of this.resent) {
+			const acked = item.state !== "sending" && item.state !== "failed";
+			if (item.clientID !== undefined && !acked) continue; // still open
+			this.resent.delete(item);
+			if (item.clientID !== undefined && acked) this.transcript.remove(item);
+		}
+		this.on.changed();
+	}
+
+	// abort is Stop. While disconnected it cannot be sent, and a socket
+	// that is dead without the browser knowing swallows it, so the wish
+	// is kept until the run is seen to end and sent again with the next
+	// opening that still reports the run.
 	abort(): void {
-		if (this.ws?.readyState === WebSocket.OPEN) this.ws.send(JSON.stringify({ type: "abort" }));
+		const sent = this.write({ type: "abort" });
+		if (!this.isRunning) return; // nothing known to stop, nothing to remember
+		this.abortWanted = true;
+		if (!sent) this.on.phase("Stopping as soon as the connection is back…");
 	}
 
 	answer(id: string, answer: { value?: string; confirmed?: boolean; cancelled?: boolean }): void {
-		this.sendRaw({ type: "dialog", id, ...answer });
+		const msg = { type: "dialog", id, ...answer };
+		if (!this.write(msg)) this.outbox.push(JSON.stringify(msg)); // goes out after the next opening
 	}
 
 	private record(r: Rec): void {
@@ -210,7 +289,15 @@ export class ChatStream {
 
 	private opening(r: Rec): void {
 		this.attempt = 0;
-		this.seq = r.seq ?? 0;
+		this.ready = true;
+		// Where to resume from. The opening's seq is the newest event the
+		// server has, and the events of a run in flight are still to
+		// come with numbers up to it: taking it now would skip them if
+		// the connection dropped during that replay. So with a run in
+		// flight the position stays where it was (a resume) or starts
+		// over (a history), and the events move it.
+		if (r.running !== true) this.seq = r.seq ?? 0;
+		else if (r.type === "history") this.seq = 0;
 		this.epoch = r.epoch ?? "";
 		if (r.type === "history") {
 			// Bubbles the server never confirmed survive the reload.
@@ -223,6 +310,10 @@ export class ChatStream {
 		this.on.connection("open");
 		this.on.changed();
 		for (const text of this.outbox.splice(0)) this.ws?.send(text);
+		// Stop first: it was meant for the run in flight, not for what
+		// is sent after it.
+		if (this.abortWanted && this.isRunning) this.write({ type: "abort" });
+		this.resend();
 	}
 
 	private setRunning(on: boolean, since?: number): void {
@@ -231,6 +322,7 @@ export class ChatStream {
 			this.tokens = 0;
 		}
 		this.isRunning = on;
+		if (!on) this.abortWanted = false; // the run it was meant for is over
 		this.on.runState(on, this.runStart);
 		if (!on) this.on.phase("");
 	}
@@ -247,6 +339,9 @@ export class ChatStream {
 			item.clientID = undefined;
 			this.on.phase("");
 		}
+		// The echo of a resent prompt gets a moment to arrive (it and the
+		// ack come in either order); then the bubble is judged.
+		if (this.resent.has(item)) window.setTimeout(() => { if (!this.closed) this.sweepResent(); }, RESENT_GRACE);
 		this.on.changed();
 	}
 
@@ -254,7 +349,7 @@ export class ChatStream {
 		const item = this.transcript.pending(r.client_id ?? "");
 		if (item && r.code === "stopped") {
 			// Stopped before delivery: back to the composer.
-			this.transcript.items = this.transcript.items.filter((i) => i !== item);
+			this.transcript.remove(item);
 			this.on.restore(item.text);
 		} else if (item) {
 			item.state = "failed";
@@ -293,6 +388,7 @@ export class ChatStream {
 			case "agent_settled":
 				t.settle(ev.aborted === true, this.runStart ? { ms: Date.now() - this.runStart, tokens: this.tokens } : undefined);
 				this.setRunning(false);
+				this.sweepResent();
 				this.on.settled();
 				break;
 			case "error":
@@ -302,11 +398,26 @@ export class ChatStream {
 				}
 				break;
 			case "queue_cleared": {
-				t.dropQueued();
-				const texts = [...(ev.steering ?? []), ...(ev.followUp ?? [])];
+				// The event lists every client's queued messages, as pi
+				// holds them (a template expanded, attachments gone). What
+				// goes back to this composer is what this client typed:
+				// its own queued bubbles.
+				const texts = t.dropQueued().map((i) => i.text).filter(Boolean);
 				if (texts.length) this.on.restore(texts.join("\n\n"));
 				break;
 			}
+			default:
+				this.aside(ev);
+				return;
+		}
+		this.on.changed();
+	}
+
+	// aside handles the events that are not part of the answer: they
+	// tell the view something else (the model, the name, what the bot
+	// is busy with, a question of an extension).
+	private aside(ev: PiEvent): void {
+		switch (ev.type) {
 			case "model_changed":
 				this.on.modelSet(ev.model ?? "");
 				return;
@@ -317,9 +428,10 @@ export class ChatStream {
 				this.on.phase("Summarising earlier messages…");
 				return;
 			case "compaction_end":
-				t.note("Earlier messages were summarised to make room.", "compaction");
+				this.transcript.note("Earlier messages were summarised to make room.", "compaction");
 				this.on.phase("");
-				break;
+				this.on.changed();
+				return;
 			case "auto_retry_start":
 				this.on.phase(`The provider is busy. Retry ${ev.attempt ?? 1} of ${ev.maxAttempts ?? 3} in ${Math.round((ev.delayMs ?? 0) / 1000)} s…`);
 				return;
@@ -329,10 +441,7 @@ export class ChatStream {
 			case "dialog_closed":
 				this.on.dialogClosed(ev.id ?? "");
 				return;
-			default:
-				return;
 		}
-		this.on.changed();
 	}
 
 	private update(ev: PiEvent): void {
@@ -370,6 +479,11 @@ export class ChatStream {
 				break;
 		}
 	}
+}
+
+// promptOf is the message that sends a pending bubble.
+function promptOf(item: Item): object {
+	return { type: "prompt", client_id: item.clientID, text: item.text, attachments: item.attachments.map((a) => a.id), follow_up: item.followUp === true };
 }
 
 function toolPhase(name: string): string {

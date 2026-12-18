@@ -7,6 +7,8 @@ package tui
 import (
 	"encoding/json"
 	"strings"
+
+	"github.com/snonux/assistants/internal/client"
 )
 
 // Event is a pi event or one of the server's own events (docs/API.md,
@@ -64,12 +66,27 @@ func DecodeEvent(raw json.RawMessage) Event {
 	return ev
 }
 
-// MessageText is the text of an event whose "message" is a string
-// (error, notify); empty for message events.
+// DecodeEventSafe is DecodeEvent with every string that can reach the
+// screen made printable (client.Printable): the terminal must never
+// receive escape sequences that a model or a web page put into an event.
+func DecodeEventSafe(raw json.RawMessage) Event {
+	e := DecodeEvent(raw)
+	for _, p := range []*string{&e.AME.Delta, &e.AME.Content, &e.ToolName, &e.Code, &e.Detail, &e.Name,
+		&e.Model, &e.Title, &e.Prefill, &e.StatusKey, &e.StatusText, &e.NotifyType, &e.Method} {
+		*p = client.Printable(*p)
+	}
+	for i := range e.Options {
+		e.Options[i] = client.Printable(e.Options[i])
+	}
+	return e
+}
+
+// MessageText is the printable text of an event whose "message" is a
+// string (error, notify); empty for message events.
 func (e Event) MessageText() string {
 	var s string
 	if json.Unmarshal(e.Message, &s) == nil {
-		return s
+		return client.Printable(s)
 	}
 	return ""
 }
@@ -82,14 +99,14 @@ func queued(list []json.RawMessage) []string {
 	for _, raw := range list {
 		var s string
 		if json.Unmarshal(raw, &s) == nil {
-			out = append(out, s)
+			out = append(out, client.Printable(s))
 			continue
 		}
 		var o struct {
 			Text string `json:"text"`
 		}
 		if json.Unmarshal(raw, &o) == nil && o.Text != "" {
-			out = append(out, o.Text)
+			out = append(out, client.Printable(o.Text))
 		}
 	}
 	return out
@@ -103,7 +120,7 @@ func resultText(raw json.RawMessage) string {
 	}
 	var s string
 	if json.Unmarshal(raw, &s) == nil {
-		return s
+		return client.Printable(s)
 	}
 	var r struct {
 		Content json.RawMessage `json:"content"`
@@ -119,7 +136,7 @@ func resultText(raw json.RawMessage) string {
 func blocksText(content json.RawMessage) string {
 	var s string
 	if json.Unmarshal(content, &s) == nil {
-		return s
+		return client.Printable(s)
 	}
 	var blocks []struct {
 		Type string `json:"type"`
@@ -132,5 +149,5 @@ func blocksText(content json.RawMessage) string {
 			parts = append(parts, b.Text)
 		}
 	}
-	return strings.Join(parts, "\n")
+	return client.Printable(strings.Join(parts, "\n"))
 }

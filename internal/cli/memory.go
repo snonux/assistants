@@ -62,14 +62,14 @@ func printMemoryFiles(files []client.MemoryFile, which []string, bot string, out
 		name := memoryName(which[0])
 		for _, f := range files {
 			if f.Name == name {
-				_, err := io.WriteString(out, f.Content)
+				_, err := io.WriteString(out, client.Printable(f.Content))
 				return err
 			}
 		}
 		return fmt.Errorf("%s has no memory file %s", bot, name)
 	}
 	for _, f := range files {
-		fmt.Fprintf(out, "=== %s ===\n%s\n\n", f.Name, strings.TrimSpace(f.Content))
+		fmt.Fprintf(out, "=== %s ===\n%s\n\n", client.Printable(f.Name), client.Printable(strings.TrimSpace(f.Content)))
 	}
 	return nil
 }
@@ -77,10 +77,10 @@ func printMemoryFiles(files []client.MemoryFile, which []string, bot string, out
 // editMemory runs $EDITOR on a copy of the file and uploads the result
 // when it changed. A new topic file starts empty.
 func editMemory(c *client.Client, botID, name string, files []client.MemoryFile, out io.Writer) error {
-	old := ""
+	old, version := "", client.NewMemoryFile // a file not in the list is new
 	for _, f := range files {
 		if f.Name == name {
-			old = f.Content
+			old, version = f.Content, f.Version
 		}
 	}
 	tmp, err := os.CreateTemp("", "assistants-memory-*.md")
@@ -101,11 +101,32 @@ func editMemory(c *client.Client, botID, name string, files []client.MemoryFile,
 		fmt.Fprintln(out, "no changes")
 		return nil
 	}
-	if err := c.PutMemory(botID, name, string(data)); err != nil {
+	// The bot writes these files too. The save names the version that
+	// was edited, so the server refuses it when the bot changed the file
+	// meanwhile; the edit is then kept in a file instead of being lost.
+	if _, err := c.PutMemoryIf(botID, name, string(data), version); err != nil {
+		if client.IsConflict(err) {
+			return keepConflictingEdit(name, data)
+		}
 		return err
 	}
 	fmt.Fprintln(out, "saved", name)
 	return nil
+}
+
+// keepConflictingEdit saves the user's text next to the temp files and
+// says so: the bot changed the file while it was open, and overwriting
+// would lose the bot's text.
+func keepConflictingEdit(name string, data []byte) error {
+	f, err := os.CreateTemp("", "assistants-memory-conflict-*.md")
+	if err != nil {
+		return fmt.Errorf("%s changed while you edited it, and your text could not be saved: %w", name, err)
+	}
+	defer f.Close()
+	if _, err := f.Write(data); err != nil {
+		return err
+	}
+	return fmt.Errorf("the bot changed %s while you edited it, so nothing was saved; your text is in %s (run the command again and merge)", name, f.Name())
 }
 
 // runEditorOn runs $EDITOR (default vi) on a file with the terminal.

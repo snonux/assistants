@@ -1,11 +1,13 @@
 // The app shell: login, the sidebar with bots and chats, and the
 // router that puts a chat or a page into the main pane.
 
-import { api, ApiError, setUnauthorizedHandler, type Bot, type ChatInfo, type Info, type Model } from "./api.js";
+import { api, ApiError, setUnauthorizedHandler, type Bot, type ChatInfo, type Info, type Model, type SearchHit } from "./api.js";
 import { ChatView } from "./chatview.js";
 import { add, clear, h, iconButton, relativeTime, toast } from "./dom.js";
+import { editorKeysSelect } from "./modalbind.js";
 import { botEditor, filesPage, libraryPage, memoryPage } from "./pages.js";
 import { avatar } from "./render.js";
+import { latest } from "./util.js";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const sidebar = h("aside", { class: "sidebar" });
@@ -20,6 +22,9 @@ const state = {
 	chat: "" as string,
 	query: "",
 	view: null as ChatView | null,
+	// A search hit that was clicked: the chat to open and the entry to
+	// show in it, taken up when that chat's view exists (chatRoute).
+	reveal: null as { chat: string; entry: string } | null,
 };
 
 const host = {
@@ -41,27 +46,29 @@ const CONTINUE_WITHIN = 6 * 3600 * 1000;
 
 function showLogin(message = ""): void {
 	if (document.querySelector(".login")) return;
-	const token = h("input", { type: "password", name: "password", autocomplete: "current-password", placeholder: "App token", required: true, "aria-label": "App token" });
+	const password = h("input", { type: "password", name: "password", autocomplete: "current-password", placeholder: "Password", required: true, "aria-label": "Password" });
 	const error = h("div", { class: "error", role: "alert" }, message);
 	const form = h("form", {},
 		h("img", { src: "logo.svg", alt: "" }), h("h1", {}, "assistants"),
 		// A user name field, hidden: it makes password managers offer to
-		// store the token.
+		// store the password.
 		h("input", { type: "text", name: "username", autocomplete: "username", value: "assistants", class: "hidden", tabindex: -1, "aria-hidden": "true" }),
-		token, h("button", { class: "primary", type: "submit" }, "Sign in"), error);
+		password, h("button", { class: "primary", type: "submit" }, "Sign in"), error);
 	form.addEventListener("submit", async (e) => {
 		e.preventDefault();
 		try {
-			await api.login(token.value.trim());
+			await api.login(password.value.trim());
 			overlay.remove();
 			await start();
 		} catch (err) {
-			error.textContent = (err as ApiError).status === 401 ? "That token is not right." : (err as Error).message;
+			// The server's own words: it knows whether the password was
+			// wrong or too many wrong ones came before it.
+			error.textContent = (err as Error).message;
 		}
 	});
 	const overlay = h("div", { class: "login" }, form);
 	document.body.appendChild(overlay);
-	token.focus();
+	password.focus();
 }
 
 // --- sidebar ---
@@ -101,7 +108,12 @@ function drawChats(scroll: HTMLElement, bot: Bot): void {
 	void drawResults(results, bot);
 }
 
+// One search is asked per pause in typing, and the answers may come
+// back in another order: only the newest question's answer is drawn.
+const searches = latest();
+
 async function drawResults(box: HTMLElement, bot: Bot): Promise<void> {
+	const newest = searches.take();
 	const q = state.query.trim();
 	if (!q) {
 		clear(box);
@@ -110,14 +122,26 @@ async function drawResults(box: HTMLElement, bot: Bot): Promise<void> {
 		return;
 	}
 	const hits = await api.search(bot.id, q).catch(() => []);
+	if (!newest()) return; // a later query (or the cleared box) has drawn or will
 	clear(box);
 	if (!hits.length) box.appendChild(h("div", { class: "muted small", style: "padding:.5rem" }, "Nothing found."));
 	for (const hit of hits) {
-		box.appendChild(h("button", { class: "chat-row", type: "button", onclick: () => {
-			host.navigate(`#/b/${bot.id}/c/${hit.chat_id}`);
-			setTimeout(() => state.view?.scrollToText(hit.snippet), 0);
-		} }, h("div", { class: "grow" }, h("div", { class: "name" }, hit.chat_name || "Chat"), h("div", { class: "snippet" }, hit.snippet))));
+		box.appendChild(h("button", { class: "chat-row", type: "button", onclick: () => openHit(bot, hit) },
+			h("div", { class: "grow" }, h("div", { class: "name" }, hit.chat_name || "Chat"), h("div", { class: "snippet" }, hit.snippet))));
 	}
+}
+
+// openHit opens the chat of a search hit at the message that matched.
+// The message is known by its entry id; the view scrolls to it when the
+// history is drawn (ChatView.reveal).
+function openHit(bot: Bot, hit: SearchHit): void {
+	if (state.view && state.view.chatID === hit.chat_id) {
+		state.view.reveal(hit.entry_id);
+		app.classList.add("show-main"); // on a phone: from the list to the chat
+		return;
+	}
+	state.reveal = { chat: hit.chat_id, entry: hit.entry_id };
+	host.navigate(`#/b/${bot.id}/c/${hit.chat_id}`);
 }
 
 function chatRow(bot: Bot, chat: ChatInfo): HTMLElement {
@@ -167,6 +191,7 @@ function footer(): HTMLElement {
 		h("button", { class: "link", type: "button", onclick: () => host.navigate("#/library") }, "Skills and prompts"),
 		h("span", { class: "grow" }),
 		h("button", { class: "link", type: "button", onclick: () => void api.logout().then(() => location.reload()) }, "Sign out")));
+	add(foot, h("label", { class: "row editor-keys" }, "Editor keys", h("span", { class: "grow" }), editorKeysSelect()));
 	return foot;
 }
 
@@ -179,8 +204,9 @@ async function refresh(): Promise<void> {
 	} catch {
 		return; // offline or signed out: the next round tries again
 	}
-	// Do not redraw under a user who is typing in the search box.
-	if (document.activeElement?.closest(".sidebar")?.tagName && (document.activeElement as HTMLElement).tagName === "INPUT") return;
+	// Do not redraw under a user who is typing in the search box or
+	// has the editor keys list open.
+	if (document.activeElement?.closest(".sidebar")?.tagName && ["INPUT", "SELECT"].includes((document.activeElement as HTMLElement).tagName)) return;
 	drawSidebar();
 }
 
@@ -245,6 +271,8 @@ function chatRoute(bot: Bot, chatID: string | null): void {
 	const view = new ChatView(bot, chatID, host);
 	setMain(view.el);
 	state.view = view;
+	if (state.reveal && state.reveal.chat === chatID) view.reveal(state.reveal.entry);
+	state.reveal = null;
 	void refresh();
 }
 

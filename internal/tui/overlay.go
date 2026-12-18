@@ -9,22 +9,21 @@ import (
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
 
+	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/sessions"
 )
 
 // ---- Ctrl-K: the fuzzy switcher over bots and chats ----
 
 type switchEntry struct {
-	label         string
-	bot, chat     string
-	newChat       bool
-	running       bool
-	searchContent string
+	label     string
+	bot, chat string
+	newChat   bool
+	running   bool
 }
 
 type switcherState struct {
-	entries []switchEntry
-	sel     int
+	sel int
 }
 
 func (m *Model) openSwitcher() tea.Cmd {
@@ -217,7 +216,7 @@ func (m *Model) searchKey(msg tea.KeyMsg) tea.Cmd {
 func (m *Model) onSearch(msg searchMsg) {
 	m.search.busy = false
 	if msg.err != nil {
-		m.search.err = msg.err.Error()
+		m.search.err = client.Printable(msg.err.Error())
 		return
 	}
 	m.search.hits, m.search.sel, m.search.showing = msg.hits, 0, true
@@ -377,8 +376,11 @@ var helpLines = []string{
 	"Ctrl-N new chat · Ctrl-K switch bot or chat · Ctrl-R search chats",
 	"Ctrl-B sidebar · Alt-↑/↓ previous/next chat",
 	"Ctrl-O tool output · Ctrl-T thinking · Ctrl-Y copy last answer",
-	"Ctrl-E edit in $EDITOR · PgUp/PgDn/Home/End scroll",
+	"Ctrl-E or /edit: write the message in $EDITOR · PgUp/PgDn/Home/End scroll",
+	"/keys vi|helix|standard: modal editing of the message (Esc leaves insert mode;",
+	"  in normal mode Enter sends, Esc stops the run, U redoes in vi, ? and r as usual when empty)",
 	"/ commands (Tab completes) · /attach <path> · /new · /model <id>",
+	"/clear deletes this chat and starts fresh · /undo or Ctrl-Z brings it back",
 	"Ctrl-C twice quits · ? shows this (with an empty composer)",
 }
 

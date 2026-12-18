@@ -198,6 +198,105 @@ void main() {
     await tapAndWait(tester, find.text('Delete'));
     expect(app.fake.memory['ada']!.keys, ['MEMORY.md']);
   });
+
+  testWidgets('memory saves name the loaded version; a bot\'s change meanwhile is shown, then saved over', (tester) async {
+    final (app, _) = await openChat(tester);
+    final files = app.fake.memory['ada']!;
+    files['memory/food.md'] = 'Likes oat milk';
+    await tapAndWait(tester, find.byTooltip('More'));
+    await tapAndWait(tester, find.text('Memory'));
+    await tapAndWait(tester, find.text('memory/food.md'));
+    files['memory/food.md'] = 'Likes oat milk. Allergic to nuts.'; // the bot writes meanwhile
+    await tester.enterText(find.widgetWithText(TextField, 'Your text'), 'Likes rye bread');
+    await tapAndWait(tester, find.text('Save'));
+    expect(app.fake.memoryPuts.last['if'], FakeServer.memoryVersion('Likes oat milk'));
+    expect(files['memory/food.md'], 'Likes oat milk. Allergic to nuts.', reason: 'nothing overwritten');
+    expect(find.text('Likes oat milk. Allergic to nuts.'), findsOneWidget, reason: 'the bot\'s text is shown');
+    expect(find.text('Likes rye bread'), findsOneWidget, reason: 'the user\'s text is kept');
+    await tester.tap(find.text('Save'));
+    await frames(tester, 20);
+    expect(files['memory/food.md'], 'Likes rye bread');
+    expect(app.fake.memoryPuts.last['if'], FakeServer.memoryVersion('Likes oat milk. Allergic to nuts.'));
+  });
+
+  testWidgets('a new topic file is saved with if "new"', (tester) async {
+    final (app, _) = await openChat(tester);
+    await tapAndWait(tester, find.byTooltip('More'));
+    await tapAndWait(tester, find.text('Memory'));
+    await tapAndWait(tester, find.byTooltip('New topic file'));
+    await tester.enterText(find.byType(TextField).last, 'Health');
+    await tapAndWait(tester, find.text('Create'));
+    await tester.enterText(find.widgetWithText(TextField, 'Your text'), 'Runs on Sundays');
+    await tester.tap(find.text('Save'));
+    await frames(tester, 20);
+    expect(app.fake.memoryPuts.single, {'name': 'memory/health.md', 'content': 'Runs on Sundays', 'if': 'new'});
+  });
+
+  testWidgets('switching the model mid-chat: Start fresh keeps the old messages above a divider', (tester) async {
+    final (app, chat) = await openChat(tester);
+    await sendMessage(tester, 'ping');
+    await tapAndWait(tester, find.byTooltip('Model: Vision Model'));
+    await tapAndWait(tester, find.text('Text Model'));
+    expect(find.text('Switch to Text Model?'), findsOneWidget);
+    await tester.tap(find.text('Start fresh'));
+    await frames(tester, 20);
+    expect(find.text('Earlier conversation with Vision Model, not in the context'), findsOneWidget);
+    expect(find.text('ping'), findsOneWidget, reason: 'still there to copy');
+    expect(find.byTooltip('Model: Text Model'), findsOneWidget);
+    expect(chat.model, 'ollama-cloud/vision-model', reason: 'the old chat keeps its model');
+    await sendMessage(tester, 'hello');
+    await frames(tester);
+    final fresh = app.fake.chats['ada']!.last;
+    expect([fresh.id == chat.id, fresh.model], [false, 'ollama-cloud/text-model']);
+    expect(app.fake.prompts.last['text'], 'hello');
+  });
+
+  testWidgets('switching the model mid-chat: Continue switches this chat; a draft just switches', (tester) async {
+    final (app, chat) = await openChat(tester);
+    await sendMessage(tester, 'ping');
+    await tapAndWait(tester, find.byTooltip('Model: Vision Model'));
+    await tapAndWait(tester, find.text('Text Model'));
+    await tapAndWait(tester, find.text('Continue this conversation'));
+    expect(chat.model, 'ollama-cloud/text-model');
+    expect(find.textContaining('Earlier conversation'), findsNothing);
+    await tapAndWait(tester, find.byTooltip('New chat'));
+    await frames(tester, 10);
+    // A new draft starts with the bot's model.
+    await tapAndWait(tester, find.byTooltip('Model: Vision Model'));
+    await tapAndWait(tester, find.text('Text Model'));
+    expect(find.textContaining('Switch to'), findsNothing, reason: 'a draft has nothing to continue');
+    expect(find.byTooltip('Model: Text Model'), findsOneWidget);
+    expect(app.fake.chats['ada'], hasLength(1));
+  });
+
+  testWidgets('Clear conversation trashes the chat, opens a draft, and Undo brings it back', (tester) async {
+    final (app, chat) = await openChat(tester);
+    chat.entries.add({'id': 'x', 'type': 'message', 'message': {'role': 'user', 'content': 'remember the milk'}});
+    app.fake.memory['ada']!['memory/food.md'] = 'oat milk';
+    await tapAndWait(tester, find.byTooltip('More'));
+    await tapAndWait(tester, find.text('Clear conversation'));
+    await frames(tester, 20);
+    expect(app.fake.deleted, ['c1']);
+    expect(find.text('Ask Ada anything, or show it a photo.'), findsOneWidget);
+    expect(find.text('Conversation cleared'), findsOneWidget);
+    expect(app.fake.memory['ada']!['memory/food.md'], 'oat milk', reason: 'memory is untouched');
+    await tester.tap(find.text('Undo'));
+    await frames(tester, 20);
+    expect(app.fake.chats['ada']!.map((c) => c.id), contains('c1'));
+    expect(find.text('remember the milk'), findsOneWidget);
+  });
+
+  testWidgets('/clear does the same; in a draft it does nothing', (tester) async {
+    final (app, _) = await openChat(tester);
+    await sendMessage(tester, '/clear');
+    await frames(tester, 20);
+    expect(app.fake.deleted, ['c1']);
+    expect(app.fake.prompts, isEmpty, reason: 'the client\'s command, not a prompt');
+    await sendMessage(tester, '/clear');
+    await frames(tester, 20);
+    expect(app.fake.deleted, ['c1'], reason: 'nothing to clear in a draft');
+    expect(app.fake.prompts, isEmpty);
+  });
 }
 
 Map<String, dynamic> toolStart(String id, String name, Map<String, dynamic> args) =>

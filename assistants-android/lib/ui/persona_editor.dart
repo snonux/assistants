@@ -1,11 +1,13 @@
 import 'package:flutter/material.dart';
 
 import '../models/bot.dart';
+import 'modal_area.dart';
 
 /// The persona, full screen, with a x/8000 counter. Returns the text on
 /// Done, null on back.
-Future<String?> editPersona(BuildContext context, String persona) => Navigator.of(context).push(
-    MaterialPageRoute<String>(builder: (_) => PersonaEditor(persona: persona), fullscreenDialog: true));
+Future<String?> editPersona(BuildContext context, String persona) =>
+    Navigator.of(context)
+        .push(MaterialPageRoute<String>(builder: (_) => PersonaEditor(persona: persona), fullscreenDialog: true));
 
 class PersonaEditor extends StatefulWidget {
   const PersonaEditor({super.key, required this.persona});
@@ -26,23 +28,27 @@ class _PersonaEditorState extends State<PersonaEditor> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-        appBar: AppBar(title: const Text('Persona'), actions: [
-          TextButton(onPressed: () => Navigator.of(context).pop(_text.text), child: const Text('Done')),
-        ]),
-        body: Padding(
-          padding: const EdgeInsets.all(12),
-          child: TextField(
-            controller: _text,
-            expands: true,
-            maxLines: null,
-            maxLength: personaLimit,
-            textAlignVertical: TextAlignVertical.top,
-            textCapitalization: TextCapitalization.sentences,
-            decoration: const InputDecoration(
-              border: OutlineInputBorder(),
-              hintText: 'Who the bot is and how it answers, e.g. "You are Ada, a patient maths tutor…"',
-            ),
+    appBar: AppBar(
+      title: const Text('Persona'),
+      actions: [TextButton(onPressed: () => Navigator.of(context).pop(_text.text), child: const Text('Done'))],
+    ),
+    body: Padding(
+      padding: const EdgeInsets.all(12),
+      child: ModalArea(
+        controller: _text,
+        field: TextField(
+          controller: _text,
+          expands: true,
+          maxLines: null,
+          maxLength: personaLimit,
+          textAlignVertical: TextAlignVertical.top,
+          textCapitalization: TextCapitalization.sentences,
+          decoration: const InputDecoration(
+            border: OutlineInputBorder(),
+            hintText: 'Who the bot is and how it answers, e.g. "You are Ada, a patient maths tutor…"',
           ),
         ),
-      );
+      ),
+    ),
+  );
 }

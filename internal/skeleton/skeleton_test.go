@@ -56,3 +56,29 @@ func TestUpgradeKeepsUserSkills(t *testing.T) {
 		}
 	}
 }
+
+// What the user deleted stays deleted; what is new in the image still
+// arrives.
+func TestDeletedDefaultsStayDeleted(t *testing.T) {
+	src, dst := t.TempDir(), t.TempDir()
+	write(t, src+"/pi/models.json", "v1")
+	write(t, src+"/skills/nutrition/SKILL.md", "nutrition")
+	write(t, src+"/prompts/research.md", "research")
+	if err := Sync(src, dst); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.Remove(dst + "/prompts/research.md")
+	_ = os.RemoveAll(dst + "/skills/nutrition")
+	write(t, src+"/prompts/new.md", "new in this image")
+	for i := 0; i < 2; i++ { // twice: the decision must survive a restart
+		if err := Sync(src, dst); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if read(dst+"/prompts/research.md") != "" || read(dst+"/skills/nutrition/SKILL.md") != "" {
+		t.Error("a deleted default came back")
+	}
+	if read(dst+"/prompts/new.md") != "new in this image" {
+		t.Error("a file new in the image did not arrive")
+	}
+}

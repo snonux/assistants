@@ -35,9 +35,9 @@ run: image
     podman run -d --pod assistants-dev --name assistants-dev-server --user 1001 --group-add 1000 \
         -v assistants-dev-home:/home/agent:ro -v assistants-dev-config:/config \
         -v assistants-dev-run:/run/assistants \
-        -e ASSISTANTS_TOKEN={{DEV_TOKEN}} -e OLLAMA_API_KEY -e OPENROUTER_API_KEY \
+        -e ASSISTANTS_PASSWORD={{DEV_TOKEN}} -e OLLAMA_API_KEY -e OPENROUTER_API_KEY \
         {{IMAGE}} assistantsd
-    @echo "open http://127.0.0.1:{{PORT}}/  (token: {{DEV_TOKEN}})"
+    @echo "open http://127.0.0.1:{{PORT}}/  (password: {{DEV_TOKEN}})"
 
 stop:
     -podman pod rm -f assistants-dev
@@ -55,7 +55,7 @@ test: web
     cmp assets/logo.svg web/static/logo.svg
     go vet -tags e2e ./...
     go test ./...
-    node --test web/test/md_test.mjs web/test/transcript_test.mjs
+    node --test web/test/md_test.mjs web/test/transcript_test.mjs web/test/modal_test.mjs web/test/render_test.mjs web/test/stream_test.mjs web/test/util_test.mjs
     python3 -m unittest -q tests/chart_test.py
     helm lint deploy/helm/assistants
 

@@ -149,8 +149,6 @@ class ChatSession extends ChangeNotifier {
     try {
       final chat = await api.createChat(botId);
       chatId = chat.id;
-      final model = draftModel;
-      if (model != null) await api.setChatModel(botId, chat.id, model);
     } on ApiException catch (e) {
       link = LinkState.draft;
       for (final o in outbox) {
@@ -160,7 +158,23 @@ class ChatSession extends ChangeNotifier {
       return _changed();
     }
     if (_disposed) return;
+    await _draftModel();
+    if (_disposed) return;
     unawaited(_connect());
+  }
+
+  /// The model picked in the draft, for the chat just created. Best
+  /// effort: the chat exists now, so a failure must not strand its
+  /// messages; it goes on with the bot's model and says so.
+  Future<void> _draftModel() async {
+    final model = draftModel;
+    if (model == null) return;
+    try {
+      await api.setChatModel(botId, chatId!, model);
+    } on ApiException catch (e) {
+      _signals.add(ShowEffect(Notice('The model could not be switched (${e.message}); the chat uses the bot\'s model.',
+          level: 'warning')));
+    }
   }
 
   void _transmit(Outgoing o) {
@@ -180,8 +194,17 @@ class ChatSession extends ChangeNotifier {
     _changed();
   }
 
-  /// Stop: the run ends and the queue is cleared.
-  void abort() => _command({'type': 'abort'});
+  /// Stop: the run ends and the queue is cleared. Without a link the
+  /// wish is kept and sent after the next opening, if a run is still
+  /// going then.
+  void abort() {
+    if (isOpen) return _command({'type': 'abort'});
+    stopPending = true;
+    _changed();
+  }
+
+  /// Stop was pressed while the link was down.
+  bool stopPending = false;
 
   void answerDialog(String id, {String? value, bool? confirmed, bool cancelled = false}) => _command({
         'type': 'dialog',
@@ -223,8 +246,34 @@ class ChatSession extends ChangeNotifier {
       _attach(socket, generation);
     } on ApiException catch (e) {
       if (generation != _generation || _disposed) return;
-      _lost(e.message);
+      await _refused(e, generation);
     }
+  }
+
+  /// A stream that cannot be opened: the handshake carries no status, so
+  /// the chat's info says why. A chat that is gone, or credentials the
+  /// server refuses, end the session; anything else is retried.
+  Future<void> _refused(ApiException e, int generation) async {
+    ApiException? why;
+    try {
+      await api.chatInfo(botId, chatId!);
+    } on ApiException catch (probe) {
+      why = probe;
+    }
+    if (generation != _generation || _disposed) return;
+    final kind = why?.kind;
+    if (kind == ApiFailure.notFound) return _gone('This chat no longer exists.');
+    if (kind == ApiFailure.tokenAuth || kind == ApiFailure.proxyAuth) return _gone(why!.message);
+    _lost(e.message);
+  }
+
+  void _gone(String message) {
+    _drop();
+    _retry?.cancel();
+    link = LinkState.gone;
+    error = message;
+    _signals.add(ChatGone(message));
+    _changed();
   }
 
   void _attach(WireSocket socket, int generation) {
@@ -332,6 +381,10 @@ class ChatSession extends ChangeNotifier {
     epoch = str(rec, 'epoch');
     _attempt = 0;
     _opened = true;
+    if (stopPending) {
+      stopPending = false;
+      if (transcript.running) _socket?.send(jsonEncode({'type': 'abort'}));
+    }
     for (final o in outbox.where((o) => o.state == SendState.sending)) {
       _socket?.send(jsonEncode(o.toPrompt()));
     }
@@ -363,9 +416,13 @@ class ChatSession extends ChangeNotifier {
         if (o == null) break;
         outbox.remove(o);
         if (o.text.trim() != msg.text.trim()) msg.typed = o.text;
-      case QueueCleared(:final texts):
-        outbox.removeWhere((o) => o.state == SendState.queued);
-        if (texts.isNotEmpty) _signals.add(RestoreText(texts.join('\n\n')));
+      case QueueCleared():
+        // The event's texts are every client's, and pi's (a template
+        // arrives expanded): this client puts back only its own queued
+        // messages, as they were typed.
+        final mine = outbox.where((o) => o.state == SendState.queued).toList();
+        outbox.removeWhere(mine.contains);
+        if (mine.isNotEmpty) _signals.add(RestoreText(mine.map((o) => o.text).join('\n\n')));
       case RunSettled():
         // Started messages that produced no user message (an extension
         // took them) have nothing left to wait for.
@@ -406,12 +463,7 @@ class ChatSession extends ChangeNotifier {
   }
 
   void _closed(String reason) {
-    if (reason == 'deleted') {
-      _drop();
-      link = LinkState.gone;
-      _signals.add(const ChatGone('This chat was deleted.'));
-      return;
-    }
+    if (reason == 'deleted') return _gone('This chat was deleted.');
     // "lagging": this client fell behind; resume from the last seq.
     _drop();
     _attempt = 0;

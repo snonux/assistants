@@ -3,7 +3,11 @@
 // The server authenticates every request itself, also behind a reverse
 // proxy that already asks for a password: the bots' bash runs in the
 // same pod network and can reach this port directly, past the proxy.
-// Without the app token it gets a 401.
+// Without the password it gets a 401.
+//
+// There is one secret, the password (called the app token in the
+// protocol's field and header names). Guessing it is throttled per
+// source, see limiter.
 package auth
 
 import (
@@ -11,10 +15,12 @@ import (
 	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
+	"net"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -33,6 +39,7 @@ type Auth struct {
 	token []byte
 	key   []byte // signs cookies; derived, so the cookie never holds the token
 	now   func() time.Time
+	limit limiter
 }
 
 // New returns an Auth for the given app token.
@@ -47,17 +54,104 @@ func (a *Auth) TokenOK(token string) bool {
 	return len(a.token) > 0 && subtle.ConstantTimeCompare([]byte(token), a.token) == 1
 }
 
-// Authenticated reports whether the request carries the token or a
+// Authenticated reports whether the request carries the password or a
 // valid session cookie.
 func (a *Auth) Authenticated(r *http.Request) bool {
-	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && a.TokenOK(t) {
+	if c, err := r.Cookie(CookieName); err == nil && a.cookieOK(c.Value) {
 		return true
 	}
-	if a.TokenOK(r.Header.Get(TokenHeader)) {
+	presented := r.Header.Get(TokenHeader)
+	if t, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer "); ok && presented == "" {
+		presented = t
+	}
+	return presented != "" && a.guess(r, presented)
+}
+
+// guess checks a presented password, unless its source has guessed
+// wrong too often lately.
+func (a *Auth) guess(r *http.Request, presented string) bool {
+	src := source(r)
+	if !a.limit.allowed(src, a.now()) {
+		return false
+	}
+	if a.TokenOK(presented) {
 		return true
 	}
-	c, err := r.Cookie(CookieName)
-	return err == nil && a.cookieOK(c.Value)
+	a.limit.failed(src, a.now())
+	return false
+}
+
+// source names who is guessing. It is the peer address, except behind
+// a reverse proxy, where it is the address the proxy saw (the last
+// entry of X-Forwarded-For: earlier ones are the client's own claim).
+// A peer on loopback is the bots' container, which shares the pod's
+// network: it is one source whatever headers it sends, or it could
+// take a fresh name for every guess.
+func source(r *http.Request) string {
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		host = r.RemoteAddr
+	}
+	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
+		return "loopback"
+	}
+	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
+		parts := strings.Split(xff, ",")
+		return strings.TrimSpace(parts[len(parts)-1])
+	}
+	return host
+}
+
+// limiter slows password guessing: every source may be wrong burst
+// times, and earns one more try every refill. While a source has none
+// left its guesses are refused unchecked, the right one too, so that
+// hammering gains nothing. At ten tries and one more every six seconds
+// that is about 14 000 guesses a day against a password of at least
+// twelve characters. It is not a lockout: other sources are not
+// affected, and a browser that is signed in keeps its cookie.
+type limiter struct {
+	mu      sync.Mutex
+	sources map[string]*bucket
+}
+
+type bucket struct {
+	left float64
+	at   time.Time
+}
+
+const (
+	burst      = 10
+	refill     = 6 * time.Second
+	maxSources = 4096
+)
+
+func (l *limiter) bucketLocked(src string, now time.Time) *bucket {
+	if l.sources == nil {
+		l.sources = map[string]*bucket{}
+	}
+	b := l.sources[src]
+	if b == nil {
+		if len(l.sources) >= maxSources {
+			l.sources = map[string]*bucket{} // a flood of sources: start over rather than grow
+		}
+		b = &bucket{left: burst, at: now}
+		l.sources[src] = b
+	}
+	b.left = min(burst, b.left+now.Sub(b.at).Seconds()/refill.Seconds())
+	b.at = now
+	return b
+}
+
+func (l *limiter) allowed(src string, now time.Time) bool {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.bucketLocked(src, now).left >= 1
+}
+
+func (l *limiter) failed(src string, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.bucketLocked(src, now).left--
 }
 
 func (a *Auth) sign(expiry string) string {
@@ -75,12 +169,11 @@ func (a *Auth) cookieOK(value string) bool {
 	return err == nil && a.now().Unix() < unix
 }
 
-// Login sets the session cookie if the token is right. The cookie is
+// Login sets the session cookie if the password is right. The cookie is
 // HttpOnly (page scripts cannot read it) and SameSite=Strict (other
 // sites cannot send it).
 func (a *Auth) Login(w http.ResponseWriter, r *http.Request, token string) bool {
-	if !a.TokenOK(token) {
-		time.Sleep(500 * time.Millisecond) // slows guessing
+	if !a.guess(r, token) {
 		return false
 	}
 	expiry := strconv.FormatInt(a.now().Add(cookieLife).Unix(), 10)
@@ -114,7 +207,7 @@ func OriginOK(r *http.Request) bool {
 func (a *Auth) Require(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if !a.Authenticated(r) {
-			refuse(w, http.StatusUnauthorized, "Sign in: the app token is missing or wrong.")
+			refuse(w, http.StatusUnauthorized, "Sign in: the password is missing or wrong.")
 			return
 		}
 		upgrade := strings.EqualFold(r.Header.Get("Upgrade"), "websocket")

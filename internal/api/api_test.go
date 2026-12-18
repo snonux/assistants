@@ -50,12 +50,11 @@ func (h dirHome) Rename(from, to string) error {
 // fakePi answers the RPC commands a chat sends: a prompt streams one
 // answer and settles; "hold" keeps the run open until it is aborted.
 type fakePi struct {
-	in        *io.PipeReader
-	inW       *io.PipeWriter
-	out       *io.PipeReader
-	outW      *io.PipeWriter
-	queued    []string
-	sessionAt string // where a real pi would write the session file
+	in     *io.PipeReader
+	inW    *io.PipeWriter
+	out    *io.PipeReader
+	outW   *io.PipeWriter
+	queued []string
 }
 
 func (f *fakePi) Read(p []byte) (int, error)  { return f.out.Read(p) }
@@ -538,4 +537,21 @@ func itoa(n int64) string { return strings.TrimSpace(string(json.RawMessage(must
 func mustJSON(v any) []byte {
 	data, _ := json.Marshal(v)
 	return data
+}
+
+func TestLoginAnswersOnce(t *testing.T) {
+	e := newEnv(t)
+	resp, err := http.Post(e.srv.URL+"/api/login", "application/json", strings.NewReader("{not json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	dec := json.NewDecoder(resp.Body)
+	var first, second map[string]any
+	if err := dec.Decode(&first); err != nil || resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("%d %v", resp.StatusCode, err)
+	}
+	if dec.Decode(&second) == nil {
+		t.Errorf("a second answer in the body: %v", second)
+	}
 }

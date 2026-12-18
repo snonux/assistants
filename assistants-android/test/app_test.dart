@@ -7,9 +7,13 @@ import 'harness.dart';
 
 Future<void> fillSetup(WidgetTester tester, {String token = 'tok', String user = '', String password = ''}) async {
   await tester.enterText(find.widgetWithText(TextFormField, 'Server address'), 'bots.example.org');
-  await tester.enterText(find.widgetWithText(TextFormField, 'App token'), token);
-  await tester.enterText(find.widgetWithText(TextFormField, 'User name'), user);
-  await tester.enterText(find.widgetWithText(TextFormField, 'Password'), password);
+  await tester.enterText(find.widgetWithText(TextFormField, 'Password'), token);
+  if (find.widgetWithText(TextFormField, 'Proxy user name').evaluate().isEmpty) {
+    await tester.tap(find.text('Reverse proxy login (only if your server has one)'));
+    await frames(tester);
+  }
+  await tester.enterText(find.widgetWithText(TextFormField, 'Proxy user name'), user);
+  await tester.enterText(find.widgetWithText(TextFormField, 'Proxy password'), password);
   await tester.pump();
 }
 
@@ -27,7 +31,7 @@ void main() {
 
       await fillSetup(tester, token: 'bad', user: 'me', password: 'pw');
       await tapAndWait(tester, find.text('Test'));
-      expect(find.textContaining('refused the app token'), findsOneWidget);
+      expect(find.textContaining('Wrong password, or too many wrong tries'), findsOneWidget);
 
       app.fake.info['api'] = 2;
       await fillSetup(tester, user: 'me', password: 'pw');

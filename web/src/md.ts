@@ -10,40 +10,92 @@
 // Supported: paragraphs, headings, fenced and indented code, block
 // quotes, ordered and unordered lists (nested), tables, horizontal
 // rules; inline code, bold, italic, strikethrough, links and bare URLs.
+//
+// The input is also hostile in size and shape: a model can be made to
+// repeat what a fetched page says. So nesting has a depth (below it the
+// text is shown plain), and no pattern here may take time quadratic in
+// the length of a line: none has two adjacent parts that can share a
+// run of the same characters, and the inline spans that scan ahead for
+// their closing mark give up after SPAN characters.
 
 import { add, h } from "./dom.js";
 
 export function renderMarkdown(src: string): DocumentFragment {
 	const out = document.createDocumentFragment();
-	blocks(src.replace(/\r\n?/g, "\n").split("\n"), out);
+	blocks(src.replace(/\r\n?/g, "\n").split("\n"), out, 0);
 	return out;
 }
 
-const FENCE = /^ {0,3}(```+|~~~+)\s*([\w+#.-]*)\s*$/;
-const HEADING = /^ {0,3}(#{1,6})\s+(.*?)\s*#*\s*$/;
+// MAX_DEPTH is how deep quotes and lists may nest. Real answers stay
+// under ten; thousands of ">" would otherwise recurse until the stack
+// is full.
+const MAX_DEPTH = 30;
+// SPAN is how far code, bold and a link's label may reach in a line. An
+// opening mark that is never closed otherwise makes the matcher read
+// to the end of the line, once per mark.
+const SPAN = 1000;
+
+const FENCE_START = /^ {0,3}(```+|~~~+)(.*)$/;
+const HEADING_START = /^ {0,3}(#{1,6})\s+(.*)$/;
 const RULE = /^ {0,3}([-*_])(\s*\1){2,}\s*$/;
 const ITEM = /^(\s*)([-*+]|\d{1,9}[.)])\s+(.*)$/;
-const TABLE_SEP = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)*\|?\s*$/;
 
-function blocks(lines: string[], out: Node): void {
+// fence reads a code fence line: its marks and the language after
+// them. The rest of the line is checked in a second step, which keeps
+// the pattern free of two neighbours that both match spaces.
+function fence(line: string): { marks: string; lang: string } | null {
+	const m = FENCE_START.exec(line);
+	if (!m) return null;
+	const lang = m[2]!.trim();
+	return /^[\w+#.-]*$/.test(lang) ? { marks: m[1]!, lang } : null;
+}
+
+// heading reads a heading line: its level and its text, without the
+// closing run of "#" some writers add.
+function heading(line: string): { level: number; text: string } | null {
+	const m = HEADING_START.exec(line);
+	if (!m) return null;
+	let text = m[2]!.trimEnd();
+	let end = text.length;
+	while (end > 0 && text[end - 1] === "#") end--;
+	text = text.slice(0, end).trimEnd();
+	return { level: m[1]!.length, text };
+}
+
+// tableSeparator: the line under a table's head, cells of dashes with
+// optional colons.
+function tableSeparator(line: string): boolean {
+	let s = line.trim();
+	if (!s.includes("-")) return false;
+	if (s.startsWith("|")) s = s.slice(1);
+	if (s.endsWith("|")) s = s.slice(0, -1);
+	return s.split("|").every((cell) => /^:?-+:?$/.test(cell.trim()));
+}
+
+function blocks(lines: string[], out: Node, depth: number): void {
+	if (depth > MAX_DEPTH) {
+		// Too deep to be meant: the rest is shown as it was written.
+		out.appendChild(h("p", {}, lines.join("\n")));
+		return;
+	}
 	let i = 0;
 	while (i < lines.length) {
 		const line = lines[i]!;
 		if (line.trim() === "") { i++; continue; }
-		const fence = FENCE.exec(line);
-		if (fence) { i = codeBlock(lines, i, fence[1]!, fence[2] ?? "", out); continue; }
-		const heading = HEADING.exec(line);
-		if (heading) {
-			const el = h(`h${Math.min(heading[1]!.length + 1, 6)}` as "h2");
-			inline(heading[2]!, el);
+		const f = fence(line);
+		if (f) { i = codeBlock(lines, i, f.marks, f.lang, out); continue; }
+		const head = heading(line);
+		if (head) {
+			const el = h(`h${Math.min(head.level + 1, 6)}` as "h2");
+			inline(head.text, el);
 			out.appendChild(el);
 			i++;
 			continue;
 		}
 		if (RULE.test(line)) { out.appendChild(h("hr")); i++; continue; }
-		if (/^ {0,3}>/.test(line)) { i = quote(lines, i, out); continue; }
-		if (ITEM.test(line)) { i = list(lines, i, out); continue; }
-		if (line.includes("|") && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]!) && lines[i + 1]!.includes("-")) {
+		if (/^ {0,3}>/.test(line)) { i = quote(lines, i, out, depth); continue; }
+		if (ITEM.test(line)) { i = list(lines, i, out, depth); continue; }
+		if (line.includes("|") && i + 1 < lines.length && tableSeparator(lines[i + 1]!)) {
 			i = table(lines, i, out);
 			continue;
 		}
@@ -53,12 +105,12 @@ function blocks(lines: string[], out: Node): void {
 
 // codeBlock renders a fenced block. A fence the model has not closed
 // yet (the answer is still streaming) runs to the end of the text.
-function codeBlock(lines: string[], start: number, fence: string, lang: string, out: Node): number {
+function codeBlock(lines: string[], start: number, marks: string, lang: string, out: Node): number {
 	const body: string[] = [];
 	let i = start + 1;
 	for (; i < lines.length; i++) {
-		const close = FENCE.exec(lines[i]!);
-		if (close && close[1]![0] === fence[0] && close[1]!.length >= fence.length && !close[2]) { i++; break; }
+		const close = fence(lines[i]!);
+		if (close && close.marks[0] === marks[0] && close.marks.length >= marks.length && !close.lang) { i++; break; }
 		body.push(lines[i]!);
 	}
 	const code = h("code", {}, body.join("\n"));
@@ -67,19 +119,19 @@ function codeBlock(lines: string[], start: number, fence: string, lang: string, 
 	return i;
 }
 
-function quote(lines: string[], start: number, out: Node): number {
+function quote(lines: string[], start: number, out: Node, depth: number): number {
 	const inner: string[] = [];
 	let i = start;
 	for (; i < lines.length && /^ {0,3}>/.test(lines[i]!); i++) inner.push(lines[i]!.replace(/^ {0,3}> ?/, ""));
 	const el = h("blockquote");
-	blocks(inner, el);
+	blocks(inner, el, depth + 1);
 	out.appendChild(el);
 	return i;
 }
 
 // list renders consecutive items of one indentation level; deeper
 // indented lines belong to the item above and are rendered recursively.
-function list(lines: string[], start: number, out: Node): number {
+function list(lines: string[], start: number, out: Node, depth: number): number {
 	const first = ITEM.exec(lines[start]!)!;
 	const indent = first[1]!.length;
 	const ordered = /\d/.test(first[2]!);
@@ -110,7 +162,7 @@ function list(lines: string[], start: number, out: Node): number {
 		}
 		const li = h("li");
 		if (body.length === 1) inline(body[0]!, li);
-		else blocks(body, li);
+		else blocks(body, li, depth + 1);
 		el.appendChild(li);
 		while (i < lines.length && lines[i]!.trim() === "" && i + 1 < lines.length && ITEM.test(lines[i + 1]!)) i++;
 	}
@@ -151,14 +203,19 @@ function paragraph(lines: string[], start: number, out: Node): number {
 	let i = start;
 	for (; i < lines.length; i++) {
 		const line = lines[i]!;
-		if (line.trim() === "" || FENCE.test(line) || HEADING.test(line) || RULE.test(line) || /^ {0,3}>/.test(line)) break;
+		if (line.trim() === "" || fence(line) || heading(line) || RULE.test(line) || /^ {0,3}>/.test(line)) break;
 		if (i > start && ITEM.test(line)) break;
 		text.push(line);
 	}
 	const p = h("p");
+	let broken = false; // the line before asked for a line break
 	text.forEach((line, n) => {
-		if (n > 0) p.appendChild(/ {2,}$|\\$/.test(text[n - 1]!) ? h("br") : document.createTextNode("\n"));
-		inline(line.replace(/( {2,}|\\)$/, ""), p);
+		if (n > 0) p.appendChild(broken ? h("br") : document.createTextNode("\n"));
+		// Two spaces or a backslash at the end ask for a line break.
+		// Read with string functions: a pattern anchored at the end is
+		// tried from every space of a long run.
+		broken = line.endsWith("  ") || line.endsWith("\\");
+		inline(line.endsWith("\\") ? line.slice(0, -1) : broken ? line.trimEnd() : line, p);
 	});
 	out.appendChild(p);
 	return i;
@@ -167,17 +224,19 @@ function paragraph(lines: string[], start: number, out: Node): number {
 // One pattern finds the next inline construct; text between matches is
 // appended as text nodes.
 const INLINE = new RegExp([
-	"(`+)([\\s\\S]*?[^`])\\1(?!`)",                     // 1,2 code
+	`(\`+)([\\s\\S]{0,${SPAN}}?[^\`])\\1(?!\`)`,            // 1,2 code
 	// The address may hold one level of parentheses, as Wikipedia's do.
-	"\\[([^\\]\\n]+)\\]\\(\\s*<?((?:[^\\s()<>]|\\([^\\s()<>]*\\))+)>?(?:\\s+\"[^\"]*\")?\\s*\\)", // 3,4 link
-	"(\\*\\*|__)(?=\\S)([\\s\\S]*?\\S)\\5",             // 5,6 bold
+	`\\[([^\\]\\n]{1,${SPAN}})\\]` + "\\(\\s*<?((?:[^\\s()<>]|\\([^\\s()<>]*\\))+)>?(?:\\s+\"[^\"]*\")?\\s*\\)", // 3,4 link
+	`(\\*\\*|__)(?=\\S)([\\s\\S]{0,${SPAN}}?\\S)\\5`,     // 5,6 bold
 	"(\\*|_)(?=\\S)([^*_\\n]*?\\S)\\7(?![\\w*])",       // 7,8 italic
 	"~~(?=\\S)([^~\\n]*?\\S)~~",                        // 9 strike
 	"(https?:\\/\\/[^\\s<>\"')\\]]+[^\\s<>\"').,;:!?\\]])", // 10 bare URL
 	"\\\\([\\\\`*_{}\\[\\]()#+\\-.!|~>])",               // 11 escape
 ].join("|"));
 
-export function inline(text: string, out: Node): void {
+export function inline(text: string, out: Node, depth = 0): void {
+	// Marks inside marks: a few levels are meant, more are not.
+	if (depth > MAX_DEPTH) { add(out, text); return; }
 	let last = 0;
 	// A matcher of its own per call: inline() calls itself for the text
 	// inside bold and links, and a shared matcher's position would be
@@ -189,35 +248,33 @@ export function inline(text: string, out: Node): void {
 		if (m.index > last) add(out, text.slice(last, m.index));
 		last = m.index + m[0].length;
 		if (m[1]) out.appendChild(h("code", {}, m[2]!.replace(/^ (.*) $/, "$1")));
-		else if (m[3]) out.appendChild(link(m[4]!, m[3]));
-		else if (m[5]) { const b = h("strong"); inline(m[6]!, b); out.appendChild(b); }
-		else if (m[7]) { const e = h("em"); inline(m[8]!, e); out.appendChild(e); }
-		else if (m[9]) { const s = h("del"); inline(m[9], s); out.appendChild(s); }
-		else if (m[10]) out.appendChild(link(m[10], m[10]));
+		else if (m[3]) out.appendChild(link(m[4]!, m[3], depth));
+		else if (m[5]) { const b = h("strong"); inline(m[6]!, b, depth + 1); out.appendChild(b); }
+		else if (m[7]) { const e = h("em"); inline(m[8]!, e, depth + 1); out.appendChild(e); }
+		else if (m[9]) { const s = h("del"); inline(m[9], s, depth + 1); out.appendChild(s); }
+		else if (m[10]) out.appendChild(link(m[10], m[10], depth));
 		else if (m[11]) add(out, m[11]);
 	}
 	if (last < text.length) add(out, text.slice(last));
 }
 
+// LINK is what may become clickable: an absolute web address or a mail
+// address, judged by the text as written. Parsing the address first
+// would be too kind: a browser reads "http:/api/x" or "https:x" as
+// relative to the page, which is this app's own origin.
+const LINK = /^(https?:\/\/|mailto:)/i;
+
 // link renders an anchor for web and mail addresses and plain text for
 // everything else: a javascript: or data: URL from a model must never
 // become clickable.
-function link(href: string, label: string): Node {
-	let ok = false;
-	try {
-		const url = new URL(href, "https://invalid.invalid/");
-		ok = ["http:", "https:", "mailto:"].includes(url.protocol) && url.host !== "invalid.invalid";
-		if (url.protocol === "mailto:") ok = true;
-	} catch {
-		ok = false;
-	}
-	if (!ok) {
+function link(href: string, label: string, depth: number): Node {
+	if (!LINK.test(href)) {
 		const span = document.createElement("span");
-		inline(label === href ? href : `${label} (${href})`.replace(/[[\]()]/g, ""), span);
+		inline(label === href ? href : `${label} (${href})`.replace(/[[\]()]/g, ""), span, depth + 1);
 		return span;
 	}
 	const a = h("a", { href, target: "_blank", rel: "noopener noreferrer nofollow" });
 	if (label === href) a.textContent = label;
-	else inline(label, a);
+	else inline(label, a, depth + 1);
 	return a;
 }

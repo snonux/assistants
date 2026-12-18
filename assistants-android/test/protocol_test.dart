@@ -78,7 +78,7 @@ void main() {
 
     test('step 2: the server refuses the token', () async {
       final r = await checkServer(Endpoint(root.base, token: 'wrong'), FakeServer());
-      expect(r.message, contains('refused the app token'));
+      expect(r.message, contains('Wrong password, or too many wrong tries'));
     });
 
     test('step 3: the API level is compared', () async {

@@ -4,6 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/snonux/assistants/internal/client"
 	"io"
 	"os"
 	"strconv"
@@ -145,12 +146,12 @@ func runAsk(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		if errors.Is(err, flag.ErrHelp) {
 			return exitUsage
 		}
-		fmt.Fprintln(stderr, "assistants:", err)
+		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
 		return exitCode(err)
 	}
 	c, err := connect()
 	if err != nil {
-		fmt.Fprintln(stderr, "assistants:", err)
+		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
 		return exitError
 	}
 	r := newAskRun(o, c, stdout, stderr)
@@ -158,7 +159,7 @@ func runAsk(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	defer r.stopSignals()
 	err = r.run()
 	if err != nil {
-		fmt.Fprintln(stderr, "assistants:", err)
+		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
 	}
 	return exitCode(err)
 }

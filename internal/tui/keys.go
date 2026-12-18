@@ -34,6 +34,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.dialogKey(msg)
 	case modeOffer:
 		return m, m.offerKey(msg)
+	case modeModelAsk:
+		return m, m.modelAskKey(msg)
+	}
+	if cmd, handled := m.modalKey(msg); handled {
+		return m, cmd
 	}
 	if cmd, handled := m.globalKey(msg); handled {
 		return m, cmd
@@ -69,6 +74,10 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		return m.editComposer(), true
 	case "ctrl+y":
 		return m.copyAnswer(), true
+	case "ctrl+z":
+		if m.undo != nil { // only right after /clear; otherwise the key is not ours
+			return m.undoClear(), true
+		}
 	case "ctrl+o":
 		m.showTools = !m.showTools
 		m.refreshView(false)
@@ -103,9 +112,9 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 func (m *Model) scrollKey(key string, composerEmpty bool) bool {
 	switch key {
 	case "pgup":
-		m.vp.LineUp(max(1, m.vp.Height-1))
+		m.vp.ScrollUp(max(1, m.vp.Height-1))
 	case "pgdown":
-		m.vp.LineDown(max(1, m.vp.Height-1))
+		m.vp.ScrollDown(max(1, m.vp.Height-1))
 	case "home", "end":
 		if !composerEmpty {
 			return false
@@ -139,6 +148,12 @@ func (m *Model) escape() tea.Cmd {
 		m.layout()
 		return nil
 	}
+	if (m.running || m.starting) && (m.conn == nil || !m.connected) {
+		// Disconnected: remember the Stop and send it after the next
+		// opening that shows the run still going.
+		m.abortWanted = true
+		return m.setNotify("stopping when reconnected", 5*time.Second)
+	}
 	if (m.running || m.starting) && m.conn != nil {
 		conn := m.conn
 		return tea.Batch(func() tea.Msg { return sentMsg{err: conn.Abort()} }, m.setNotify("stopping…", 3*time.Second))
@@ -150,6 +165,9 @@ func (m *Model) escape() tea.Cmd {
 func (m *Model) composerKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if msg.Type == tea.KeyEnter && !msg.Alt {
 		return m, m.submit()
+	}
+	if m.modalNormal() {
+		return m, nil // the textarea only stores the text outside insert mode
 	}
 	if msg.Type == tea.KeyBackspace && m.ta.Value() == "" && len(m.atts) > 0 {
 		m.atts = m.atts[:len(m.atts)-1]
@@ -205,6 +223,7 @@ func (m *Model) submit() tea.Cmd {
 	}
 	if cmd, local := m.localCommand(text); local {
 		m.ta.Reset()
+		m.resetKeys()
 		m.popup = nil
 		m.layout()
 		return cmd
@@ -215,6 +234,7 @@ func (m *Model) submit() tea.Cmd {
 		}
 	}
 	m.ta.Reset()
+	m.resetKeys()
 	m.popup = nil
 	cmd := m.sendText(text)
 	m.layout()
@@ -228,6 +248,18 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 	switch name {
 	case "/new":
 		return m.openChat(m.botID, ""), true
+	case "/model":
+		if arg != "" {
+			return m.modelCommand(arg)
+		}
+	case "/keys":
+		return m.keysCommand(arg), true
+	case "/edit":
+		return m.editComposer(), true
+	case "/clear":
+		return m.clearChat(), true
+	case "/undo":
+		return m.undoClear(), true
 	case "/quit", "/exit":
 		m.closeConn()
 		return tea.Quit, true
@@ -270,9 +302,14 @@ func (m *Model) createChatFor(string) tea.Cmd {
 		return nil
 	}
 	m.draftSent = true
-	gen, bot := m.gen, m.botID
+	gen, bot, model := m.gen, m.botID, m.freshModel
 	return func() tea.Msg {
 		info, err := m.be.CreateChat(bot)
+		if err == nil && model != "" {
+			// "start fresh": the new chat gets the model before the
+			// first prompt, so that prompt already runs on it.
+			err = m.be.SetModel(bot, info.ID, model)
+		}
 		return chatCreatedMsg{gen: gen, bot: bot, info: info, err: err}
 	}
 }
@@ -340,6 +377,9 @@ func (m *Model) onEditorDone(msg editorDoneMsg) tea.Cmd {
 		return m.setNotify("editor: "+msg.err.Error(), 5*time.Second)
 	}
 	m.ta.SetValue(msg.text)
+	if m.keys.on {
+		m.keys.st = m.keys.st.SetText(msg.text)
+	}
 	m.layout()
 	return nil
 }

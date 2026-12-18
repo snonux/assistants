@@ -6,13 +6,17 @@ everywhere.
 `GET /api/info` says what the client talks to and whether it can work:
 
 ```json
-{"name":"assistants","api":1,"version":"0.1.1",
+{"name":"assistants","api":1,"version":"0.2.0",
  "ready":true,
  "providers":{"ollama":true,"openrouter":false},
  "usage":{"day":"2026-12-18","requests":212,"tokens":4100000},
  "limits":{"requests":3000,"tokens":30000000},
  "resets_at":"2026-12-19T00:00:00Z"}
 ```
+
+`GET /healthz` answers `ok` without credentials: the server is up
+(behind a reverse proxy with its own login it is the proxy that answers
+first).
 
 A client checks `api` before it uses something added in a later level.
 `ready` is false until the starter bot exists (a fresh install needs a
@@ -21,11 +25,14 @@ means no cap.
 
 ## Authentication
 
-Every `/api/` route except `POST /api/login` needs one of:
+There is one secret, the server's password. (The header and the login
+field call it "token", from before it was the only login.) Every
+`/api/` route except `POST /api/login` needs one of:
 
-- `X-Assistants-Token: <app token>` (native clients; leaves
-  `Authorization` free for a reverse proxy's basic auth),
-- `Authorization: Bearer <app token>`,
+- `X-Assistants-Token: <password>` (native clients; leaves
+  `Authorization` free for a reverse proxy's basic auth, if one is put
+  in front),
+- `Authorization: Bearer <password>`,
 - the session cookie set by `POST /api/login {"token":"…"}` (browser;
   HttpOnly, SameSite=Strict, 30 days). `POST /api/logout` clears it.
 
@@ -37,8 +44,12 @@ and every websocket upgrade, is refused with 403 when it carries an
 
 Errors are `{"error":"text for a person","code":"word"}` with a 4xx or
 5xx status. Codes: `auth`, `not_found` (404), `busy` (409: a run is in
-flight), `bad_request`, `too_large`, `spawn_failed` (the agent container
-does not answer), `stopped`, `process_died`, `failed`. The 401 of a
+flight), `conflict` (409: a memory file changed under an editor),
+`bad_request`, `too_large` (413: an upload over 25 MB, or the pictures
+of one message over 30 MB together), `spawn_failed` (the agent container
+does not answer), `stopped`, `process_died`, `failed`. Wrong passwords
+are throttled per source: after ten in a row the next guesses are
+refused with 401 for a few seconds each, the right one too. The 401 of a
 reverse proxy's basic auth has no JSON body and a `WWW-Authenticate`
 header: that is how a client tells the two doors apart.
 
@@ -58,8 +69,8 @@ A bot: `{"id","name","persona","model","thinking","web","skills":[…],"disabled
 | `POST /api/bots/{bot}/duplicate` | copy profile and avatar (not chats or memory) |
 | `GET /api/bots/{bot}/avatar` | PNG, or the logo SVG for a bot without a picture (`avatar_version` 0: a client may draw the initial on `accent` instead); `ETag` is `avatar_version` |
 | `PUT /api/bots/{bot}/avatar` | body: a PNG, JPEG, GIF or WebP up to 8 MB; stored as 256×256 PNG |
-| `GET /api/bots/{bot}/memory` | `{"files":[{"name":"MEMORY.md","content":"…"},{"name":"memory/x.md",…}]}` |
-| `PUT /api/bots/{bot}/memory` | `{"name","content"}`; an empty topic file is deleted |
+| `GET /api/bots/{bot}/memory` | `{"files":[{"name":"MEMORY.md","content":"…","version":"…"},{"name":"memory/x.md",…}]}` |
+| `PUT /api/bots/{bot}/memory` | `{"name","content","if"}` → `{"ok":true,"version":"…"}`; an empty topic file is deleted. `if` is the `version` the editor loaded (`"new"` for a file it believes does not exist): the bot writes these files too, and when the file has changed since, the answer is 409 `conflict` and nothing is written. Reload, show both texts, save again; `?force` (or no `if`) overwrites. |
 | `GET /api/bots/{bot}/search?q=` | `{"hits":[{"chat_id","chat_name","entry_id","role","when","snippet"}]}` |
 
 A profile edit reaches a chat when its pi process next starts: at once
@@ -84,7 +95,7 @@ chat" as a draft of their own and create the chat when the user sends.
 | `DELETE /api/bots/{bot}/chats/{chat}` | move to the trash |
 | `POST /api/bots/{bot}/chats/{chat}/restore` | take it back out (undo) |
 | `GET /api/bots/{bot}/chats/{chat}/messages` | info plus `"entries"` |
-| `PUT /api/bots/{bot}/chats/{chat}/model` | `{"model":"provider/id"}`; 409 while answering |
+| `PUT /api/bots/{bot}/chats/{chat}/model` | `{"model":"provider/id"}`; 409 while answering, 400 for a model not written that way |
 | `GET /api/bots/{bot}/chats/{chat}/commands` | the commands as the chat's pi reports them (starts it); use the bot's list for autocomplete |
 
 An entry: `{"id","type","timestamp","message"}`. `type` is `message`
@@ -186,7 +197,8 @@ a dialog answer has none).
 
 Slash commands are prompts. `/compact`, `/model provider/id` and
 `/name title` are run by the server (`builtin`); `/new` is the client's
-(a new draft). Everything else in the command list is a prompt template
+(a new draft), and so is `/clear` (delete the current chat, which moves
+it to the trash, then a new draft; offer `restore` as undo). Everything else in the command list is a prompt template
 (`/remember`, `/memory`, `/bots`, `/nutrition`, `/research`), a skill
 (`/skill:name`) or an extension command (`/macsim`).
 
@@ -199,10 +211,10 @@ report their pacing there (key `mac-studio-sim`), for example
 
 | Route | |
 |---|---|
-| `POST /api/uploads` | multipart field `file`, up to 25 MB → `{"id","name","kind","mime","size"}`; `kind` is `image`, `text`, `document` (PDF, docx, …: converted to text for the bot; `"extracted":false` when no text was found, usually a scan) or `file` |
+| `POST /api/uploads` | multipart field `file`, up to 25 MB (more: 413 `too_large`) → `{"id","name","kind","mime","size"}`; `kind` is `image`, `text`, `document` (PDF, docx, …: converted to text for the bot; `"extracted":false` when no text was found, usually a scan) or `file` |
 | `GET /api/uploads/{id}` | the file: an image with its type, anything else as a download; immutable |
 | `GET /api/models` | `{"models":[{"id","name","provider","vision","reasoning","simulated","available","reason","context_window","web_builtin"}]}`. A model without `vision` gets no image: the bot is told it cannot see it, so warn before sending. `available: false`: the server has no key for the provider. `simulated`: paced like a Mac Studio, slow on purpose. |
 | `GET /api/files?path=` | the agent's home: a directory as `{"path","entries":[{"name","dir","size","modified"}]}`, a file as a download |
-| `GET /api/skills`, `GET /api/prompts` | `{"skills":[{"name","content"}]}` |
+| `GET /api/skills`, `GET /api/prompts` | `{"skills":[{"name","content"}]}`, `{"prompts":[…]}` |
 | `PUT /api/skills/{name}`, `PUT /api/prompts/{name}` | `{"content"}` |
 | `DELETE /api/skills/{name}`, `DELETE /api/prompts/{name}` | |

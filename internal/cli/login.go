@@ -77,7 +77,7 @@ func normalizeURL(u string) string {
 }
 
 // runLogin asks for the server details, checks them in three steps and
-// saves them. The token is typed or piped, never an argument: arguments
+// saves them. The password is typed or piped, never an argument: arguments
 // end up in ps and in the shell history.
 func runLogin(stdin io.Reader, stdout io.Writer) error {
 	cur, _ := readConfigFile()
@@ -89,15 +89,19 @@ func runLogin(stdin io.Reader, stdout io.Writer) error {
 	if url = normalizeURL(url); url == "" {
 		return usagef("a server URL is required")
 	}
-	cfg := Config{URL: url, TokenCmd: cur.TokenCmd, BasicPassCmd: cur.BasicPassCmd}
+	cfg := Config{URL: url, TokenCmd: cur.TokenCmd, BasicPassCmd: cur.BasicPassCmd, EditorKeys: cur.EditorKeys}
 	if err := askCredentials(p, cur, &cfg); err != nil {
 		return err
 	}
-	c := client.New(cfg.URL, cfg.Token)
-	c.BasicUser, c.BasicPass = cfg.BasicUser, cfg.BasicPass
+	use, err := resolveSecrets(cfg)
+	if err != nil {
+		return err
+	}
+	c := client.New(use.URL, use.Token)
+	c.BasicUser, c.BasicPass = use.BasicUser, use.BasicPass
 	res := checkServer(c)
 	for _, l := range res.lines {
-		fmt.Fprintln(stdout, l)
+		fmt.Fprintln(stdout, client.Printable(l)) // the lines can echo server text
 	}
 	if !res.ok {
 		if res.err != nil {
@@ -112,7 +116,7 @@ func runLogin(stdin io.Reader, stdout io.Writer) error {
 	return nil
 }
 
-// askCredentials fills the proxy login and the token. A blank answer
+// askCredentials fills the proxy login and the password. A blank answer
 // keeps what the config file already has.
 func askCredentials(p *prompter, cur Config, cfg *Config) error {
 	user, err := p.line("Reverse-proxy user (blank for none)", cur.BasicUser)
@@ -129,17 +133,31 @@ func askCredentials(p *prompter, cur Config, cfg *Config) error {
 			cfg.BasicPass = cur.BasicPass
 		}
 	}
-	tok, err := p.secret("App token", cur.Token != "" || cur.TokenCmd != "")
+	tok, err := p.secret("Server password", cur.Token != "" || cur.TokenCmd != "")
 	if err != nil {
 		return err
 	}
 	if cfg.Token = tok; tok == "" {
 		cfg.Token = cur.Token
 	}
+	return nil
+}
+
+// resolveSecrets returns a copy of cfg with the secrets that are only
+// given as commands filled in, for the server check. The copy is never
+// written: a command's output in the file would win over the command
+// from then on, so a rotated password would be ignored.
+func resolveSecrets(cfg Config) (Config, error) {
+	var err error
 	if cfg.Token == "" && cfg.TokenCmd != "" {
-		cfg.Token, err = runSecretCmd(cfg.TokenCmd)
+		if cfg.Token, err = runSecretCmd(cfg.TokenCmd); err != nil {
+			return cfg, err
+		}
 	}
-	return err
+	if cfg.BasicPass == "" && cfg.BasicPassCmd != "" {
+		cfg.BasicPass, err = runSecretCmd(cfg.BasicPassCmd)
+	}
+	return cfg, err
 }
 
 // checkResult is the outcome of the three login checks.
@@ -155,7 +173,8 @@ type checkResult struct {
 // because "login failed" would not say which door is shut:
 //  1. /healthz: a 401 with WWW-Authenticate: Basic is the reverse proxy
 //     rejecting the user name or password.
-//  2. /api/info: a 401 from the app is a wrong token.
+//  2. /api/info: a 401 from the app is a wrong password, or the
+//     server throttling a source that guessed wrong ten times in a row.
 //  3. the API level against this client's.
 func checkServer(c *client.Client) checkResult {
 	var res checkResult
@@ -186,14 +205,14 @@ func checkServer(c *client.Client) checkResult {
 		res.err = &client.Error{Status: 401}
 		return res
 	case status == 401 || status == 403:
-		say("2/3 the app token is wrong (HTTP %d from the server)", status)
+		say("2/3 wrong password, or too many wrong tries: wait a minute (HTTP %d from the server)", status)
 		res.err = &client.Error{Status: status}
 		return res
 	case status != 200:
 		say("2/3 /api/info answered HTTP %d", status)
 		return res
 	}
-	say("2/3 app token accepted")
+	say("2/3 password accepted")
 	res.ok = true
 	say("%s", compareAPI(body))
 	return res

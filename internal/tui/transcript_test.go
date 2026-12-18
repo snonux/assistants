@@ -208,7 +208,7 @@ func TestReducerQueueClearedReturnsOnlyOwnQueuedText(t *testing.T) {
 	tr.AddLocalUser("c2", "queued one", nil)
 	tr.Ack("c2", "queued")
 	res := apply(t, tr, `{"type":"queue_cleared","steering":["queued one"],"followUp":["someone else's"]}`)
-	if len(res[0].Restored) != 1 || res[0].Restored[0] != "queued one" {
+	if len(res[0].Restored) != 1 || res[0].Restored[0] != "queued one" { // not "someone else's"
 		t.Errorf("restored = %v", res[0].Restored)
 	}
 	if kinds(tr) != "U:first" {
@@ -216,16 +216,40 @@ func TestReducerQueueClearedReturnsOnlyOwnQueuedText(t *testing.T) {
 	}
 }
 
-func TestReducerResetKeepsUnackedUnlessInHistory(t *testing.T) {
+// B-04: an unsent message that repeats a recent one is kept and sent
+// again; only the server's ack of an already known message removes it.
+func TestReducerResetKeepsEveryUnackedMessage(t *testing.T) {
 	tr := NewTranscript()
 	tr.AddLocalUser("c1", "never arrived", nil)
-	tr.AddLocalUser("c2", "arrived", nil)
-	tr.Reset([]sessions.Entry{entry("9", `{"role":"user","content":[{"type":"text","text":"arrived"}]}`)})
-	if kinds(tr) != "U:arrived | U:never arrived" {
-		t.Errorf("after reset: %s", kinds(tr))
+	tr.AddLocalUser("c2", "yes", nil)
+	hist := []sessions.Entry{entry("9", `{"role":"user","content":[{"type":"text","text":"yes"}]}`)}
+	tr.Reset(hist)
+	if out := tr.Outstanding(); len(out) != 2 {
+		t.Fatalf("both unacked messages stay: %+v", out)
 	}
-	if out := tr.Outstanding(); len(out) != 1 || out[0].ClientID != "c1" {
-		t.Errorf("outstanding = %+v", out)
+	tr.Ack("c2", "started") // no run in flight: the history already had it
+	if kinds(tr) != "U:yes | U:never arrived" {
+		t.Errorf("the duplicate leaves on its ack: %s", kinds(tr))
+	}
+}
+
+func TestReducerResetKeepsRepeatedTextWhileRunning(t *testing.T) {
+	tr := NewTranscript()
+	tr.AddLocalUser("c2", "yes", nil)
+	tr.Reset([]sessions.Entry{entry("9", `{"role":"user","content":[{"type":"text","text":"yes"}]}`)})
+	tr.Running = true
+	tr.Ack("c2", "queued")
+	if len(tr.Outstanding()) != 0 || kinds(tr) != "U:yes | U:yes" {
+		t.Errorf("a repeat sent during a run is a new message: %s", kinds(tr))
+	}
+}
+
+// B-13: the event's texts belong to pi, and may be another client's.
+func TestReducerQueueClearedIgnoresForeignTexts(t *testing.T) {
+	tr := NewTranscript()
+	res := apply(t, tr, `{"type":"queue_cleared","steering":["from the phone"],"followUp":[]}`)
+	if len(res[0].Restored) != 0 {
+		t.Errorf("restored %v for a message this client never queued", res[0].Restored)
 	}
 }
 

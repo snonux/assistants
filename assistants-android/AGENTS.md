@@ -6,7 +6,8 @@ stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
 - `../docs/API.md` is the contract. Change the app and the server
   together, and keep the doc in step. The app speaks API level 1
   (`appApiLevel` in `lib/net/endpoint.dart`).
-- The token goes in `X-Assistants-Token`, never in `Authorization`: that
+- The server's password goes in `X-Assistants-Token` (the header keeps
+  its old name; users only ever see "password"), never in `Authorization`: that
   header belongs to a reverse proxy's basic auth. No `Origin` is sent; the
   server refuses mutating requests and websockets with a foreign one.
 - One reducer (`lib/chat/transcript.dart`) for history entries and live
@@ -19,9 +20,14 @@ stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
   matches by it (`matchArrived`) and the bubble keeps the typed text
   (`Msg.typed`), since a prompt template comes back expanded. Text
   matching is only the fallback for events without one.
+- Vi/Helix editing: `lib/editing/` is pure Dart (no Flutter import) and
+  follows the spec shared with the web UI and the terminal client; keep
+  the key sets identical there. Every key has a row in
+  `test/modal_vi_test.dart` or `test/modal_helix_test.dart`. Only
+  hardware key events reach it (`lib/ui/modal_binding.dart`).
 - F-Droid clean: no Play services, Firebase or other proprietary
   dependency, also transitively (README, "Dependencies").
-- Generic: no server address, token or other site value in the code,
+- Generic: no server address, password or other site value in the code,
   tests or store listing.
 - `flutter analyze` and `flutter test` must pass. Tests never depend on a
   running server; `test_e2e/` is the only place that talks to one.

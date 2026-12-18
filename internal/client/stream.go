@@ -151,9 +151,20 @@ func (s *Stream) read(idle time.Duration) (*Record, []byte, error) {
 		}
 	}
 	if rec.Type == "history" || rec.Type == "resumed" {
-		// In the opening, "seq" is the last event the server has sent.
+		// In the opening, "seq" is the newest event the server has.
+		// The events of a run in flight follow with numbers up to it,
+		// so it is not yet where this client stands: had the link
+		// dropped during that replay, resuming from it would skip
+		// them. With a run in flight the position stays (resumed) or
+		// starts over (history), and the events move it.
 		rec.LastSeq, rec.Seq = rec.Seq, 0
-		s.Seq, s.Epoch = rec.LastSeq, rec.Epoch
+		switch {
+		case !rec.Running:
+			s.Seq = rec.LastSeq
+		case rec.Type == "history":
+			s.Seq = 0
+		}
+		s.Epoch = rec.Epoch
 	} else if rec.Seq > 0 {
 		s.Seq = rec.Seq
 	}

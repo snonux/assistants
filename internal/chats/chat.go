@@ -50,13 +50,16 @@ type Chat struct {
 	// again; a client that resumes with a seq of another epoch would be
 	// dropped into the middle of a run it never saw the start of.
 	epoch      string
-	model      string      // "provider/id" in effect; known once pi has been started
-	prompted   bool        // a message was sent: the chat is more than a draft
-	aborts     int         // counts Abort calls, so a prompt still on its way can notice one
-	compacting bool        // a manual compaction is in flight
-	acks       []ack       // the last prompts by client id, to answer a resend without running it twice
-	expecting  []*expected // prompts sent to pi whose user message has not appeared yet, oldest first
-	echo       string      // client id of the user message between its message_start and message_end
+	model      string        // "provider/id" in effect; known once pi has been started
+	prompted   bool          // a message was sent: the chat is more than a draft
+	aborts     int           // counts Abort calls, so a prompt still on its way can notice one
+	compacting bool          // a manual compaction is in flight
+	acks       []*ack        // the last prompts by client id, to answer a resend without running it twice
+	starting   chan struct{} // closed when the start in progress is over; nil when none is
+	gone       bool          // the chat was deleted: it must not start a process again
+	ringBytes  int           // size of the events in ring
+	expecting  []*expected   // prompts sent to pi whose user message has not appeared yet, oldest first
+	echo       string        // client id of the user message between its message_start and message_end
 	seq        int64
 	ring       []Event // events of the run in flight, for clients that reconnect
 	running    bool
@@ -138,6 +141,8 @@ func (c *Chat) emitLocked(data json.RawMessage, keep bool) {
 	ev := Event{Seq: c.seq, Data: data}
 	if keep {
 		c.ring = append(c.ring, ev)
+		c.ringBytes += len(data)
+		c.trimRingLocked()
 	}
 	for sub := range c.subs {
 		select {
@@ -147,6 +152,28 @@ func (c *Chat) emitLocked(data json.RawMessage, keep bool) {
 			sub.Reason = "lagging"
 			close(sub.C)
 		}
+	}
+}
+
+// maxRing and maxRingBytes bound the replay of a run. pi decides when a
+// run ends, and pi runs in the agent container: without a bound a run
+// that never settles would grow the server until it is killed.
+const (
+	maxRing      = 4096
+	maxRingBytes = 16 << 20
+)
+
+// trimRingLocked drops the oldest events over the bound. A client that
+// reconnects from before them no longer resumes; Subscribe sees that
+// the ring starts after its position and sends it the history instead.
+func (c *Chat) trimRingLocked() {
+	n := 0
+	for len(c.ring)-n > maxRing || (c.ringBytes > maxRingBytes && len(c.ring)-n > 1) {
+		c.ringBytes -= len(c.ring[n].Data)
+		n++
+	}
+	if n > 0 {
+		c.ring = append([]Event(nil), c.ring[n:]...)
 	}
 }
 
@@ -161,6 +188,9 @@ func (c *Chat) noteLocked(keep bool, typ string, fields map[string]any) {
 	data, _ := json.Marshal(rec)
 	c.emitLocked(data, keep && c.running)
 }
+
+// maxDialogs is how many dialogs of a chat may wait for an answer.
+const maxDialogs = 16
 
 // dialogMethods are the extension UI requests that wait for an answer.
 var dialogMethods = map[string]bool{"select": true, "confirm": true, "input": true, "editor": true}
@@ -214,6 +244,12 @@ func (c *Chat) dialogLocked(rec *pirpc.Record) bool {
 		_ = c.rpc.Send(map[string]any{"type": "extension_ui_response", "id": rec.ID, "cancelled": true})
 		return true
 	}
+	if len(c.dialogs) >= maxDialogs {
+		// More open questions than a person answers: refuse, so the
+		// agent side cannot grow this map without end.
+		_ = c.rpc.Send(map[string]any{"type": "extension_ui_response", "id": rec.ID, "cancelled": true})
+		return true
+	}
 	c.dialogs[rec.ID] = true
 	return false
 }
@@ -223,7 +259,7 @@ func (c *Chat) dialogLocked(rec *pirpc.Record) bool {
 // agent_end pi may still retry, compact or take a queued message.
 func (c *Chat) settledLocked() {
 	c.running = false
-	c.ring = nil
+	c.ring, c.ringBytes = nil, 0
 	c.expecting, c.echo = nil, "" // nothing is queued once pi has settled
 	c.lastUsed = time.Now()
 	if c.stale {
@@ -235,8 +271,13 @@ func (c *Chat) settledLocked() {
 // stays: the next prompt starts a new process on the same session file.
 func (c *Chat) endedLocked(reason string) {
 	wasRunning := c.running
+	if c.proc != nil {
+		// The stream ended, but not always because pi did: a record
+		// over the size limit stops the reader while pi runs on.
+		_ = c.proc.Kill()
+	}
 	c.proc, c.rpc = nil, nil
-	c.running, c.ring, c.stale = false, nil, false
+	c.running, c.ring, c.ringBytes, c.stale = false, nil, 0, false
 	c.expecting, c.echo = nil, ""
 	c.dialogs = map[string]bool{}
 	c.compacting = false
@@ -297,22 +338,60 @@ func (c *Chat) stopLocked() {
 	c.cancelDialogsLocked()
 }
 
-// ensure starts pi if the chat has none and returns its client.
+// ensure returns the chat's pi, starting it when there is none.
+//
+// The start happens outside the chat's lock: the runner sits in the
+// agent container and may answer slowly or not at all, and everything
+// that lists chats (the bot list, Sweep, a profile edit) takes this
+// lock. Callers that arrive during a start wait for it.
 func (c *Chat) ensure(ctx context.Context) (*pirpc.Client, error) {
+	for {
+		c.mu.Lock()
+		switch {
+		case c.gone:
+			c.mu.Unlock()
+			return nil, errGone
+		case c.rpc != nil:
+			rpc := c.rpc
+			c.mu.Unlock()
+			return rpc, nil
+		case c.starting == nil:
+			done := make(chan struct{})
+			c.starting = done
+			// Starting node takes a moment; clients show it instead of nothing.
+			c.noteLocked(false, "starting", nil)
+			c.mu.Unlock()
+			return c.start(done)
+		}
+		wait := c.starting
+		c.mu.Unlock()
+		select {
+		case <-wait:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+// start spawns pi and installs it. done is closed when it is over,
+// whatever the outcome, to wake the callers waiting in ensure.
+func (c *Chat) start(done chan struct{}) (*pirpc.Client, error) {
+	spawn, err := c.m.spawnFor(c)
+	var proc Proc
+	if err == nil {
+		proc, err = c.m.spawner.Spawn(spawn)
+	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.rpc != nil {
-		return c.rpc, nil
-	}
-	spawn, err := c.m.spawnFor(c)
+	c.starting = nil
+	close(done)
 	if err != nil {
 		return nil, err
 	}
-	// Starting node takes a moment; clients show it instead of nothing.
-	c.noteLocked(false, "starting", nil)
-	proc, err := c.m.spawner.Spawn(spawn)
-	if err != nil {
-		return nil, err
+	if c.gone {
+		// Deleted while it started: nobody would ever stop this one.
+		_ = proc.Kill()
+		return nil, errGone
 	}
 	c.model = spawn.Model
 	var rpc *pirpc.Client

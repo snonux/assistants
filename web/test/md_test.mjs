@@ -47,3 +47,57 @@ test("code fences, also one still being streamed", () => {
 	assert.equal(md("```go\nfunc main() {}\n```\nafter"), "<div><pre><code>func main() {}</code></pre></div><p>after</p>");
 	assert.equal(md("```\n<b>not bold</b>\n"), "<div><pre><code><b>not bold</b>\n</code></pre></div>");
 });
+
+// Hostile input: what a model can be made to repeat from a fetched
+// page must neither overflow the stack nor hold the tab. Each case has
+// to render within the limit (generous: the fixed code needs a few ms).
+const LIMIT_MS = 500;
+const hostile = {
+	"5000 nested quotes": ">".repeat(5000) + " hi",
+	"5000 nested quotes with spaces": "> ".repeat(5000) + "hi",
+	"deeply nested list": Array.from({ length: 1500 }, (_, n) => " ".repeat(2 * n) + "- x").join("\n"),
+	"unclosed bold, 80 KB": "**a ".repeat(20000),
+	"unclosed underscores, 80 KB": "__a ".repeat(20000),
+	"unclosed links, 60 KB": "[a ".repeat(20000),
+	"unclosed code, 60 KB": "`` a` ".repeat(10000),
+	"heading with a run of spaces": "# a" + " ".repeat(40000) + "b",
+	"fence with a run of spaces": "```" + " ".repeat(40000) + "x y",
+	"table separator of spaces": "a|b\n" + " ".repeat(40000) + "x",
+	"paragraph line of spaces": "a" + " ".repeat(40000) + "b\nc",
+	"nested emphasis": "**__".repeat(10000) + "x" + "__**".repeat(10000),
+	"link with a run of spaces": "[a](x" + " ".repeat(40000) + "y",
+};
+for (const [name, src] of Object.entries(hostile)) {
+	test(`hostile Markdown returns in time: ${name}`, () => {
+		const start = performance.now();
+		const out = dump(renderMarkdown(src));
+		const took = performance.now() - start;
+		assert.ok(out.length > 0);
+		assert.ok(took < LIMIT_MS, `took ${Math.round(took)} ms`);
+	});
+}
+
+test("quotes nest up to a depth and are text below it", () => {
+	assert.equal(md("> > hi"), "<blockquote><blockquote><p>hi</p></blockquote></blockquote>");
+	const deep = dump(renderMarkdown(">".repeat(100) + " hi"));
+	assert.ok(deep.includes("hi"));
+	assert.ok(deep.split("<blockquote>").length - 1 < 50);
+});
+
+test("the block rules still read as before", () => {
+	assert.equal(md("# Title ##"), "<h2>Title</h2>");
+	assert.equal(md("```js\nx\n```"), "<div><pre><code>x</code></pre></div>");
+	assert.equal(md("a|b\n-|:-:\n1|2"), "<div><table><thead><tr><th>a</th><th>b</th></tr></thead><tbody><tr><td>1</td><td>2</td></tr></tbody></table></div>");
+	assert.equal(md("one  \ntwo\\\nthree"), "<p>one<br></br>two<br></br>three</p>");
+	assert.equal(md("**bold** and `code` and [x](https://example.org/a_(b))"), '<p><strong>bold</strong> and <code>code</code> and <a href="https://example.org/a_(b)">x</a></p>');
+});
+
+test("only absolute web and mail addresses become links", () => {
+	assert.equal(md("[x](https://example.org/)"), '<p><a href="https://example.org/">x</a></p>');
+	assert.equal(md("[x](HTTP://example.org/)"), '<p><a href="HTTP://example.org/">x</a></p>');
+	assert.equal(md("[m](mailto:a@example.org)"), '<p><a href="mailto:a@example.org">m</a></p>');
+	// Relative to the page in a browser: the app's own origin.
+	for (const href of ["http:/api/logout", "https:api/x", "/api/x", "//example.org/x", "javascript:alert(1)", "data:text/html,x"]) {
+		assert.ok(!md(`[x](${href})`).includes("<a"), href);
+	}
+});

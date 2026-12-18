@@ -3,6 +3,8 @@
 
 import { api, type Bot, type MemoryFile, type Model, type Resource } from "./api.js";
 import { add, clear, confirmDialog, h, icon, iconButton, toast } from "./dom.js";
+import { current, INDEX, indexLine, isConflict, precondition, updateIndex, withIndexLine, withoutIndexLine } from "./memory.js";
+import { attachModal } from "./modalbind.js";
 import { avatar } from "./render.js";
 
 export interface PageHost {
@@ -48,6 +50,7 @@ export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
 	name.value = draft.name ?? "";
 	const persona = h("textarea", { rows: 8, maxlength: 8000, placeholder: "You are a patient cooking teacher. You explain why, not only how…" });
 	persona.value = draft.persona ?? "";
+	attachModal(persona);
 	const counter = h("div", { class: "help" });
 	const count = () => (counter.textContent = `${persona.value.length} of 8000 characters. Who the bot is and how it talks.`);
 	persona.addEventListener("input", count);
@@ -191,7 +194,6 @@ function dangerZone(bot: Bot, host: PageHost): HTMLElement {
 
 // --- memory ---
 
-const INDEX = "MEMORY.md";
 const INDEX_CAP = 16 * 1024;
 
 export function memoryPage(bot: Bot, host: PageHost, open?: string): HTMLElement {
@@ -201,7 +203,7 @@ export function memoryPage(bot: Bot, host: PageHost, open?: string): HTMLElement
 		let files: MemoryFile[];
 		try { files = await api.memory(bot.id); } catch (err) { body.appendChild(h("div", { class: "card warn" }, (err as Error).message)); return; }
 		const wanted = open ? files.find((f) => f.name === open || f.name === `memory/${open}`) : undefined;
-		if (wanted) { body.appendChild(memoryEditor(bot, wanted, files, () => { open = undefined; void load(); })); return; }
+		if (wanted) { body.appendChild(memoryEditor(bot, wanted, () => { open = undefined; void load(); })); return; }
 		drawMemoryList(body, bot, files, (f) => { open = f.name; void load(); }, () => void load());
 	};
 	void load();
@@ -222,47 +224,94 @@ function drawMemoryList(body: HTMLElement, bot: Bot, files: MemoryFile[], edit: 
 	if (topics.length) body.appendChild(h("h2", {}, "Topic files"));
 	for (const f of topics) {
 		const short = f.name.replace(/^memory\//, "");
-		const listed = index.content.includes(short);
+		// The name as a whole word: extended-family.md in the index does
+		// not make family.md listed.
+		const listed = index.content.split(/[\s()[\]/]+/).includes(short);
 		body.appendChild(h("div", { class: "card click", role: "button", tabindex: 0, onclick: () => edit(f) }, h("b", {}, short),
 			listed ? null : h("div", { class: "small", style: "color:var(--warn)" }, `Not in the index: ${bot.name} will not find this file. Add a line for it to the index.`),
 			h("div", { class: "small muted", style: "white-space:pre-wrap;max-height:4.5rem;overflow:hidden" }, f.content.trim().slice(0, 300))));
 	}
-	body.appendChild(h("button", { type: "button", onclick: () => void newTopic(bot, index, reload) }, "New topic file"));
+	body.appendChild(h("button", { type: "button", onclick: () => void newTopic(bot, reload) }, "New topic file"));
 }
 
-async function newTopic(bot: Bot, index: MemoryFile, reload: () => void): Promise<void> {
+// newTopic creates a topic file and its line in the index. Both writes
+// carry their precondition: the file must not exist yet, and the index
+// line is added to the index as it is now (updateIndex), not to the
+// copy this page loaded, which the bot may have added to since.
+async function newTopic(bot: Bot, reload: () => void): Promise<void> {
 	const name = prompt("File name (letters, digits, dashes), for example: family")?.trim().toLowerCase().replace(/\.md$/, "");
 	if (!name) return;
 	if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) { toast("Use letters, digits and dashes."); return; }
 	const about = prompt("One line for the index: what is in this file?")?.trim() ?? "";
 	try {
-		await api.putMemory(bot.id, { name: `memory/${name}.md`, content: `# ${name}\n\n` });
-		const line = `- [${name}](memory/${name}.md): ${about || name}`;
-		await api.putMemory(bot.id, { name: INDEX, content: `${index.content.trimEnd()}\n${line}\n`.trimStart() });
-		reload();
-	} catch (err) { toast((err as Error).message); }
+		await api.putMemory(bot.id, { name: `memory/${name}.md`, content: `# ${name}\n\n`, if: "new" });
+		await updateIndex(bot.id, (index) => withIndexLine(index, indexLine(name, about)));
+	} catch (err) {
+		toast(isConflict(err) ? `There is a file ${name}.md already.` : (err as Error).message);
+	}
+	reload();
 }
 
-function memoryEditor(bot: Bot, file: MemoryFile, all: MemoryFile[], back: () => void): HTMLElement {
+// memoryEditor edits one file. The bot writes these files too ("remember
+// that…" in a chat on another device), so a save says which version it
+// is based on. When the file has changed since, nothing is written: the
+// file as it is now is shown above the editor, the user's text stays in
+// the editor, and the next save is based on what was shown.
+function memoryEditor(bot: Bot, file: MemoryFile, back: () => void): HTMLElement {
 	const area = h("textarea", { class: "editor", spellcheck: "false", "aria-label": file.name });
 	area.value = file.content;
-	const save = async (content: string) => {
-		await api.putMemory(bot.id, { name: file.name, content }).then(() => { toast("Saved"); back(); }, (e: Error) => toast(e.message));
+	attachModal(area);
+	let based = precondition(file); // the version the next write is based on
+	const notice = h("div", {});
+	const conflict = async () => {
+		const now = await current(bot.id, file.name).catch(() => null);
+		if (!now) { toast("The file changed, and its new text could not be loaded. Try again."); return; }
+		based = precondition(now);
+		clear(notice);
+		notice.appendChild(conflictCard(bot, now, area));
+	};
+	// write saves or (with empty content) deletes; false: not written.
+	const write = async (content: string): Promise<boolean> => {
+		try {
+			await api.putMemory(bot.id, { name: file.name, content, if: based });
+			return true;
+		} catch (err) {
+			if (isConflict(err)) await conflict();
+			else toast((err as Error).message);
+			return false;
+		}
+	};
+	const save = async () => { if (await write(area.value)) { toast("Saved"); back(); } };
+	const remove = async () => {
+		if (!(await confirmDialog(`Delete ${file.name}?`, `${bot.name} forgets what is in it.`, "Delete"))) return;
+		if (!(await write(""))) return;
+		// The index line goes too: a line that points nowhere misleads the bot.
+		const short = file.name.replace(/^memory\//, "");
+		await updateIndex(bot.id, (index) => withoutIndexLine(index, short)).catch((e: Error) => toast(`The file is deleted, but its line is still in the index: ${e.message}`));
+		back();
 	};
 	const buttons = h("div", { class: "row", style: "margin-top:.6rem" },
-		h("button", { class: "primary", type: "button", onclick: () => void save(area.value) }, "Save"),
-		h("button", { type: "button", onclick: back }, "Cancel"));
-	if (file.name !== INDEX) {
-		buttons.appendChild(h("button", { class: "danger", type: "button", onclick: async () => {
-			if (!(await confirmDialog(`Delete ${file.name}?`, `${bot.name} forgets what is in it.`, "Delete"))) return;
-			const index = all.find((f) => f.name === INDEX);
-			const short = file.name.replace(/^memory\//, "");
-			// The index line goes too: a line that points nowhere misleads the bot.
-			if (index) await api.putMemory(bot.id, { name: INDEX, content: index.content.split("\n").filter((l) => !l.includes(short)).join("\n") }).catch(() => {});
-			await save("");
-		} }, "Delete file"));
-	}
-	return h("div", {}, h("h2", { style: "margin-top:0" }, file.name), area, buttons);
+		h("button", { class: "primary", type: "button", onclick: () => void save() }, "Save"),
+		h("button", { type: "button", onclick: back }, "Cancel"),
+		file.name !== INDEX ? h("button", { class: "danger", type: "button", onclick: () => void remove() }, "Delete file") : null);
+	return h("div", {}, h("h2", { style: "margin-top:0" }, file.name), notice, area, buttons);
+}
+
+// conflictCard shows the file as it is on the server next to the text
+// in the editor, which is the user's and is not touched unless they ask.
+function conflictCard(bot: Bot, now: MemoryFile, area: HTMLTextAreaElement): HTMLElement {
+	const theirs = h("textarea", { class: "editor theirs", readonly: true, spellcheck: "false", "aria-label": `${now.name} as it is now` });
+	theirs.value = now.content;
+	const gone = now.version === undefined || now.version === "";
+	return h("div", { class: "card warn conflict", role: "alert" },
+		h("b", {}, gone ? "This file was deleted while you were editing." : "This file changed while you were editing."),
+		h("div", { class: "small" }, gone
+			? "Nothing was saved. Your text is still in the editor below: Save writes it as a new file."
+			: `Nothing was saved. ${bot.name} (or another window) wrote to it meanwhile. Its text now is shown here, yours is still in the editor below: bring over what you want to keep, then save again. Save then replaces the text shown here.`),
+		gone ? null : theirs,
+		gone ? null : h("div", { class: "row", style: "margin-top:.4rem" },
+			h("button", { type: "button", onclick: () => navigator.clipboard.writeText(area.value).then(() => toast("Your text was copied"), () => toast("Copying is not allowed here")) }, "Copy my text"),
+			h("button", { type: "button", onclick: () => { area.value = now.content; area.dispatchEvent(new Event("input", { bubbles: true })); } }, "Use the text shown here")));
 }
 
 // --- library: skills and prompts ---
@@ -291,6 +340,7 @@ export function libraryPage(host: PageHost): HTMLElement {
 		clear(body);
 		const area = h("textarea", { class: "editor", spellcheck: "false", "aria-label": r.name });
 		area.value = r.content;
+		attachModal(area);
 		add(body, h("h2", { style: "margin-top:0" }, kind === "prompts" ? `/${r.name}` : r.name), area, h("div", { class: "row", style: "margin-top:.6rem" },
 			h("button", { class: "primary", type: "button", onclick: () => api.putResource(kind, r.name, area.value).then(() => { toast("Saved"); void draw(); }, (e: Error) => toast(e.message)) }, "Save"),
 			h("button", { type: "button", onclick: () => void draw() }, "Cancel"),

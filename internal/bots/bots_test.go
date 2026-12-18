@@ -108,3 +108,13 @@ func TestAvatar(t *testing.T) {
 		t.Fatalf("duplicate: %+v %v", d, err)
 	}
 }
+
+// Names are counted in characters, as the error text says.
+func TestNameLengthCountsCharacters(t *testing.T) {
+	for name, ok := range map[string]bool{strings.Repeat("あ", 21): true, strings.Repeat("あ", 60): true, strings.Repeat("あ", 61): false, strings.Repeat("a", 61): false} {
+		b := Bot{Name: name}
+		if err := b.normalize(); (err == nil) != ok {
+			t.Errorf("%d characters: %v", len([]rune(name)), err)
+		}
+	}
+}

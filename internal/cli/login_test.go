@@ -54,7 +54,7 @@ func TestLoginSavesOnSuccess(t *testing.T) {
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"1/3 server reachable", "2/3 app token accepted", "3/3 API level 1 matches", "Saved to"} {
+	for _, want := range []string{"1/3 server reachable", "2/3 password accepted", "3/3 API level 1 matches", "Saved to"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}
@@ -79,7 +79,7 @@ func TestLoginDistinguishesProxyFromToken(t *testing.T) {
 		t.Errorf("proxy: err %v\n%s", err, out)
 	}
 	out, err = doLogin(t, srv.URL+"\npaul\npw\nbad-token\n")
-	if err == nil || !strings.Contains(out, "app token is wrong") || strings.Contains(out, "reverse proxy rejected") {
+	if err == nil || !strings.Contains(out, "wrong password, or too many wrong tries") || strings.Contains(out, "reverse proxy rejected") {
 		t.Errorf("token: err %v\n%s", err, out)
 	}
 	if _, statErr := os.Stat(configFile()); statErr == nil {

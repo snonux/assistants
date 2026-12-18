@@ -100,12 +100,15 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Token string `json:"token"`
 	}
-	if !auth.OriginOK(r) || !readJSON(w, r, &body) {
+	if !auth.OriginOK(r) {
 		fail(w, http.StatusForbidden, errors.New("login refused"))
 		return
 	}
+	if !readJSON(w, r, &body) {
+		return // readJSON has answered
+	}
 	if !s.Auth.Login(w, r, body.Token) {
-		fail(w, http.StatusUnauthorized, errors.New("wrong token"))
+		fail(w, http.StatusUnauthorized, errors.New("wrong password, or too many wrong tries: wait a minute"))
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
@@ -129,6 +132,15 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// created201 answers 201 with the new thing. The content type is set
+// before the status: headers written after WriteHeader are lost, and
+// the answer would go out as text/plain.
+func created201(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusCreated)
 	_ = json.NewEncoder(w).Encode(v)
 }
 
@@ -159,6 +171,8 @@ func errorCode(err error, fallback string) string {
 		return "stopped"
 	case errors.Is(err, runner.ErrUnreachable):
 		return "spawn_failed"
+	case errors.Is(err, uploads.ErrTooLarge):
+		return "too_large"
 	}
 	return fallback
 }
@@ -171,6 +185,8 @@ func statusCode(status int) string {
 		return "auth"
 	case http.StatusRequestEntityTooLarge:
 		return "too_large"
+	case http.StatusConflict:
+		return "conflict"
 	}
 	return "failed"
 }

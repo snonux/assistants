@@ -14,6 +14,9 @@ type Backend interface {
 	BotList() ([]client.BotSummary, error)
 	ChatList(botID string) ([]client.ChatInfo, error)
 	CreateChat(botID string) (*sessions.Info, error)
+	SetModel(botID, chatID, model string) error
+	DeleteChat(botID, chatID string) error  // to the trash
+	RestoreChat(botID, chatID string) error // out of the trash
 	Commands(botID string) ([]client.Command, error)
 	Models() ([]client.Model, error)
 	Search(botID, query string) ([]sessions.Hit, error)

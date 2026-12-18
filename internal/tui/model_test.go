@@ -85,16 +85,18 @@ type openCall struct {
 }
 
 type fakeBackend struct {
-	mu      sync.Mutex
-	bots    []client.BotSummary
-	chats   map[string][]client.ChatInfo
-	cmds    []client.Command
-	models  []client.Model
-	hits    []sessions.Hit
-	opens   []openCall
-	created int
-	uploads []string
-	conn    *fakeConn
+	mu                sync.Mutex
+	bots              []client.BotSummary
+	chats             map[string][]client.ChatInfo
+	cmds              []client.Command
+	models            []client.Model
+	hits              []sessions.Hit
+	opens             []openCall
+	created           int
+	deleted, restored []string
+	models_set        []string
+	uploads           []string
+	conn              *fakeConn
 }
 
 func (b *fakeBackend) BotList() ([]client.BotSummary, error) { return b.bots, nil }
@@ -106,6 +108,24 @@ func (b *fakeBackend) CreateChat(bot string) (*sessions.Info, error) {
 	defer b.mu.Unlock()
 	b.created++
 	return &sessions.Info{ID: "new-chat"}, nil
+}
+func (b *fakeBackend) SetModel(bot, chat, model string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.models_set = append(b.models_set, bot+"/"+chat+"="+model)
+	return nil
+}
+func (b *fakeBackend) DeleteChat(bot, chat string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.deleted = append(b.deleted, bot+"/"+chat)
+	return nil
+}
+func (b *fakeBackend) RestoreChat(bot, chat string) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.restored = append(b.restored, bot+"/"+chat)
+	return nil
 }
 func (b *fakeBackend) Commands(string) ([]client.Command, error) { return b.cmds, nil }
 func (b *fakeBackend) Models() ([]client.Model, error)           { return b.models, nil }

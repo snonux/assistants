@@ -3,12 +3,14 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../editing/modal.dart';
 import '../net/endpoint.dart';
 import '../net/server_check.dart';
 import '../state/providers.dart';
 import '../storage/store.dart';
 
-/// The server's address, the reverse proxy's login and the app token.
+/// The server's address and password; a reverse proxy's login only when
+/// the server sits behind one (collapsed unless one is saved).
 /// "Test" runs the three-step check; Save stores without it, so a server
 /// that is down today can still be set up.
 class SetupScreen extends ConsumerStatefulWidget {
@@ -42,11 +44,11 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   }
 
   ServerSettings _settings() => ServerSettings(
-        url: normalizeBaseUrl(_url.text).toString(),
-        username: _user.text.trim(),
-        password: _password.text,
-        token: _token.text.trim(),
-      );
+    url: normalizeBaseUrl(_url.text).toString(),
+    username: _user.text.trim(),
+    password: _password.text,
+    token: _token.text.trim(),
+  );
 
   Future<void> _test() async {
     if (!_form.currentState!.validate()) return;
@@ -83,68 +85,82 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   }
 
   Widget _secret(TextEditingController c, String label, {String? helper}) => TextFormField(
-        controller: c,
-        obscureText: !_showSecrets,
-        autocorrect: false,
-        enableSuggestions: false,
-        onChanged: _edited,
-        decoration: InputDecoration(
-          labelText: label,
-          helperText: helper,
-          suffixIcon: IconButton(
-            tooltip: _showSecrets ? 'Hide secrets' : 'Show secrets',
-            icon: Icon(_showSecrets ? Icons.visibility_off : Icons.visibility),
-            onPressed: () => setState(() => _showSecrets = !_showSecrets),
-          ),
-        ),
-      );
+    controller: c,
+    obscureText: !_showSecrets,
+    autocorrect: false,
+    enableSuggestions: false,
+    onChanged: _edited,
+    decoration: InputDecoration(
+      labelText: label,
+      helperText: helper,
+      suffixIcon: IconButton(
+        tooltip: _showSecrets ? 'Hide secrets' : 'Show secrets',
+        icon: Icon(_showSecrets ? Icons.visibility_off : Icons.visibility),
+        onPressed: () => setState(() => _showSecrets = !_showSecrets),
+      ),
+    ),
+  );
 
   List<Widget> _fields() => [
-        TextFormField(
-          controller: _url,
-          keyboardType: TextInputType.url,
-          autocorrect: false,
-          onChanged: (v) => setState(() => _result = null),
-          validator: (v) => validateServerUrl(v ?? ''),
-          decoration: const InputDecoration(labelText: 'Server address', hintText: 'https://bots.example.org'),
-        ),
-        _secret(_token, 'App token', helper: 'From the server\'s configuration'),
-        const SizedBox(height: 16),
-        Text('Reverse proxy login (optional)', style: Theme.of(context).textTheme.titleSmall),
+    TextFormField(
+      controller: _url,
+      keyboardType: TextInputType.url,
+      autocorrect: false,
+      onChanged: (v) => setState(() => _result = null),
+      validator: (v) => validateServerUrl(v ?? ''),
+      decoration: const InputDecoration(labelText: 'Server address', hintText: 'https://bots.example.org'),
+    ),
+    _secret(_token, 'Password', helper: 'The server\'s password'),
+    const SizedBox(height: 8),
+    ExpansionTile(
+      title: const Text('Reverse proxy login (only if your server has one)'),
+      initiallyExpanded: (_saved?.username ?? '').isNotEmpty,
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: const EdgeInsets.only(bottom: 8),
+      children: [
         TextFormField(
           controller: _user,
           autocorrect: false,
           enableSuggestions: false,
           onChanged: _edited,
-          decoration: const InputDecoration(labelText: 'User name'),
+          decoration: const InputDecoration(labelText: 'Proxy user name'),
         ),
-        _secret(_password, 'Password'),
-      ];
+        _secret(_password, 'Proxy password'),
+      ],
+    ),
+  ];
 
   @override
   Widget build(BuildContext context) {
     final result = _result;
     return Scaffold(
-      appBar: AppBar(title: const Text('Server'), automaticallyImplyLeading: !widget.firstRun),
+      appBar: AppBar(title: Text(widget.firstRun ? 'Server' : 'Settings'), automaticallyImplyLeading: !widget.firstRun),
       body: Form(
         key: _form,
-        child: ListView(padding: const EdgeInsets.all(16), children: [
-          if (widget.firstRun)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 8),
-              child: Text('Connect the app to your assistants server.'),
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            if (widget.firstRun)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 8),
+                child: Text('Connect the app to your assistants server.'),
+              ),
+            ..._fields(),
+            const SizedBox(height: 16),
+            if (_url.text.trim().startsWith('http://'))
+              const _Notice(Icons.lock_open, 'http:// sends your token and messages unencrypted.', warn: true),
+            if (result != null)
+              _Notice(result.ok ? Icons.check_circle_outline : Icons.error_outline, result.message, warn: !result.ok),
+            Row(
+              children: [
+                OutlinedButton(onPressed: _testing ? null : _test, child: Text(_testing ? 'Testing…' : 'Test')),
+                const SizedBox(width: 12),
+                FilledButton(onPressed: _testing ? null : _save, child: const Text('Save')),
+              ],
             ),
-          ..._fields(),
-          const SizedBox(height: 16),
-          if (_url.text.trim().startsWith('http://'))
-            const _Notice(Icons.lock_open, 'http:// sends your token and messages unencrypted.', warn: true),
-          if (result != null) _Notice(result.ok ? Icons.check_circle_outline : Icons.error_outline, result.message, warn: !result.ok),
-          Row(children: [
-            OutlinedButton(onPressed: _testing ? null : _test, child: Text(_testing ? 'Testing…' : 'Test')),
-            const SizedBox(width: 12),
-            FilledButton(onPressed: _testing ? null : _save, child: const Text('Save')),
-          ]),
-        ]),
+            if (!widget.firstRun) const EditorKeysSetting(),
+          ],
+        ),
       ),
     );
   }
@@ -161,11 +177,49 @@ class _Notice extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
-      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Icon(icon, color: warn ? scheme.error : scheme.primary),
-        const SizedBox(width: 12),
-        Expanded(child: Text(text)),
-      ]),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Icon(icon, color: warn ? scheme.error : scheme.primary),
+          const SizedBox(width: 12),
+          Expanded(child: Text(text)),
+        ],
+      ),
+    );
+  }
+}
+
+/// "Editor keys": Vi or Helix modal editing in the multi-line fields
+/// with a hardware keyboard. Stored and applied at once, without Save.
+class EditorKeysSetting extends ConsumerWidget {
+  const EditorKeysSetting({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final keys = ref.watch(editorKeysProvider);
+    return Padding(
+      padding: const EdgeInsets.only(top: 32),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text('Editor keys', style: Theme.of(context).textTheme.titleMedium),
+          const SizedBox(height: 4),
+          const Text(
+            'With a hardware keyboard, the message box and the other long text fields can use '
+            'Vi or Helix keys. Esc leaves insert mode.',
+          ),
+          const SizedBox(height: 12),
+          SegmentedButton<EditorKeys>(
+            segments: const [
+              ButtonSegment(value: EditorKeys.standard, label: Text('Standard')),
+              ButtonSegment(value: EditorKeys.vi, label: Text('Vi')),
+              ButtonSegment(value: EditorKeys.helix, label: Text('Helix')),
+            ],
+            selected: {keys},
+            onSelectionChanged: (s) => unawaited(ref.read(editorKeysProvider.notifier).set(s.single)),
+          ),
+        ],
+      ),
     );
   }
 }

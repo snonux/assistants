@@ -87,11 +87,15 @@ class CommandInfo {
 
 /// A skill or a memory file: a name and Markdown.
 class NamedText {
-  const NamedText(this.name, this.content);
+  const NamedText(this.name, this.content, {this.version = ''});
   final String name;
   final String content;
 
-  factory NamedText.fromJson(Json j) => NamedText(str(j, 'name'), str(j, 'content'));
+  /// Memory files: the version a save names as its precondition ("new"
+  /// for a file not created yet; empty from a server without versions).
+  final String version;
+
+  factory NamedText.fromJson(Json j) => NamedText(str(j, 'name'), str(j, 'content'), version: str(j, 'version'));
 }
 
 /// The index file every bot has; the rest live under memory/.

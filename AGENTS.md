@@ -9,7 +9,8 @@
   processes; `internal/sessions` reads pi's session files;
   `internal/pirpc` pi's RPC protocol; `internal/runner` the socket
   between the containers; `internal/llmproxy` the key-holding proxy;
-  `internal/bots`, `internal/uploads`, `internal/auth`, `internal/skeleton`.
+  `internal/bots`, `internal/uploads`, `internal/auth`, `internal/skeleton`;
+  `internal/safefile` every server read of the home.
 - `internal/client`, `internal/cli`, `internal/tui`: the terminal client.
 - `web/src` TypeScript (no framework, no bundler; `tsc` to `web/dist`),
   `web/static` page and styles, `web/test` node tests.
@@ -18,6 +19,8 @@
 - `assistants-android/`: the Flutter app.
 - `deploy/helm/assistants`, `tests/chart_test.py`.
 - `e2e/`: Go tests behind the `e2e` build tag, and the browser check.
+- `docs/`: `API.md` (the clients' contract) and `design.md` (why it is
+  built this way). New documents go there, not into the root.
 
 ## Rules
 

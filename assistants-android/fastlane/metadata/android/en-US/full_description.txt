@@ -8,6 +8,6 @@ Assistants is the phone client for your own assistants server: personal LLM bots
 * Dictation through the phone's own speech recogniser, when it has one.
 * Pick the model per chat, edit a bot's persona, skills, colour and avatar, and read or correct what it remembers.
 * Reconnects by itself and picks a running answer up where it left off.
-* The app token and the proxy password are stored in the Android keystore. No accounts, no tracking, no network access except to your server.
+* The server's password and the proxy password are stored in the Android keystore. No accounts, no tracking, no network access except to your server.
 
-You need a server running assistants (https://github.com/snonux/assistants), and its app token.
+You need a server running assistants (https://github.com/snonux/assistants), and its password.

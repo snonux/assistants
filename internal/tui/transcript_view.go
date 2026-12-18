@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"github.com/mattn/go-runewidth"
 	"strings"
 
 	"github.com/charmbracelet/x/ansi"
@@ -27,9 +28,10 @@ const maxToolLines = 30
 // still streaming renders its finished blocks as Markdown and shows
 // the open block as plain text, because glamour is too slow per token.
 func (m *Model) renderTranscript(width int) string {
+	items := append(append([]Item(nil), m.earlier...), m.tr.Items...)
 	var b strings.Builder
 	prev := KindNotice
-	for i, it := range m.tr.Items {
+	for i, it := range items {
 		text := m.renderItem(it, width)
 		if text == "" {
 			continue
@@ -52,7 +54,17 @@ func (m *Model) renderItem(it Item, width int) string {
 	case KindTool:
 		return m.renderTool(it, width)
 	}
+	if it.Key == dividerKey {
+		return m.st.dim.Render(divider(it.Text, width))
+	}
 	return m.st.dim.Render(ansi.Wrap("— "+it.Text, width-1, ""))
+}
+
+// divider is a rule with a caption: ──── caption ────.
+func divider(caption string, width int) string {
+	caption = " " + caption + " "
+	side := max(2, (width-runewidth.StringWidth(caption))/2)
+	return strings.Repeat("─", side) + caption + strings.Repeat("─", side)
 }
 
 func (m *Model) renderUser(it Item, width int) string {

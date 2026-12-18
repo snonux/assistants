@@ -1,6 +1,6 @@
 /// End-to-end test against a running assistants server, over real sockets.
 ///
-///   ASSISTANTS_URL=http://127.0.0.1:18480 ASSISTANTS_TOKEN=… flutter test test_e2e
+///   ASSISTANTS_URL=http://127.0.0.1:18480 ASSISTANTS_TOKEN=(password) flutter test test_e2e
 ///
 /// ASSISTANTS_BASIC_AUTH=user:password adds a reverse proxy's login. The
 /// test creates a bot of its own and deletes it again. It asks no model
@@ -54,10 +54,10 @@ void main() {
     expect(result.info!.api, greaterThanOrEqualTo(appApiLevel));
   });
 
-  test('a wrong token is told apart from the proxy login', () async {
+  test('a wrong password is told apart from the proxy login', () async {
     final wrong = Endpoint(endpoint.base, token: 'wrong', username: endpoint.username, password: endpoint.password);
     final result = await checkServer(wrong, transport);
-    expect(result.message, contains('refused the app token'));
+    expect(result.message, contains('Wrong password'));
   });
 
   test('bot, upload, memory and a chat over the stream', () async {
@@ -69,7 +69,14 @@ void main() {
     final upload = await api.upload('note.txt', utf8.encode('hello from the e2e test'), 'text/plain');
     expect([upload.name, upload.kind], ['note.txt', 'text']);
 
-    await api.putMemory(bot.id, 'memory/e2e.md', 'remembered');
+    final v1 = await api.putMemory(bot.id, 'memory/e2e.md', 'remembered', ifVersion: 'new');
+    // A server from before memory versions answers without one.
+    if (v1.isNotEmpty) {
+      await expectLater(
+        api.putMemory(bot.id, 'memory/e2e.md', 'again', ifVersion: 'new'),
+        throwsA(isA<ApiException>().having(isConflict, 'conflict', isTrue)),
+      );
+    }
     expect((await api.memory(bot.id)).map((f) => f.name), contains('memory/e2e.md'));
     await api.putMemory(bot.id, 'memory/e2e.md', '');
     expect((await api.memory(bot.id)).map((f) => f.name), isNot(contains('memory/e2e.md')));

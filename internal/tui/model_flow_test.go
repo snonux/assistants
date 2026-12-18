@@ -356,6 +356,7 @@ func TestModelCompletionUsesAvailableModels(t *testing.T) {
 		t.Errorf("composer = %q", d.m.ta.Value())
 	}
 	d.key("enter")
+	d.key("c") // the chat has messages: continue the conversation
 	if d.be.conn.promptCount() != 1 || d.be.conn.prompts[0].text != "/model mac-studio-sim/gemma4-31b" {
 		t.Errorf("the server runs /model: %+v", d.be.conn.prompts)
 	}
@@ -616,4 +617,111 @@ func TestSearchHitScrollsToEntry(t *testing.T) {
 	entries[2] = `{"id":"e2","type":"message","message":{"role":"user","content":[{"type":"text","text":"TARGET"}]}}`
 	d.feed(`{"type":"history","seq":0,"epoch":"x","entries":[` + strings.Join(entries, ",") + `]}`)
 	d.wantView("TARGET")
+}
+
+// /clear deletes the open chat, opens a draft with the same bot and can
+// be undone right after.
+func TestClearDeletesChatAndUndoRestoresIt(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("/clear")
+	d.key("enter")
+	if len(d.be.deleted) != 1 || d.be.deleted[0] != "b1/c1" {
+		t.Fatalf("deleted = %v", d.be.deleted)
+	}
+	if d.m.botID != "b1" || d.m.chatID != "" {
+		t.Errorf("a draft with the same bot: %s/%q", d.m.botID, d.m.chatID)
+	}
+	d.wantView("chat cleared", "/undo")
+	d.key("ctrl+z")
+	if len(d.be.restored) != 1 || d.be.restored[0] != "b1/c1" || d.m.chatID != "c1" {
+		t.Errorf("restored = %v, chat %q", d.be.restored, d.m.chatID)
+	}
+}
+
+func TestClearInADraftDoesNothingAndUndoNeedsAClear(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.key("ctrl+n")
+	d.typeText("/clear")
+	d.key("enter")
+	if len(d.be.deleted) != 0 {
+		t.Errorf("a draft has nothing to delete: %v", d.be.deleted)
+	}
+	d.wantView("nothing to clear")
+	d.typeText("/undo")
+	d.key("enter")
+	d.wantView("nothing to undo")
+	if len(d.be.restored) != 0 {
+		t.Error("nothing to restore")
+	}
+}
+
+func TestUndoIsGoneOnceAnotherChatIsOpened(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("/clear")
+	d.key("enter")
+	d.key("ctrl+n")
+	d.typeText("/undo")
+	d.key("enter")
+	d.wantView("nothing to undo")
+}
+
+// /model on a chat with messages asks; "start fresh" opens a draft that
+// gets the model when it is created, with the old messages above a
+// divider.
+func TestModelSwitchAsksAndStartFreshKeepsEarlierMessagesOnScreen(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.typeText("/model ollama-cloud/gemma4:31b-cloud")
+	d.key("enter")
+	d.wantView("continue this conversation", "start fresh")
+	if d.be.conn.promptCount() != 0 {
+		t.Fatal("nothing is sent before the answer")
+	}
+	d.key("f")
+	if d.m.chatID != "" || d.m.freshModel != "ollama-cloud/gemma4:31b-cloud" {
+		t.Fatalf("draft expected: chat %q model %q", d.m.chatID, d.m.freshModel)
+	}
+	d.wantView("hello there", "Hi! How can I help?", "earlier conversation with gemma4 31B, not in the context")
+	d.typeText("new question")
+	d.key("enter")
+	waitFor(func() bool { d.be.mu.Lock(); defer d.be.mu.Unlock(); return len(d.be.models_set) == 1 })
+	d.be.mu.Lock()
+	got := append([]string(nil), d.be.models_set...)
+	d.be.mu.Unlock()
+	if len(got) != 1 || got[0] != "b1/new-chat=ollama-cloud/gemma4:31b-cloud" {
+		t.Errorf("the new chat gets the model before the first prompt: %v", got)
+	}
+	d.key("ctrl+n") // another chat: the earlier text is gone
+	d.wantNotView("earlier conversation")
+}
+
+func TestModelSwitchContinueSendsTheServerCommand(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.typeText("/model other/m")
+	d.key("enter")
+	d.key("c")
+	if got := d.be.conn.prompts; len(got) != 1 || got[0].text != "/model other/m" {
+		t.Errorf("prompts = %+v", got)
+	}
+}
+
+func TestModelSwitchEscCancelsAndEmptyDraftJustSwitches(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.typeText("/model other/m")
+	d.key("enter")
+	d.key("esc")
+	if d.m.mode != modeChat || d.be.conn.promptCount() != 0 || d.m.chatID != "c1" {
+		t.Error("Esc cancels the switch")
+	}
+	d.key("ctrl+n")
+	d.typeText("/model other/m")
+	d.key("enter")
+	if d.m.mode != modeChat || d.m.freshModel != "other/m" {
+		t.Errorf("a draft switches without asking: mode %v model %q", d.m.mode, d.m.freshModel)
+	}
 }

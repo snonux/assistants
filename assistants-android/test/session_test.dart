@@ -1,5 +1,6 @@
 import 'package:assistants/chat/chat_session.dart';
 import 'package:assistants/chat/outbox.dart';
+import 'package:assistants/chat/transcript.dart';
 import 'package:assistants/net/api.dart';
 import 'package:assistants/net/endpoint.dart';
 import 'package:fake_async/fake_async.dart';
@@ -150,7 +151,7 @@ void main() {
     fakeAsync((clock) {
       final fake = FakeServer()..addBot('b', 'Ada');
       fake.addChat('b', 'c');
-      fake.token = 'refused'; // every attempt fails
+      fake.offline = true; // every attempt fails
       final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b', chatId: 'c')..start();
       int attempts() => fake.requests.where((r) => r.$1 == 'WS').length;
       clock.flushMicrotasks();
@@ -159,7 +160,7 @@ void main() {
         clock.elapse(Duration(seconds: wait, milliseconds: 1));
         expect(attempts(), total, reason: 'after $wait s');
       }
-      fake.token = 'tok';
+      fake.offline = false;
       clock.elapse(const Duration(seconds: 15));
       expect(session.link, LinkState.live);
       final before = attempts();
@@ -191,5 +192,110 @@ void main() {
     session.retry(session.outbox.single);
     await settle();
     expect(fake.prompts.map((p) => p['client_id']), [id, id]);
+  });
+
+  test('B-08: a failed model switch on a new chat does not strand its messages', () async {
+    final fake = FakeServer()
+      ..addBot('b', 'Ada')
+      ..modelStatus = 502;
+    final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b');
+    addTearDown(session.dispose);
+    final notices = <String>[];
+    session.signals.listen((s) {
+      if (s is ShowEffect && s.effect is Notice) notices.add((s.effect as Notice).message);
+    });
+    session.draftModel = 'ollama-cloud/text-model';
+    await session.send('hello');
+    await settle();
+    expect(fake.prompts.map((p) => p['text']), ['hello'], reason: 'the chat works with the default model');
+    expect(session.outbox, isEmpty);
+    expect(notices.single, contains('model'));
+  });
+
+  test('B-09: a chat that does not exist is not retried: the session is gone', () {
+    fakeAsync((clock) {
+      final fake = FakeServer()..addBot('b', 'Ada');
+      final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b', chatId: 'nope')..start();
+      final gone = <String>[];
+      session.signals.listen((s) {
+        if (s is ChatGone) gone.add(s.message);
+      });
+      clock.elapse(const Duration(minutes: 2));
+      expect(fake.requests.where((r) => r.$1 == 'WS'), hasLength(1));
+      expect(session.link, LinkState.gone);
+      expect(gone.single, 'This chat no longer exists.');
+      session.dispose();
+    });
+  });
+
+  test('B-09: a refused password stops reconnecting and says so', () {
+    fakeAsync((clock) {
+      final fake = FakeServer()..addBot('b', 'Ada');
+      fake.addChat('b', 'c');
+      fake.token = 'changed';
+      final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b', chatId: 'c')..start();
+      clock.elapse(const Duration(minutes: 2));
+      expect(fake.requests.where((r) => r.$1 == 'WS'), hasLength(1));
+      expect([session.link, session.error], [LinkState.gone, wrongPassword]);
+      session.dispose();
+    });
+  });
+
+  test('B-10: with a run in flight the resume position is not the opening\'s seq', () async {
+    final fake = FakeServer()
+      ..addBot('b', 'Ada')
+      ..autoAnswer = false;
+    final chat = fake.addChat('b', 'c')
+      ..running = true
+      ..seq = 500; // its events are not replayed: the link drops first
+    final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b', chatId: 'c')..start();
+    addTearDown(session.dispose);
+    await settle();
+    expect(session.seq, 0);
+    await fake.sockets.single.drop();
+    await settle();
+    expect(fake.sockets.last.url.queryParameters, {'epoch': 'e1'}, reason: 'no since: the whole replay again');
+    expect(chat.running, isTrue);
+  });
+
+  test('B-12: Stop pressed while disconnected is sent once the link is back', () async {
+    final (fake, chat, session) = open(auto: false);
+    await settle();
+    await session.send('go');
+    await settle();
+    expect(chat.running, isTrue);
+    fake.offline = true;
+    await fake.sockets.single.drop();
+    await settle();
+    expect(session.link, LinkState.reconnecting);
+    session.abort();
+    expect(session.stopPending, isTrue);
+    fake.offline = false;
+    session.reconnectNow();
+    await settle();
+    expect(chat.running, isFalse, reason: 'the abort went out after the opening');
+    expect(session.stopPending, isFalse);
+  });
+
+  test('B-13: queue_cleared restores only this client\'s own queued messages, as typed', () async {
+    final (fake, chat, session) = open(auto: false);
+    final restored = <String>[];
+    session.signals.listen((s) {
+      if (s is RestoreText) restored.add(s.text);
+    });
+    await settle();
+    await session.send('first');
+    await settle();
+    // Another client's queued message is cleared: nothing comes back here.
+    fake.emit(chat, {'type': 'queue_cleared', 'steering': ['from the browser'], 'followUp': []});
+    await settle();
+    expect(restored, isEmpty);
+    await session.send('/nutrition');
+    await settle();
+    expect(session.outbox.single.state, SendState.queued);
+    fake.emit(chat, {'type': 'queue_cleared', 'steering': ['Estimate the calories of …', 'from the browser'], 'followUp': []});
+    await settle();
+    expect(restored, ['/nutrition']);
+    expect(session.outbox, isEmpty);
   });
 }

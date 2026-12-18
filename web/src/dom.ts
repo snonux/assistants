@@ -126,6 +126,25 @@ export function confirmDialog(title: string, text: string, okLabel: string): Pro
 	});
 }
 
+// chooseDialog asks a question that has more than a yes and a no: one
+// button per answer, each with a line saying what it means. It returns
+// the chosen answer's id, or null when the dialog is dismissed.
+export function chooseDialog(title: string, text: string, choices: { id: string; label: string; hint: string }[]): Promise<string | null> {
+	return new Promise((resolve) => {
+		const dialog = h("dialog", { class: "choose" });
+		const done = (value: string | null) => { dialog.close(); dialog.remove(); resolve(value); };
+		const box = h("div", { class: "options" });
+		for (const c of choices) {
+			box.appendChild(h("button", { type: "button", "data-choice": c.id, onclick: () => done(c.id) }, h("b", {}, c.label), h("span", { class: "small muted" }, c.hint)));
+		}
+		add(dialog, h("h2", {}, title), text ? h("p", {}, text) : null, box,
+			h("div", { class: "row end" }, h("button", { type: "button", onclick: () => done(null) }, "Cancel")));
+		dialog.addEventListener("cancel", () => done(null));
+		document.body.appendChild(dialog);
+		dialog.showModal();
+	});
+}
+
 // relativeTime: "now", "5 min", "3 h", "Tue", "12 Mar".
 export function relativeTime(iso: string): string {
 	const then = new Date(iso);

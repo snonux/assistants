@@ -72,7 +72,8 @@ function readCapped(path: string, cap: number): string {
 // Angle brackets in the payload are escaped enough that it cannot close
 // the wrapper early and continue as trusted text.
 function untrusted(source: string, text: string): string {
-	const body = text.slice(0, WEB_CAP).replaceAll("</untrusted-content", "<\\/untrusted-content");
+	// (In any case and spacing: a model reads `</UNTRUSTED-CONTENT >` as the end too.)
+	const body = text.slice(0, WEB_CAP).replace(/<\s*\/\s*untrusted-content/gi, "<\\/untrusted-content");
 	return `<untrusted-content source=${JSON.stringify(source)}>\n${body}\n</untrusted-content>`;
 }
 

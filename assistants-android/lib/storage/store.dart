@@ -1,5 +1,5 @@
 /// Where the app keeps its settings: the server address and proxy user in
-/// shared preferences, the app token and proxy password in the Android
+/// shared preferences, the server's password and the proxy password in the Android
 /// keystore-backed secure storage.
 library;
 
@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../editing/modal.dart';
 import '../net/endpoint.dart';
 
 /// Secrets by name. An interface so tests need no keystore.
@@ -54,6 +55,7 @@ class ServerSettings {
 }
 
 const _serverKey = 'server';
+const _editorKeysKey = 'editor_keys';
 const _tokenKey = 'token';
 const _passwordKey = 'proxy_password';
 
@@ -94,6 +96,13 @@ class SettingsStore {
       return '';
     }
   }
+
+  /// "Editor keys": Standard, Vi or Helix for the multi-line text
+  /// fields with a hardware keyboard; Standard when unset or unknown.
+  EditorKeys editorKeys() =>
+      EditorKeys.values.firstWhere((k) => k.name == _prefs.getString(_editorKeysKey), orElse: () => EditorKeys.standard);
+
+  Future<void> setEditorKeys(EditorKeys keys) => _prefs.setString(_editorKeysKey, keys.name);
 
   Future<void> save(ServerSettings s) async {
     await _secrets.write(_tokenKey, s.token);

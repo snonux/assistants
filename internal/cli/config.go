@@ -19,12 +19,14 @@ import (
 // Config is the connection to a server. The file is flat TOML:
 //
 //	url = "https://assistants.example.org"
-//	token_cmd = "pass show assistants/token"
+//	password_cmd = "pass show assistants/password"
 //	basic_user = "paul"
 //	basic_pass_cmd = "pass show assistants/proxy"
 //
 // A *_cmd value is a shell command whose trimmed output replaces the
-// plain key, so a secret can stay in a password manager.
+// plain key, so a secret can stay in a password manager. The server's
+// one secret is its password; `token` and `token_cmd` are the older
+// names and are still read (the password wins when both are set).
 type Config struct {
 	URL          string `json:"url"`
 	Token        string `json:"token"`
@@ -32,6 +34,10 @@ type Config struct {
 	BasicUser    string `json:"basic_user,omitempty"`
 	BasicPass    string `json:"basic_pass,omitempty"`
 	BasicPassCmd string `json:"basic_pass_cmd,omitempty"`
+	// EditorKeys is the key set of the TUI composer: standard, vi or
+	// helix. Empty means standard. Not a secret, but it lives here so
+	// one file holds the client's settings.
+	EditorKeys string `json:"-"`
 }
 
 // xdgDir returns $env if set, else ~/<fallback>.
@@ -178,8 +184,14 @@ func readConfigFile() (Config, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("%s: %w", configFile(), err)
 	}
-	cfg = Config{URL: kv["url"], Token: kv["token"], TokenCmd: kv["token_cmd"],
-		BasicUser: kv["basic_user"], BasicPass: kv["basic_pass"], BasicPassCmd: kv["basic_pass_cmd"]}
+	cfg = Config{URL: kv["url"], Token: first(kv["password"], kv["token"]), TokenCmd: first(kv["password_cmd"], kv["token_cmd"]),
+		BasicUser: kv["basic_user"], BasicPass: kv["basic_pass"], BasicPassCmd: kv["basic_pass_cmd"],
+		EditorKeys: kv["editor_keys"]}
+	switch cfg.EditorKeys {
+	case "", "standard", "vi", "helix":
+	default:
+		return cfg, fmt.Errorf("%s: editor_keys must be standard, vi or helix, not %q", configFile(), cfg.EditorKeys)
+	}
 	return cfg, nil
 }
 
@@ -205,12 +217,16 @@ func loadConfig() (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	for name, dst := range map[string]*string{
-		"ASSISTANTS_URL": &cfg.URL, "ASSISTANTS_TOKEN": &cfg.Token,
-		"ASSISTANTS_BASIC_USER": &cfg.BasicUser, "ASSISTANTS_BASIC_PASS": &cfg.BasicPass,
+	// ASSISTANTS_TOKEN is the older name; ASSISTANTS_PASSWORD wins.
+	for _, e := range []struct {
+		name string
+		dst  *string
+	}{
+		{"ASSISTANTS_URL", &cfg.URL}, {"ASSISTANTS_TOKEN", &cfg.Token}, {"ASSISTANTS_PASSWORD", &cfg.Token},
+		{"ASSISTANTS_BASIC_USER", &cfg.BasicUser}, {"ASSISTANTS_BASIC_PASS", &cfg.BasicPass},
 	} {
-		if v := os.Getenv(name); v != "" {
-			*dst = v
+		if v := os.Getenv(e.name); v != "" {
+			*e.dst = v
 		}
 	}
 	for _, s := range []struct{ val, cmd *string }{{&cfg.Token, &cfg.TokenCmd}, {&cfg.BasicPass, &cfg.BasicPassCmd}} {
@@ -235,8 +251,9 @@ func writeConfigFile(cfg Config) error {
 	var b strings.Builder
 	b.WriteString("# written by `assistants login`\n")
 	for _, kv := range []struct{ k, v string }{
-		{"url", cfg.URL}, {"token", cfg.Token}, {"token_cmd", cfg.TokenCmd},
+		{"url", cfg.URL}, {"password", cfg.Token}, {"password_cmd", cfg.TokenCmd},
 		{"basic_user", cfg.BasicUser}, {"basic_pass", cfg.BasicPass}, {"basic_pass_cmd", cfg.BasicPassCmd},
+		{"editor_keys", cfg.EditorKeys},
 	} {
 		if kv.v != "" {
 			fmt.Fprintf(&b, "%s = %s\n", kv.k, quoteTOML(kv.v))
@@ -259,9 +276,19 @@ func connect() (*client.Client, error) {
 		return nil, err
 	}
 	if cfg.URL == "" || cfg.Token == "" {
-		return nil, errors.New("no server configured: run `assistants login`, or set ASSISTANTS_URL and ASSISTANTS_TOKEN")
+		return nil, errors.New("no server configured: run `assistants login`, or set ASSISTANTS_URL and ASSISTANTS_PASSWORD")
 	}
 	c := client.New(cfg.URL, cfg.Token)
 	c.BasicUser, c.BasicPass = cfg.BasicUser, cfg.BasicPass
 	return c, nil
+}
+
+// first returns the first non-empty string.
+func first(vals ...string) string {
+	for _, v := range vals {
+		if v != "" {
+			return v
+		}
+	}
+	return ""
 }

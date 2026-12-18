@@ -29,9 +29,25 @@ import 'transcript_list.dart';
 /// One chat with a bot over the stream; without [chatId] a new draft
 /// that becomes a chat when the first message is sent.
 class ChatScreen extends ConsumerStatefulWidget {
-  const ChatScreen({super.key, required this.botId, this.chatId, this.shared});
+  const ChatScreen({
+    super.key,
+    required this.botId,
+    this.chatId,
+    this.shared,
+    this.draftModel,
+    this.earlier,
+    this.earlierModel = '',
+  });
   final String botId;
   final String? chatId;
+
+  /// A draft's model, set on the chat when it is created.
+  final String? draftModel;
+
+  /// "Start fresh": the conversation this draft replaces, shown above a
+  /// divider for this visit only, and the model it was with.
+  final Transcript? earlier;
+  final String earlierModel;
 
   /// Content shared from another app, put into the composer.
   final SharedContent? shared;
@@ -52,6 +68,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   void initState() {
     super.initState();
+    session.draftModel = widget.draftModel;
     session.addListener(_rebuild);
     composer.addListener(_rebuild);
     composer.text.addListener(_rebuild);
@@ -136,9 +153,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// front ("/nutrition" for the calories quick action).
   Future<void> _send({String command = ''}) async {
     final typed = composer.text.text.trim();
-    if (typed == '/new') {
+    if (typed == '/new' || typed == '/clear') {
       composer.clear();
-      return _newChat();
+      return typed == '/new' ? _newChat() : _clear();
     }
     final text = command.isEmpty ? typed : '$command $typed'.trim();
     if (text.isEmpty && composer.attachments.isEmpty) return;
@@ -154,6 +171,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   void _newChat() => openChat(context, widget.botId, replace: true);
 
+  /// "/clear" and "Clear conversation": the chat goes to the server's
+  /// trash and a new draft takes its place, so the bot starts with a
+  /// fresh context (its memory stays). Undo restores the chat and opens
+  /// it again. A draft has nothing to clear.
+  Future<void> _clear() async {
+    final chat = session.chatId;
+    if (chat == null) return;
+    final api = _api, bot = widget.botId;
+    final messenger = ScaffoldMessenger.of(context);
+    final nav = Navigator.of(context);
+    try {
+      await api.deleteChat(bot, chat);
+    } on ApiException catch (e) {
+      return _snack(errorText(e));
+    }
+    if (!mounted) return;
+    unawaited(ref.read(botsProvider.notifier).refresh());
+    _newChat();
+    messenger.showSnackBar(SnackBar(
+      content: const Text('Conversation cleared'),
+      duration: clearUndoWindow,
+      action: SnackBarAction(label: 'Undo', onPressed: () => unawaited(_unclear(api, nav, messenger, bot, chat))),
+    ));
+  }
+
   void _openOther(String chatId) {
     if (chatId == session.chatId) return Navigator.of(context).pop(); // the drawer
     openChat(context, widget.botId, chatId: chatId, replace: true);
@@ -164,11 +206,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (m != null) await _setModel(m);
   }
 
+  /// Another model for this chat. With messages in it the user chooses:
+  /// continue (the new model reads the conversation) or start fresh (a
+  /// new chat with that model, the old one shown above it).
   Future<void> _setModel(ModelInfo m) async {
     final chat = session.chatId;
     if (chat == null) {
       setState(() => session.draftModel = m.id);
       return;
+    }
+    if (session.transcript.messages.isNotEmpty) {
+      final fresh = await askFreshStart(context, m.label);
+      if (fresh == null || !mounted) return;
+      if (fresh) return _startFresh(m);
     }
     try {
       await _api.setChatModel(widget.botId, chat, m.id);
@@ -176,6 +226,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     } on ApiException catch (e) {
       _snack(e.kind == ApiFailure.busy ? 'The chat is answering. Switch the model when it is done.' : e.message);
     }
+  }
+
+  void _startFresh(ModelInfo m) {
+    final models = ref.read(modelsProvider).value ?? const <ModelInfo>[];
+    final old = findModel(models, _modelId)?.label ?? _modelId;
+    unawaited(Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+      builder: (_) => ChatScreen(
+        botId: widget.botId,
+        draftModel: m.id,
+        earlier: session.transcript,
+        earlierModel: old,
+      ),
+    )));
   }
 
   Future<void> _camera() async {
@@ -218,6 +281,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             onAction: (a) => showMessageActions(context, ref, a, onRetry: _resend),
             onResend: _resend,
             empty: DraftHint(botName: bot.name, onCamera: _camera),
+            earlier: widget.earlier,
+            earlierModel: widget.earlierModel,
           ),
         ),
         StatusLine(session: session, botName: bot.name, onStop: session.abort),
@@ -231,6 +296,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           onCamera: _camera,
           onMic: _speech ? _mic : null,
           listening: _listening,
+          keySet: ref.watch(editorKeysProvider),
         ),
       ]),
     );
@@ -266,13 +332,49 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
         PopupMenuButton<String>(
           tooltip: 'More',
-          onSelected: (v) => v == 'memory' ? openMemory(context, bot) : openBotEditor(context, bot: bot),
-          itemBuilder: (_) => const [
-            PopupMenuItem(value: 'memory', child: Text('Memory')),
-            PopupMenuItem(value: 'edit', child: Text('Edit bot')),
+          onSelected: (v) => switch (v) {
+            'memory' => openMemory(context, bot),
+            'clear' => unawaited(_clear()),
+            _ => openBotEditor(context, bot: bot),
+          },
+          itemBuilder: (_) => [
+            PopupMenuItem(value: 'clear', enabled: session.chatId != null, child: const Text('Clear conversation')),
+            const PopupMenuItem(value: 'memory', child: Text('Memory')),
+            const PopupMenuItem(value: 'edit', child: Text('Edit bot')),
           ],
         ),
       ],
     );
   }
 }
+
+/// How long "Conversation cleared" offers Undo.
+const clearUndoWindow = Duration(seconds: 7);
+
+/// Undo of a clear: the chat comes back from the trash and replaces the
+/// draft that took its place (this screen is gone by then, hence the
+/// navigator and messenger held from before).
+Future<void> _unclear(ApiClient api, NavigatorState nav, ScaffoldMessengerState messenger, String bot, String chat) async {
+  try {
+    await api.restoreChat(bot, chat);
+  } on ApiException catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
+    return;
+  }
+  unawaited(nav.pushReplacement(MaterialPageRoute<void>(builder: (_) => ChatScreen(botId: bot, chatId: chat))));
+}
+
+/// Continue (false) or start fresh (true) with [model]; null cancels.
+Future<bool?> askFreshStart(BuildContext context, String model) => showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('Switch to $model?'),
+        content: const Text('The new model can continue this conversation, or start fresh with an empty context. '
+            'Starting fresh keeps the earlier messages on screen, but the model does not see them.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(context, true), child: const Text('Start fresh')),
+          FilledButton(onPressed: () => Navigator.pop(context, false), child: const Text('Continue this conversation')),
+        ],
+      ),
+    );

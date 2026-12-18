@@ -8,11 +8,13 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"strconv"
 	"sync"
 	"syscall"
 	"time"
@@ -113,7 +115,9 @@ func (s *Server) write(name string, body io.Reader, size int64) error {
 	if err := s.root.MkdirAll(path.Dir(name), 0o755); err != nil {
 		return err
 	}
-	tmp := name + ".tmp-runner"
+	// A name of its own for every request: two writes to one path at
+	// the same time must not share a temporary file.
+	tmp := name + ".tmp-" + strconv.FormatUint(rand.Uint64(), 36)
 	f, err := s.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err

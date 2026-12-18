@@ -24,6 +24,10 @@ func runChat(args []string, stderr io.Writer) error {
 	if !isTTY(os.Stdin) || !isTTY(os.Stdout) {
 		return usagef("the chat screen needs a terminal; use `assistants ask` in scripts")
 	}
+	cfg, err := loadConfig() // the key set is a setting, not a secret; connect reads the rest again
+	if err != nil {
+		return err
+	}
 	c, err := connect()
 	if err != nil {
 		return err
@@ -35,7 +39,7 @@ func runChat(args []string, stderr io.Writer) error {
 		return errors.New("unexpected argument: " + fs.Arg(0))
 	}
 	return tui.Run(tui.Options{
-		Backend: tui.NewBackend(c), Bot: bot, Chat: chat, URL: c.URL,
+		Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, Bot: bot, Chat: chat, URL: c.URL,
 		LoadLast: func() (string, string) { st := loadState(); return st.TUI.Bot, st.TUI.Chat },
 		SaveLast: func(bot, chat string) {
 			updateState(func(s *lastState) { s.TUI.Bot, s.TUI.Chat = bot, chat })

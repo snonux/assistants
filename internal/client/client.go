@@ -51,6 +51,7 @@ func (c *Client) header() http.Header {
 type Error struct {
 	Status  int
 	Message string
+	Code    string // the server's machine-readable code, e.g. "conflict"
 }
 
 func (e *Error) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Message) }
@@ -76,11 +77,12 @@ func (c *Client) do(method, path string, body io.Reader, contentType string, out
 	if resp.StatusCode >= 300 {
 		var e struct {
 			Error string `json:"error"`
+			Code  string `json:"code"`
 		}
 		if json.Unmarshal(data, &e) != nil || e.Error == "" {
 			e.Error = strings.TrimSpace(string(data))
 		}
-		return &Error{Status: resp.StatusCode, Message: e.Error}
+		return &Error{Status: resp.StatusCode, Message: e.Error, Code: e.Code}
 	}
 	if out == nil {
 		return nil
@@ -216,6 +218,9 @@ func (c *Client) Messages(botID, chatID string) (*sessions.Session, error) {
 type MemoryFile struct {
 	Name    string `json:"name"`
 	Content string `json:"content"`
+	// Version identifies the content the server holds; send it back as
+	// the precondition of a save (PutMemoryIf).
+	Version string `json:"version,omitempty"`
 }
 
 // Memory returns a bot's memory files, the index first.

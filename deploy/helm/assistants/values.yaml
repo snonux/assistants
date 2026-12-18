@@ -8,7 +8,9 @@ image:
 
 # The Secret is not created by this chart. Only the server container
 # gets it. Keys:
-#   token               the app token clients log in with (16+ characters)
+#   password            what you log in with, in every client (12+
+#                       characters; wrong guesses are throttled).
+#                       "token" is read as an older name of this key.
 #   ollama-api-key      Ollama Cloud key (chat models, web_search, web_fetch)
 #   openrouter-api-key  OpenRouter key
 # One of the two API keys is enough. Set a spend limit on the OpenRouter
@@ -53,6 +55,10 @@ persistence:
   chown: true
   chownImage: busybox:1.36.1
 
+# GOMEMLIMIT of the server: keep it at about 80% of its memory limit
+# below.
+goMemLimit: 400MiB
+
 resources:
   server:
     requests: {memory: 64Mi, cpu: 50m}
@@ -90,7 +96,10 @@ traefik:
 # Needs a CNI that enforces NetworkPolicy. Leave it on.
 networkPolicy:
   enabled: true
-  # Extra CIDRs the pod must not reach.
+  # Extra CIDRs the pod must not reach. The built-in list covers the
+  # private IPv4 ranges and, for IPv6, unique-local, link-local and
+  # NAT64 addresses. A cluster whose pods, services or nodes have other
+  # addresses (global IPv6 is common) must list those ranges here.
   blockedCIDRs: []
   # Where DNS lives.
   dnsNamespace: kube-system

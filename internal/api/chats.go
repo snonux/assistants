@@ -74,8 +74,7 @@ func (s *Server) createChat(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, sessions.Info{ID: c.ID, Created: time.Now(), Modified: time.Now()})
+	created201(w, sessions.Info{ID: c.ID, Created: time.Now(), Modified: time.Now()})
 }
 
 // history reads a chat's settled entries. A chat that has no file yet
@@ -120,7 +119,11 @@ func (s *Server) withChat(w http.ResponseWriter, r *http.Request, fn func(contex
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
 	defer cancel()
 	if err := fn(ctx, c); err != nil {
-		fail(w, http.StatusBadGateway, err)
+		status := http.StatusBadGateway
+		if chats.ErrInvalid(err) {
+			status = http.StatusBadRequest // the request's fault, not the assistant's
+		}
+		fail(w, status, err)
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})

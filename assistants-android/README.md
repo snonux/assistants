@@ -39,13 +39,54 @@ per open chat.
   in the composer and is only sent when you send it.
 - **Dictation** with the phone's own speech recogniser. Phones without one
   (common without Google's apps) get no mic button.
+- **A fresh start.** `/new` (or the + button) opens a new chat with the
+  same bot. `/clear`, or "Clear conversation" in the chat's menu, also
+  moves the current chat to the server's trash, so the bot starts with a
+  fresh context; "Conversation cleared" offers Undo for 7 s. The bot's
+  memory stays as it is.
+- **Another model mid-chat.** Picking a model in a chat that has
+  messages asks: "Continue this conversation" (the new model reads it) or
+  "Start fresh" (a new chat with that model; the earlier messages stay on
+  screen above a divider, not in the context, for this visit). A draft
+  just switches.
 - **Bots and memory.** Create, edit, duplicate and delete bots (persona,
   model, thinking level, web access, skills, colour, avatar). Read and
-  correct a bot's memory files.
+  correct a bot's memory files. The bot writes them too: a save names
+  the version it loaded, and if the bot changed the file meanwhile the
+  editor shows the bot's text above yours; save again to keep yours.
 - Light and dark follow the system. Icon buttons have TalkBack labels.
 
 The app keeps no background service and shows no notifications: chats
 live on the server, so the app can let Android close its socket.
+
+## Editor keys
+
+Settings → "Editor keys" switches the message box, the persona and the
+memory file editor between Standard (the default), Vi and Helix keys.
+They only apply to a hardware keyboard: the on-screen keyboard and IME
+composition are never intercepted, and without a hardware keyboard
+nothing changes. The setting is stored on the phone and applies at once.
+
+The fields start in insert mode, so typing works as before. Esc goes to
+normal mode, and a small indicator above the field shows NORMAL, INSERT,
+VISUAL (Vi) or NOR, INS, SEL (Helix), with a count or operator still
+being typed. A hardware Enter in insert mode still types a line break, as
+it always did; in normal mode it sends the message. After a message is
+sent the box is back in insert mode.
+
+Vi: h j k l, w b e W B E, 0 ^ $, gg G, f t F T and ;, counts; i a I A o
+O; x X D dd d{motion}, s S C cc c{motion}, yy Y y{motion}, p P, r, J, u,
+Ctrl-r and "."; text objects iw aw i" a" i( a( (also ) and b) i[ a[ i{
+a{; v and V. "." repeats normal-mode changes, with the text typed after
+them when it was typed in one place; not visual-mode changes.
+
+Helix: h j k l, w b e W B E, f t F T, gh gl gs gg ge, x, %, ;, Alt-;, v;
+i a I A o O, d c y, p P, r, u U, J, ~; mi and ma with ( [ { " ' w.
+
+Undo, redo and the register are the editor's own; a yank or delete is
+also copied to the clipboard. The core is `lib/editing/` (pure Dart, the
+same key sets as the web UI and the terminal client), the binding
+`lib/ui/modal_binding.dart`.
 
 ## Configuration
 
@@ -54,16 +95,19 @@ On first start the app asks for:
 | Field | |
 |---|---|
 | Server address | e.g. `https://bots.example.org`. A path prefix behind a proxy works. |
-| App token | The server's app token. Sent as `X-Assistants-Token` on every request and on the websocket. |
-| User name, password | Only if a reverse proxy in front of the server asks for basic auth. Sent as `Authorization: Basic`. |
+| Password | The server's password. Sent as `X-Assistants-Token` on every request and on the websocket (the header keeps its old name). |
+| Reverse proxy login | Collapsed: only if a reverse proxy in front of the server asks for basic auth. User name and password, sent as `Authorization: Basic`. |
 
 **Test** checks three things, each with its own message: that the server
 answers `/healthz` (a 401 with `WWW-Authenticate: Basic` means the proxy
-refused the login), that `/api/info` accepts the token, and whether the
-server's API level is newer or older than the app's. **Save** stores the
-settings without testing. The token and password are kept in Android's
-keystore-backed storage; the address and user name in shared preferences.
-Change them later with the server button on the home screen.
+refused the login), that `/api/info` accepts the password, and whether
+the server's API level is newer or older than the app's. The server
+throttles wrong passwords (after ten in a row even the right one is
+refused for a few seconds), so the message for a refused password says
+to wait a minute. **Save** stores the settings without testing. Both
+passwords are kept in Android's keystore-backed storage; the address and
+the proxy user name in shared preferences.
+Change them later under Settings (the button on the home screen).
 
 ## Layout
 
@@ -89,7 +133,7 @@ Flutter is pinned in `.flutter-version` (3.47.5).
 cd assistants-android
 flutter analyze && flutter test          # unit and widget tests, no network
 flutter build apk --debug                # build/app/outputs/flutter-apk/app-debug.apk
-ASSISTANTS_URL=http://127.0.0.1:18480 ASSISTANTS_TOKEN=<token> \
+ASSISTANTS_URL=http://127.0.0.1:18480 ASSISTANTS_TOKEN=<password> \
     flutter test test_e2e                # real sockets against a running server
 ```
 

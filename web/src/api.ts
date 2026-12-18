@@ -1,5 +1,5 @@
 // The API client of the web UI. The browser authenticates with the
-// session cookie, so no token is kept in script-readable storage.
+// session cookie, so the password is not kept in script-readable storage.
 
 export interface Bot {
 	id: string;
@@ -114,6 +114,18 @@ export interface Upload {
 export interface MemoryFile {
 	name: string;
 	content: string;
+	// What the server calls this content; sent back as "if" with a save,
+	// so that a write of the bot in between is not overwritten.
+	version?: string;
+}
+
+export interface SearchHit {
+	chat_id: string;
+	chat_name: string;
+	entry_id: string; // the message, to scroll to
+	role: string;
+	when: string;
+	snippet: string;
 }
 
 export interface Resource {
@@ -185,7 +197,8 @@ async function request<T>(method: string, path: string, body?: unknown, raw?: Bo
 const enc = encodeURIComponent;
 
 export const api = {
-	login: (token: string) => request<void>("POST", "/api/login", { token }),
+	// The field is called "token" from before the password was the only login.
+	login: (password: string) => request<void>("POST", "/api/login", { token: password }),
 	logout: () => request<void>("POST", "/api/logout"),
 	info: () => request<Info>("GET", "/api/info"),
 
@@ -198,11 +211,14 @@ export const api = {
 	avatarURL: (bot: Bot) => `/api/bots/${bot.id}/avatar?v=${bot.avatar_version}`,
 
 	memory: async (id: string) => (await request<{ files: MemoryFile[] }>("GET", `/api/bots/${id}/memory`)).files,
-	putMemory: (id: string, file: MemoryFile) => request<void>("PUT", `/api/bots/${id}/memory`, file),
-	search: async (id: string, q: string) =>
-		(await request<{ hits: { chat_id: string; chat_name: string; role: string; when: string; snippet: string }[] }>("GET", `/api/bots/${id}/search?q=${enc(q)}`)).hits,
+	// "if" is the version the editor loaded ("new": no such file yet);
+	// the answer is 409 conflict when the file changed meanwhile.
+	putMemory: (id: string, file: { name: string; content: string; if: string }) =>
+		request<{ ok: boolean; version?: string }>("PUT", `/api/bots/${id}/memory`, file),
+	search: async (id: string, q: string) => (await request<{ hits: SearchHit[] }>("GET", `/api/bots/${id}/search?q=${enc(q)}`)).hits,
 
 	chats: async (bot: string) => (await request<{ chats: ChatInfo[] }>("GET", `/api/bots/${bot}/chats`)).chats,
+	chat: (bot: string, chat: string) => request<ChatInfo>("GET", `/api/bots/${bot}/chats/${chat}`),
 	createChat: (bot: string) => request<ChatInfo>("POST", `/api/bots/${bot}/chats`),
 	renameChat: (bot: string, chat: string, name: string) => request<void>("PATCH", `/api/bots/${bot}/chats/${chat}`, { name }),
 	deleteChat: (bot: string, chat: string) => request<void>("DELETE", `/api/bots/${bot}/chats/${chat}`),

@@ -21,6 +21,10 @@ const maxPopup = 6
 // that may be missing from the bot's list.
 var localCommands = []popupItem{
 	{label: "/new", desc: "Start a new chat (a draft until you send)"},
+	{label: "/edit", desc: "Edit the message in $EDITOR (same as Ctrl-E)"},
+	{label: "/keys", desc: "Editor keys: standard, vi or helix", insert: "/keys "},
+	{label: "/clear", desc: "Delete this chat and start fresh (undo with /undo)"},
+	{label: "/undo", desc: "Bring back the chat /clear deleted"},
 	{label: "/attach", desc: "Attach a file", insert: "/attach "},
 }
 

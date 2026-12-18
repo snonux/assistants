@@ -11,6 +11,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"github.com/snonux/assistants/internal/safefile"
 	"io"
 	"io/fs"
 	"net/http"
@@ -56,6 +57,15 @@ type Store struct {
 	agentHome string // the home's path as the bot sees it
 }
 
+// MaxInline bounds the images of one message. They travel inline, as
+// base64, through pi, the model proxy (which takes 48 MB a request) and
+// back as events; more than this and the message could not be delivered
+// anyway, after costing the server several times its size in memory.
+const MaxInline = 30 << 20
+
+// ErrTooLarge says the images of one message are over MaxInline.
+var ErrTooLarge = errors.New("these pictures are too large for one message (30 MB together): send fewer at a time")
+
 // NewStore reads through root and writes through home. agentHome is
 // where the agent container mounts the home.
 func NewStore(root *os.Root, home Home, agentHome string) *Store {
@@ -72,6 +82,13 @@ var (
 func safeName(name string) string {
 	name = unsafeRE.ReplaceAllString(path.Base(strings.ReplaceAll(name, "\\", "/")), "_")
 	name = strings.TrimLeft(name, ".-_")
+	// Two patterns belong to this package's own helper files (find
+	// tells them from the upload by name): an upload must not look
+	// like one, or it could never be opened again.
+	name = strings.ReplaceAll(name, ".tmp-", "_tmp-")
+	for strings.HasSuffix(name, textSuffix) {
+		name = strings.TrimSuffix(name, textSuffix) + "_extracted.txt"
+	}
 	if len(name) > 100 {
 		name = name[len(name)-100:]
 	}
@@ -172,6 +189,7 @@ func (s *Store) Open(id string) (*Upload, []byte, error) {
 func (s *Store) Attach(text string, ids []string, vision bool) (string, []pirpc.Image, error) {
 	var notes []string
 	var images []pirpc.Image
+	inline := 0
 	for _, id := range ids {
 		name, hasText, err := s.find(id)
 		if err != nil {
@@ -188,6 +206,9 @@ func (s *Store) Attach(text string, ids []string, vision bool) (string, []pirpc.
 		case kind == "image" && !vision:
 			notes = append(notes, fmt.Sprintf("- %s (image; your current model cannot see images: say so, do not guess what it shows)", full))
 		case kind == "image":
+			if inline += len(data); inline > MaxInline {
+				return "", nil, ErrTooLarge
+			}
 			images = append(images, pirpc.Image{Type: "image", Data: base64.StdEncoding.EncodeToString(data), MimeType: mime})
 			notes = append(notes, fmt.Sprintf("- %s (image, shown to you with this message)", full))
 		case hasText:
@@ -203,7 +224,7 @@ func (s *Store) Attach(text string, ids []string, vision bool) (string, []pirpc.
 }
 
 func (s *Store) read(rel string) ([]byte, error) {
-	f, err := s.root.Open(rel)
+	f, _, err := safefile.Open(s.root, rel)
 	if err != nil {
 		return nil, err
 	}

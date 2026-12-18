@@ -70,11 +70,11 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go s.readClient(conn, chat, out, done)
 
-	if err := conn.WriteJSON(s.opening(botID, chatID, snap)); err != nil {
+	if err := wsWrite(conn, s.opening(botID, chatID, snap)); err != nil {
 		return
 	}
 	for _, ev := range snap.Replay {
-		if conn.WriteJSON(ev) != nil {
+		if wsWrite(conn, ev) != nil {
 			return
 		}
 	}
@@ -151,15 +151,15 @@ func pump(conn *websocket.Conn, sub *chats.Sub, out <-chan any, done <-chan stru
 		case ev, ok := <-sub.C:
 			if !ok {
 				// "lagging": reconnect and resume. "deleted": the chat is gone.
-				_ = conn.WriteJSON(map[string]any{"type": "closed", "reason": sub.Reason})
+				_ = wsWrite(conn, map[string]any{"type": "closed", "reason": sub.Reason})
 				return
 			}
-			err = conn.WriteJSON(ev)
+			err = wsWrite(conn, ev)
 		case rec := <-out:
-			err = conn.WriteJSON(rec)
+			err = wsWrite(conn, rec)
 		case <-ping.C:
 			if err = conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err == nil {
-				err = conn.WriteJSON(map[string]string{"type": "ping"})
+				err = wsWrite(conn, map[string]string{"type": "ping"})
 			}
 		case <-done:
 			return
@@ -239,31 +239,28 @@ func (s *Server) clientCommand(chat *chats.Chat, msg *clientMessage) (map[string
 // of it: "started" (a run began), "queued" (behind the run in flight),
 // "handled" (an extension command took it, no run) or "builtin" (the
 // server ran it). A resend with a known client_id is acked again
-// without running again.
+// without running again, also when the first copy is still on its way
+// (chats.Chat.Once).
 func (s *Server) prompt(ctx context.Context, chat *chats.Chat, msg *clientMessage) (string, error) {
-	if disposition, ok := chat.Seen(msg.ClientID); ok {
-		return disposition, nil
-	}
-	handled, err := builtin(ctx, chat, msg.Text)
-	disposition := chats.Builtin
-	if !handled {
+	return chat.Once(msg.ClientID, func() (string, error) {
+		handled, err := builtin(ctx, chat, msg.Text)
+		if handled {
+			return chats.Builtin, err
+		}
 		if strings.TrimSpace(msg.Text) == "" && len(msg.Attachments) == 0 {
 			return "", errors.New("an empty message")
 		}
-		disposition, err = chat.PromptAs(ctx, msg.ClientID, msg.Text, msg.Attachments, msg.FollowUp)
-	}
-	if err != nil {
-		return "", err
-	}
-	chat.Remember(msg.ClientID, disposition)
-	return disposition, nil
+		return chat.PromptAs(ctx, msg.ClientID, msg.Text, msg.Attachments, msg.FollowUp)
+	})
 }
 
 // Builtins are the slash commands that are pi RPC calls rather than
-// prompts. /new is not run here: a new chat is a new session, which the
-// client creates.
+// prompts. /new and /clear are not run here: a new chat is a new
+// session, which the client creates; /clear also deletes the chat it
+// was typed in (to the trash, so the client can offer an undo).
 var Builtins = []Command{
 	{Name: "new", Description: "Start a new chat", Source: "builtin"},
+	{Name: "clear", Description: "Clear this conversation and start with a fresh context", Source: "builtin"},
 	{Name: "compact", Description: "Summarise the chat so far to free context", Source: "builtin"},
 	{Name: "model", Description: "Switch this chat's model", Hint: "provider/id", Source: "builtin"},
 	{Name: "name", Description: "Rename this chat", Hint: "title", Source: "builtin"},
@@ -286,4 +283,15 @@ func builtin(ctx context.Context, chat *chats.Chat, text string) (bool, error) {
 		return true, chat.Rename(ctx, clean(arg, 80))
 	}
 	return false, nil
+}
+
+// writeTimeout is how long one record may take to reach a client. A
+// peer that stopped reading (a phone that went away without closing)
+// would otherwise hold the handler and its subscription until TCP
+// gives up, which can be many minutes.
+const writeTimeout = 30 * time.Second
+
+func wsWrite(conn *websocket.Conn, v any) error {
+	_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+	return conn.WriteJSON(v)
 }

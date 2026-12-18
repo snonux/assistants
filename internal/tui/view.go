@@ -75,6 +75,8 @@ func (m *Model) overlayLines() []string {
 		return m.helpOverlay()
 	case modeDialog:
 		return m.dialogLines()
+	case modeModelAsk:
+		return []string{m.st.accent.Render("switch to "+m.switchTo+"?") + m.st.dim.Render("  c continue this conversation · f start fresh (empty context) · Esc cancels")}
 	case modeOffer:
 		return []string{m.st.accent.Render("attach "+m.offer+"?") + m.st.dim.Render("  y attach · any other key pastes the path · Esc cancels")}
 	}
@@ -133,7 +135,7 @@ func (m *Model) View() string {
 	if len(m.atts) > 0 {
 		parts = append(parts, m.chipsLine())
 	}
-	parts = append(parts, m.st.rule.Render(strings.Repeat("─", m.mainWidth())), m.ta.View(), m.statusLine())
+	parts = append(parts, m.st.rule.Render(strings.Repeat("─", m.mainWidth())), m.composerView(), m.statusLine())
 	col := strings.Join(parts, "\n")
 	if !m.sidebarVisible() {
 		return col
@@ -152,6 +154,9 @@ func (m *Model) webHint() string {
 // statusLine is one line: bot · model · state, and passing messages.
 func (m *Model) statusLine() string {
 	parts := []string{m.botName(), m.modelName()}
+	if ind := m.modeIndicator(); ind != "" {
+		parts = append([]string{ind}, parts...)
+	}
 	switch {
 	case m.starting:
 		parts = append(parts, "waking "+m.botName()+"… "+elapsed(m.now().Sub(m.runStarted)))
@@ -213,4 +218,12 @@ func (m *Model) copyAnswer() tea.Cmd {
 		return note
 	}
 	return tea.Batch(note, func() tea.Msg { _, _ = out.Write([]byte(seq)); return nil })
+}
+
+// composerView is the textarea, or the modal drawing outside insert mode.
+func (m *Model) composerView() string {
+	if m.modalNormal() {
+		return m.composerModalView()
+	}
+	return m.ta.View()
 }

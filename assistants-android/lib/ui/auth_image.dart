@@ -1,4 +1,4 @@
-/// Images from the server: they need the token and proxy login, so they
+/// Images from the server: they need the password and proxy login, so they
 /// are loaded through the API client instead of Image.network, and kept
 /// in a small cache (an avatar or upload at a given URL never changes).
 library;

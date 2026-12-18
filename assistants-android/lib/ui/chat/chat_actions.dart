@@ -24,9 +24,10 @@ class LinkBanner extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    final stop = session.stopPending ? ' Stopping as soon as the link is back.' : '';
     final text = switch (session.link) {
-      LinkState.reconnecting => 'Reconnecting… ${session.error ?? ''}'.trim(),
-      LinkState.gone => 'This chat was deleted.',
+      LinkState.reconnecting => 'Reconnecting… ${session.error ?? ''}$stop'.trim(),
+      LinkState.gone => session.error ?? 'This chat was deleted.',
       _ => '',
     };
     if (text.isEmpty) return const SizedBox.shrink();

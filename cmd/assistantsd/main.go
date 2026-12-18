@@ -7,7 +7,7 @@ package main
 
 import (
 	"context"
-	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"os"
@@ -51,10 +51,15 @@ func main() {
 	}
 }
 
+// minPassword is the shortest password the server starts with. Guesses
+// are throttled (package auth), which is what makes this length enough.
+const minPassword = 12
+
 func run() error {
-	token := os.Getenv("ASSISTANTS_TOKEN")
-	if len(token) < 16 {
-		return errors.New("ASSISTANTS_TOKEN must be set to at least 16 characters")
+	// One secret opens the API. ASSISTANTS_TOKEN is its older name.
+	token := env("ASSISTANTS_PASSWORD", os.Getenv("ASSISTANTS_TOKEN"))
+	if len(token) < minPassword {
+		return fmt.Errorf("ASSISTANTS_PASSWORD must be set to at least %d characters", minPassword)
 	}
 	home, config := env("ASSISTANTS_HOME", "/home/agent"), env("ASSISTANTS_CONFIG", "/config")
 	if err := skeleton.Sync(env("ASSISTANTS_SKELETON", "/usr/share/assistants/agent"), config); err != nil {

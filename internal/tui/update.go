@@ -30,7 +30,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		return m.handleKey(msg)
 	case botsMsg, chatsMsg, commandsMsg, modelsMsg:
-		return m, m.onData(msg)
+		return m, m.onData(cleanData(msg))
 	case openedMsg:
 		return m, m.onOpened(msg)
 	case recMsg:
@@ -40,13 +40,17 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		return m, m.dial()
+	case clearedMsg:
+		return m, m.onCleared(msg)
+	case restoredMsg:
+		return m, m.onRestored(msg)
 	case chatCreatedMsg:
 		return m, m.onChatCreated(msg)
 	case uploadedMsg:
 		m.onUploaded(msg)
 		return m, nil
 	case searchMsg:
-		m.onSearch(msg)
+		m.onSearch(cleanData(msg).(searchMsg))
 		return m, nil
 	case editorDoneMsg:
 		return m, m.onEditorDone(msg)
@@ -96,7 +100,7 @@ func (m *Model) refreshLists() tea.Cmd {
 func (m *Model) onBots(msg botsMsg) tea.Cmd {
 	if msg.err != nil {
 		if msg.first {
-			m.err = msg.err.Error()
+			m.err = client.Printable(msg.err.Error())
 		}
 		return nil
 	}
@@ -110,7 +114,7 @@ func (m *Model) onBots(msg botsMsg) tea.Cmd {
 	}
 	botID, chatID, err := m.pickInitial()
 	if err != nil {
-		m.err = err.Error()
+		m.err = client.Printable(err.Error())
 		return nil
 	}
 	return m.openChat(botID, chatID)
@@ -152,10 +156,11 @@ func (m *Model) pickInitial() (botID, chatID string, err error) {
 func (m *Model) openChat(botID, chatID string) tea.Cmd {
 	m.closeConn()
 	m.gen++
+	m.undo, m.earlier, m.freshModel = nil, nil, ""
 	m.botID, m.chatID = botID, chatID
 	m.tr = NewTranscript()
 	m.outbox = map[string]outgoing{}
-	m.openSeq, m.lastEv, m.epoch, m.attempt = 0, 0, "", 0
+	m.lastEv, m.epoch, m.attempt, m.abortWanted = 0, "", 0, false
 	m.running, m.starting, m.reconnecting, m.fatal = false, false, false, ""
 	m.chatModel, m.draftSent, m.notify, m.reveal = "", false, "", ""
 	m.statuses = map[string]string{}
@@ -183,10 +188,7 @@ func (m *Model) closeConn() {
 // dial opens the stream, resuming after the last event seen.
 func (m *Model) dial() tea.Cmd {
 	gen, bot, chat, epoch := m.gen, m.botID, m.chatID, m.epoch
-	since := m.lastEv
-	if since == 0 {
-		since = m.openSeq
-	}
+	since := m.lastEv // events move it; see onHistory for the opening
 	if epoch == "" {
 		since = 0
 	}
@@ -229,7 +231,7 @@ func (m *Model) connLost(err error) tea.Cmd {
 	if errors.As(err, &apiErr) {
 		switch apiErr.Status {
 		case 401, 403:
-			m.tr.Notice("conn", "the server refused the token; run `assistants login`")
+			m.tr.Notice("conn", "run `assistants login`: the server refused the password, or there were too many wrong tries (wait a minute)")
 			m.reconnecting = false
 			m.refreshView(true)
 			return nil

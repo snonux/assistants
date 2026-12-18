@@ -84,6 +84,13 @@ func (m *Manager) Create(botID string) (*Chat, error) {
 func (m *Manager) Open(botID, chatID string) (*Chat, error) {
 	m.mu.Lock()
 	c := m.chats[chatID]
+	if c != nil {
+		// Touched under the manager's lock, so that Sweep cannot forget
+		// the chat between this call and the caller's use of it.
+		c.mu.Lock()
+		c.lastUsed = time.Now()
+		c.mu.Unlock()
+	}
 	m.mu.Unlock()
 	if c != nil {
 		if c.BotID != botID {
@@ -110,7 +117,8 @@ func (m *Manager) get(botID, chatID string, fresh bool) *Chat {
 }
 
 // spawnFor builds the pi invocation of a chat from its bot's profile as
-// it is now. Called with the chat locked.
+// it is now. Called without the chat's lock (see Chat.ensure); it reads
+// only what never changes of the chat.
 func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 	bot, err := m.bots.Get(c.BotID)
 	if err != nil {
@@ -141,10 +149,13 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 // one fits. A chat with a run in flight is never stopped, even if that
 // leaves more than MaxProcs running.
 func (m *Manager) evict(starting *Chat) {
-	// TryLock, never Lock: the caller holds its own chat's lock, and two
-	// chats starting at once must not wait for each other. A chat that
-	// is busy right now is not a candidate anyway.
-	var idle []*Chat
+	// TryLock, never Lock: two chats starting at once must not wait for
+	// each other. A chat that is busy right now is not a candidate anyway.
+	type candidate struct {
+		chat *Chat
+		used time.Time // read under the chat's lock; sorting must not touch the chat again
+	}
+	var idle []candidate
 	procs := 0
 	for _, c := range m.snapshot() {
 		if c == starting || !c.mu.TryLock() {
@@ -153,13 +164,14 @@ func (m *Manager) evict(starting *Chat) {
 		if c.proc != nil {
 			procs++
 			if !c.running {
-				idle = append(idle, c)
+				idle = append(idle, candidate{c, c.lastUsed})
 			}
 		}
 		c.mu.Unlock()
 	}
-	sort.Slice(idle, func(i, j int) bool { return idle[i].lastUsed.Before(idle[j].lastUsed) })
-	for _, c := range idle {
+	sort.Slice(idle, func(i, j int) bool { return idle[i].used.Before(idle[j].used) })
+	for _, cand := range idle {
+		c := cand.chat
 		if procs < m.MaxProcs {
 			return
 		}
@@ -214,6 +226,7 @@ func (m *Manager) Close(chatID string) {
 	}
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	c.gone = true // a start in progress, or a handler that still holds the chat, must not bring pi back
 	c.stopLocked()
 	for sub := range c.subs {
 		delete(c.subs, sub)
@@ -280,20 +293,37 @@ func (m *Manager) Live(botID string) map[string]Live {
 // forgets chats that have neither a process nor a client. Run it
 // periodically.
 func (m *Manager) Sweep() {
-	now := time.Now()
 	for _, c := range m.snapshot() {
 		c.mu.Lock()
-		quiet := !c.running && len(c.subs) == 0 && now.Sub(c.lastUsed) > m.IdleAfter
+		quiet := c.quietLocked(m.IdleAfter)
 		if quiet && c.proc != nil {
 			c.stopLocked()
 		}
-		forget := quiet && c.proc == nil
 		c.mu.Unlock()
-		if forget {
-			m.mu.Lock()
-			delete(m.chats, c.ID)
-			m.mu.Unlock()
+		if quiet {
+			m.forget(c)
 		}
+	}
+}
+
+// quietLocked reports whether nobody has used or watched the chat for
+// the given time.
+func (c *Chat) quietLocked(idle time.Duration) bool {
+	return !c.running && c.starting == nil && len(c.subs) == 0 && time.Since(c.lastUsed) > idle
+}
+
+// forget drops a quiet chat without a process from the map. Checked
+// again under both locks (the manager's first, as in Open): a client
+// that opened the chat in between has touched it, and it stays. Else
+// that client would hold a Chat the map no longer knows, and the next
+// one would get a second Chat for the same session.
+func (m *Manager) forget(c *Chat) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.proc == nil && c.quietLocked(m.IdleAfter) && m.chats[c.ID] == c {
+		delete(m.chats, c.ID)
 	}
 }
 
@@ -308,6 +338,9 @@ func (m *Manager) Shutdown() {
 
 // ErrBusy reports whether err means the chat has a run in flight.
 func ErrBusy(err error) bool { return errors.Is(err, errBusy) }
+
+// ErrInvalid reports whether err means the request itself was wrong.
+func ErrInvalid(err error) bool { return errors.Is(err, errInvalid) }
 
 // ErrStopped reports whether err means the user pressed stop before
 // the prompt reached the assistant.

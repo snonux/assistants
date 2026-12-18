@@ -1,9 +1,12 @@
 package api
 
 import (
+	"crypto/sha256"
 	_ "embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/snonux/assistants/internal/safefile"
 	"io"
 	"io/fs"
 	"net/http"
@@ -84,8 +87,7 @@ func (s *Server) createBot(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, created)
+	created201(w, created)
 }
 
 func (s *Server) getBot(w http.ResponseWriter, r *http.Request) {
@@ -163,8 +165,7 @@ func (s *Server) duplicateBot(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, b)
+	created201(w, b)
 }
 
 // defaultAvatar is the logo; a bot without a picture wears it.
@@ -212,6 +213,19 @@ func (s *Server) putAvatar(w http.ResponseWriter, r *http.Request) {
 type memoryFile struct {
 	Name    string `json:"name"` // "MEMORY.md" or "memory/<file>.md"
 	Content string `json:"content"`
+	// Version names the content (a hash of it). A client sends back
+	// the one it loaded as "if" when it saves, see putMemory.
+	Version string `json:"version,omitempty"`
+	If      string `json:"if,omitempty"`
+}
+
+// contentVersion is a short name for a file's content; "" stands for no file.
+func contentVersion(content string) string {
+	if content == "" {
+		return ""
+	}
+	sum := sha256.Sum256([]byte(content))
+	return hex.EncodeToString(sum[:8])
 }
 
 // memoryNameRE is what a memory file may be called: the index, or a
@@ -227,14 +241,16 @@ func (s *Server) getMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	base := path.Join("bots", b.ID)
-	files := []memoryFile{{Name: "MEMORY.md", Content: s.readHome(path.Join(base, "MEMORY.md"))}}
+	index := s.readHome(path.Join(base, "MEMORY.md"))
+	files := []memoryFile{{Name: "MEMORY.md", Content: index, Version: contentVersion(index)}}
 	entries, _ := fs.ReadDir(s.HomeRoot.FS(), path.Join(base, "memory"))
 	for _, e := range entries {
 		name := "memory/" + e.Name()
 		if e.IsDir() || !memoryNameRE.MatchString(name) {
 			continue
 		}
-		files = append(files, memoryFile{Name: name, Content: s.readHome(path.Join(base, name))})
+		content := s.readHome(path.Join(base, name))
+		files = append(files, memoryFile{Name: name, Content: content, Version: contentVersion(content)})
 	}
 	writeJSON(w, map[string]any{"files": files})
 }
@@ -242,7 +258,7 @@ func (s *Server) getMemory(w http.ResponseWriter, r *http.Request) {
 // readHome reads a small text file from the agent's home, through the
 // root, so a symlink the agent planted leads nowhere.
 func (s *Server) readHome(rel string) string {
-	f, err := s.HomeRoot.Open(rel)
+	f, _, err := safefile.Open(s.HomeRoot, rel)
 	if err != nil {
 		return ""
 	}
@@ -266,6 +282,18 @@ func (s *Server) putMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	file := path.Join("bots", b.ID, f.Name)
+	// The bot writes these files too, in any chat, at any time. An
+	// editor that saves what it loaded a while ago would silently undo
+	// what the bot has remembered since, so a save that says what it is
+	// based on ("if") is refused when the file has moved on. (The check
+	// and the write are not one step; the window is the few
+	// milliseconds between them, against the minutes an editor is open.)
+	if r.URL.Query().Has("force") {
+		f.If = ""
+	} else if current := contentVersion(s.readHome(file)); f.If != "" && f.If != current && !(f.If == "new" && current == "") {
+		fail(w, http.StatusConflict, errors.New("this file was changed in the meantime, probably by the bot: reload it before saving"))
+		return
+	}
 	if strings.TrimSpace(f.Content) == "" && f.Name != "MEMORY.md" {
 		err = s.Home.Remove(file) // an emptied topic file is deleted
 	} else {
@@ -275,7 +303,7 @@ func (s *Server) putMemory(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, map[string]bool{"ok": true})
+	writeJSON(w, map[string]any{"ok": true, "version": contentVersion(f.Content)})
 }
 
 func (s *Server) searchBot(w http.ResponseWriter, r *http.Request) {

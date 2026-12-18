@@ -2,10 +2,11 @@
 
 import { api, type Bot, type ChatInfo, type Command, type Model, type Upload } from "./api.js";
 import { Composer } from "./composer.js";
-import { add, clear, h, iconButton, toast } from "./dom.js";
-import { avatar, renderItem, signature, type ItemActions } from "./render.js";
+import { add, chooseDialog, clear, h, iconButton, toast } from "./dom.js";
+import { avatar, safeItem, signature, type ItemActions } from "./render.js";
 import { ChatStream, type Dialog, type StreamEvents } from "./stream.js";
-import type { Item } from "./transcript.js";
+import { carryOver, type Item } from "./transcript.js";
+import { shared } from "./util.js";
 
 export interface ChatHost {
 	models: Model[];
@@ -21,6 +22,18 @@ const STARTERS: { label: string; text: string; photo?: boolean }[] = [
 	{ label: "Calories of a meal", text: "/nutrition ", photo: true },
 ];
 
+// LOCAL are the commands this client runs itself (see Composer.submit).
+// The server's list names them too; they are kept here so that they
+// are offered even when that list could not be loaded.
+const LOCAL: Command[] = [
+	{ name: "new", description: "Start a new chat", source: "builtin" },
+	{ name: "clear", description: "Clear this conversation and start with a fresh context", source: "builtin" },
+];
+
+function withLocal(list: Command[]): Command[] {
+	return [...LOCAL.filter((l) => !list.some((c) => c.name === l.name)), ...list];
+}
+
 export class ChatView implements StreamEvents, ItemActions {
 	readonly el: HTMLElement;
 	chatID: string | null;
@@ -33,7 +46,15 @@ export class ChatView implements StreamEvents, ItemActions {
 	private subEl = h("span", {});
 	private modelSelect = h("select", { "aria-label": "Model", title: "The model that answers in this chat" });
 	private composer: Composer;
-	private commands: Command[] = [];
+	private commands: Command[] = LOCAL;
+	// What stays on screen from before a "Start fresh": the earlier
+	// conversation(s) and their divider lines. Display only, for this
+	// visit of the page: no stream feeds them and nothing is sent of them.
+	private carried: Item[] = [];
+	private fresh = 0; // counts fresh starts, for the keys of carried items
+	private wanted = ""; // the entry of a search hit, shown once the history is drawn
+	private destroyed = false;
+	private clearing = false; // /clear is deleting this chat: its "deleted" notice is ours
 	private drawn = new Map<string, { sig: string; el: HTMLElement }>();
 	private frame = 0;
 	private phaseText = "";
@@ -51,10 +72,11 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.composer = new Composer({
 			send: (text, uploads, followUp) => void this.send(text, uploads, followUp),
 			stop: () => this.stream?.abort(),
-			newChat: () => host.navigate(`#/b/${bot.id}/new`),
+			newChat: () => this.newChat(),
+			clearChat: () => void this.clearConversation(),
 			model: () => this.currentModel(),
 			visionModel: () => host.models.find((m) => m.vision && m.available && !m.simulated),
-			switchModel: (id) => void this.setModel(id),
+			switchModel: (id) => void this.pickModel(id),
 			commands: () => this.commands,
 			models: () => host.models,
 			draftKey: () => `draft:${this.chatID ?? `new:${bot.id}`}`,
@@ -67,7 +89,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.list.addEventListener("scroll", () => this.scrolled());
 		this.drop();
 		this.fillModels();
-		api.commands(bot.id).then((c) => (this.commands = c), () => {});
+		api.commands(bot.id).then((c) => (this.commands = withLocal(c)), () => {});
 		if (chatID) this.open(chatID);
 		else this.draw();
 		this.clock = window.setInterval(() => this.drawStatus(), 1000);
@@ -75,6 +97,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	}
 
 	destroy(): void {
+		this.destroyed = true;
 		this.stream?.close();
 		clearInterval(this.clock);
 		cancelAnimationFrame(this.frame);
@@ -88,12 +111,12 @@ export class ChatView implements StreamEvents, ItemActions {
 		const b = this.bot;
 		this.titleEl.textContent = b.name;
 		this.subEl.textContent = "New chat";
-		this.modelSelect.addEventListener("change", () => void this.setModel(this.modelSelect.value));
+		this.modelSelect.addEventListener("change", () => void this.pickModel(this.modelSelect.value));
 		return h("header", { class: "chat-head" },
 			iconButton("back", "Bots and chats", () => this.host.showSidebar(), "only-phone"),
 			avatar(b), h("div", { class: "title" }, this.titleEl, this.subEl),
 			this.modelSelect,
-			iconButton("plus", "New chat", () => this.host.navigate(`#/b/${b.id}/new`)),
+			iconButton("plus", "New chat", () => this.newChat()),
 			iconButton("brain", `What ${b.name} remembers`, () => this.host.navigate(`#/b/${b.id}/memory`)),
 			iconButton("gear", `Edit ${b.name}`, () => this.host.navigate(`#/b/${b.id}/edit`)));
 	}
@@ -120,6 +143,29 @@ export class ChatView implements StreamEvents, ItemActions {
 		return this.host.models.find((m) => m.id === this.model);
 	}
 
+	private modelName(id: string): string {
+		return this.host.models.find((m) => m.id === id)?.name ?? id;
+	}
+
+	// pickModel: the user chose another model. In a conversation that
+	// has begun this is a question with two answers: the new model
+	// reads on from here, or it begins with an empty context. A chat
+	// without messages just takes the model.
+	private async pickModel(id: string): Promise<void> {
+		if (id === this.model) return;
+		if (!this.stream || this.stream.transcript.items.length === 0) return this.setModel(id);
+		this.modelSelect.value = this.model; // not switched until the question is answered
+		const name = this.modelName(id);
+		const choice = await chooseDialog(`Switch to ${name}?`, "", [
+			{ id: "continue", label: "Continue this conversation", hint: `${name} takes over and reads everything said so far.` },
+			{ id: "fresh", label: "Start fresh", hint: `${name} starts with an empty context in a new chat. The messages so far stay on screen.` },
+		]);
+		if (this.destroyed) return;
+		if (choice === "continue") await this.setModel(id);
+		else if (choice === "fresh") this.startFresh(id);
+	}
+
+	// setModel switches the model and keeps the context.
 	private async setModel(id: string): Promise<void> {
 		const before = this.model;
 		this.model = id;
@@ -136,31 +182,111 @@ export class ChatView implements StreamEvents, ItemActions {
 		}
 	}
 
+	// startFresh gives the chosen model an empty context: the view
+	// becomes a draft that takes the model with its first message, like
+	// any new chat. The screen is not cleared: what was said stays
+	// readable and copyable above a line that says it is not part of
+	// the new context. The old chat is untouched and stays in the list;
+	// if it is still answering, it goes on doing so there.
+	private startFresh(id: string): void {
+		const label = `Earlier conversation with ${this.modelName(this.model)}, not in the context`;
+		const earlier = carryOver(this.stream?.transcript.items ?? [], `old${++this.fresh}-`, label);
+		this.model = id;
+		this.modelSelect.value = id;
+		this.toDraft([...this.carried, ...earlier]);
+		this.composer.refresh();
+		this.composer.focus();
+	}
+
+	// newChat is the + of the header and /new. On a draft the address
+	// does not change, so what is carried from an earlier conversation
+	// is cleared here.
+	private newChat(): void {
+		if (this.chatID) this.host.navigate(`#/b/${this.bot.id}/new`);
+		else this.toDraft();
+	}
+
+	// toDraft makes this view a new, unsent chat of the same bot, with
+	// the given items kept on screen. The address is replaced without a
+	// rebuild of the view (see noteRoute in main.ts), so everything that
+	// belonged to the chat that was open is let go of here.
+	private toDraft(carried: Item[] = []): void {
+		this.stream?.close();
+		this.stream = null;
+		this.chatID = null;
+		this.carried = carried;
+		this.wanted = "";
+		this.runState(false);
+		this.phase("");
+		this.connected = false;
+		this.banner.classList.add("hidden");
+		this.subEl.textContent = "New chat";
+		document.title = `${this.bot.name} · assistants`;
+		this.host.navigate(`#/b/${this.bot.id}/new`, true);
+		this.draw();
+		this.toBottom();
+	}
+
+	// clearConversation is /clear: the conversation goes to the trash
+	// and a new one begins, so the bot starts without the old context
+	// (its memory files stay). Undo brings the conversation back into
+	// the list.
+	private async clearConversation(): Promise<void> {
+		const bot = this.bot.id, chat = this.chatID;
+		if (!chat) return this.toDraft(); // a draft: only what is carried on screen goes
+		this.clearing = true;
+		try {
+			await api.deleteChat(bot, chat);
+		} catch (err) {
+			toast((err as Error).message);
+			return;
+		} finally {
+			this.clearing = false;
+		}
+		if (this.destroyed || this.chatID !== chat) return; // the user moved on meanwhile
+		this.toDraft();
+		toast("Conversation cleared", { label: "Undo", run: () => void api.restoreChat(bot, chat).then(() => this.host.refreshLists(), (e: Error) => toast(e.message)) }, 7000);
+	}
+
 	private open(chatID: string): void {
+		this.stream?.close(); // never two streams feeding one view
 		this.chatID = chatID;
 		this.stream = new ChatStream(this.bot.id, chatID, this);
+	}
+
+	// create makes the draft a chat. Shared: a second message sent while
+	// the first is still creating the chat waits for that chat instead
+	// of making another.
+	private create = shared(() => this.createChat());
+
+	// createChat says false (after telling the user why) when there is
+	// no chat to send to.
+	private async createChat(): Promise<boolean> {
+		try {
+			const chat = await api.createChat(this.bot.id);
+			// The model first, so that the stream's opening already names it.
+			if (this.model !== this.bot.model) await api.setModel(this.bot.id, chat.id, this.model).catch(() => {});
+			if (this.destroyed) return false;
+			localStorage.removeItem(`draft:new:${this.bot.id}`);
+			this.open(chat.id);
+			this.host.navigate(`#/b/${this.bot.id}/c/${chat.id}`, true);
+			return true;
+		} catch (err) {
+			toast((err as Error).message);
+			return false;
+		}
 	}
 
 	// send delivers a message. A draft becomes a chat here, with the
 	// first message: a chat nobody wrote in never reaches the list.
 	private async send(text: string, uploads: Upload[], followUp: boolean): Promise<void> {
 		const attachments = uploads.map((u) => ({ id: u.id, name: u.name, kind: u.kind === "image" ? "image" : "file" }));
-		if (!this.stream) {
-			try {
-				const chat = await api.createChat(this.bot.id);
-				const key = `draft:new:${this.bot.id}`;
-				localStorage.removeItem(key);
-				this.open(chat.id);
-				this.host.navigate(`#/b/${this.bot.id}/c/${chat.id}`, true);
-				if (this.model !== this.bot.model) await api.setModel(this.bot.id, chat.id, this.model).catch(() => {});
-			} catch (err) {
-				toast((err as Error).message);
-				this.composer.insert(text);
-				return;
-			}
+		if (!this.stream && !(await this.create())) {
+			this.composer.insert(text);
+			return;
 		}
 		this.follow = true;
-		this.stream!.prompt(text, attachments, followUp);
+		this.stream?.prompt(text, attachments, followUp);
 		this.toBottom();
 	}
 
@@ -174,7 +300,7 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	discard(item: Item): void {
 		if (!this.stream) return;
-		this.stream.transcript.items = this.stream.transcript.items.filter((i) => i !== item);
+		this.stream.transcript.remove(item);
 		this.changed();
 	}
 
@@ -254,9 +380,12 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.drawStatus();
 	}
 
-	gone(): void {
-		toast("This chat was deleted.");
-		this.host.navigate(`#/b/${this.bot.id}/new`, true);
+	// gone: the chat was deleted elsewhere, or its stream was refused
+	// because it does not exist. The view goes on as a new chat.
+	gone(message = "This chat was deleted."): void {
+		if (this.clearing) return; // /clear did it and says so itself
+		toast(message);
+		this.toDraft();
 	}
 
 	settled(): void {
@@ -267,7 +396,8 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	private draw(): void {
 		const t = this.stream?.transcript;
-		if (!t || t.items.length === 0) {
+		const items = t ? [...this.carried, ...t.items] : this.carried;
+		if (items.length === 0) {
 			if (!this.list.querySelector(".welcome")) {
 				clear(this.list);
 				this.drawn.clear();
@@ -277,15 +407,26 @@ export class ChatView implements StreamEvents, ItemActions {
 		}
 		this.list.querySelector(".welcome")?.remove();
 		this.list.querySelector(".stub")?.remove();
+		this.place(items);
+		this.stub(t?.unanswered());
+		if (this.showWanted()) return;
+		if (this.follow) this.list.scrollTop = this.list.scrollHeight;
+		else if (this.running) this.pill.classList.remove("hidden");
+	}
+
+	// place puts the items' elements into the list, drawing those that
+	// are new or changed. Items are placed by position: the element that
+	// should be at index n is put there unless it already is.
+	private place(items: Item[]): void {
 		const keep = new Set<string>();
-		// Items are placed by position: the element that should be at
-		// index n is put there unless it already is.
-		t.items.forEach((item, n) => {
+		items.forEach((item, n) => {
 			keep.add(item.key);
 			const sig = signature(item);
 			let d = this.drawn.get(item.key);
 			if (!d || d.sig !== sig) {
-				const el = renderItem(item, this.bot, this);
+				// safeItem: one item that cannot be drawn must not stop
+				// the ones after it from being placed.
+				const el = safeItem(item, this.bot, this);
 				keepOpen(d?.el, el);
 				d?.el.remove();
 				d = { sig, el };
@@ -295,9 +436,6 @@ export class ChatView implements StreamEvents, ItemActions {
 			if (at !== d.el) this.list.insertBefore(d.el, at);
 		});
 		for (const [key, d] of this.drawn) if (!keep.has(key)) { d.el.remove(); this.drawn.delete(key); }
-		this.stub(t.unanswered());
-		if (this.follow) this.list.scrollTop = this.list.scrollHeight;
-		else if (this.running) this.pill.classList.remove("hidden");
 	}
 
 	// stub: a question nothing answered. The run was interrupted (a
@@ -349,19 +487,28 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.list.scrollTop = this.list.scrollHeight;
 	}
 
-	// scrollTo shows one message (a search hit) and flashes it.
-	scrollToText(snippet: string): void {
-		const needle = snippet.slice(0, 40);
-		setTimeout(() => {
-			for (const el of this.list.querySelectorAll<HTMLElement>(".msg")) {
-				if (el.textContent?.includes(needle)) {
-					this.follow = false;
-					el.scrollIntoView({ block: "center" });
-					el.classList.add("flash");
-					return;
-				}
-			}
-		}, 600);
+	// reveal shows one message (a search hit) and flashes it. The hit
+	// names the session entry; the message can only be found once the
+	// history has arrived and is drawn, however long that takes, so the
+	// wish is kept until then (showWanted, called from draw).
+	reveal(entryID: string): void {
+		this.wanted = entryID;
+		this.changed();
+	}
+
+	// showWanted scrolls to the wanted entry if the history is there,
+	// and reports whether it did.
+	private showWanted(): boolean {
+		if (!this.wanted || !this.connected || !this.stream) return false;
+		const item = this.stream.transcript.byEntry(this.wanted);
+		this.wanted = ""; // once: later redraws leave the scroll position alone
+		const el = item && this.drawn.get(item.key)?.el;
+		if (!el) return false;
+		this.follow = false;
+		el.scrollIntoView({ block: "center" });
+		el.classList.remove("flash");
+		el.classList.add("flash");
+		return true;
 	}
 
 	// --- drag and drop, on the whole window ---

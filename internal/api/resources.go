@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/snonux/assistants/internal/safefile"
 	"io"
 	"io/fs"
 	"net/http"
@@ -35,6 +36,11 @@ func (s *Server) resourceRoutes(mux *http.ServeMux) {
 func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, uploads.MaxBytes+1<<20)
 	file, header, err := r.FormFile("file")
+	var tooBig *http.MaxBytesError
+	if errors.As(err, &tooBig) {
+		fail(w, http.StatusRequestEntityTooLarge, errors.New("this file is larger than 25 MB"))
+		return
+	}
 	if err != nil {
 		fail(w, http.StatusBadRequest, errors.New("send the file as multipart field \"file\", at most 25 MB"))
 		return
@@ -50,8 +56,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	w.WriteHeader(http.StatusCreated)
-	writeJSON(w, up)
+	created201(w, up)
 }
 
 // getUpload returns an attachment: an image to show in the chat, any
@@ -310,17 +315,13 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("bad path"))
 		return
 	}
-	f, err := s.HomeRoot.Open(rel)
+	// (Not a plain open: a FIFO a bot left there would block it.)
+	f, st, err := safefile.OpenOrDir(s.HomeRoot, rel)
 	if err != nil {
 		fail(w, http.StatusNotFound, fs.ErrNotExist)
 		return
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		fail(w, http.StatusInternalServerError, err)
-		return
-	}
 	if st.IsDir() {
 		s.listDir(w, rel)
 		return

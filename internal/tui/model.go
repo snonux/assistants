@@ -26,9 +26,11 @@ type Options struct {
 	SaveLast func(bot, chat string)
 	Dark     bool   // the terminal background is dark
 	Editor   string // $EDITOR for Ctrl-E
-	Out      io.Writer
-	Now      func() time.Time
-	URL      string // shown when there are no bots
+	// EditorKeys is the composer key set: standard (default), vi or helix.
+	EditorKeys string
+	Out        io.Writer
+	Now        func() time.Time
+	URL        string // shown when there are no bots
 }
 
 // Model is the Bubble Tea model of the chat screen.
@@ -50,8 +52,13 @@ type Model struct {
 	botID, chatID string
 	tr            *Transcript
 	conn          Conn
-	gen           int // bumped whenever the connection is replaced; stale messages are dropped
-	openSeq       int64
+	gen           int       // bumped whenever the connection is replaced; stale messages are dropped
+	keys          keyState  // modal composer editing (vi, helix)
+	switchTo      string    // the model /model asks about (modeModelAsk)
+	freshModel    string    // the model a fresh draft chat gets when it is created
+	earlier       []Item    // display-only items above the divider after "start fresh"
+	undo          *undoable // the chat /clear just deleted
+	abortWanted   bool      // Stop pressed while disconnected
 	lastEv        int64
 	epoch         string
 	connected     bool
@@ -82,7 +89,6 @@ type Model struct {
 	popup                   []popupItem
 	popupSel                int
 	atts                    []*attachment
-	attSeq                  int
 	switcher                switcherState
 	search                  searchState
 	dlg                     *dialogState
@@ -108,6 +114,7 @@ const (
 	modeHelp
 	modeDialog
 	modeOffer
+	modeModelAsk // /model on a chat that has messages: continue or start fresh
 )
 
 // New builds the model. Init loads the bots and opens a chat.
@@ -129,13 +136,15 @@ func New(opts Options) *Model {
 	ta.FocusedStyle.Placeholder = st.dim
 	in := textinput.New()
 	in.Prompt = ""
-	return &Model{
+	m := &Model{
 		be: opts.Backend, opts: opts, st: st, now: opts.Now,
 		chats: map[string][]client.ChatInfo{}, commands: map[string][]client.Command{},
 		outbox: map[string]outgoing{}, statuses: map[string]string{},
 		tr: NewTranscript(), ta: ta, vp: viewport.New(80, 20), input: in,
 		width: 80, height: 24,
 	}
+	m.setKeys(opts.EditorKeys)
+	return m
 }
 
 // Init loads the bots and the model list.
@@ -279,7 +288,7 @@ func chatTitle(c client.ChatInfo) string {
 }
 
 func (m *Model) setNotify(text string, d time.Duration) tea.Cmd {
-	m.notify = text
+	m.notify = client.Printable(text)
 	m.notifyID++
 	id := m.notifyID
 	return tea.Tick(d, func(time.Time) tea.Msg { return expireNotifyMsg{id} })

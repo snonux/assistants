@@ -1,10 +1,14 @@
 package sessions
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
+	"unicode/utf8"
 )
 
 const (
@@ -117,5 +121,60 @@ func TestSymlinkEscape(t *testing.T) {
 	}
 	if _, err := s.Read("../../etc", chat); err != ErrNotFound {
 		t.Fatalf("bad bot id: %v", err)
+	}
+}
+
+// What a hostile agent container can leave in a bot's sessions
+// directory must not hang or bloat the server.
+func TestHostileSessionFiles(t *testing.T) {
+	dir := t.TempDir()
+	const hostileBot = "11111111-2222-3333-4444-555555555555"
+	sdir := filepath.Join(dir, "bots", hostileBot, "sessions")
+	if err := os.MkdirAll(sdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	good := `{"type":"session","version":3,"id":"aaaaaaaa-0000-0000-0000-000000000001","timestamp":"2026-12-18T10:00:00.000Z"}` + "\n" +
+		`{"type":"message","id":"m1","parentId":null,"timestamp":"2026-12-18T10:00:01.000Z","message":{"role":"user","content":[{"type":"text","text":"hello"}]}}` + "\n"
+	_ = os.WriteFile(filepath.Join(sdir, "a_aaaaaaaa-0000-0000-0000-000000000001.jsonl"), []byte(good), 0o644)
+	if err := syscall.Mkfifo(filepath.Join(sdir, "b_fifo.jsonl"), 0o644); err != nil {
+		t.Skip("no FIFOs here:", err)
+	}
+	// A sparse file: huge for Stat, no data on disk.
+	sparse, _ := os.Create(filepath.Join(sdir, "c_sparse.jsonl"))
+	_ = sparse.Truncate(MaxFile + 1)
+	sparse.Close()
+
+	root, _ := os.OpenRoot(dir)
+	defer root.Close()
+	store := NewStore(root)
+	done := make(chan []Info, 1)
+	go func() { infos, _ := store.List(hostileBot); done <- infos }()
+	select {
+	case infos := <-done:
+		if len(infos) != 1 || infos[0].Messages != 1 {
+			t.Errorf("list: %+v", infos)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("List hangs on a FIFO")
+	}
+}
+
+func TestOverlongLineIsSkipped(t *testing.T) {
+	long := `{"type":"message","id":"big","message":{"role":"user","content":"` + strings.Repeat("x", maxLine) + `"}}`
+	in := `{"type":"session","id":"s"}` + "\n" + long + "\n" + `{"type":"message","id":"m2"}` + "\n"
+	entries, header, err := readEntries(strings.NewReader(in))
+	if err != nil || header.ID != "s" || len(entries) != 1 || entries[0].ID != "m2" {
+		t.Errorf("entries %d, header %q, err %v", len(entries), header.ID, err)
+	}
+}
+
+// Lowering "İ" makes it longer; the snippet must still be cut from the
+// right place of the original and must not panic.
+func TestSearchOffsetsSurviveLowering(t *testing.T) {
+	msg, _ := json.Marshal(map[string]any{"role": "user", "content": strings.Repeat("İ", 200) + " the needle is here"})
+	sess := &Session{Info: Info{ID: "c"}}
+	hit, ok := match(sess, Entry{Type: "message", Message: msg}, "needle")
+	if !ok || !strings.Contains(hit.Snippet, "needle is here") || !utf8.ValidString(hit.Snippet) {
+		t.Errorf("hit: %v %q", ok, hit.Snippet)
 	}
 }

@@ -4,10 +4,12 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -444,20 +446,122 @@ func TestTitle(t *testing.T) {
 	}
 }
 
-func TestSeenPrompts(t *testing.T) {
+func TestPromptWithTheSameIDRunsOnce(t *testing.T) {
 	m, _, bot := setup(t)
 	c, _ := m.Create(bot.ID)
-	if _, ok := c.Seen("a"); ok {
-		t.Fatal("seen before it was sent")
+	var runs atomic.Int32
+	slow := func() (string, error) {
+		runs.Add(1)
+		time.Sleep(100 * time.Millisecond) // pi is starting
+		return "started", nil
 	}
-	c.Remember("a", "started")
-	c.Remember("", "started")
-	if d, ok := c.Seen("a"); !ok || d != "started" {
-		t.Fatalf("Seen = %q %v", d, ok)
+	// The resend arrives while the first copy is still being delivered.
+	results := make(chan string, 2)
+	for i := 0; i < 2; i++ {
+		go func() { d, _ := c.Once("a", slow); results <- d }()
 	}
-	if _, ok := c.Seen(""); ok {
-		t.Error("an empty id must never match")
+	if a, b := <-results, <-results; a != "started" || b != "started" || runs.Load() != 1 {
+		t.Fatalf("dispositions %q %q after %d runs", a, b, runs.Load())
 	}
+	if d, _ := c.Once("a", slow); d != "started" || runs.Load() != 1 {
+		t.Error("a later resend ran again")
+	}
+	// Without an id nothing is remembered, and a failure is not either.
+	_, _ = c.Once("", slow)
+	_, _ = c.Once("", slow)
+	if runs.Load() != 3 {
+		t.Errorf("runs without id: %d", runs.Load()-1)
+	}
+	fail := func() (string, error) { return "", errors.New("no") }
+	if _, err := c.Once("b", fail); err == nil {
+		t.Fatal("no error")
+	}
+	if d, err := c.Once("b", slow); err != nil || d != "started" {
+		t.Errorf("a resend after a failure must try again: %q %v", d, err)
+	}
+}
+
+// The replay of a run is bounded: a run that never settles must not
+// grow the server, and a client from before the bound gets the history.
+func TestRingIsBounded(t *testing.T) {
+	m, sp, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	first, snap0 := c.Subscribe(0, "")
+	if _, err := c.Prompt(context.Background(), "hold", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	at := next(t, first, "agent_start").Seq
+	first.Unsubscribe()
+	big := strings.Repeat("x", 1<<20)
+	for i := 0; i < 40; i++ {
+		sp.procs[0].emit(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"` + big + `"}}`)
+	}
+	sp.procs[0].emit(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"last"}}`)
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		sub, snap := c.Subscribe(at, snap0.Epoch)
+		sub.Unsubscribe()
+		if n := len(snap.Replay); n > 0 && strings.Contains(string(snap.Replay[n-1].Data), `"last"`) {
+			size := 0
+			for _, ev := range snap.Replay {
+				size += len(ev.Data)
+			}
+			if size > maxRingBytes+2<<20 || snap.Resumed {
+				t.Errorf("replay of %d MB, resumed %v", size>>20, snap.Resumed)
+			}
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the events did not arrive")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// A spawn that hangs must not freeze what lists the chats.
+func TestHungStartDoesNotBlockTheLists(t *testing.T) {
+	dir := t.TempDir()
+	store, _ := bots.NewStore(dir, noHome{})
+	bot, _ := store.Create(bots.Bot{Name: "Ada"})
+	root, _ := os.OpenRoot(dir)
+	t.Cleanup(func() { root.Close() })
+	hang := &hangingSpawner{release: make(chan struct{}), proc: newFakePi()}
+	m := NewManager(hang, store, sessions.NewStore(root), nil)
+	c, _ := m.Create(bot.ID)
+	go func() { _, _ = c.Prompt(context.Background(), "hi", nil, false) }()
+	time.Sleep(50 * time.Millisecond)
+	done := make(chan struct{})
+	go func() {
+		m.Live(bot.ID)
+		m.Sweep()
+		m.Invalidate(bot.ID)
+		sub, _ := c.Subscribe(0, "")
+		sub.Unsubscribe()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Error("blocked while a spawn hangs")
+	}
+	// Deleted while starting: the process that finally comes is killed.
+	m.Close(c.ID)
+	close(hang.release)
+	select {
+	case <-hang.proc.closed:
+	case <-time.After(2 * time.Second):
+		t.Error("the process of a deleted chat was left running")
+	}
+}
+
+type hangingSpawner struct {
+	release chan struct{}
+	proc    *fakePi
+}
+
+func (s *hangingSpawner) Spawn(*runner.Spawn) (Proc, error) {
+	<-s.release
+	return s.proc, nil
 }
 
 // A client recognises its own message by the id it gave it, in the
@@ -501,4 +605,49 @@ func TestUserMessagesCarryTheSendersID(t *testing.T) {
 	if strings.Join(got, " ") != want {
 		t.Errorf("got  %s\nwant %s", strings.Join(got, " "), want)
 	}
+}
+
+// Sweep stops what nobody uses and leaves alone what is running or
+// watched.
+func TestSweep(t *testing.T) {
+	m, sp, bot := setup(t)
+	m.IdleAfter = 0
+	ctx := context.Background()
+	settled := func() *Chat {
+		c, _ := m.Create(bot.ID)
+		sub, _ := c.Subscribe(0, "")
+		_, _ = c.Prompt(ctx, "hi", nil, false)
+		next(t, sub, "agent_settled")
+		sub.Unsubscribe()
+		return c
+	}
+	idle, watched := settled(), settled()
+	sub, _ := watched.Subscribe(0, "")
+	defer sub.Unsubscribe()
+	busy, _ := m.Create(bot.ID)
+	_, _ = busy.Prompt(ctx, "hold", nil, false)
+
+	time.Sleep(5 * time.Millisecond) // lastUsed must lie in the past
+	m.Sweep()
+	gone := func(i int) bool {
+		select {
+		case <-sp.procs[i].closed:
+			return true
+		case <-time.After(time.Second):
+			return false
+		}
+	}
+	if !gone(0) {
+		t.Error("the idle chat's process is still there")
+	}
+	if n := sp.alive(); n != 2 {
+		t.Errorf("alive: %d, want the watched and the running one", n)
+	}
+	// The stopped chat starts again with its next message.
+	sub2, _ := idle.Subscribe(0, "")
+	defer sub2.Unsubscribe()
+	if _, err := idle.Prompt(ctx, "again", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	next(t, sub2, "agent_settled")
 }

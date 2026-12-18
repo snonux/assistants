@@ -50,8 +50,11 @@ func (c *Client) dial(req *Request) (*net.UnixConn, *bufio.Reader, error) {
 	return conn.(*net.UnixConn), bufio.NewReader(conn), nil
 }
 
+// readReply reads the runner's one-line answer. ReadSlice, not
+// ReadBytes: the runner is in the agent container, and a reply without
+// an end must fail when the buffer is full instead of filling memory.
 func readReply(br *bufio.Reader) error {
-	line, err := br.ReadBytes('\n')
+	line, err := br.ReadSlice('\n')
 	if err != nil {
 		return fmt.Errorf("runner: no reply: %w", err)
 	}
@@ -65,6 +68,9 @@ func readReply(br *bufio.Reader) error {
 	return nil
 }
 
+// spawnTimeout is how long the runner may take to start pi.
+const spawnTimeout = 30 * time.Second
+
 // Spawn starts a pi process.
 func (c *Client) Spawn(sp *Spawn) (*Proc, error) {
 	if err := sp.Validate(); err != nil {
@@ -74,10 +80,14 @@ func (c *Client) Spawn(sp *Spawn) (*Proc, error) {
 	if err != nil {
 		return nil, err
 	}
+	// A runner that takes the request and never answers must not hold
+	// the caller for ever.
+	_ = conn.SetReadDeadline(time.Now().Add(spawnTimeout))
 	if err := readReply(br); err != nil {
 		conn.Close()
 		return nil, err
 	}
+	_ = conn.SetReadDeadline(time.Time{}) // pi's stream has no deadline
 	return &Proc{conn: conn, Reader: br}, nil
 }
 

@@ -1,0 +1,25 @@
+// Small pieces of logic without a DOM, so that node can test them.
+
+// shared wraps an asynchronous action so that calls made while one is
+// under way get that one's result instead of starting another: two
+// quick sends on a draft must create one chat, not two.
+export function shared<T>(make: () => Promise<T>): () => Promise<T> {
+	let running: Promise<T> | null = null;
+	return () => {
+		running ??= make().finally(() => { running = null; });
+		return running;
+	};
+}
+
+// latest guards answers that may arrive out of order (a search per
+// keystroke): take() numbers a question, and its answer counts only
+// while no later question was asked.
+export function latest(): { take(): () => boolean } {
+	let newest = 0;
+	return {
+		take() {
+			const mine = ++newest;
+			return () => mine === newest;
+		},
+	};
+}

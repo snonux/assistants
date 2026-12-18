@@ -3,6 +3,7 @@ package auth
 import (
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"testing"
 	"time"
 )
@@ -81,5 +82,52 @@ func TestOrigin(t *testing.T) {
 	}
 	if code := request(a, "GET", evil); code != 204 {
 		t.Errorf("cross-origin read: %d", code)
+	}
+}
+
+// Wrong guesses are throttled per source; the right password does not
+// get through while a source is throttled, other sources are not
+// affected, and a cookie keeps working.
+func TestGuessingIsThrottled(t *testing.T) {
+	a := New("correct-horse-battery")
+	now := time.Date(2026, 12, 18, 12, 0, 0, 0, time.UTC)
+	a.now = func() time.Time { return now }
+	req := func(remote, xff, token string) *http.Request {
+		r := httptest.NewRequest("GET", "/api/bots", nil)
+		r.RemoteAddr = remote
+		if xff != "" {
+			r.Header.Set("X-Forwarded-For", xff)
+		}
+		r.Header.Set(TokenHeader, token)
+		return r
+	}
+	// The bots' container on loopback cannot dodge by inventing clients.
+	for i := 0; i < burst; i++ {
+		if a.Authenticated(req("127.0.0.1:5000", "10.9.8."+strconv.Itoa(i), "guess")) {
+			t.Fatal("a wrong guess passed")
+		}
+	}
+	if a.Authenticated(req("127.0.0.1:5001", "1.2.3.4", "correct-horse-battery")) {
+		t.Error("the right password passed while its source is throttled")
+	}
+	// Another source, behind the proxy, is not affected.
+	if !a.Authenticated(req("10.42.0.7:4000", "203.0.113.9, 10.0.0.1", "correct-horse-battery")) {
+		t.Error("another source was locked out")
+	}
+	// A signed-in browser is not either, even from the throttled source.
+	rec := httptest.NewRecorder()
+	if !a.Login(rec, req("10.42.0.7:4000", "", ""), "correct-horse-battery") {
+		t.Fatal("login")
+	}
+	withCookie := req("127.0.0.1:5002", "", "")
+	withCookie.Header.Del(TokenHeader)
+	withCookie.AddCookie(rec.Result().Cookies()[0])
+	if !a.Authenticated(withCookie) {
+		t.Error("the cookie stopped working")
+	}
+	// Time gives tries back.
+	now = now.Add(refill + time.Second)
+	if !a.Authenticated(req("127.0.0.1:5003", "", "correct-horse-battery")) {
+		t.Error("still throttled after the refill time")
 	}
 }

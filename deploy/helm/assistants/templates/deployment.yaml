@@ -1,5 +1,5 @@
 {{- if not .Values.secret.existingSecret }}
-{{- fail "secret.existingSecret is required: a Secret with the keys token and ollama-api-key and/or openrouter-api-key" }}
+{{- fail "secret.existingSecret is required: a Secret with the keys password and ollama-api-key and/or openrouter-api-key" }}
 {{- end }}
 {{- $secret := .Values.secret.existingSecret }}
 apiVersion: apps/v1
@@ -77,9 +77,20 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           env:
+            # The password. "token" is the key's older name; one of the
+            # two must be there, or the server refuses to start.
+            - name: ASSISTANTS_PASSWORD
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: password, optional: true}
             - name: ASSISTANTS_TOKEN
               valueFrom:
-                secretKeyRef: {name: {{ $secret }}, key: token}
+                secretKeyRef: {name: {{ $secret }}, key: token, optional: true}
+            {{- with .Values.goMemLimit }}
+            # The Go runtime collects harder near this mark instead of
+            # running into the container's memory limit.
+            - name: GOMEMLIMIT
+              value: {{ . | quote }}
+            {{- end }}
             - name: OLLAMA_API_KEY
               valueFrom:
                 secretKeyRef: {name: {{ $secret }}, key: ollama-api-key, optional: true}

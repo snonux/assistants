@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"github.com/snonux/assistants/internal/client"
 	"io"
 
 	"github.com/snonux/assistants/internal/version"
@@ -28,7 +29,7 @@ const usage = `assistants: talk to your bots from the terminal
       stdin.txt:  git diff | assistants ask "explain this"
       Exit codes: 0 ok, 1 failed, 2 usage, 3 auth, 4 server unreachable,
       124 timeout, 130 interrupted.
-  assistants login                   set up the server URL and token
+  assistants login                   set up the server URL and password
   assistants memory <bot> [file] [--edit]
   assistants bots list
   assistants bots memory <bot>
@@ -36,8 +37,8 @@ const usage = `assistants: talk to your bots from the terminal
   assistants bots show <bot> [chat-id]
   assistants version
 
-Settings live in ~/.config/assistants/config.toml (url, token, token_cmd,
-basic_user, basic_pass, basic_pass_cmd); ASSISTANTS_URL, ASSISTANTS_TOKEN,
+Settings live in ~/.config/assistants/config.toml (url, password, password_cmd,
+basic_user, basic_pass, basic_pass_cmd, editor_keys); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
 ASSISTANTS_BASIC_USER and ASSISTANTS_BASIC_PASS override them. Inside a
 bot's own container, "bots" reads the files directly and needs neither.
 `
@@ -61,8 +62,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "bots":
 		err = runBots(args, stdout)
 	case "config":
-		// A token on the command line lands in ps output and shell history.
-		err = usagef("`assistants config` is gone: run `assistants login`, which asks for the token without echoing it")
+		// A password on the command line lands in ps output and shell history.
+		err = usagef("`assistants config` is gone: run `assistants login`, which asks for the password without echoing it")
 	case "version", "--version", "-v":
 		fmt.Fprintln(stdout, "assistants", version.Version)
 	case "help", "--help", "-h":
@@ -75,7 +76,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if err != nil {
-		fmt.Fprintln(stderr, "assistants:", err)
+		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
 	}
 	return exitCode(err)
 }

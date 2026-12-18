@@ -3,6 +3,7 @@
 
 import { api, type Command, type Model, type Upload } from "./api.js";
 import { add, clear, h, icon, iconButton, toast } from "./dom.js";
+import { ModalBinding } from "./modalbind.js";
 
 export interface Pending {
 	file: File;
@@ -15,6 +16,7 @@ export interface ComposerHost {
 	send(text: string, attachments: Upload[], followUp: boolean): void;
 	stop(): void;
 	newChat(): void;
+	clearChat(): void; // delete this conversation and start a fresh one
 	model(): Model | undefined; // the model that will answer
 	visionModel(): Model | undefined; // one to switch to for images
 	switchModel(id: string): void;
@@ -36,10 +38,12 @@ export class Composer {
 	private files: Pending[] = [];
 	private active = 0;
 	private matches: { insert: string; label: string; hint: string }[] = [];
+	private modal: ModalBinding; // Vi or Helix keys, if chosen
 
 	constructor(private host: ComposerHost) {
 		this.text = h("textarea", { rows: 1, placeholder: "Message", "aria-label": "Message", enterkeyhint: touch ? "enter" : "send" });
 		this.text.value = localStorage.getItem(host.draftKey()) ?? "";
+		this.modal = new ModalBinding(this.text);
 		this.text.addEventListener("input", () => this.changed());
 		this.text.addEventListener("keydown", (e) => this.key(e));
 		this.text.addEventListener("paste", (e) => this.paste(e));
@@ -52,7 +56,7 @@ export class Composer {
 		const buttons = h("div", { class: "buttons" },
 			iconButton("clip", "Attach files", () => picker.click()),
 			touch ? iconButton("camera", "Take a photo", () => camera.click()) : null,
-			h("span", { class: "grow" }), this.stopButton, this.sendButton);
+			this.modal.indicator, h("span", { class: "grow" }), this.stopButton, this.sendButton);
 		this.el = h("div", { class: "composer" }, this.suggest,
 			h("div", { class: "composer-box" }, this.tray, this.text, buttons), picker, camera);
 		this.camera = () => camera.click();
@@ -107,9 +111,16 @@ export class Composer {
 				return;
 			}
 		}
+		// The popup's keys came first. Now the modal layer (Vi, Helix)
+		// may take the key: Esc that leaves insert mode must not also
+		// stop the run.
+		if (this.modal.key(e)) return;
 		// Enter sends with a keyboard; on a touch keyboard it is a new
 		// line and the button sends. Alt+Enter: after the run finishes.
-		if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touch) {
+		// In a modal normal mode Enter always sends: there it could
+		// only overwrite the character under the cursor.
+		const command = this.modal.commandMode;
+		if (e.key === "Enter" && !e.isComposing && (command || (!e.shiftKey && !touch))) {
 			e.preventDefault();
 			this.submit(e.altKey);
 		} else if (e.key === "Escape") {
@@ -125,9 +136,10 @@ export class Composer {
 		}
 		const uploads = this.files.filter((f) => f.upload).map((f) => f.upload!);
 		if (!text && !uploads.length) return;
-		if (text === "/new") {
+		if (text === "/new" || text === "/clear") {
 			this.reset();
-			this.host.newChat();
+			if (text === "/new") this.host.newChat();
+			else this.host.clearChat();
 			return;
 		}
 		this.host.send(text, uploads, followUp);
@@ -140,6 +152,7 @@ export class Composer {
 		this.files = [];
 		this.drawTray();
 		this.changed();
+		this.modal.reset();
 	}
 
 	// --- attachments ---

@@ -104,6 +104,8 @@ textarea { resize: vertical; }
 @keyframes dots { from { width: 0; } to { width: 1em; } }
 
 .side-foot { border-top: 1px solid var(--line); padding: .6rem .9rem calc(.6rem + env(safe-area-inset-bottom)); font-size: .82rem; color: var(--muted); }
+.editor-keys { margin-top: .45rem; }
+.editor-keys select { width: auto; padding: .2rem .4rem; font-size: .82rem; }
 .meter { height: 6px; border-radius: 3px; background: var(--panel-2); overflow: hidden; margin: .3rem 0 .5rem; }
 .meter > div { height: 100%; background: var(--accent); }
 .meter.warn > div { background: #e0a100; }
@@ -130,6 +132,10 @@ textarea { resize: vertical; }
 .msg.note { justify-content: center; }
 .msg.note .note-text { font-size: .82rem; color: var(--muted); background: var(--panel-2); border-radius: 999px; padding: .2rem .8rem; white-space: pre-wrap; max-width: 100%; overflow-wrap: anywhere; }
 .msg.note.error .note-text { color: var(--bad); background: var(--bad-bg); border-radius: var(--radius); }
+/* The line after "Start fresh": what is above it stays readable but is not in the new model's context. */
+.msg.note.divider { align-items: center; gap: .6rem; margin: .9rem 0; }
+.msg.note.divider::before, .msg.note.divider::after { content: ""; flex: 1; border-top: 1px dashed var(--line); }
+.msg.note.divider .note-text { flex: none; max-width: 80%; text-align: center; }
 .attachments { display: flex; flex-wrap: wrap; gap: .4rem; margin-top: .4rem; justify-content: flex-end; }
 .attachments img { max-width: 220px; max-height: 220px; border-radius: 10px; display: block; }
 .file-chip { display: inline-flex; align-items: center; gap: .35rem; border: 1px solid var(--line); background: var(--panel); border-radius: 999px; padding: .2rem .7rem .2rem .5rem; font-size: .85rem; text-decoration: none; color: inherit; max-width: 100%; }
@@ -208,6 +214,12 @@ details[open].tools > summary::after, details[open].thinking > summary::after { 
 .composer .send { background: var(--accent); color: var(--accent-ink); border-radius: 50%; }
 .composer .send:hover { background: var(--accent); filter: brightness(1.1); }
 .composer .stop { background: var(--bad); color: #fff; border-radius: 50%; }
+/* the mode of the Vi or Helix keys: quiet while typing, the accent
+   when keys are commands, the warning colours while selecting */
+.modal-mode { font: 600 .68rem/1 ui-monospace, Menlo, Consolas, monospace; letter-spacing: .06em; white-space: nowrap; user-select: none; padding: .3rem .45rem; margin-left: .3rem; border-radius: 6px; background: var(--panel-2); color: var(--muted); }
+.modal-mode[data-mode=normal] { background: var(--accent); color: var(--accent-ink); }
+.modal-mode[data-mode=visual], .modal-mode[data-mode=vline], .modal-mode[data-mode=select] { background: var(--warn-bg); color: var(--warn); }
+textarea + .modal-mode { display: inline-block; margin: .35rem 0 0; }
 .suggest { position: absolute; left: max(.75rem, calc(50% - 410px)); right: max(.75rem, calc(50% - 410px)); bottom: 100%; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); max-height: 45dvh; overflow-y: auto; z-index: 5; padding: .25rem; }
 .suggest button { display: flex; gap: .6rem; width: 100%; text-align: left; border: 0; background: none; border-radius: 8px; padding: .4rem .6rem; align-items: baseline; }
 .suggest button.active, .suggest button:hover { background: var(--panel-2); }
@@ -230,6 +242,9 @@ details[open].tools > summary::after, details[open].thinking > summary::after { 
 .card.click:hover { border-color: var(--accent); }
 .card.warn { border-color: #e0a100; background: var(--warn-bg); color: var(--warn); }
 .editor { min-height: 45dvh; font: .92rem/1.5 ui-monospace, Menlo, Consolas, monospace; }
+/* A save that met a change by the bot: the file as it is now, above the user's own text. */
+.conflict { margin-bottom: .6rem; }
+.editor.theirs { min-height: 0; height: 11rem; margin-top: .4rem; }
 .swatches { display: flex; gap: .4rem; flex-wrap: wrap; }
 .swatches button { width: 2.2rem; height: 2.2rem; min-height: 0; border-radius: 50%; padding: 0; border: 2px solid transparent; }
 .swatches button.on { border-color: var(--text); }
@@ -247,6 +262,7 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius); background
 dialog::backdrop { background: rgb(10 12 20 / 45%); }
 dialog h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
 dialog .options { display: grid; gap: .4rem; margin: .6rem 0; }
+dialog.choose .options button { display: grid; gap: .15rem; text-align: left; padding: .6rem .8rem; }
 #toasts { position: fixed; left: 50%; translate: -50% 0; bottom: calc(5.5rem + env(safe-area-inset-bottom)); display: grid; gap: .4rem; z-index: 200; width: max-content; max-width: calc(100vw - 2rem); }
 .toast { background: var(--text); color: var(--bg); border-radius: 12px; padding: .55rem .9rem; box-shadow: var(--shadow); display: flex; gap: .8rem; align-items: center; font-size: .92rem; }
 .toast button { border: 0; background: none; color: inherit; font-weight: 700; text-decoration: underline; min-height: 0; padding: 0; }

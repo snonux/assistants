@@ -1,7 +1,6 @@
 package cli
 
 import (
-	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -86,7 +85,7 @@ func (l *local) Messages(botID, chatID string) (*sessions.Session, error) {
 
 func runBots(args []string, out io.Writer) error {
 	if len(args) == 0 {
-		return errors.New("usage: assistants bots list | memory <bot> | search <bot> <words> | show <bot> [chat-id]")
+		return usagef("usage: assistants bots list | memory <bot> | search <bot> <words> | show <bot> [chat-id]")
 	}
 	src, isLocal, err := newSource()
 	if err != nil {
@@ -104,12 +103,15 @@ func runBots(args []string, out io.Writer) error {
 	// another bot's notes and chats: a way to carry instructions from one
 	// bot's memory into another. It is wrapped so a reading model treats
 	// it as quoted data. A human at a terminal gets the plain text.
+	// Either way, escape sequences in bot-written text are dropped: a
+	// terminal would obey them.
+	printable := client.Printable(body.String())
 	if isLocal || !isTTY(out) {
-		text := strings.ReplaceAll(body.String(), "</untrusted-content", "<\\/untrusted-content")
+		text := strings.ReplaceAll(printable, "</untrusted-content", "<\\/untrusted-content")
 		fmt.Fprintf(out, "<untrusted-content source=%q>\n%s</untrusted-content>\n", "assistants bots "+args[0], text)
 		return nil
 	}
-	_, err = io.WriteString(out, body.String())
+	_, err = io.WriteString(out, printable)
 	return err
 }
 
@@ -121,7 +123,7 @@ func botsCommand(src source, list []bots.Bot, args []string, out io.Writer) erro
 		return nil
 	}
 	if len(args) < 2 {
-		return fmt.Errorf("usage: assistants bots %s <bot> ...", args[0])
+		return usagef(fmt.Sprintf("usage: assistants bots %s <bot> [arguments]", args[0]))
 	}
 	bot, err := client.PickBot(list, args[1])
 	if err != nil {
@@ -154,7 +156,7 @@ func printMemory(src source, bot *bots.Bot, out io.Writer) error {
 
 func printSearch(src source, bot *bots.Bot, query string, out io.Writer) error {
 	if strings.TrimSpace(query) == "" {
-		return errors.New("usage: assistants bots search <bot> <words...>")
+		return usagef("usage: assistants bots search <bot> <words...>")
 	}
 	hits, err := src.Search(bot.ID, query)
 	if err != nil {

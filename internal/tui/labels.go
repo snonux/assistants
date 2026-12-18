@@ -6,6 +6,8 @@ import (
 	"path"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/snonux/assistants/internal/client"
 )
 
 // maxLabel is how long a tool line may get before it is cut. The line
@@ -50,7 +52,7 @@ func ToolLabel(name string, rawArgs json.RawMessage) string {
 	default:
 		label = strings.TrimSpace(name + " " + firstArg(args))
 	}
-	return clip(strings.TrimSpace(label), maxLabel)
+	return clip(client.Printable(strings.TrimSpace(label)), maxLabel)
 }
 
 // memoryFile returns the part of p that names a memory file
@@ -119,7 +121,7 @@ func clip(s string, n int) string {
 // TitleFrom makes a chat title out of a first message: the first
 // non-empty line, whitespace collapsed, cut to n runes.
 func TitleFrom(text string, n int) string {
-	for _, line := range strings.Split(text, "\n") {
+	for _, line := range strings.Split(client.Printable(text), "\n") {
 		if f := strings.Fields(line); len(f) > 0 {
 			return clip(strings.Join(f, " "), n)
 		}

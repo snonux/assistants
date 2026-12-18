@@ -77,3 +77,44 @@ func TestSaveAndAttach(t *testing.T) {
 		t.Error("accepted an empty file")
 	}
 }
+
+// An upload named like one of the store's helper files can still be
+// opened and attached.
+func TestHelperLikeNames(t *testing.T) {
+	s, _ := setup(t)
+	for _, name := range []string{"notes.extracted.txt", "a.tmp-b.txt", ".tmp-x"} {
+		up, err := s.Save(name, []byte("hello"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, data, err := s.Open(up.ID); err != nil || string(data) != "hello" {
+			t.Errorf("%s (stored as %s): %v", name, up.Name, err)
+		}
+		if _, _, err := s.Attach("x", []string{up.ID}, true); err != nil {
+			t.Errorf("attach %s: %v", name, err)
+		}
+	}
+}
+
+func TestImagesOfOneMessageAreBounded(t *testing.T) {
+	s, _ := setup(t)
+	big := append([]byte(pngHeader), make([]byte, MaxInline/2)...)
+	var ids []string
+	for i := 0; i < 3; i++ {
+		up, err := s.Save("p.png", big)
+		if err != nil {
+			t.Fatal(err)
+		}
+		ids = append(ids, up.ID)
+	}
+	if _, _, err := s.Attach("x", ids[:1], true); err != nil {
+		t.Errorf("one picture: %v", err)
+	}
+	if _, _, err := s.Attach("x", ids, true); err != ErrTooLarge {
+		t.Errorf("three pictures over the bound: %v", err)
+	}
+	// A model without vision gets none of them inline: no bound to hit.
+	if _, _, err := s.Attach("x", ids, false); err != nil {
+		t.Errorf("without vision: %v", err)
+	}
+}

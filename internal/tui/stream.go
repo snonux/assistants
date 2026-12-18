@@ -65,7 +65,7 @@ func (m *Model) handleRecord(rec *client.Record) tea.Cmd {
 // opened is the common part of both opening records.
 func (m *Model) opened(rec *client.Record) {
 	m.reconnecting, m.attempt = false, 0
-	m.openSeq, m.epoch = rec.LastSeq, rec.Epoch
+	m.epoch = rec.Epoch
 	m.setRunning(rec.Running, rec.RunStarted)
 	if rec.Model != "" {
 		m.chatModel = rec.Model
@@ -77,17 +77,39 @@ func (m *Model) opened(rec *client.Record) {
 // from their first one, so the event counter starts again.
 func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	m.opened(rec)
+	// The opening's seq is the newest event, not where this screen
+	// stands. With a run in flight its events are replayed from the
+	// first one, so we start at 0; with none, nothing follows and the
+	// seq is the position.
 	m.lastEv = 0
+	if !rec.Running {
+		m.lastEv = rec.LastSeq
+	}
 	m.tr.Reset(rec.Entries)
 	m.tr.Running = rec.Running
-	return m.flushOutbox()
+	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running))
 }
 
 // onResumed keeps what the screen has: the events after lastEv follow.
 func (m *Model) onResumed(rec *client.Record) tea.Cmd {
 	m.opened(rec)
+	if !rec.Running {
+		m.lastEv = max(m.lastEv, rec.LastSeq)
+	}
 	m.tr.Running = rec.Running
-	return m.flushOutbox()
+	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running))
+}
+
+// sendWantedAbort sends the Stop the user asked for while disconnected,
+// if the run is still going; a run that ended meanwhile needs none.
+func (m *Model) sendWantedAbort(running bool) tea.Cmd {
+	wanted := m.abortWanted
+	m.abortWanted = false
+	if !wanted || !running || m.conn == nil {
+		return nil
+	}
+	conn := m.conn
+	return tea.Batch(func() tea.Msg { return sentMsg{err: conn.Abort()} }, m.setNotify("stopping…", 3*time.Second))
 }
 
 // flushOutbox sends the prompts nobody has acknowledged yet. The server
@@ -140,7 +162,7 @@ func (m *Model) onSeqEvent(rec *client.Record) tea.Cmd {
 		return nil
 	}
 	m.lastEv = rec.Seq
-	return m.onEvent(DecodeEvent(rec.Event))
+	return m.onEvent(DecodeEventSafe(rec.Event))
 }
 
 // onEvent applies one event to the transcript and to the screen state.

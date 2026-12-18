@@ -70,7 +70,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Assistants'), actions: [
-        IconButton(tooltip: 'Server settings', icon: const Icon(Icons.dns_outlined), onPressed: () => openSetup(context)),
+        IconButton(tooltip: 'Settings', icon: const Icon(Icons.dns_outlined), onPressed: () => openSetup(context)),
       ]),
       floatingActionButton: FloatingActionButton(
         tooltip: 'New bot',

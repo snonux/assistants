@@ -14,7 +14,11 @@ func Run(opts Options) error {
 	// before Bubble Tea takes over the input.
 	opts.Dark = lipgloss.HasDarkBackground()
 	if opts.Editor == "" {
-		opts.Editor = os.Getenv("EDITOR")
+		// $VISUAL is the full-screen editor by convention; $EDITOR the fallback.
+		opts.Editor = os.Getenv("VISUAL")
+		if opts.Editor == "" {
+			opts.Editor = os.Getenv("EDITOR")
+		}
 	}
 	if opts.Out == nil {
 		opts.Out = os.Stdout

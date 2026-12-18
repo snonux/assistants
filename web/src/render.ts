@@ -43,9 +43,21 @@ export function signature(item: Item): string {
 export function renderItem(item: Item, bot: Bot, actions: ItemActions): HTMLElement {
 	if (item.role === "user") return userItem(item, actions);
 	if (item.role === "note") {
-		return h("div", { class: `msg note ${item.noteKind ?? ""}` }, h("div", { class: "note-text" }, item.text));
+		return h("div", { class: `msg note ${item.noteKind ?? ""}`, "data-key": item.key }, h("div", { class: "note-text" }, item.text));
 	}
 	return assistantItem(item, bot, actions);
+}
+
+// safeItem is renderItem for the chat view: an item that cannot be
+// drawn (a bug here, met by something a model wrote) becomes one line
+// saying so, and the rest of the chat is drawn as ever.
+export function safeItem(item: Item, bot: Bot, actions: ItemActions): HTMLElement {
+	try {
+		return renderItem(item, bot, actions);
+	} catch (err) {
+		console.error("render item", err);
+		return h("div", { class: "msg note error", "data-key": item.key }, h("div", { class: "note-text" }, "This message could not be shown."));
+	}
 }
 
 function userItem(item: Item, actions: ItemActions): HTMLElement {
@@ -138,7 +150,7 @@ const OUTPUT_CAP = 6000;
 function toolRow(call: ToolCall): HTMLElement {
 	const label = toolLabel(call);
 	const row = h("div", { class: `tool-row ${call.state === "error" ? "error" : ""}` }, h("b", {}, label.verb), " ");
-	if (label.url && /^https?:\/\//.test(label.url)) {
+	if (label.url && label.host) {
 		row.appendChild(h("a", { href: label.url, target: "_blank", rel: "noopener noreferrer nofollow" }, label.detail));
 	} else if (label.detail) {
 		row.appendChild(h("code", {}, label.detail.length > 300 ? `${label.detail.slice(0, 300)}…` : label.detail));
@@ -165,9 +177,10 @@ function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
 			seen.add(label.memory);
 			chips.appendChild(h("button", { class: "chip memory", type: "button", onclick: () => actions.openMemory(label.memory!) }, `Remembered → ${label.memory}`));
 		}
-		if (label.url && /^https?:\/\//.test(label.url) && !item.live && !seen.has(label.url)) {
+		// label.host is "" for an address that does not parse: no chip then.
+		if (label.url && label.host && !item.live && !seen.has(label.url)) {
 			seen.add(label.url);
-			chips.appendChild(h("a", { class: "chip", href: label.url, target: "_blank", rel: "noopener noreferrer nofollow", title: label.url }, icon("globe"), new URL(label.url).host.replace(/^www\./, "")));
+			chips.appendChild(h("a", { class: "chip", href: label.url, target: "_blank", rel: "noopener noreferrer nofollow", title: label.url }, icon("globe"), label.host));
 		}
 	}
 	if (chips.childElementCount) body.appendChild(chips);

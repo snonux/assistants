@@ -31,10 +31,16 @@ export interface Item {
 	// user bubbles the server has not confirmed yet
 	state?: "sending" | "queued" | "failed";
 	clientID?: string;
+	followUp?: boolean; // how it was sent, for sending it again
+	// The session entries this item was built from (history only): a
+	// search hit names its entry, and the view scrolls to the item.
+	entries?: string[];
 	error?: string; // a turn that ended in an error
 	stopped?: boolean; // the user stopped it
 	live?: boolean; // still being written
-	noteKind?: "info" | "error" | "compaction";
+	// divider: the line between an earlier conversation, kept on screen
+	// after "Start fresh", and the new one.
+	noteKind?: "info" | "error" | "compaction" | "divider";
 	model?: string;
 	stats?: { ms: number; tokens: number };
 }
@@ -62,8 +68,13 @@ export class Transcript {
 		if (e.type === "compaction") {
 			this.note("Earlier messages were summarised to make room.", "compaction");
 		} else if (e.message) {
-			this.addMessage(e.message, false);
+			this.addMessage(e.message, false, undefined, e.id);
 		}
+	}
+
+	// byEntry finds the item a session entry became.
+	byEntry(id: string): Item | undefined {
+		return id ? this.items.find((i) => i.entries?.includes(id)) : undefined;
 	}
 
 	note(text: string, kind: Item["noteKind"] = "info"): void {
@@ -72,8 +83,15 @@ export class Transcript {
 	}
 
 	// addPending shows the user's message at once; the ack settles it.
-	addPending(clientID: string, text: string, attachments: Attachment[]): void {
-		this.items.push({ key: this.key("u"), role: "user", text, attachments, parts: [], state: "sending", clientID });
+	addPending(clientID: string, text: string, attachments: Attachment[], followUp = false): Item {
+		const item: Item = { key: this.key("u"), role: "user", text, attachments, parts: [], state: "sending", clientID, followUp };
+		this.items.push(item);
+		this.version++;
+		return item;
+	}
+
+	remove(item: Item): void {
+		this.items = this.items.filter((i) => i !== item);
 		this.version++;
 	}
 
@@ -82,10 +100,14 @@ export class Transcript {
 	}
 
 	// dropQueued removes the bubbles of messages that stop took out of
-	// the queue; their text goes back to the composer.
-	dropQueued(): void {
+	// the queue and returns them: their text goes back to the composer.
+	// Only this client's messages have such a bubble, so what another
+	// device queued is not handed to this one.
+	dropQueued(): Item[] {
+		const queued = this.items.filter((i) => i.state === "queued");
 		this.items = this.items.filter((i) => i.state !== "queued");
 		this.version++;
+		return queued;
 	}
 
 	// tail is where the user's unconfirmed bubbles begin. They stay at
@@ -120,14 +142,15 @@ export class Transcript {
 
 	// addMessage folds one complete message in. live says it arrived as
 	// an event (message_end) rather than from the history; clientID is
-	// the event's client_id, the sender's own id of a user message.
-	addMessage(m: Message, live: boolean, clientID?: string): void {
+	// the event's client_id, the sender's own id of a user message;
+	// entry is the session entry of a message from the history.
+	addMessage(m: Message, live: boolean, clientID?: string, entry?: string): void {
 		switch (m.role) {
 			case "user":
-				this.addUser(m, clientID);
+				this.addUser(m, clientID, entry);
 				break;
 			case "assistant":
-				this.addAssistant(m, live);
+				this.addAssistant(m, live, entry);
 				break;
 			case "toolResult":
 				this.toolResult(m.toolCallId ?? "", resultText(m.content), m.isError === true);
@@ -141,7 +164,7 @@ export class Transcript {
 		}
 	}
 
-	private addUser(m: Message, clientID?: string): void {
+	private addUser(m: Message, clientID?: string, entry?: string): void {
 		const text = textOf(m.content);
 		// The echo of a message this client sent: settle its bubble. It
 		// is known by its id. The text is no proof: a prompt template
@@ -162,7 +185,7 @@ export class Transcript {
 			this.items.splice(this.tail(), 0, mine);
 		} else {
 			this.closeLive();
-			this.items.splice(this.tail(), 0, { key: this.key("u"), role: "user", text, attachments: m.attachments ?? [], parts: [] });
+			this.items.splice(this.tail(), 0, { key: this.key("u"), role: "user", text, attachments: m.attachments ?? [], parts: [], entries: entry ? [entry] : undefined });
 		}
 		this.version++;
 	}
@@ -171,11 +194,12 @@ export class Transcript {
 		for (const i of this.items) i.live = false;
 	}
 
-	private addAssistant(m: Message, live: boolean): void {
+	private addAssistant(m: Message, live: boolean, entry?: string): void {
 		let item = this.last("assistant");
 		// History: consecutive assistant messages of one run (text, tool
 		// calls, text) are one item too; a user message starts a new one.
 		if (!item || (live && !item.live)) item = this.newAssistant(live);
+		if (entry) (item.entries ??= []).push(entry);
 		// The complete message replaces what streaming built for it, in
 		// the same place: the drafts, and the tool calls that were
 		// announced before the message ended.
@@ -279,6 +303,18 @@ export class Transcript {
 	}
 }
 
+// carryOver turns the items of a conversation into what stays on
+// screen when the user starts fresh with another model: copies that no
+// stream will change any more, under keys of their own (the new chat's
+// transcript counts its keys from one again), followed by the line that
+// says they are not part of the new context. Bubbles the server never
+// confirmed are left out: they were not part of the conversation.
+export function carryOver(items: Item[], prefix: string, label: string): Item[] {
+	const earlier = items.filter((i) => i.state === undefined)
+		.map((i): Item => ({ ...i, key: `${prefix}${i.key}`, live: false, clientID: undefined, entries: undefined }));
+	return [...earlier, { key: `${prefix}divider`, role: "note", noteKind: "divider", text: label, attachments: [], parts: [] }];
+}
+
 export function blocksOf(content: Message["content"]): Block[] {
 	if (typeof content === "string") return content ? [{ type: "text", text: content }] : [];
 	return content ?? [];
@@ -306,13 +342,26 @@ function str(v: unknown): string {
 	return typeof v === "string" ? v : "";
 }
 
-function shortURL(url: string): string {
+// The address of a tool call is chosen by the model and may be no
+// address at all ("http://", a space in the host): new URL throws for
+// those, and nothing that draws a chat may throw.
+function parseURL(url: string): URL | null {
 	try {
-		const u = new URL(url);
-		return u.host.replace(/^www\./, "") + (u.pathname.length > 1 ? u.pathname : "");
+		return new URL(url);
 	} catch {
-		return url;
+		return null;
 	}
+}
+
+function shortURL(url: string): string {
+	const u = parseURL(url);
+	return u ? u.host.replace(/^www\./, "") + (u.pathname.length > 1 ? u.pathname : "") : url;
+}
+
+// urlHost is the site of a web address, "" for anything else.
+export function urlHost(url: string): string {
+	const u = parseURL(url);
+	return u && /^https?:$/.test(u.protocol) ? u.host.replace(/^www\./, "") : "";
 }
 
 // memoryFile returns the memory file a path names, or "".
@@ -326,6 +375,7 @@ export interface ToolLabel {
 	detail: string; // the query, the path, the command
 	group: string; // for the one-line summary of a turn
 	url?: string;
+	host?: string; // the site of url; "" when url is not a web address
 	memory?: string; // the memory file written
 }
 
@@ -336,7 +386,7 @@ export function toolLabel(call: ToolCall): ToolLabel {
 		case "web_search":
 			return { verb: "Searched the web", detail: str(a.query), group: "search" };
 		case "web_fetch":
-			return { verb: "Read", detail: shortURL(str(a.url)), group: "page", url: str(a.url) };
+			return { verb: "Read", detail: shortURL(str(a.url)), group: "page", url: str(a.url), host: urlHost(str(a.url)) };
 		case "bash": {
 			const cmd = str(a.command);
 			const bots = /^\s*assistants\s+bots\s+(list|memory|search|show)\b\s*(.*)$/s.exec(cmd);

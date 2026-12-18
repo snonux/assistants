@@ -70,8 +70,17 @@ class Chart(unittest.TestCase):
         for cidr in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16'):
             self.assertIn(cidr, v4['except'])
         v6 = [b for b in blocks if b['cidr'] == '::/0'][0]
-        self.assertIn('fc00::/7', v6['except'])
+        for cidr in ('fc00::/7', 'fe80::/10', '64:ff9b::/96'):  # the last: NAT64 of the IPv4 ranges
+            self.assertIn(cidr, v6['except'])
         self.assertEqual(policy['ingress'][0]['ports'], [{'protocol': 'TCP', 'port': 8080}])
+
+    def test_only_the_server_gets_the_password(self):
+        containers = {c['name']: c for c in render()['Deployment']['spec']['template']['spec']['containers']}
+        env = {e['name']: e for e in containers['server']['env']}
+        self.assertEqual(env['ASSISTANTS_PASSWORD']['valueFrom']['secretKeyRef']['key'], 'password')
+        self.assertEqual(env['GOMEMLIMIT']['value'], '400MiB')
+        agent_env = [e['name'] for e in containers['agent'].get('env', [])]
+        self.assertFalse([n for n in agent_env if 'PASSWORD' in n or 'TOKEN' in n or 'KEY' in n], agent_env)
 
     def test_extra_blocked_cidrs_by_family(self):
         policy = render('networkPolicy.blockedCIDRs[0]=203.0.113.0/24',

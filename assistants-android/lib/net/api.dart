@@ -18,7 +18,8 @@ enum ApiFailure {
   /// The reverse proxy's basic auth refused the user or password.
   proxyAuth,
 
-  /// The server refused the app token.
+  /// The server refused the password (wrong, or throttled after many
+  /// wrong tries).
   tokenAuth,
   network,
   notFound,
@@ -62,12 +63,17 @@ ApiException errorOf(HttpReply reply) {
   return ApiException(kind, text, code: code, status: s);
 }
 
+/// The server's 401. It throttles wrong passwords per source: after ten
+/// in a row even the right one is refused for a few seconds, so the text
+/// names both causes.
+const wrongPassword = 'Wrong password, or too many wrong tries: wait a minute and try again';
+
 /// A 401 is the server's when it is a JSON error (`code: auth`; before
 /// API.md said so, only `error`), and a reverse proxy's otherwise: the
 /// proxy knows nothing of the token, only of its own login.
 ApiException _unauthorized(HttpReply reply, String code) {
   if (reply.json != null) {
-    return ApiException(ApiFailure.tokenAuth, 'The server refused the app token', code: code, status: 401);
+    return ApiException(ApiFailure.tokenAuth, wrongPassword, code: code, status: 401);
   }
   final basic = (reply.headers['www-authenticate'] ?? '').toLowerCase().startsWith('basic');
   return ApiException(
@@ -77,6 +83,9 @@ ApiException _unauthorized(HttpReply reply, String code) {
           : 'A reverse proxy refused the request (HTTP 401) and asks for no basic auth login',
       status: 401);
 }
+
+/// A memory file changed under the editor (409 code "conflict").
+bool isConflict(ApiException e) => e.code == 'conflict';
 
 class ApiClient {
   ApiClient(this.endpoint, this.transport);
@@ -153,8 +162,19 @@ class ApiClient {
   Future<List<NamedText>> memory(String bot) async =>
       objects(await getJson('${_bot(bot)}/memory'), 'files').map(NamedText.fromJson).toList();
 
-  Future<void> putMemory(String bot, String name, String content) =>
-      send('PUT', '${_bot(bot)}/memory', json: {'name': name, 'content': content});
+  /// Writes a memory file; [ifVersion] is the version the editor loaded
+  /// ("new" for a file it believes does not exist). The bot writes these
+  /// files too: a file changed since fails with 409 code "conflict"
+  /// ([isConflict]). Returns the new version.
+  Future<String> putMemory(String bot, String name, String content, {String? ifVersion}) async {
+    final reply = await send('PUT', '${_bot(bot)}/memory', json: {
+      'name': name,
+      'content': content,
+      if (ifVersion != null && ifVersion.isNotEmpty) 'if': ifVersion,
+    });
+    final j = reply.json;
+    return j == null ? '' : str(j, 'version');
+  }
 
   Future<List<SearchHit>> search(String bot, String q) async =>
       objects(await getJson('${_bot(bot)}/search', query: {'q': q}), 'hits').map(SearchHit.fromJson).toList();
@@ -169,6 +189,9 @@ class ApiClient {
 
   Future<void> renameChat(String bot, String chat, String name) =>
       send('PATCH', _chat(bot, chat), json: {'name': name});
+
+  Future<ChatInfo> chatInfo(String bot, String chat) async =>
+      ChatInfo.fromJson(_object(await send('GET', _chat(bot, chat))));
 
   Future<void> deleteChat(String bot, String chat) => send('DELETE', _chat(bot, chat));
 

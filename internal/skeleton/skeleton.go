@@ -11,6 +11,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -47,14 +48,20 @@ func Sync(src, dst string) error {
 	return os.WriteFile(filepath.Join(dst, manifestName), data, 0o644)
 }
 
-// keepUserFile decides whether an existing file stays as it is. It
-// stays when the user changed it: its content differs from what the
-// last sync installed. The manifest is updated for files that are
+// keepUserFile decides whether a file stays as it is. It stays when
+// the user changed it (its content differs from what the last sync
+// installed) or deleted it. The manifest is updated for files that are
 // (re)installed.
 func keepUserFile(dst, rel string, baked []byte, manifest map[string]string) bool {
 	current, err := os.ReadFile(filepath.Join(dst, rel))
 	installed, known := manifest[rel]
 	if err == nil && (!known || hash(current) != installed) {
+		return true
+	}
+	if known && errors.Is(err, fs.ErrNotExist) {
+		// Installed once and gone now: the user deleted it. It stays
+		// deleted, or every restart would bring back a skill they
+		// removed on purpose.
 		return true
 	}
 	manifest[rel] = hash(baked)

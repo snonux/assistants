@@ -53,6 +53,8 @@ spec:
             except:
               - fc00::/7
               - fe80::/10
+              - 64:ff9b::/96 # NAT64: every IPv4 address above again
+              - ::1/128
               {{- range .Values.networkPolicy.blockedCIDRs }}
               {{- if contains ":" . }}
               - {{ . }}

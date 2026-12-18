@@ -2,9 +2,11 @@ package client
 
 import (
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -88,5 +90,36 @@ func TestUploadBytes(t *testing.T) {
 	up, err := New(srv.URL, "t").UploadBytes("stdin.txt", []byte("hello"))
 	if err != nil || up.ID != "u1" || up.Kind != "text" || name != "stdin.txt" || content != "hello" {
 		t.Errorf("%+v %v %q %q", up, err, name, content)
+	}
+}
+
+func TestPutMemoryIfSendsTheVersionAndReportsAConflict(t *testing.T) {
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(data))
+		if strings.Contains(string(data), `"if":"old"`) {
+			w.WriteHeader(409)
+			io.WriteString(w, `{"error":"the file changed","code":"conflict"}`)
+			return
+		}
+		io.WriteString(w, `{"ok":true,"version":"v2"}`)
+	}))
+	defer srv.Close()
+	c := New(srv.URL, "tok")
+	v, err := c.PutMemoryIf("b", "MEMORY.md", "x", "v1")
+	if err != nil || v != "v2" {
+		t.Fatalf("v=%q err=%v", v, err)
+	}
+	if bodies[0] != `{"name":"MEMORY.md","content":"x","if":"v1"}` {
+		t.Errorf("body = %s", bodies[0])
+	}
+	_, err = c.PutMemoryIf("b", "MEMORY.md", "x", "old")
+	var e *Error
+	if !IsConflict(err) || !errors.As(err, &e) || e.Code != "conflict" {
+		t.Errorf("err = %v", err)
+	}
+	if IsConflict(errors.New("other")) {
+		t.Error("only a 409 is a conflict")
 	}
 }

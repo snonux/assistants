@@ -119,3 +119,47 @@ func TestProviderWithoutKeyIsOff(t *testing.T) {
 		t.Errorf("got %d", rec.Code)
 	}
 }
+
+// The token cap must hold against a caller that leaves the usage out of
+// its answers, and against requests made at the same time: the bots'
+// container writes the requests, so both are in its hands.
+func TestTokenCapHoldsWithoutUsageAndInParallel(t *testing.T) {
+	release := make(chan struct{})
+	silent := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		<-release
+		_, _ = io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"hi\"}}]}\n\ndata: [DONE]\n\n")
+	}))
+	defer silent.Close()
+	p := New(Config{OllamaKey: "k", OllamaURL: silent.URL, Limits: Limits{Tokens: 3 * minAnswerTokens}})
+
+	codes := make(chan int, 20)
+	for i := 0; i < 20; i++ {
+		go func() { codes <- do(t, p, "POST", "/ollama/v1/chat/completions").Code }()
+	}
+	// Those over the cap are refused while the others are still in flight.
+	refused := 0
+	for refused < 17 {
+		select {
+		case code := <-codes:
+			if code != http.StatusTooManyRequests {
+				t.Fatalf("a request finished early with %d", code)
+			}
+			refused++
+		case <-time.After(3 * time.Second):
+			t.Fatalf("only %d of 20 concurrent requests were refused", refused)
+		}
+	}
+	close(release)
+	for i := 0; i < 3; i++ {
+		if code := <-codes; code != 200 {
+			t.Errorf("admitted request: %d", code)
+		}
+	}
+	// No usage in the answers: each is charged its estimate, not nothing.
+	if u := p.Usage(); u.Tokens < 3*minAnswerTokens {
+		t.Errorf("counted %d tokens for 3 answers without usage", u.Tokens)
+	}
+	if rec := do(t, p, "POST", "/ollama/v1/chat/completions"); rec.Code != http.StatusTooManyRequests {
+		t.Errorf("after the cap: %d", rec.Code)
+	}
+}

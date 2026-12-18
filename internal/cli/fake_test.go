@@ -22,6 +22,13 @@ type fakeServer struct {
 	onPrompt func(c *fakeConn, prompt map[string]any)
 	// opening is sent first; default: an idle history.
 	opening map[string]any
+	// reopening is sent instead of opening on every connection after the
+	// first, to play a reconnect.
+	reopening map[string]any
+	conns     int
+	memory    []map[string]string // GET /memory
+	puts      []map[string]string // PUT /memory bodies
+	conflict  bool                // answer PUT /memory with 409
 
 	mu         sync.Mutex
 	uploads    []string // file names
@@ -115,10 +122,27 @@ func newFakeServer(t *testing.T) *fakeServer {
 		f.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]any{"id": "up-" + string(rune('0'+n)), "name": hdr.Filename, "kind": "text"})
 	})
+	mux.HandleFunc("GET /api/bots/{bot}/memory", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"files": f.memory})
+	})
+	mux.HandleFunc("PUT /api/bots/{bot}/memory", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.conflict {
+			w.WriteHeader(409)
+			io.WriteString(w, `{"error":"the file changed","code":"conflict"}`)
+			return
+		}
+		f.puts = append(f.puts, body)
+		io.WriteString(w, `{"ok":true,"version":"v9"}`)
+	})
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/stream", f.stream)
 	f.srv = httptest.NewServer(mux)
 	t.Cleanup(f.srv.Close)
 	t.Setenv("ASSISTANTS_URL", f.srv.URL)
+	t.Setenv("ASSISTANTS_PASSWORD", "")
 	t.Setenv("ASSISTANTS_TOKEN", "tok")
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
@@ -136,6 +160,12 @@ func (f *fakeServer) stream(w http.ResponseWriter, r *http.Request) {
 	if opening == nil {
 		opening = map[string]any{"type": "history", "entries": []any{}, "running": false, "seq": 0, "epoch": "e1", "model": "p/m"}
 	}
+	f.mu.Lock()
+	f.conns++
+	if f.conns > 1 && f.reopening != nil {
+		opening = f.reopening
+	}
+	f.mu.Unlock()
 	c.send(opening)
 	for {
 		var msg map[string]any

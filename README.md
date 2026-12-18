@@ -35,7 +35,7 @@ One pod, two containers, one image:
  │ server (assistantsd, uid 1001)     agent (uid 1000)        │
  │  API, web UI, websocket streams     assistants-runner      │
  │  LLM proxy on 127.0.0.1:8081  ◄───  pi, one per live chat  │
- │  holds the API keys and the token   bash, files, web tools │
+ │  holds the API keys and password    bash, files, web tools │
  │           │   unix socket /run/assistants/runner.sock  ▲   │
  │           └────────────────────────────────────────────┘   │
  │  config volume: rw here, ro there   home volume: ro here,  │
@@ -46,14 +46,14 @@ One pod, two containers, one image:
 The agent container is treated as hostile, because a bot runs shell
 commands and reads web pages that may try to instruct it:
 
-- It has no secrets: no API key, no app token, no Kubernetes token.
+- It has no secrets: no API key, no password, no Kubernetes token.
 - It reaches the models only through the proxy, which allows a handful
   of paths, puts the real key in, and enforces a daily budget.
 - It cannot change what it is: bot profiles, skills, prompts and pi's
   configuration are on a volume it mounts read-only.
 - The chart's NetworkPolicy lets the pod reach the internet and DNS,
   and nothing private: not your LAN, not other pods, not the API server.
-- The API it could reach on the pod's loopback wants the app token,
+- The API it could reach on the pod's loopback wants the password,
   which it does not have.
 - Web content and attachments are marked as untrusted in the prompt, and
   the web UI builds every message from text nodes under a strict
@@ -70,17 +70,17 @@ just run        # builds the image, starts a pod on http://127.0.0.1:18480
 just stop
 ```
 
-The token for the local pod is printed by `just run`.
+The password of the local pod is printed by `just run`.
 
 ## Install with Helm
 
 ```sh
 kubectl create secret generic assistants-keys \
-  --from-literal=token="$(openssl rand -base64 32)" \
+  --from-literal=password="$(openssl rand -base64 24)" \
   --from-literal=ollama-api-key="$OLLAMA_API_KEY"
 
 helm install assistants deploy/helm/assistants \
-  --set image.repository=registry.example.org/assistants --set image.tag=0.1.1 \
+  --set image.repository=registry.example.org/assistants --set image.tag=0.2.0 \
   --set secret.existingSecret=assistants-keys \
   --set persistence.enabled=true \
   --set ingress.enabled=true --set 'ingress.hosts[0]=assistants.example.org'
@@ -91,21 +91,43 @@ Build and push the image first (`just image`, then tag and push). See
 Traefik, existing volume claims, budget, time zone. Leave
 `networkPolicy.enabled` on, and use a CNI that enforces it.
 
-The app token is the login. Put the server behind TLS; basic auth at the
-ingress in front of it is a second door and works with all clients.
+There is one login: the password. Put the server behind TLS. Wrong
+guesses are throttled (ten tries, then one every six seconds per source),
+so a password of your own choosing is fine; a reverse proxy login in
+front of it is possible and works with all clients, but not needed.
 
 ## Clients
 
-**Web.** Open the server's address and sign in with the token. Bots on
+**Web.** Open the server's address and sign in with the password. Bots on
 the left, their chats below, the conversation on the right; on a phone
 one pane at a time. Attach files by button, paste or drag and drop; type
 `/` for commands. A message sent while the bot answers is queued; Stop
 ends the run and gives queued text back.
 
+`/clear` starts the conversation over with an empty context (the old
+chat goes to the trash; Undo brings it back). Picking another model in
+a chat that has messages asks whether to continue with it or to start
+fresh: fresh is a new chat with an empty context, and the earlier
+messages stay on screen above a line, so they can still be copied. All
+three clients do both.
+
+*Editor keys.* The sidebar's foot has a choice of Standard, Vi or Helix
+keys for the message box and the persona, memory, skill and prompt
+editors; it is kept in the browser. The box starts in insert mode and
+returns to it after sending; Esc leaves insert mode, Enter sends from
+normal mode too, and an indicator shows the mode and a pending count.
+Undo, redo and one register (also copied to the clipboard) are its own.
+
+- Vi: `h j k l w b e W B E 0 ^ $ gg G f t F T ;` with counts; `i a I A o O`,
+  `x X D dd d`, `s S C cc c`, `yy Y y`, `p P`, `r J ~ u Ctrl-r .`;
+  objects `iw aw i" a" i( a( i[ a[ i{ a{`; visual `v V` with `d x y c s`.
+- Helix: `h j k l w b e W B E f t F T gh gl gs gg ge x % ; Alt-;` select,
+  `v` extends; `i a I A o O d c y p P r u U J ~`; `mi` `ma` with `( [ { " ' w`.
+
 **Terminal.** `go install github.com/snonux/assistants/cmd/assistants@latest`
 
 ```sh
-assistants login                      # asks for URL and token, checks both
+assistants login                      # asks for URL and password, checks both
 assistants                            # the chat (TUI); ? lists the keys
 assistants ask "why is the sky blue"
 git diff | assistants ask "explain this change"
@@ -114,6 +136,13 @@ assistants ask -c last "and in fahrenheit?"
 assistants memory Ada                 # --edit opens $EDITOR
 assistants bots list
 ```
+
+In the chat, Ctrl-E or `/edit` writes the message in `$VISUAL` or
+`$EDITOR`. `editor_keys = "vi"` (or `"helix"`) in the config file, or
+`/keys vi` at run time, gives the message box the same Vi or Helix keys
+as the web UI; redo is `U` there, because Ctrl-R searches. What a bot
+or a web page sends is stripped of terminal control sequences before it
+is printed.
 
 `ask` writes only the answer to stdout, so it pipes. Exit codes: 0 ok,
 1 failed, 2 usage, 3 not signed in, 4 unreachable, 124 timeout,
@@ -157,7 +186,7 @@ Environment of the server container:
 
 | Variable | Default | |
 |---|---|---|
-| `ASSISTANTS_TOKEN` | (required) | the app token, 16 characters or more |
+| `ASSISTANTS_PASSWORD` | (required) | the one login of all clients, 12 characters or more (`ASSISTANTS_TOKEN` is its older name) |
 | `OLLAMA_API_KEY`, `OPENROUTER_API_KEY` | | at least one |
 | `ASSISTANTS_DAILY_REQUESTS` | 3000 | LLM requests per UTC day, 0 for no cap |
 | `ASSISTANTS_DAILY_TOKENS` | 30000000 | tokens per UTC day, 0 for no cap |
@@ -178,7 +207,7 @@ just android-test
 ```
 
 The API all three clients use is in [docs/API.md](docs/API.md).
-`PLAN.md` is the original plan.
+[docs/design.md](docs/design.md) says why it is built this way.
 
 ## License
 

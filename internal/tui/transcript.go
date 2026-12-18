@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"strings"
 
+	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/sessions"
 )
 
@@ -51,6 +52,9 @@ type Item struct {
 	FailMsg     string
 	echoed      bool
 	open        bool // between message_start and message_end of an echo
+	// dupOfHistory marks a kept, unacknowledged message whose text the
+	// reloaded history shows too; see Reset.
+	dupOfHistory bool
 
 	// assistant
 	Thinking string
@@ -100,9 +104,18 @@ type block struct {
 	Arguments json.RawMessage `json:"arguments"`
 }
 
+// parseMessage decodes a message and makes its strings printable: model
+// and tool text may carry terminal escape sequences (see client.Printable).
 func parseMessage(raw json.RawMessage) message {
 	var m message
 	_ = json.Unmarshal(raw, &m)
+	m.ErrorMessage = client.Printable(m.ErrorMessage)
+	m.ToolName = client.Printable(m.ToolName)
+	m.Command = client.Printable(m.Command)
+	m.Output = client.Printable(m.Output)
+	for i := range m.Attachments {
+		m.Attachments[i].Name = client.Printable(m.Attachments[i].Name)
+	}
 	return m
 }
 
@@ -116,7 +129,7 @@ func (m message) blocks() []block {
 func (m message) text() (text, thinking string) {
 	var s string
 	if json.Unmarshal(m.Content, &s) == nil {
-		return s, ""
+		return client.Printable(s), ""
 	}
 	var t, th []string
 	for _, b := range m.blocks() {
@@ -127,13 +140,16 @@ func (m message) text() (text, thinking string) {
 			th = append(th, b.Thinking)
 		}
 	}
-	return strings.Join(t, "\n"), strings.Join(th, "\n")
+	return client.Printable(strings.Join(t, "\n")), client.Printable(strings.Join(th, "\n"))
 }
 
 // Reset empties the transcript for a new history. Messages of this
-// client that the server has not acknowledged survive, unless the
-// history already holds them (the prompt reached the server before the
-// connection dropped).
+// client that the server has not acknowledged survive and are sent
+// again: guessing from the text whether the history already holds them
+// would drop a new message that repeats an old one ("continue"). If the
+// text does occur among the recent user messages, the kept item is
+// marked, and its ack removes it when no run is in flight (the server
+// had taken the message before the link dropped).
 func (t *Transcript) Reset(entries []sessions.Entry) {
 	var keep []Item
 	for _, it := range t.Items {
@@ -144,9 +160,8 @@ func (t *Transcript) Reset(entries []sessions.Entry) {
 	*t = Transcript{cur: -1}
 	t.LoadEntries(entries)
 	for _, it := range keep {
-		if !t.recentUser(it.Text) {
-			t.Items = append(t.Items, it)
-		}
+		it.dupOfHistory = t.recentUser(it.Text)
+		t.Items = append(t.Items, it)
 	}
 }
 
@@ -169,7 +184,7 @@ func (t *Transcript) LoadEntries(entries []sessions.Entry) {
 		case "compaction":
 			t.notice("compaction-"+e.ID, "earlier messages were summarised")
 		case "custom_message":
-			if text := sessions.Text(e.Message); text != "" {
+			if text := client.Printable(sessions.Text(e.Message)); text != "" {
 				t.notice("custom-"+e.ID, text)
 			}
 		case "message":
@@ -255,6 +270,7 @@ func (t *Transcript) endTool(id, name string, args json.RawMessage, output strin
 // notice appends a client-side line, or replaces the one with the same
 // key so repeated events (retries) do not pile up.
 func (t *Transcript) notice(key, text string) {
+	text = client.Printable(text)
 	for i := range t.Items {
 		if t.Items[i].Kind == KindNotice && t.Items[i].Key == key {
 			t.Items[i].Text = text
@@ -308,7 +324,7 @@ func (t *Transcript) Apply(ev Event) Result {
 	case "auto_retry_end":
 		t.dropNotice("retry")
 	case "queue_cleared":
-		res.Restored = t.restoreQueued(append(queued(ev.Steering), queued(ev.FollowUp)...))
+		res.Restored = t.restoreQueued()
 	}
 	return res
 }
@@ -357,10 +373,11 @@ func (t *Transcript) messageUpdate(ev Event) {
 		// item or start one.
 		t.cur = t.openAssistant()
 	}
+	delta := client.Printable(ev.AME.Delta)
 	if ev.AME.Type == "text_delta" {
-		t.Items[t.cur].Text += ev.AME.Delta
+		t.Items[t.cur].Text += delta
 	} else {
-		t.Items[t.cur].Thinking += ev.AME.Delta
+		t.Items[t.cur].Thinking += delta
 	}
 }
 
@@ -448,6 +465,10 @@ func (t *Transcript) Ack(clientID, disposition string) {
 	if it == nil || it.State == Failed || it.echoed {
 		return // the echo may come before the ack; it already says "sent"
 	}
+	if it.dupOfHistory && !t.Running {
+		t.RemoveLocal(clientID) // the history already shows it
+		return
+	}
 	if disposition == "queued" {
 		it.State = Queued
 	} else {
@@ -458,7 +479,7 @@ func (t *Transcript) Ack(clientID, disposition string) {
 // FailSend marks a message as not sent.
 func (t *Transcript) FailSend(clientID, msg string) {
 	if it := t.local(clientID); it != nil {
-		it.State, it.FailMsg = Failed, msg
+		it.State, it.FailMsg = Failed, client.Printable(msg)
 	}
 }
 
@@ -496,19 +517,20 @@ func (t *Transcript) RemoveLocal(clientID string) {
 	}
 }
 
-// restoreQueued removes this client's queued, not yet echoed messages
-// whose text is in texts and returns those texts.
-func (t *Transcript) restoreQueued(texts []string) []string {
+// restoreQueued handles queue_cleared. Stop clears the whole queue, so
+// every message of this client that is still queued is gone; its typed
+// text goes back to the composer. The event's own texts are not used:
+// they are pi's (a template arrives expanded) and may belong to another
+// client, whose composer is its own business.
+func (t *Transcript) restoreQueued() []string {
 	var restored []string
-	for _, text := range texts {
-		for i := range t.Items {
-			it := t.Items[i]
-			if it.Kind == KindUser && it.ClientID != "" && !it.echoed && strings.TrimSpace(it.Text) == strings.TrimSpace(text) {
-				t.Items = append(t.Items[:i], t.Items[i+1:]...)
-				t.cur = -1
-				restored = append(restored, it.Text)
-				break
-			}
+	for i := 0; i < len(t.Items); i++ {
+		it := t.Items[i]
+		if it.Kind == KindUser && it.ClientID != "" && !it.echoed && it.State == Queued {
+			restored = append(restored, it.Text)
+			t.Items = append(t.Items[:i], t.Items[i+1:]...)
+			t.cur = -1
+			i--
 		}
 	}
 	return restored

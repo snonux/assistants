@@ -3,6 +3,7 @@ library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../editing/modal.dart';
 import '../models/bot.dart';
 import '../models/catalog.dart';
 import '../models/server_info.dart';
@@ -42,6 +43,19 @@ class ServerNotifier extends Notifier<ServerSettings?> {
 }
 
 final serverProvider = NotifierProvider<ServerNotifier, ServerSettings?>(ServerNotifier.new);
+
+/// The "Editor keys" setting; a change applies to open fields at once.
+class EditorKeysNotifier extends Notifier<EditorKeys> {
+  @override
+  EditorKeys build() => ref.read(storeProvider).editorKeys();
+
+  Future<void> set(EditorKeys keys) async {
+    state = keys;
+    await ref.read(storeProvider).setEditorKeys(keys);
+  }
+}
+
+final editorKeysProvider = NotifierProvider<EditorKeysNotifier, EditorKeys>(EditorKeysNotifier.new);
 
 /// The API of the configured server; null before setup.
 final apiProvider = Provider<ApiClient?>((ref) {

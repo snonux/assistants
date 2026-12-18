@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"github.com/snonux/assistants/internal/sessions"
 	"net/url"
 	"slices"
@@ -19,42 +20,64 @@ var (
 	// errStopped is returned for a prompt the user stopped before it was
 	// delivered.
 	errStopped = errors.New("stopped before the message was delivered")
+	// errInvalid marks a request that could never work as sent.
+	errInvalid = errors.New("bad request")
+	// errGone is what a deleted chat answers.
+	errGone = errors.New("this chat was deleted")
 )
 
 // Builtin is the disposition of a slash command the server ran itself.
 const Builtin = "builtin"
 
 // ack remembers how a prompt was taken, by the id its client gave it.
-type ack struct{ id, disposition string }
+// done is closed once the outcome is known.
+type ack struct {
+	id          string
+	disposition string
+	done        chan struct{}
+}
 
 // maxAcks is how many prompt ids a chat remembers.
 const maxAcks = 64
 
-// Seen returns the disposition of a prompt this chat already took. A
-// client that lost its connection before the answer resends the prompt
-// with the same id; it must not run twice.
-func (c *Chat) Seen(clientID string) (string, bool) {
+// Once delivers a prompt with the given client id at most once. A
+// client that lost its connection before the ack resends the prompt
+// with the same id, possibly while the first copy is still on its way
+// (pi may take seconds to start): the resend waits for that delivery
+// and gets its outcome instead of running the message a second time.
+// A delivery that failed is forgotten, so a resend tries again.
+func (c *Chat) Once(clientID string, deliver func() (string, error)) (string, error) {
+	if clientID == "" {
+		return deliver()
+	}
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	for _, a := range c.acks {
-		if a.id == clientID && clientID != "" {
-			return a.disposition, true
+		if a.id == clientID {
+			c.mu.Unlock()
+			<-a.done
+			if a.disposition == "" {
+				return "", errors.New("the first copy of this message failed; send it again")
+			}
+			return a.disposition, nil
 		}
 	}
-	return "", false
-}
-
-// Remember records a delivered prompt's id.
-func (c *Chat) Remember(clientID, disposition string) {
-	if clientID == "" {
-		return
-	}
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	c.acks = append(c.acks, ack{clientID, disposition})
+	mine := &ack{id: clientID, done: make(chan struct{})}
+	c.acks = append(c.acks, mine)
 	if len(c.acks) > maxAcks {
 		c.acks = c.acks[len(c.acks)-maxAcks:]
 	}
+	c.mu.Unlock()
+
+	disposition, err := deliver()
+	c.mu.Lock()
+	if err != nil {
+		c.acks = slices.DeleteFunc(c.acks, func(a *ack) bool { return a == mine })
+	} else {
+		mine.disposition = disposition
+	}
+	c.mu.Unlock()
+	close(mine.done)
+	return disposition, err
 }
 
 // Prompt is PromptAs for a caller that has no id for its message.
@@ -97,7 +120,7 @@ func (c *Chat) PromptAs(ctx context.Context, clientID, text string, attachments 
 		// No run started (rejected, or an extension command consumed
 		// the prompt), so no agent_settled will come to clear the flag.
 		c.mu.Lock()
-		c.running, c.ring = false, nil
+		c.running, c.ring, c.ringBytes = false, nil, 0
 		c.mu.Unlock()
 	}
 	if err == nil && needName && disposition != pirpc.Handled {
@@ -144,7 +167,9 @@ func (c *Chat) echoLocked(rec *pirpc.Record, data json.RawMessage) json.RawMessa
 	var m struct {
 		Message json.RawMessage `json:"message"`
 	}
-	_ = json.Unmarshal(rec.Raw, &m)
+	// (From data, which slim has freed of image bytes: the raw record
+	// of a message with photos is tens of MB.)
+	_ = json.Unmarshal(data, &m)
 	if sessions.Role(m.Message) != "user" {
 		return data
 	}
@@ -309,7 +334,7 @@ func (c *Chat) Rename(ctx context.Context, name string) error {
 func (c *Chat) SetModel(ctx context.Context, model string) error {
 	provider, id, ok := strings.Cut(model, "/")
 	if !ok {
-		return errors.New("a model is written provider/id")
+		return fmt.Errorf("%w: a model is written provider/id", errInvalid)
 	}
 	rpc, err := c.idle(ctx)
 	if err != nil {

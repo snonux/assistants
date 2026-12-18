@@ -16,6 +16,7 @@ import (
 
 	"github.com/snonux/assistants/internal/bots"
 	"github.com/snonux/assistants/internal/client"
+	"github.com/snonux/assistants/internal/sessions"
 	"github.com/snonux/assistants/internal/tui"
 )
 
@@ -49,6 +50,7 @@ type askRun struct {
 	attachments     []string
 	acked, noRun    bool
 	openRunning     bool
+	epoch           string // of the first opening; a different one is a restart
 	interrupted     bool
 	timedOut        bool
 	lastErr         string
@@ -94,7 +96,9 @@ func terminalRenderer(stdout io.Writer) *tui.Renderer {
 
 func (r *askRun) note(format string, args ...any) {
 	if r.progress {
-		fmt.Fprintf(r.stderr, format+"\n", args...)
+		// Server and model text goes through args: no escape sequence
+		// may reach the terminal (see client.Printable).
+		fmt.Fprintln(r.stderr, client.Printable(fmt.Sprintf(format, args...)))
 	}
 }
 
@@ -115,7 +119,7 @@ func (r *askRun) finish(err error) {
 	r.out.finish()
 	if r.noRun {
 		for _, n := range r.notes {
-			fmt.Fprintln(r.stdout, n) // a command's reply is its answer
+			fmt.Fprintln(r.stdout, client.Printable(n)) // a command's reply is its answer
 		}
 	}
 	r.res.Text = r.out.text()
@@ -319,7 +323,7 @@ func (r *askRun) onRecord(s *client.Stream, it recItem, opened *bool) (bool, err
 	}
 	switch rec.Type {
 	case "history", "resumed":
-		return false, r.onOpening(s, rec, opened)
+		return r.onOpening(s, rec, opened)
 	case "ack":
 		if rec.ClientID == r.clientID {
 			return false, r.onAck(rec.Disposition)
@@ -337,21 +341,70 @@ func (r *askRun) onRecord(s *client.Stream, it recItem, opened *bool) (bool, err
 // onOpening sends the prompt once the stream is open. After a
 // reconnect it sends it again only if it was never acknowledged; the
 // server runs a repeated client id once. A new epoch means the server
-// restarted, and the run is gone.
-func (r *askRun) onOpening(s *client.Stream, rec *client.Record, opened *bool) error {
+// restarted, and the run is gone. A history in the same epoch means
+// the run settled while we were away: its answer is in the entries.
+func (r *askRun) onOpening(s *client.Stream, rec *client.Record, opened *bool) (bool, error) {
 	if *opened {
 		if rec.Type == "history" && r.acked {
-			return errors.New("the server restarted during the run")
+			return r.onReopened(rec)
 		}
 	} else {
-		r.openRunning = rec.Running
+		r.openRunning, r.epoch = rec.Running, rec.Epoch
 	}
 	*opened = true
 	if r.acked {
-		return nil
+		return false, nil
 	}
 	_, err := s.PromptAs(r.clientID, r.o.prompt, r.attachments, false)
-	return err
+	return false, err
+}
+
+// onReopened handles a history after the prompt was acknowledged.
+// Another epoch is a restart: the run is gone. The same epoch with no
+// run means it finished during the reconnect, so the rest of the answer
+// is printed from the entries and the run counts as done. Still running
+// in the same epoch means events were lost (the ring moved on); that is
+// an error, since replaying would repeat text already printed.
+func (r *askRun) onReopened(rec *client.Record) (bool, error) {
+	switch {
+	case rec.Epoch != r.epoch:
+		return false, errors.New("the server restarted during the run")
+	case rec.Running:
+		return false, errors.New("lost events while reconnecting")
+	}
+	full := finalAnswer(rec.Entries)
+	printed := client.Printable(r.out.text()) // the entries are printable already
+	if !strings.HasPrefix(full, printed) {
+		return false, errors.New("the connection was lost and the answer cannot be completed")
+	}
+	r.out.delta(full[len(printed):])
+	return true, r.lastErrOrNil()
+}
+
+func (r *askRun) lastErrOrNil() error {
+	if r.lastErr != "" {
+		return errors.New(r.lastErr)
+	}
+	return nil
+}
+
+// finalAnswer joins the assistant messages after the last user message,
+// the way answerWriter separates them.
+func finalAnswer(entries []sessions.Entry) string {
+	tr := tui.NewTranscript()
+	tr.LoadEntries(entries)
+	var parts []string
+	for _, it := range tr.Items {
+		switch it.Kind {
+		case tui.KindUser:
+			parts = nil
+		case tui.KindAssistant:
+			if it.Text != "" {
+				parts = append(parts, it.Text)
+			}
+		}
+	}
+	return strings.Join(parts, "\n\n")
 }
 
 // onAck records how the server took the prompt. "handled" and "builtin"

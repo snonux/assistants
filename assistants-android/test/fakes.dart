@@ -100,6 +100,12 @@ class FakeServer implements Transport {
 
   /// When true, prompts are recorded but get no answer at all (no ack).
   bool silent = false;
+
+  /// When true, the server cannot be reached at all.
+  bool offline = false;
+
+  /// A status for PUT …/model instead of doing it (a failing switch).
+  int? modelStatus;
   String reply = 'Hello from **the fake**.';
 
   List<Json> models = [
@@ -159,6 +165,7 @@ class FakeServer implements Transport {
   Future<HttpReply> request(String method, Uri url,
       {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
     requests.add((method, url, headers));
+    if (offline) throw const TransportException('Cannot reach the server');
     if (proxyUser != null && headers['Authorization'] != basicAuth(proxyUser!, proxyPassword)) {
       return const HttpReply(401, [], {'www-authenticate': 'Basic realm="proxy"'});
     }
@@ -236,17 +243,25 @@ class FakeServer implements Transport {
         return _json({'commands': commands});
       case 'GET memory':
         return _json({
-          'files': [for (final e in memory[bot]!.entries) {'name': e.key, 'content': e.value}]
+          'files': [
+            for (final e in memory[bot]!.entries) {'name': e.key, 'content': e.value, 'version': memoryVersion(e.value)}
+          ]
         });
       case 'PUT memory':
         final m = _decode(body);
+        memoryPuts.add(m);
         final content = m['content'] as String;
+        final have = memory[bot]![m['name']];
+        final want = m['if'];
+        if (want != null && want != (have == null ? 'new' : memoryVersion(have))) {
+          return _json({'error': 'the file changed meanwhile', 'code': 'conflict'}, 409);
+        }
         if (content.isEmpty && m['name'] != 'MEMORY.md') {
           memory[bot]!.remove(m['name']);
         } else {
           memory[bot]![m['name'] as String] = content;
         }
-        return _json({'ok': true});
+        return _json({'ok': true, 'version': memoryVersion(content)});
       case 'GET search':
         return _json({'hits': _search(bot, url.queryParameters['q'] ?? '')});
       case 'GET chats':
@@ -258,6 +273,12 @@ class FakeServer implements Transport {
     if (p.length >= 3 && p[1] == 'chats') return _chatRoute(method, bot, p[2], p.sublist(3).join('/'), body);
     return _notFound;
   }
+
+  /// The PUT …/memory bodies, in order.
+  final memoryPuts = <Json>[];
+
+  /// A memory file's version: changes with its content, as on the server.
+  static String memoryVersion(String content) => 'v${content.hashCode}';
 
   /// Deleted chats by id, for restore.
   final trash = <String, FakeChat>{};
@@ -272,6 +293,8 @@ class FakeServer implements Transport {
     final c = chat(bot, id);
     if (c == null) return _notFound;
     switch ('$method $rest') {
+      case 'GET ':
+        return _json(_chatInfo(c));
       case 'PATCH ':
         c.name = _decode(body)['name'] as String;
         return _json(_chatInfo(c));
@@ -281,6 +304,7 @@ class FakeServer implements Transport {
         trash[id] = c;
         return _json({'ok': true});
       case 'PUT model':
+        if (modelStatus != null) return _json({'error': 'bad gateway', 'code': 'failed'}, modelStatus!);
         if (c.running) return _json({'error': 'a run is in flight', 'code': 'busy'}, 409);
         c.model = _decode(body)['model'] as String;
         emit(c, {'type': 'model_changed', 'model': c.model});
@@ -314,6 +338,7 @@ class FakeServer implements Transport {
   @override
   Future<WireSocket> connect(Uri url, Map<String, String> headers) async {
     requests.add(('WS', url, headers));
+    if (offline) throw const TransportException('Cannot reach the server');
     if (headers['X-Assistants-Token'] != token) throw const TransportException('The chat stream was refused');
     final p = url.pathSegments;
     final c = chat(p[2], p[4]);

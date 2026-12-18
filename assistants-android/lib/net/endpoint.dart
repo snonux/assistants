@@ -14,7 +14,8 @@ class Endpoint {
   /// The server's base URL, ending in "/", e.g. https://bots.example.org/.
   final Uri base;
 
-  /// The app token, sent as X-Assistants-Token on every request.
+  /// The server's password, sent as X-Assistants-Token on every request
+  /// (the header keeps its old name).
   final String token;
 
   /// The reverse proxy's basic-auth login; empty when there is none.

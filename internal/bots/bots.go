@@ -20,6 +20,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // DefaultModel is what a new bot talks to unless told otherwise.
@@ -91,7 +92,7 @@ func NewID() string {
 // pi arguments or file names.
 func (b *Bot) normalize() error {
 	b.Name = strings.TrimSpace(b.Name)
-	if b.Name == "" || len(b.Name) > 60 {
+	if b.Name == "" || utf8.RuneCountInString(b.Name) > 60 {
 		return errors.New("a bot needs a name of at most 60 characters")
 	}
 	if len(b.Persona) > 8000 {

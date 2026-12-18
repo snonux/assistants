@@ -13,6 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/snonux/assistants/internal/safefile"
 	"io"
 	"io/fs"
 	"os"
@@ -22,6 +23,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // idRE matches bot and chat ids (uuids). Ids become path elements, so
@@ -181,14 +183,13 @@ type raw struct {
 }
 
 func (s *Store) parse(file string) (*Session, error) {
-	f, err := s.root.Open(file)
+	f, st, err := safefile.Open(s.root, file)
 	if err != nil {
 		return nil, err
 	}
 	defer f.Close()
-	st, err := f.Stat()
-	if err != nil {
-		return nil, err
+	if st.Size() > MaxFile {
+		return nil, fmt.Errorf("sessions: %s: larger than %d MB", file, MaxFile>>20)
 	}
 	entries, header, err := readEntries(f)
 	if err != nil {
@@ -205,18 +206,31 @@ func (s *Store) parse(file string) (*Session, error) {
 	return sess, nil
 }
 
-// readEntries reads every line. Lines are unbounded (images), so there
-// is no Scanner here either. A broken last line, from a pi killed while
-// writing, is skipped.
+// MaxFile and maxLine bound what the server reads of a session file.
+// The agent container writes these files: without bounds a sparse file
+// of a few GB, or one endless line, would be read into memory by the
+// next listing. A real chat stays far below both (a line is one message
+// with its photos, at most what the model proxy lets through).
+const (
+	MaxFile = 512 << 20
+	maxLine = 64 << 20
+)
+
+// readEntries reads every line. Lines are long (images), so there is no
+// Scanner here. A line over maxLine and a broken last line, from a pi
+// killed while writing, are skipped. Image data is dropped as each line
+// is read (Lean), so the memory this needs follows the text of a chat,
+// not its photos.
 func readEntries(r io.Reader) ([]raw, raw, error) {
 	br := bufio.NewReaderSize(r, 64<<10)
 	var header raw
 	var entries []raw
 	for first := true; ; first = false {
-		line, err := br.ReadBytes('\n')
+		line, err := readLine(br)
 		if len(line) > 1 {
 			var e raw
 			if json.Unmarshal(line, &e) == nil {
+				e.Message = Lean(e.Message)
 				if first {
 					header = e
 				} else {
@@ -229,6 +243,25 @@ func readEntries(r io.Reader) ([]raw, raw, error) {
 		}
 		if err != nil {
 			return nil, header, err
+		}
+	}
+}
+
+// readLine returns the next line, or nil for one longer than maxLine,
+// which is read to its end and dropped without being kept in memory.
+func readLine(br *bufio.Reader) ([]byte, error) {
+	var line []byte
+	tooLong := false
+	for {
+		part, err := br.ReadSlice('\n')
+		if !tooLong {
+			line = append(line, part...)
+			if len(line) > maxLine {
+				line, tooLong = nil, true
+			}
+		}
+		if err != bufio.ErrBufferFull {
+			return line, err
 		}
 	}
 }
@@ -412,10 +445,14 @@ func match(sess *Session, e Entry, needle string) (Hit, bool) {
 		return Hit{}, false
 	}
 	text := Text(e.Message)
-	at := strings.Index(strings.ToLower(text), needle)
+	lower := strings.ToLower(text)
+	at := strings.Index(lower, needle)
 	if at < 0 {
 		return Hit{}, false
 	}
+	// Lowering can change a letter's length in bytes, so the offset is
+	// carried over by counting runes, which lowering keeps.
+	at = byteOffset(text, utf8.RuneCountInString(lower[:at]))
 	// A window around the match, cut on rune boundaries.
 	start, end := max(0, at-80), min(len(text), at+len(needle)+160)
 	for start > 0 && !isRuneStart(text[start]) {
@@ -428,3 +465,14 @@ func match(sess *Session, e Entry, needle string) (Hit, bool) {
 }
 
 func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }
+
+// byteOffset is where the rune with index n starts in s.
+func byteOffset(s string, n int) int {
+	for i := range s {
+		if n == 0 {
+			return i
+		}
+		n--
+	}
+	return len(s)
+}

@@ -53,8 +53,9 @@ type Proxy struct {
 	stateFile string // usage survives a restart, or a crash loop would reset the cap
 	now       func() time.Time
 
-	mu    sync.Mutex
-	usage Usage
+	mu       sync.Mutex
+	usage    Usage
+	reserved int64 // tokens set aside for requests in flight (see admit)
 }
 
 // Config holds the keys and caps.
@@ -114,32 +115,53 @@ func (p *Proxy) rollLocked() {
 	}
 }
 
-// admit counts a request, or refuses it when a cap is reached.
-func (p *Proxy) admit() bool {
+// admit counts a request and reserves its estimated tokens, or refuses
+// it when a cap is reached. The reservation is what makes the token cap
+// hold against requests in flight: their real usage is known only when
+// their answers end, and without it any number of concurrent requests
+// would pass a cap that is already spent.
+func (p *Proxy) admit(estimate int64) bool {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.rollLocked()
 	if p.limits.Requests > 0 && p.usage.Requests >= p.limits.Requests {
 		return false
 	}
-	if p.limits.Tokens > 0 && p.usage.Tokens >= p.limits.Tokens {
+	if p.limits.Tokens > 0 && p.usage.Tokens+p.reserved >= p.limits.Tokens {
 		return false
 	}
 	p.usage.Requests++
+	p.reserved += estimate
 	p.saveLocked()
 	return true
 }
 
-func (p *Proxy) addTokens(n int64) {
-	if n <= 0 {
-		return
-	}
+// settle ends a request: its reservation goes and what it used is
+// counted. A request whose answer named no usage (a stream that was not
+// asked to report it, or one cut off before its last chunk) is charged
+// its estimate: the provider billed it all the same, and counting
+// nothing would let the agent container talk its way past the cap by
+// leaving the usage out.
+func (p *Proxy) settle(estimate, used int64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.rollLocked()
-	p.usage.Tokens += n
+	p.reserved = max(0, p.reserved-estimate)
+	if used <= 0 {
+		used = estimate
+	}
+	p.usage.Tokens += used
 	p.saveLocked()
 }
+
+// estimate guesses the tokens of an exchange from its size in bytes, at
+// four bytes a token, with a floor for the answer.
+func estimate(requestBytes, responseBytes int64) int64 {
+	return max(0, requestBytes)/4 + max(responseBytes/4, minAnswerTokens)
+}
+
+// minAnswerTokens is what an answer is assumed to cost at least.
+const minAnswerTokens = 500
 
 func (p *Proxy) saveLocked() {
 	if p.stateFile == "" {
@@ -169,12 +191,13 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, "this path is not on the proxy's allowlist")
 		return
 	}
-	if !p.admit() {
+	reserved := estimate(r.ContentLength, 0)
+	if !p.admit(reserved) {
 		refuse(w, http.StatusTooManyRequests, "the daily LLM budget of this server is used up")
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	p.forward(up, "/"+rest).ServeHTTP(w, r)
+	p.forward(up, "/"+rest, r.ContentLength, reserved).ServeHTTP(w, r)
 }
 
 func (u *upstream) allows(method, path string) bool {
@@ -196,7 +219,11 @@ func refuse(w http.ResponseWriter, code int, msg string) {
 // is dropped, the dummy Authorization first of all.
 var passHeaders = []string{"Content-Type", "Accept", "X-Session-Id", "X-Session-Affinity", "X-Client-Request-Id"}
 
-func (p *Proxy) forward(up *upstream, path string) *httputil.ReverseProxy {
+// forward proxies one request. requestBytes and reserved are its size
+// and the tokens admit set aside for it; exactly one of ModifyResponse
+// (through the counter, when the answer's body ends) and ErrorHandler
+// settles that reservation.
+func (p *Proxy) forward(up *upstream, path string, requestBytes, reserved int64) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = up.base.Scheme, up.base.Host
@@ -214,10 +241,19 @@ func (p *Proxy) forward(up *upstream, path string) *httputil.ReverseProxy {
 		},
 		FlushInterval: -1, // answers stream token by token
 		ModifyResponse: func(resp *http.Response) error {
-			resp.Body = &tokenCounter{ReadCloser: resp.Body, done: p.addTokens}
+			resp.Body = &tokenCounter{ReadCloser: resp.Body, done: func(used, responseBytes int64) {
+				if used <= 0 && resp.StatusCode < 300 {
+					used = estimate(requestBytes, responseBytes)
+				}
+				if resp.StatusCode >= 300 {
+					used = 1 // a refused request cost nothing worth counting, and must not be charged its estimate
+				}
+				p.settle(reserved, used)
+			}}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			p.settle(reserved, 1) // nothing was generated
 			log.Printf("llmproxy: upstream: %v", err)
 			refuse(w, http.StatusBadGateway, "the LLM provider could not be reached")
 		},
@@ -230,9 +266,10 @@ func (p *Proxy) forward(up *upstream, path string) *httputil.ReverseProxy {
 // stream is enough and nothing is buffered or re-parsed.
 type tokenCounter struct {
 	io.ReadCloser
-	tail []byte
-	once sync.Once
-	done func(int64)
+	tail  []byte
+	bytes int64
+	once  sync.Once
+	done  func(tokens, responseBytes int64) // tokens is 0 when the answer named none
 }
 
 const tailSize = 4096
@@ -241,6 +278,7 @@ var totalTokensRE = regexp.MustCompile(`"total_tokens"\s*:\s*(\d+)`)
 
 func (t *tokenCounter) Read(p []byte) (int, error) {
 	n, err := t.ReadCloser.Read(p)
+	t.bytes += int64(n)
 	t.tail = append(t.tail, p[:n]...)
 	if len(t.tail) > 2*tailSize {
 		t.tail = append(t.tail[:0], t.tail[len(t.tail)-tailSize:]...)
@@ -258,11 +296,10 @@ func (t *tokenCounter) Close() error {
 
 func (t *tokenCounter) report() {
 	t.once.Do(func() {
-		all := totalTokensRE.FindAllSubmatch(t.tail, -1)
-		if len(all) == 0 {
-			return
+		var n int64
+		if all := totalTokensRE.FindAllSubmatch(t.tail, -1); len(all) > 0 {
+			n, _ = strconv.ParseInt(string(all[len(all)-1][1]), 10, 64)
 		}
-		n, _ := strconv.ParseInt(string(all[len(all)-1][1]), 10, 64)
-		t.done(n)
+		t.done(n, t.bytes)
 	})
 }
