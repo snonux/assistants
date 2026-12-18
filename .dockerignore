@@ -1,0 +1,6 @@
+.git
+assistants-android
+web/dist/*.js
+web/dist/*.map
+e2e
+deploy

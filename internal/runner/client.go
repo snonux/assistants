@@ -1,0 +1,121 @@
+package runner
+
+import (
+	"bufio"
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"time"
+)
+
+// Client is the assistantsd side of the socket.
+type Client struct {
+	Socket string
+}
+
+// Proc is a running pi: write commands to it, read its output from it.
+// Close ends pi's stdin, which asks pi to shut down; the runner kills it
+// if it does not.
+type Proc struct {
+	conn *net.UnixConn
+	io.Reader
+}
+
+func (p *Proc) Write(b []byte) (int, error) { return p.conn.Write(b) }
+
+// Close closes only the write half: pi's last output and the runner's
+// exit record can still be read. Kill drops the connection.
+func (p *Proc) Close() error { return p.conn.CloseWrite() }
+
+// Kill closes the connection in both directions.
+func (p *Proc) Kill() error { return p.conn.Close() }
+
+// ErrUnreachable means the runner's socket does not answer: the agent
+// container is not up (yet).
+var ErrUnreachable = errors.New("the runner is not reachable")
+
+func (c *Client) dial(req *Request) (*net.UnixConn, *bufio.Reader, error) {
+	conn, err := net.DialTimeout("unix", c.Socket, 5*time.Second)
+	if err != nil {
+		return nil, nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
+	}
+	line, _ := json.Marshal(req)
+	if _, err := conn.Write(append(line, '\n')); err != nil {
+		conn.Close()
+		return nil, nil, err
+	}
+	return conn.(*net.UnixConn), bufio.NewReader(conn), nil
+}
+
+func readReply(br *bufio.Reader) error {
+	line, err := br.ReadBytes('\n')
+	if err != nil {
+		return fmt.Errorf("runner: no reply: %w", err)
+	}
+	var r Reply
+	if err := json.Unmarshal(line, &r); err != nil {
+		return err
+	}
+	if !r.OK {
+		return errors.New("runner: " + r.Error)
+	}
+	return nil
+}
+
+// Spawn starts a pi process.
+func (c *Client) Spawn(sp *Spawn) (*Proc, error) {
+	if err := sp.Validate(); err != nil {
+		return nil, err
+	}
+	conn, br, err := c.dial(&Request{Op: "spawn", Spawn: sp})
+	if err != nil {
+		return nil, err
+	}
+	if err := readReply(br); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return &Proc{conn: conn, Reader: br}, nil
+}
+
+func (c *Client) do(req *Request, body []byte) error {
+	conn, br, err := c.dial(req)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	if body != nil {
+		if _, err := io.Copy(conn, bytes.NewReader(body)); err != nil {
+			return err
+		}
+	}
+	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
+	return readReply(br)
+}
+
+// Write stores data at path, relative to the agent's home.
+func (c *Client) Write(path string, data []byte) error {
+	if data == nil {
+		data = []byte{}
+	}
+	return c.do(&Request{Op: "write", Path: path, Size: int64(len(data))}, data)
+}
+
+// Mkdir creates a directory and its parents.
+func (c *Client) Mkdir(path string) error { return c.do(&Request{Op: "mkdir", Path: path}, nil) }
+
+// Remove deletes a file or a tree.
+func (c *Client) Remove(path string) error { return c.do(&Request{Op: "remove", Path: path}, nil) }
+
+// Rename moves a file or directory, creating the target's parents.
+func (c *Client) Rename(from, to string) error {
+	return c.do(&Request{Op: "rename", Path: from, To: to}, nil)
+}
+
+// Convert extracts the text of a document (PDF, docx, ...) into to.
+func (c *Client) Convert(from, to string) error {
+	return c.do(&Request{Op: "convert", Path: from, To: to}, nil)
+}

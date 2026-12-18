@@ -1,0 +1,504 @@
+package chats
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"io"
+	"os"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/pirpc"
+	"github.com/snonux/assistants/internal/runner"
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+// fakePi answers the commands the manager sends. A prompt starts a run
+// of three events; it settles at once unless the text is "hold", which
+// leaves the run in flight until "release" or abort. "/cmd" is handled
+// without a run, like an extension command. "die" kills the process
+// mid-run.
+type fakePi struct {
+	in        *io.PipeReader
+	inW       *io.PipeWriter
+	out       *io.PipeReader
+	outW      *io.PipeWriter
+	closed    chan struct{}
+	closeOnce sync.Once
+	queued    []string // steering messages not delivered yet, as pi holds them
+	steering  []string // the same queue by kind, for the order of delivery
+	followUps []string
+}
+
+func newFakePi() *fakePi {
+	f := &fakePi{closed: make(chan struct{})}
+	f.in, f.inW = io.Pipe()
+	f.out, f.outW = io.Pipe()
+	go f.run()
+	return f
+}
+
+func (f *fakePi) Read(p []byte) (int, error)  { return f.out.Read(p) }
+func (f *fakePi) Write(p []byte) (int, error) { return f.inW.Write(p) }
+func (f *fakePi) Kill() error                 { return f.Close() }
+func (f *fakePi) Close() error {
+	f.closeOnce.Do(func() { close(f.closed); f.inW.Close() })
+	return nil
+}
+
+func (f *fakePi) emit(v string) { _, _ = f.outW.Write([]byte(v + "\n")) }
+
+// user shows a prompt as pi does: as a user message whose text is not
+// what was sent (templates are expanded).
+func (f *fakePi) user(text string) {
+	msg := `"message":{"role":"user","content":[{"type":"text","text":"expanded: ` + text + `"}]}}`
+	f.emit(`{"type":"message_start",` + msg)
+	f.emit(`{"type":"message_end",` + msg)
+}
+
+func (f *fakePi) run() {
+	defer f.outW.Close()
+	br := bufio.NewReader(f.in)
+	for {
+		line, err := br.ReadBytes('\n')
+		if err != nil {
+			return
+		}
+		var cmd struct{ ID, Type, Message, StreamingBehavior string }
+		_ = json.Unmarshal(line, &cmd)
+		ok := func(data string) {
+			f.emit(`{"id":"` + cmd.ID + `","type":"response","command":"` + cmd.Type + `","success":true,"data":` + data + `}`)
+		}
+		switch {
+		case cmd.Type == "clear_queue":
+			queued, _ := json.Marshal(f.queued)
+			f.queued = nil
+			ok(`{"steering":` + string(queued) + `,"followUp":[]}`)
+		case cmd.Type == "abort":
+			f.emit(`{"type":"agent_settled","aborted":true}`)
+			ok(`{}`)
+		case cmd.Type != "prompt":
+			ok(`{}`)
+		case strings.HasPrefix(cmd.Message, "/cmd"):
+			ok(`{"disposition":"handled"}`)
+		case cmd.StreamingBehavior != "":
+			f.queued = append(f.queued, cmd.Message)
+			if cmd.StreamingBehavior == "followUp" {
+				f.followUps = append(f.followUps, cmd.Message)
+			} else {
+				f.steering = append(f.steering, cmd.Message)
+			}
+			ok(`{"disposition":"queued"}`)
+			if cmd.Message == "flush" {
+				// As pi delivers its queue: steering first, then follow-ups.
+				for _, text := range append(f.steering, f.followUps...) {
+					f.user(text)
+				}
+				f.steering, f.followUps = nil, nil
+			}
+			if cmd.Message == "release" {
+				f.emit(`{"type":"agent_settled","aborted":false}`)
+			}
+		default:
+			ok(`{"disposition":"started"}`)
+			f.emit(`{"type":"agent_start"}`)
+			f.emit(`{"type":"message_end","message":{"role":"system","content":"big prompt"}}`)
+			f.user(cmd.Message)
+			f.emit(`{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"re: ` + cmd.Message + `"}]}}`)
+			if cmd.Message == "die" {
+				f.emit(`{"type":"runner_exit","code":137,"stderr":"killed\n"}`)
+				return
+			}
+			if cmd.Message != "hold" {
+				f.emit(`{"type":"agent_settled","aborted":false}`)
+			}
+		}
+	}
+}
+
+type fakeSpawner struct {
+	mu     sync.Mutex
+	spawns []*runner.Spawn
+	procs  []*fakePi
+}
+
+func (s *fakeSpawner) Spawn(sp *runner.Spawn) (Proc, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	p := newFakePi()
+	s.spawns, s.procs = append(s.spawns, sp), append(s.procs, p)
+	return p, nil
+}
+
+func (s *fakeSpawner) alive() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, p := range s.procs {
+		select {
+		case <-p.closed:
+		default:
+			n++
+		}
+	}
+	return n
+}
+
+type noHome struct{}
+
+func (noHome) Mkdir(string) error          { return nil }
+func (noHome) Write(string, []byte) error  { return nil }
+func (noHome) Rename(string, string) error { return nil }
+
+func setup(t *testing.T) (*Manager, *fakeSpawner, *bots.Bot) {
+	t.Helper()
+	dir := t.TempDir()
+	store, err := bots.NewStore(dir, noHome{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	bot, err := store.Create(bots.Bot{Name: "Ada", Skills: []string{"bots"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	root, _ := os.OpenRoot(dir)
+	t.Cleanup(func() { root.Close() })
+	sp := &fakeSpawner{}
+	return NewManager(sp, store, sessions.NewStore(root), nil), sp, bot
+}
+
+// next reads events until one of the wanted type arrives.
+func next(t *testing.T, sub *Sub, want string) Event {
+	t.Helper()
+	for {
+		select {
+		case ev, ok := <-sub.C:
+			if !ok {
+				t.Fatalf("subscription closed while waiting for %s", want)
+			}
+			if strings.Contains(string(ev.Data), `"type":"`+want+`"`) {
+				return ev
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timeout waiting for %s", want)
+		}
+	}
+}
+
+func TestFanOutAndSettle(t *testing.T) {
+	m, sp, bot := setup(t)
+	c, err := m.Create(bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := c.Subscribe(0, "")
+	b, _ := c.Subscribe(0, "")
+	if _, err := c.Prompt(context.Background(), "hello", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	for _, sub := range []*Sub{a, b} {
+		got := next(t, sub, "message_end")
+		if strings.Contains(string(got.Data), "big prompt") {
+			t.Error("the system prompt reached a client")
+		}
+		next(t, sub, "agent_settled")
+	}
+	if running, _ := c.Running(); running {
+		t.Error("still running after agent_settled")
+	}
+	// The spawn carried the profile, and a new chat's id, not a file.
+	s0 := sp.spawns[0]
+	if s0.SessionID != c.ID || s0.SessionFile != "" || s0.Model != bots.DefaultModel || len(s0.Skills) != 1 {
+		t.Errorf("spawn: %+v", s0)
+	}
+	// A chat without a session file is still listed.
+	if p := m.Pending(bot.ID, nil); len(p) != 1 || p[0].Name != "hello" {
+		t.Errorf("pending: %+v", p)
+	}
+}
+
+// A client that reconnects during a run gets the run's events again,
+// from where it left off or from the start.
+func TestReconnectDuringRun(t *testing.T) {
+	m, _, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	a, first := c.Subscribe(0, "")
+	if _, err := c.Prompt(context.Background(), "hold", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	seen := next(t, a, "agent_start")
+	next(t, a, "message_end") // the user's message
+	next(t, a, "message_end") // the answer
+	a.Unsubscribe()
+
+	// After agent_start came the user message (start and end) and the answer.
+	_, snap := c.Subscribe(seen.Seq, first.Epoch)
+	if !snap.Running || !snap.Resumed || len(snap.Replay) != 3 {
+		t.Fatalf("resume: %+v", snap)
+	}
+	fresh, snap := c.Subscribe(0, "")
+	if snap.Resumed || len(snap.Replay) != 4 {
+		t.Fatalf("fresh view: %+v", snap)
+	}
+	// A steering message during the run, then the run ends.
+	if _, err := c.Prompt(context.Background(), "release", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	next(t, fresh, "agent_settled")
+	if _, snap := c.Subscribe(seen.Seq, first.Epoch); snap.Resumed {
+		t.Error("resumed although the run's events have left the ring")
+	}
+}
+
+// A handled prompt (an extension command) starts no run, so nothing may
+// wait for agent_settled.
+func TestHandledPromptDoesNotLeaveChatRunning(t *testing.T) {
+	m, _, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	if _, err := c.Prompt(context.Background(), "/cmd", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if running, _ := c.Running(); running {
+		t.Fatal("running after a handled prompt")
+	}
+}
+
+// pi killed mid-run: the client gets an error event and the next prompt
+// starts a new process on the same chat.
+func TestCrashAndResume(t *testing.T) {
+	m, sp, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	sub, _ := c.Subscribe(0, "")
+	_, _ = c.Prompt(context.Background(), "die", nil, false)
+	ev := next(t, sub, "error")
+	if !strings.Contains(string(ev.Data), "killed") {
+		t.Errorf("error event: %s", ev.Data)
+	}
+	if _, err := c.Prompt(context.Background(), "again", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	next(t, sub, "agent_settled")
+	if len(sp.spawns) != 2 {
+		t.Errorf("spawns: %d", len(sp.spawns))
+	}
+}
+
+// At most MaxProcs idle processes; one with a run in flight is never
+// evicted.
+func TestEviction(t *testing.T) {
+	m, sp, bot := setup(t)
+	m.MaxProcs = 2
+	busy, _ := m.Create(bot.ID)
+	_, _ = busy.Prompt(context.Background(), "hold", nil, false)
+	for i := 0; i < 4; i++ {
+		c, _ := m.Create(bot.ID)
+		sub, _ := c.Subscribe(0, "")
+		_, _ = c.Prompt(context.Background(), "hi", nil, false)
+		next(t, sub, "agent_settled")
+	}
+	if n := sp.alive(); n != 2 {
+		t.Errorf("alive processes: %d, want 2", n)
+	}
+	if running, _ := busy.Running(); !running {
+		t.Error("the running chat was touched")
+	}
+	select {
+	case <-sp.procs[0].closed:
+		t.Error("the running chat's process was stopped")
+	default:
+	}
+}
+
+// An edited profile reaches idle chats at once and a running chat when
+// its run settles.
+func TestInvalidate(t *testing.T) {
+	m, sp, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	sub, _ := c.Subscribe(0, "")
+	_, _ = c.Prompt(context.Background(), "hold", nil, false)
+	next(t, sub, "message_end")
+	m.Invalidate(bot.ID)
+	if sp.alive() != 1 {
+		t.Fatal("a running chat was stopped by a profile edit")
+	}
+	_ = c.Abort(context.Background())
+	next(t, sub, "agent_settled")
+	if sp.alive() != 0 {
+		t.Error("the stale process survived its run")
+	}
+}
+
+// A dialog nobody can answer is cancelled instead of blocking pi.
+func TestDialogWithoutClientIsCancelled(t *testing.T) {
+	m, sp, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	if _, err := c.Query(context.Background(), "get_commands"); err != nil {
+		t.Fatal(err)
+	}
+	p := sp.procs[0]
+	got := make(chan string, 1)
+	go func() {
+		// The fake answers unknown commands; read what the manager sends.
+		p.emit(`{"type":"extension_ui_request","id":"d1","method":"confirm","title":"x"}`)
+		got <- "sent"
+	}()
+	<-got
+	time.Sleep(50 * time.Millisecond)
+	c.mu.Lock()
+	pending := len(c.dialogs)
+	c.mu.Unlock()
+	if pending != 0 {
+		t.Error("a dialog without a client was left pending")
+	}
+}
+
+// Stop must stop: the messages queued behind the run are cleared, or pi
+// would go on with them, and their text goes back to the clients.
+func TestAbortClearsTheQueue(t *testing.T) {
+	m, _, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	sub, _ := c.Subscribe(0, "")
+	_, _ = c.Prompt(context.Background(), "hold", nil, false)
+	if d, err := c.Prompt(context.Background(), "also this", nil, false); err != nil || d != "queued" {
+		t.Fatalf("queued prompt: %q %v", d, err)
+	}
+	if err := c.Abort(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	ev := next(t, sub, "queue_cleared")
+	if !strings.Contains(string(ev.Data), "also this") {
+		t.Errorf("the cleared text is missing: %s", ev.Data)
+	}
+	next(t, sub, "agent_settled")
+	if running, _ := c.Running(); running {
+		t.Error("still running after stop")
+	}
+}
+
+// A stop pressed while the prompt is still on its way (pi starting,
+// attachments being read) cancels the prompt.
+func TestAbortBeforeDelivery(t *testing.T) {
+	m, _, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	m.attach = func(text string, _ []string, _ bool) (string, []pirpc.Image, error) {
+		_ = c.Abort(context.Background()) // the user presses stop right now
+		return text, nil, nil
+	}
+	if _, err := c.Prompt(context.Background(), "hello", nil, false); !ErrStopped(err) {
+		t.Fatalf("want a stopped error, got %v", err)
+	}
+	if running, _ := c.Running(); running {
+		t.Error("the stopped prompt left the chat running")
+	}
+}
+
+// seq numbers of another incarnation of the stream do not resume.
+func TestEpoch(t *testing.T) {
+	m, _, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	a, first := c.Subscribe(0, "")
+	_, _ = c.Prompt(context.Background(), "hold", nil, false)
+	seen := next(t, a, "agent_start")
+	if _, snap := c.Subscribe(seen.Seq, first.Epoch); !snap.Resumed {
+		t.Error("the same epoch must resume")
+	}
+	if _, snap := c.Subscribe(seen.Seq, "another"); snap.Resumed {
+		t.Error("a seq of another epoch resumed")
+	}
+	if _, snap := c.Subscribe(seen.Seq, ""); snap.Resumed {
+		t.Error("a seq without an epoch resumed")
+	}
+}
+
+// A draft (a chat nobody wrote in) is not listed; a prompted one is.
+func TestPendingLeavesDraftsOut(t *testing.T) {
+	m, _, bot := setup(t)
+	draft, _ := m.Create(bot.ID)
+	used, _ := m.Create(bot.ID)
+	_, _ = used.Prompt(context.Background(), "/remember buy milk", nil, false)
+	list := m.Pending(bot.ID, nil)
+	if len(list) != 1 || list[0].ID != used.ID || list[0].ID == draft.ID {
+		t.Fatalf("pending: %+v", list)
+	}
+	if list[0].Name != "buy milk" {
+		t.Errorf("name %q: the slash command belongs to no title", list[0].Name)
+	}
+}
+
+func TestTitle(t *testing.T) {
+	for in, want := range map[string]string{
+		"hello   there":                     "hello there",
+		"/remember my sister was born 1990": "my sister was born 1990",
+		"/compact":                          "/compact",
+		"":                                  "Attachment",
+		"https://example.org/a/b/?q=1":      "example.org/a/b",
+		strings.Repeat("word ", 20):         "word word word word word word word word word wor…",
+	} {
+		if got := Title(in); got != want {
+			t.Errorf("Title(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+func TestSeenPrompts(t *testing.T) {
+	m, _, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	if _, ok := c.Seen("a"); ok {
+		t.Fatal("seen before it was sent")
+	}
+	c.Remember("a", "started")
+	c.Remember("", "started")
+	if d, ok := c.Seen("a"); !ok || d != "started" {
+		t.Fatalf("Seen = %q %v", d, ok)
+	}
+	if _, ok := c.Seen(""); ok {
+		t.Error("an empty id must never match")
+	}
+}
+
+// A client recognises its own message by the id it gave it, in the
+// order pi delivers: the starting prompt, steering, then follow-ups.
+func TestUserMessagesCarryTheSendersID(t *testing.T) {
+	m, _, bot := setup(t)
+	chat, _ := m.Create(bot.ID)
+	sub, _ := chat.Subscribe(0, "")
+	defer sub.Unsubscribe()
+	ctx := context.Background()
+	send := func(id, text string, followUp bool) {
+		t.Helper()
+		if _, err := chat.PromptAs(ctx, id, text, nil, followUp); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("a", "hold", false)
+	send("later", "after the run", true)
+	send("", "from a client without ids", false)
+	send("b", "flush", false)
+
+	var got []string
+	for len(got) < 8 {
+		var ev Event
+		select {
+		case ev = <-sub.C:
+		case <-time.After(3 * time.Second):
+			t.Fatalf("timeout; got %v", got)
+		}
+		var rec struct {
+			Type     string
+			ClientID string `json:"client_id"`
+			Message  struct{ Role string }
+		}
+		_ = json.Unmarshal(ev.Data, &rec)
+		if rec.Message.Role == "user" {
+			got = append(got, rec.Type[len("message_"):]+":"+rec.ClientID)
+		}
+	}
+	want := "start:a end:a start: end: start:b end:b start:later end:later"
+	if strings.Join(got, " ") != want {
+		t.Errorf("got  %s\nwant %s", strings.Join(got, " "), want)
+	}
+}

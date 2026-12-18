@@ -1,0 +1,289 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/gorilla/websocket"
+
+	"github.com/snonux/assistants/internal/chats"
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+// The origin was checked by auth.Require before the handler runs, with
+// the same rule for every route, so the upgrader's own check is off.
+var upgrader = websocket.Upgrader{
+	ReadBufferSize: 16 << 10, WriteBufferSize: 16 << 10,
+	CheckOrigin:       func(*http.Request) bool { return true },
+	EnableCompression: true, // a transcript is text: it shrinks to a fraction
+}
+
+// maxMessage bounds one client message. Long texts are sent as
+// attachments; a message above the bound closes the connection.
+const maxMessage = 4 << 20
+
+// clientMessage is what a client sends on the stream.
+type clientMessage struct {
+	Type string `json:"type"` // prompt, abort, dialog, ping
+	// prompt
+	ClientID    string   `json:"client_id"` // the client's own id for this message, echoed in the ack
+	Text        string   `json:"text"`
+	Attachments []string `json:"attachments"`
+	FollowUp    bool     `json:"follow_up"` // queue after the run instead of steering it
+	// dialog answers
+	ID        string `json:"id"`
+	Value     string `json:"value"`
+	Confirmed *bool  `json:"confirmed"`
+	Cancelled bool   `json:"cancelled"`
+}
+
+// stream is the live connection of one client to one chat.
+//
+// The server first sends the chat as it stands: a "history" record with
+// the settled entries, or "resumed" when the client's since (of the
+// same epoch) is still covered by the run in flight. Then come the
+// events, each wrapped as {"seq":N,"event":{...}}: first those of the
+// run in flight that the client has not seen, then live ones.
+// docs/API.md has the whole protocol.
+func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
+	botID, chatID := r.PathValue("bot"), r.PathValue("chat")
+	chat, err := s.Chats.Open(botID, chatID)
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	since, _ := strconv.ParseInt(r.URL.Query().Get("since"), 10, 64)
+	conn, err := upgrader.Upgrade(w, r, nil)
+	if err != nil {
+		return
+	}
+	defer conn.Close()
+	conn.SetReadLimit(maxMessage)
+
+	sub, snap := chat.Subscribe(since, r.URL.Query().Get("epoch"))
+	defer sub.Unsubscribe()
+	out := make(chan any, 16) // records for this client only
+	done := make(chan struct{})
+	go s.readClient(conn, chat, out, done)
+
+	if err := conn.WriteJSON(s.opening(botID, chatID, snap)); err != nil {
+		return
+	}
+	for _, ev := range snap.Replay {
+		if conn.WriteJSON(ev) != nil {
+			return
+		}
+	}
+	pump(conn, sub, out, done)
+}
+
+// opening builds the first record of a stream.
+func (s *Server) opening(botID, chatID string, snap chats.Snapshot) map[string]any {
+	rec := map[string]any{"type": "resumed", "running": snap.Running, "seq": snap.Seq, "epoch": snap.Epoch}
+	if snap.Running {
+		rec["run_started"] = snap.Since // for the elapsed timer of a client that joins late
+	}
+	if snap.Resumed {
+		// A resuming client keeps its transcript, but the model may
+		// have been changed by another client while it was away.
+		rec["model"] = s.modelInEffect(botID, snap.Model, "")
+		return rec
+	}
+	sess, err := s.history(botID, chatID)
+	if err != nil {
+		sess = &sessions.Session{Info: sessions.Info{ID: chatID}}
+	}
+	entries := sess.Entries
+	if snap.Running {
+		entries = before(entries, snap.Since)
+	}
+	if entries == nil {
+		entries = []sessions.Entry{}
+	}
+	rec["type"], rec["chat"], rec["entries"] = "history", sess.Info, entries
+	rec["model"] = s.modelInEffect(botID, snap.Model, sess.Info.Model)
+	return rec
+}
+
+// modelInEffect is the model that answers the chat's next message: the
+// running pi's, else the one the chat used last, else the bot's.
+func (s *Server) modelInEffect(botID, live, stored string) string {
+	if live != "" {
+		return live
+	}
+	if stored != "" && stored != "/" {
+		return stored
+	}
+	if bot, err := s.Bots.Get(botID); err == nil {
+		return bot.Model
+	}
+	return ""
+}
+
+// before keeps the entries written before the run in flight began. The
+// run's own messages are already in the session file, but the client
+// gets them as events (the replay); without this cut it would see them
+// twice.
+func before(entries []sessions.Entry, runStart time.Time) []sessions.Entry {
+	for i, e := range entries {
+		if t, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil && !t.Before(runStart) {
+			return entries[:i]
+		}
+	}
+	return entries
+}
+
+// pump is the connection's only writer.
+func pump(conn *websocket.Conn, sub *chats.Sub, out <-chan any, done <-chan struct{}) {
+	// Two pings. The control frame keeps proxies from closing an idle
+	// stream. The JSON one is for the client's code, which cannot see
+	// control frames: a slow model is silent for minutes, and without a
+	// heartbeat a dead connection (a phone back from sleep) looks the same.
+	ping := time.NewTicker(25 * time.Second)
+	defer ping.Stop()
+	for {
+		var err error
+		select {
+		case ev, ok := <-sub.C:
+			if !ok {
+				// "lagging": reconnect and resume. "deleted": the chat is gone.
+				_ = conn.WriteJSON(map[string]any{"type": "closed", "reason": sub.Reason})
+				return
+			}
+			err = conn.WriteJSON(ev)
+		case rec := <-out:
+			err = conn.WriteJSON(rec)
+		case <-ping.C:
+			if err = conn.WriteControl(websocket.PingMessage, nil, time.Now().Add(5*time.Second)); err == nil {
+				err = conn.WriteJSON(map[string]string{"type": "ping"})
+			}
+		case <-done:
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+// readClient handles what the client sends until it disconnects.
+func (s *Server) readClient(conn *websocket.Conn, chat *chats.Chat, out chan<- any, done chan<- struct{}) {
+	defer close(done)
+	reply := func(rec map[string]any) {
+		select {
+		case out <- rec:
+		default: // the client reads nothing; it will notice on its own
+		}
+	}
+	for {
+		var msg clientMessage
+		if err := conn.ReadJSON(&msg); err != nil {
+			return
+		}
+		// Each command runs beside the reader: a prompt's answer from pi
+		// can take a while (a dialog first), and an abort must get
+		// through meanwhile.
+		go func() {
+			rec, err := s.clientCommand(chat, &msg)
+			if err != nil {
+				rec = map[string]any{"type": "error", "code": errorCode(err, "failed"), "message": userMessage(err)}
+			}
+			if rec != nil {
+				if msg.ClientID != "" {
+					rec["client_id"] = msg.ClientID
+				}
+				reply(rec)
+			}
+		}()
+	}
+}
+
+// clientCommand runs one message of a client and returns the record to
+// answer it with, if any.
+func (s *Server) clientCommand(chat *chats.Chat, msg *clientMessage) (map[string]any, error) {
+	// Generous: starting pi, reading attachments, and for /compact a
+	// summary written by a slow model.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Minute)
+	defer cancel()
+	switch msg.Type {
+	case "prompt":
+		disposition, err := s.prompt(ctx, chat, msg)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"type": "ack", "disposition": disposition}, nil
+	case "abort":
+		return nil, chat.Abort(ctx)
+	case "dialog":
+		answer := map[string]any{"id": msg.ID}
+		switch {
+		case msg.Cancelled:
+			answer["cancelled"] = true
+		case msg.Confirmed != nil:
+			answer["confirmed"] = *msg.Confirmed
+		default:
+			answer["value"] = msg.Value
+		}
+		return nil, chat.AnswerDialog(answer)
+	case "ping":
+		return map[string]any{"type": "pong"}, nil
+	}
+	return nil, errors.New("unknown message type " + msg.Type)
+}
+
+// prompt delivers a message once. The ack tells the sender what became
+// of it: "started" (a run began), "queued" (behind the run in flight),
+// "handled" (an extension command took it, no run) or "builtin" (the
+// server ran it). A resend with a known client_id is acked again
+// without running again.
+func (s *Server) prompt(ctx context.Context, chat *chats.Chat, msg *clientMessage) (string, error) {
+	if disposition, ok := chat.Seen(msg.ClientID); ok {
+		return disposition, nil
+	}
+	handled, err := builtin(ctx, chat, msg.Text)
+	disposition := chats.Builtin
+	if !handled {
+		if strings.TrimSpace(msg.Text) == "" && len(msg.Attachments) == 0 {
+			return "", errors.New("an empty message")
+		}
+		disposition, err = chat.PromptAs(ctx, msg.ClientID, msg.Text, msg.Attachments, msg.FollowUp)
+	}
+	if err != nil {
+		return "", err
+	}
+	chat.Remember(msg.ClientID, disposition)
+	return disposition, nil
+}
+
+// Builtins are the slash commands that are pi RPC calls rather than
+// prompts. /new is not run here: a new chat is a new session, which the
+// client creates.
+var Builtins = []Command{
+	{Name: "new", Description: "Start a new chat", Source: "builtin"},
+	{Name: "compact", Description: "Summarise the chat so far to free context", Source: "builtin"},
+	{Name: "model", Description: "Switch this chat's model", Hint: "provider/id", Source: "builtin"},
+	{Name: "name", Description: "Rename this chat", Hint: "title", Source: "builtin"},
+}
+
+// builtin runs /compact, /model and /name. It reports whether the text
+// was one of them.
+func builtin(ctx context.Context, chat *chats.Chat, text string) (bool, error) {
+	cmd, arg, _ := strings.Cut(strings.TrimSpace(text), " ")
+	arg = strings.TrimSpace(arg)
+	switch cmd {
+	case "/compact":
+		return true, chat.Compact(ctx)
+	case "/model":
+		return true, chat.SetModel(ctx, arg)
+	case "/name":
+		if arg == "" {
+			return true, errors.New("usage: /name title")
+		}
+		return true, chat.Rename(ctx, clean(arg, 80))
+	}
+	return false, nil
+}

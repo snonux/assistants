@@ -1,0 +1,430 @@
+// Package sessions reads pi's session files (JSONL, one tree of entries
+// per file) without a running pi. Chat lists, history, search and
+// cross-bot reads all come from here, so a chat costs a pi process only
+// while somebody is talking in it.
+//
+// The files belong to the agent, which is treated as hostile: they are
+// opened through an os.Root, so a symlink planted in a bot's directory
+// cannot lead the server to a file outside the agent's home.
+package sessions
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+)
+
+// idRE matches bot and chat ids (uuids). Ids become path elements, so
+// nothing else is accepted.
+var idRE = regexp.MustCompile(`^[0-9a-fA-F-]{8,64}$`)
+
+// ValidID reports whether s can be a bot or chat id.
+func ValidID(s string) bool { return idRE.MatchString(s) }
+
+// ErrNotFound is returned for a chat that has no session file.
+var ErrNotFound = errors.New("sessions: chat not found")
+
+// Info describes one chat.
+type Info struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Created  time.Time `json:"created"`
+	Modified time.Time `json:"modified"`
+	Preview  string    `json:"preview"` // start of the first user message
+	// The end of the conversation, for a list that shows where it stands.
+	LastPreview string `json:"last_preview"`
+	LastRole    string `json:"last_role"` // user or assistant
+	Messages    int    `json:"messages"`  // user and assistant messages on the active branch
+	Model       string `json:"model"`     // "provider/id" selected last
+	File        string `json:"-"`         // base name of the session file
+}
+
+// Entry is one entry of the active branch as the clients get it.
+type Entry struct {
+	ID        string          `json:"id"`
+	Type      string          `json:"type"` // message, compaction, custom_message
+	Timestamp string          `json:"timestamp"`
+	Message   json.RawMessage `json:"message,omitempty"`
+	Summary   string          `json:"summary,omitempty"` // compaction
+}
+
+// Session is a chat with its history.
+type Session struct {
+	Info
+	Entries []Entry `json:"entries"`
+}
+
+// Store reads the sessions below one home directory.
+type Store struct {
+	root  *os.Root
+	mu    sync.Mutex
+	cache map[string]cached // by file path
+}
+
+type cached struct {
+	size int64
+	mod  time.Time
+	info Info
+}
+
+// NewStore reads sessions under root, the agent's home.
+func NewStore(root *os.Root) *Store {
+	return &Store{root: root, cache: map[string]cached{}}
+}
+
+// Dir is a bot's session directory, relative to the home.
+func Dir(botID string) string { return path.Join("bots", botID, "sessions") }
+
+// List returns a bot's chats, newest first.
+func (s *Store) List(botID string) ([]Info, error) {
+	if !ValidID(botID) {
+		return nil, ErrNotFound
+	}
+	dir := Dir(botID)
+	entries, err := fs.ReadDir(s.root.FS(), dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return []Info{}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	infos := []Info{}
+	for _, e := range entries {
+		if e.IsDir() || !strings.HasSuffix(e.Name(), ".jsonl") {
+			continue
+		}
+		info, err := s.info(path.Join(dir, e.Name()))
+		if err != nil {
+			continue // a half-written or foreign file is not a chat
+		}
+		infos = append(infos, info)
+	}
+	sort.Slice(infos, func(i, j int) bool { return infos[i].Modified.After(infos[j].Modified) })
+	return infos, nil
+}
+
+// info parses a file once per change: listing a bot's chats must not
+// re-read every pasted photo on each request.
+func (s *Store) info(file string) (Info, error) {
+	st, err := s.root.Stat(file)
+	if err != nil {
+		return Info{}, err
+	}
+	s.mu.Lock()
+	c, ok := s.cache[file]
+	s.mu.Unlock()
+	if ok && c.size == st.Size() && c.mod.Equal(st.ModTime()) {
+		return c.info, nil
+	}
+	sess, err := s.parse(file)
+	if err != nil {
+		return Info{}, err
+	}
+	s.mu.Lock()
+	s.cache[file] = cached{size: st.Size(), mod: st.ModTime(), info: sess.Info}
+	s.mu.Unlock()
+	return sess.Info, nil
+}
+
+// Find returns the session file of a chat, relative to the home.
+func (s *Store) Find(botID, chatID string) (string, error) {
+	if !ValidID(botID) || !ValidID(chatID) {
+		return "", ErrNotFound
+	}
+	dir := Dir(botID)
+	entries, err := fs.ReadDir(s.root.FS(), dir)
+	if err != nil {
+		return "", ErrNotFound
+	}
+	// pi names files <timestamp>_<session id>.jsonl.
+	suffix := "_" + chatID + ".jsonl"
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), suffix) {
+			return path.Join(dir, e.Name()), nil
+		}
+	}
+	return "", ErrNotFound
+}
+
+// Read returns a chat with the entries of its active branch.
+func (s *Store) Read(botID, chatID string) (*Session, error) {
+	file, err := s.Find(botID, chatID)
+	if err != nil {
+		return nil, err
+	}
+	return s.parse(file)
+}
+
+// raw is one line of a session file.
+type raw struct {
+	Type      string          `json:"type"`
+	ID        string          `json:"id"`
+	ParentID  *string         `json:"parentId"`
+	Timestamp string          `json:"timestamp"`
+	Message   json.RawMessage `json:"message"`
+	Name      string          `json:"name"`
+	Provider  string          `json:"provider"`
+	ModelID   string          `json:"modelId"`
+	Summary   string          `json:"summary"`
+	Content   json.RawMessage `json:"content"`
+	Display   *bool           `json:"display"`
+}
+
+func (s *Store) parse(file string) (*Session, error) {
+	f, err := s.root.Open(file)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	st, err := f.Stat()
+	if err != nil {
+		return nil, err
+	}
+	entries, header, err := readEntries(f)
+	if err != nil {
+		return nil, err
+	}
+	if header.Type != "session" || header.ID == "" {
+		return nil, fmt.Errorf("sessions: %s: no session header", file)
+	}
+	created, _ := time.Parse(time.RFC3339Nano, header.Timestamp)
+	sess := &Session{Info: Info{ID: header.ID, Created: created, Modified: st.ModTime(), File: path.Base(file)}}
+	for _, e := range activeBranch(entries) {
+		sess.add(e)
+	}
+	return sess, nil
+}
+
+// readEntries reads every line. Lines are unbounded (images), so there
+// is no Scanner here either. A broken last line, from a pi killed while
+// writing, is skipped.
+func readEntries(r io.Reader) ([]raw, raw, error) {
+	br := bufio.NewReaderSize(r, 64<<10)
+	var header raw
+	var entries []raw
+	for first := true; ; first = false {
+		line, err := br.ReadBytes('\n')
+		if len(line) > 1 {
+			var e raw
+			if json.Unmarshal(line, &e) == nil {
+				if first {
+					header = e
+				} else {
+					entries = append(entries, e)
+				}
+			}
+		}
+		if err == io.EOF {
+			return entries, header, nil
+		}
+		if err != nil {
+			return nil, header, err
+		}
+	}
+}
+
+// activeBranch walks from the leaf to the root. The leaf is the entry
+// appended last: this program never navigates the tree, so the newest
+// entry is where the conversation stands. Entries of abandoned branches
+// drop out.
+func activeBranch(entries []raw) []raw {
+	if len(entries) == 0 {
+		return nil
+	}
+	byID := make(map[string]int, len(entries))
+	for i, e := range entries {
+		byID[e.ID] = i
+	}
+	var branch []raw
+	seen := map[string]bool{}
+	for i := len(entries) - 1; i >= 0; {
+		e := entries[i]
+		if seen[e.ID] {
+			break // a cycle in a damaged file
+		}
+		seen[e.ID] = true
+		branch = append(branch, e)
+		if e.ParentID == nil {
+			break
+		}
+		next, ok := byID[*e.ParentID]
+		if !ok {
+			break
+		}
+		i = next
+	}
+	for l, r := 0, len(branch)-1; l < r; l, r = l+1, r-1 {
+		branch[l], branch[r] = branch[r], branch[l]
+	}
+	return branch
+}
+
+// add folds one entry of the active branch into the session. The whole
+// branch is kept, also what a compaction summarised: the model forgets
+// it, the reader of the history should not.
+func (s *Session) add(e raw) {
+	switch e.Type {
+	case "session_info":
+		s.Name = e.Name
+	case "model_change":
+		s.Model = e.Provider + "/" + e.ModelID
+	case "compaction":
+		s.Entries = append(s.Entries, Entry{ID: e.ID, Type: e.Type, Timestamp: e.Timestamp, Summary: e.Summary})
+	case "custom_message":
+		if e.Display != nil && !*e.Display {
+			return
+		}
+		msg, _ := json.Marshal(map[string]any{"role": "custom", "content": e.Content})
+		s.Entries = append(s.Entries, Entry{ID: e.ID, Type: e.Type, Timestamp: e.Timestamp, Message: msg})
+	case "message":
+		s.addMessage(e)
+	}
+}
+
+func (s *Session) addMessage(e raw) {
+	role := Role(e.Message)
+	if role == "system" {
+		return // the prompt and tool list: large, and not conversation
+	}
+	if role == "user" || role == "assistant" {
+		s.Messages++
+	}
+	// Lean: no inline image data, and the attachment note as data. The
+	// history a client loads must not weigh megabytes per photo.
+	msg := Lean(e.Message)
+	if role == "user" || role == "assistant" {
+		if text := clip(plain(Text(msg)), 120); text != "" {
+			s.LastPreview, s.LastRole = text, role
+			if role == "user" && s.Preview == "" {
+				s.Preview = text
+			}
+		}
+	}
+	s.Entries = append(s.Entries, Entry{ID: e.ID, Type: e.Type, Timestamp: e.Timestamp, Message: msg})
+}
+
+// Role returns a message's role.
+func Role(msg json.RawMessage) string {
+	var m struct {
+		Role string `json:"role"`
+	}
+	_ = json.Unmarshal(msg, &m)
+	return m.Role
+}
+
+// Text returns the plain text of a message: a string content, or the
+// text blocks of a content array. Images, thinking and tool calls are
+// left out.
+func Text(msg json.RawMessage) string {
+	var m struct {
+		Content json.RawMessage `json:"content"`
+	}
+	if json.Unmarshal(msg, &m) != nil {
+		return ""
+	}
+	var str string
+	if json.Unmarshal(m.Content, &str) == nil {
+		return str
+	}
+	var blocks []struct {
+		Type string `json:"type"`
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(m.Content, &blocks)
+	var parts []string
+	for _, b := range blocks {
+		if b.Type == "text" && b.Text != "" {
+			parts = append(parts, b.Text)
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// markup matches the Markdown marks that only add noise to a one-line
+// preview: heading and quote marks at a line's start, emphasis, code
+// ticks.
+var markup = regexp.MustCompile("(?m)^\\s{0,3}(#{1,6}|>)\\s+|\\*\\*|__|`+")
+
+// plain strips those marks; a preview is read in a list, not rendered.
+func plain(s string) string { return markup.ReplaceAllString(s, "") }
+
+func clip(s string, n int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "…"
+}
+
+// Hit is one search result.
+type Hit struct {
+	ChatID   string `json:"chat_id"`
+	ChatName string `json:"chat_name"`
+	EntryID  string `json:"entry_id"` // the message, so a client can scroll to it
+	Role     string `json:"role"`
+	When     string `json:"when"`
+	Snippet  string `json:"snippet"`
+}
+
+// Search finds query, case-insensitively, in the user and assistant
+// text of a bot's chats, newest chats first.
+func (s *Store) Search(botID, query string, limit int) ([]Hit, error) {
+	infos, err := s.List(botID)
+	if err != nil {
+		return nil, err
+	}
+	needle := strings.ToLower(strings.TrimSpace(query))
+	hits := []Hit{}
+	if needle == "" {
+		return hits, nil
+	}
+	for _, info := range infos {
+		sess, err := s.parse(path.Join(Dir(botID), info.File))
+		if err != nil {
+			continue
+		}
+		for _, e := range sess.Entries {
+			if hit, ok := match(sess, e, needle); ok {
+				hits = append(hits, hit)
+				if len(hits) >= limit {
+					return hits, nil
+				}
+			}
+		}
+	}
+	return hits, nil
+}
+
+func match(sess *Session, e Entry, needle string) (Hit, bool) {
+	role := Role(e.Message)
+	if e.Type != "message" || (role != "user" && role != "assistant") {
+		return Hit{}, false
+	}
+	text := Text(e.Message)
+	at := strings.Index(strings.ToLower(text), needle)
+	if at < 0 {
+		return Hit{}, false
+	}
+	// A window around the match, cut on rune boundaries.
+	start, end := max(0, at-80), min(len(text), at+len(needle)+160)
+	for start > 0 && !isRuneStart(text[start]) {
+		start--
+	}
+	for end < len(text) && !isRuneStart(text[end]) {
+		end++
+	}
+	return Hit{ChatID: sess.ID, ChatName: sess.Name, EntryID: e.ID, Role: role, When: e.Timestamp, Snippet: strings.TrimSpace(text[start:end])}, true
+}
+
+func isRuneStart(b byte) bool { return b&0xC0 != 0x80 }

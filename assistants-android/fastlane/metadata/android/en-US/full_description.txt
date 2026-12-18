@@ -1,0 +1,13 @@
+Assistants is the phone client for your own assistants server: personal LLM bots, each with a name, a face, a persona and a memory, running on a machine you control.
+
+* The bots as a contact list: who answered last, what they said, and which one is answering right now.
+* Chats stream in as they are written, with Markdown, tables and code blocks you can copy. Tool use stays quiet: one line per answer ("Searched the web · read 2 pages"), unfolded on a tap.
+* Keep typing while a bot answers: the message waits in the queue, and Stop puts it back in the composer.
+* Photos, pictures and files as attachments. Photograph a meal and tap "Estimate calories".
+* Share text, links, pictures and PDFs from any app into a chat. Nothing is sent until you send it.
+* Dictation through the phone's own speech recogniser, when it has one.
+* Pick the model per chat, edit a bot's persona, skills, colour and avatar, and read or correct what it remembers.
+* Reconnects by itself and picks a running answer up where it left off.
+* The app token and the proxy password are stored in the Android keystore. No accounts, no tracking, no network access except to your server.
+
+You need a server running assistants (https://github.com/snonux/assistants), and its app token.

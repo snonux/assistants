@@ -1,0 +1,286 @@
+package tui
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/client"
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+// ---- a fake server side ----
+
+type fakeConn struct {
+	mu      sync.Mutex
+	prompts []sentPrompt
+	aborts  int
+	answers []map[string]any
+	closed  bool
+	in      chan *client.Record // blocks readers; tests feed records by hand instead
+}
+
+type sentPrompt struct {
+	id, text string
+	atts     []string
+}
+
+func newFakeConn() *fakeConn { return &fakeConn{in: make(chan *client.Record)} }
+
+func (c *fakeConn) NextIdle(time.Duration) (*client.Record, error) {
+	rec, ok := <-c.in
+	if !ok {
+		return nil, errors.New("closed")
+	}
+	return rec, nil
+}
+func (c *fakeConn) PromptAs(id, text string, atts []string, _ bool) (string, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.prompts = append(c.prompts, sentPrompt{id, text, atts})
+	return id, nil
+}
+func (c *fakeConn) Abort() error { c.mu.Lock(); c.aborts++; c.mu.Unlock(); return nil }
+func (c *fakeConn) AnswerDialog(id string, a map[string]any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.answers = append(c.answers, map[string]any{"id": id, "answer": a})
+	return nil
+}
+func (c *fakeConn) Close() error { c.mu.Lock(); c.closed = true; c.mu.Unlock(); return nil }
+
+// isClosed reports whether Close was called; it waits briefly because
+// the model closes connections in the background.
+func (c *fakeConn) isClosed() bool {
+	for i := 0; i < 100; i++ {
+		c.mu.Lock()
+		closed := c.closed
+		c.mu.Unlock()
+		if closed {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return false
+}
+
+func (c *fakeConn) promptCount() int {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return len(c.prompts)
+}
+
+type openCall struct {
+	bot, chat string
+	since     int64
+	epoch     string
+}
+
+type fakeBackend struct {
+	mu      sync.Mutex
+	bots    []client.BotSummary
+	chats   map[string][]client.ChatInfo
+	cmds    []client.Command
+	models  []client.Model
+	hits    []sessions.Hit
+	opens   []openCall
+	created int
+	uploads []string
+	conn    *fakeConn
+}
+
+func (b *fakeBackend) BotList() ([]client.BotSummary, error) { return b.bots, nil }
+func (b *fakeBackend) ChatList(bot string) ([]client.ChatInfo, error) {
+	return b.chats[bot], nil
+}
+func (b *fakeBackend) CreateChat(bot string) (*sessions.Info, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.created++
+	return &sessions.Info{ID: "new-chat"}, nil
+}
+func (b *fakeBackend) Commands(string) ([]client.Command, error) { return b.cmds, nil }
+func (b *fakeBackend) Models() ([]client.Model, error)           { return b.models, nil }
+func (b *fakeBackend) Search(_, q string) ([]sessions.Hit, error) {
+	return b.hits, nil
+}
+func (b *fakeBackend) UploadFile(p string) (*client.Upload, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.uploads = append(b.uploads, p)
+	return &client.Upload{ID: "up1", Name: filepath.Base(p), Kind: "text"}, nil
+}
+func (b *fakeBackend) Open(_ context.Context, bot, chat string, since int64, epoch string) (Conn, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.opens = append(b.opens, openCall{bot, chat, since, epoch})
+	b.conn = newFakeConn()
+	return b.conn, nil
+}
+
+func newBackend() *fakeBackend {
+	return &fakeBackend{
+		bots: []client.BotSummary{
+			{Bot: bots.Bot{ID: "b1", Name: "Ada", Model: "ollama-cloud/gemma4:31b-cloud"}, LastChat: "c1"},
+			{Bot: bots.Bot{ID: "b2", Name: "Grace", Model: "x/y"}},
+		},
+		chats: map[string][]client.ChatInfo{
+			"b1": {{Info: sessions.Info{ID: "c1", Name: "Espresso talk"}}, {Info: sessions.Info{ID: "c2", Preview: "tax questions"}}},
+			"b2": {{Info: sessions.Info{ID: "g1", Name: "Compilers"}}},
+		},
+		cmds: []client.Command{
+			{Name: "memory", Description: "Show what this bot remembers", Hint: "[topic]", Source: "prompt"},
+			{Name: "remember", Description: "Save a note", Source: "prompt"},
+			{Name: "model", Description: "Switch model", Hint: "provider/id", Source: "builtin"},
+		},
+		models: []client.Model{
+			{ID: "ollama-cloud/gemma4:31b-cloud", Name: "gemma4 31B", Available: true},
+			{ID: "other/unavailable", Name: "nope", Available: false},
+			{ID: "mac-studio-sim/gemma4-31b", Name: "gemma4 31B (sim)", Available: true, Simulated: true},
+		},
+	}
+}
+
+// ---- a driver that plays the Bubble Tea runtime ----
+
+type driver struct {
+	t    *testing.T
+	m    *Model
+	be   *fakeBackend
+	quit bool
+}
+
+func newDriver(t *testing.T, width int) *driver {
+	t.Helper()
+	t.Setenv("NO_COLOR", "1") // plain Markdown, so the text can be matched
+	be := newBackend()
+	m := New(Options{Backend: be, Dark: true, Now: func() time.Time { return time.Unix(1000, 0) }})
+	d := &driver{t: t, m: m, be: be}
+	d.send(tea.WindowSizeMsg{Width: width, Height: 30})
+	d.send(modelsMsg{models: be.models})
+	return d
+}
+
+// send feeds a message and then the messages its commands produce, as
+// the runtime would. Commands that block (a stream read, a tick) are
+// given a moment and dropped: the tests feed those records by hand.
+func (d *driver) send(msg tea.Msg) {
+	_, cmd := d.m.Update(msg)
+	d.run(cmd)
+}
+
+func (d *driver) run(cmd tea.Cmd) {
+	if cmd == nil {
+		return
+	}
+	res := make(chan tea.Msg, 1)
+	go func() { res <- cmd() }()
+	select {
+	case msg := <-res:
+		switch v := msg.(type) {
+		case tea.BatchMsg:
+			for _, c := range v {
+				d.run(c)
+			}
+		case nil, tea.QuitMsg, tickMsg, refreshMsg, expireNotifyMsg, disarmQuitMsg, sentMsg:
+			if _, ok := msg.(tea.QuitMsg); ok {
+				d.quit = true
+			}
+		default:
+			d.send(msg)
+		}
+	case <-time.After(20 * time.Millisecond):
+	}
+}
+
+// quit records that the program was told to quit.
+func (d *driver) quitted() bool { return d.quit }
+
+func (d *driver) key(s string) {
+	d.t.Helper()
+	d.send(keyMsg(s))
+}
+
+func keyMsg(s string) tea.KeyMsg {
+	named := map[string]tea.KeyMsg{
+		"enter": {Type: tea.KeyEnter}, "esc": {Type: tea.KeyEsc}, "tab": {Type: tea.KeyTab},
+		"up": {Type: tea.KeyUp}, "down": {Type: tea.KeyDown}, "backspace": {Type: tea.KeyBackspace},
+		"alt+enter": {Type: tea.KeyEnter, Alt: true},
+		"ctrl+c":    {Type: tea.KeyCtrlC}, "ctrl+b": {Type: tea.KeyCtrlB}, "ctrl+n": {Type: tea.KeyCtrlN},
+		"ctrl+k": {Type: tea.KeyCtrlK}, "ctrl+r": {Type: tea.KeyCtrlR}, "ctrl+o": {Type: tea.KeyCtrlO},
+		"ctrl+t": {Type: tea.KeyCtrlT}, "pgup": {Type: tea.KeyPgUp},
+	}
+	if k, ok := named[s]; ok {
+		return k
+	}
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(s)}
+}
+
+func (d *driver) typeText(s string) {
+	for _, r := range s {
+		d.key(string(r))
+	}
+}
+
+func (d *driver) view() string { return d.m.View() }
+
+func (d *driver) wantView(substrs ...string) {
+	d.t.Helper()
+	v := d.view()
+	for _, s := range substrs {
+		if !strings.Contains(v, s) {
+			d.t.Errorf("view lacks %q:\n%s", s, v)
+		}
+	}
+}
+
+func (d *driver) wantNotView(substrs ...string) {
+	d.t.Helper()
+	v := d.view()
+	for _, s := range substrs {
+		if strings.Contains(v, s) {
+			d.t.Errorf("view should not contain %q:\n%s", s, v)
+		}
+	}
+}
+
+// rec builds a stream record from JSON as the client decodes it.
+func rec(t *testing.T, js string) *client.Record {
+	t.Helper()
+	var r client.Record
+	if err := json.Unmarshal([]byte(js), &r); err != nil {
+		t.Fatal(err)
+	}
+	if r.Type == "history" || r.Type == "resumed" {
+		r.LastSeq, r.Seq = r.Seq, 0 // what Stream.Next does
+	}
+	return &r
+}
+
+func (d *driver) feed(js string) {
+	d.t.Helper()
+	d.send(recMsg{gen: d.m.gen, rec: rec(d.t, js)})
+}
+
+// event feeds {"seq":n,"event":…}.
+func (d *driver) event(seq int, ev string) {
+	d.t.Helper()
+	d.feed(`{"seq":` + itoa(seq) + `,"event":` + ev + `}`)
+}
+
+// open starts the app and opens Ada's chat c1 with a short history.
+func (d *driver) open() {
+	d.t.Helper()
+	d.send(botsMsg{bots: d.be.bots, first: true})
+	d.feed(`{"type":"history","seq":5,"epoch":"e1","running":false,"model":"ollama-cloud/gemma4:31b-cloud","entries":[
+		{"id":"1","type":"message","message":{"role":"user","content":[{"type":"text","text":"hello there"}]}},
+		{"id":"2","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Hi! How can I help?"}],"stopReason":"stop"}}]}`)
+}

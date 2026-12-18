@@ -1,0 +1,116 @@
+# Image built from image/Dockerfile. Both containers of the pod use it.
+image:
+  repository: assistants
+  tag: latest
+  # Prefer pinning a digest ("sha256:..."); it wins over the tag.
+  digest: ""
+  pullPolicy: IfNotPresent
+
+# The Secret is not created by this chart. Only the server container
+# gets it. Keys:
+#   token               the app token clients log in with (16+ characters)
+#   ollama-api-key      Ollama Cloud key (chat models, web_search, web_fetch)
+#   openrouter-api-key  OpenRouter key
+# One of the two API keys is enough. Set a spend limit on the OpenRouter
+# key at the provider as well: the server's daily cap is a second line.
+secret:
+  existingSecret: ""
+
+# Daily caps the LLM proxy enforces across all bots (0: no cap).
+limits:
+  dailyRequests: 3000
+  dailyTokens: 30000000
+
+# Time zone for the bots ("Europe/Sofia"); empty is UTC.
+timezone: ""
+
+# Extra environment for the server container (ASSISTANTS_MAX_PROCS, ...).
+env: []
+
+# Two volumes, mounted read-write in one container and read-only in the
+# other:
+#   home    the bots' directories (memory, chats, uploads): written by
+#           the agent container (uid 1000), read by the server.
+#   config  bot profiles, skills, prompts, pi's configuration: written
+#           by the server (uid 1001), read by the agent container.
+# Without persistence both are emptyDirs and everything is lost with
+# the pod: fine for a look, not for use.
+persistence:
+  enabled: false
+  home:
+    existingClaim: ""
+    size: 10Gi
+  config:
+    existingClaim: ""
+    size: 1Gi
+  storageClassName: ""
+  accessModes:
+    - ReadWriteOnce
+  # Give the volumes' top directories to their writers with a root init
+  # container. Needed on a fresh volume of most provisioners. Turn it
+  # off where root cannot chown (NFS with root squash) and create the
+  # directories with owners 1000 (home) and 1001 (config) yourself.
+  chown: true
+  chownImage: busybox:1.36.1
+
+resources:
+  server:
+    requests: {memory: 64Mi, cpu: 50m}
+    limits: {memory: 512Mi, cpu: "1"}
+  # One pi (node) process per live chat, plus whatever the bots run.
+  agent:
+    requests: {memory: 512Mi, cpu: 100m}
+    limits: {memory: 3Gi, cpu: "2"}
+
+service:
+  port: 8080
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  hosts: []
+  #  - assistants.example.org
+  tls: []
+  #  - secretName: assistants-tls
+  #    hosts: [assistants.example.org]
+
+# The server authenticates every request itself (the app token). Basic
+# auth at the ingress is a second door in front of it. With Traefik
+# this chart can add a basicAuth Middleware that reads htpasswd lines
+# from an existing Secret (key "users").
+traefik:
+  basicAuth:
+    enabled: false
+    existingSecret: ""
+
+# The bots run bash and fetch web pages, so the pod's network is fenced:
+# out to the internet and DNS only, never to private address ranges (your
+# LAN, other pods, the Kubernetes API), and in only to the server port.
+# Needs a CNI that enforces NetworkPolicy. Leave it on.
+networkPolicy:
+  enabled: true
+  # Extra CIDRs the pod must not reach.
+  blockedCIDRs: []
+  # Where DNS lives.
+  dnsNamespace: kube-system
+  dnsPodLabels:
+    k8s-app: kube-dns
+  # Who may reach the server port. Empty: anything (the ingress
+  # controller's address varies by cluster). Set namespace/pod selectors
+  # to narrow it, e.g. [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: kube-system}}}].
+  ingressFrom: []
+
+# Init containers that run before the chart's own, for example a check
+# that a network volume is really mounted. They can mount the volumes
+# "home" and "config".
+extraInitContainers: []
+
+# Optional liveness probes per container (none by default: the server
+# restarts on its own when it fails, and a restart ends running chats).
+livenessProbe:
+  server: {}
+  agent: {}
+
+extraVolumes: []
+extraVolumeMounts: []

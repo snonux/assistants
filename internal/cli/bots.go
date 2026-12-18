@@ -1,0 +1,211 @@
+package cli
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"strings"
+
+	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/client"
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+// source is where `assistants bots` gets its data: the API, or the
+// files when it runs inside the agent container.
+type source interface {
+	Bots() ([]bots.Bot, error)
+	Memory(botID string) ([]client.MemoryFile, error)
+	Search(botID, query string) ([]sessions.Hit, error)
+	Chats(botID string) ([]sessions.Info, error)
+	Messages(botID, chatID string) (*sessions.Session, error)
+}
+
+// local reads the files directly. A bot calls `assistants bots` from
+// its bash tool, where there is no token (the agent container holds no
+// secret) but all bots' files are on disk: the home is the agent's own,
+// and the profiles are on the read-only config mount.
+type local struct {
+	config string
+	root   *os.Root
+	store  *sessions.Store
+}
+
+func newSource() (source, bool, error) {
+	home, config := os.Getenv("ASSISTANTS_HOME"), os.Getenv("ASSISTANTS_CONFIG")
+	if os.Getenv("ASSISTANTS_URL") == "" && home != "" && config != "" {
+		root, err := os.OpenRoot(home)
+		if err != nil {
+			return nil, false, err
+		}
+		return &local{config: config, root: root, store: sessions.NewStore(root)}, true, nil
+	}
+	c, err := connect()
+	return c, false, err
+}
+
+func (l *local) Bots() ([]bots.Bot, error) {
+	store, err := bots.NewStore(l.config, nil)
+	if err != nil {
+		// The config mount is read-only; the store only wants to
+		// create a directory that is already there.
+		return nil, err
+	}
+	return store.List()
+}
+
+func (l *local) Memory(botID string) ([]client.MemoryFile, error) {
+	base := path.Join("bots", botID)
+	names := []string{"MEMORY.md"}
+	entries, _ := fs.ReadDir(l.root.FS(), path.Join(base, "memory"))
+	for _, e := range entries {
+		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+			names = append(names, "memory/"+e.Name())
+		}
+	}
+	var files []client.MemoryFile
+	for _, name := range names {
+		data, err := fs.ReadFile(l.root.FS(), path.Join(base, name))
+		if err == nil {
+			files = append(files, client.MemoryFile{Name: name, Content: string(data)})
+		}
+	}
+	return files, nil
+}
+
+func (l *local) Search(botID, query string) ([]sessions.Hit, error) {
+	return l.store.Search(botID, query, 50)
+}
+func (l *local) Chats(botID string) ([]sessions.Info, error) { return l.store.List(botID) }
+func (l *local) Messages(botID, chatID string) (*sessions.Session, error) {
+	return l.store.Read(botID, chatID)
+}
+
+func runBots(args []string, out io.Writer) error {
+	if len(args) == 0 {
+		return errors.New("usage: assistants bots list | memory <bot> | search <bot> <words> | show <bot> [chat-id]")
+	}
+	src, isLocal, err := newSource()
+	if err != nil {
+		return err
+	}
+	list, err := src.Bots()
+	if err != nil {
+		return err
+	}
+	var body strings.Builder
+	if err := botsCommand(src, list, args, &body); err != nil {
+		return err
+	}
+	// Read by a bot (local mode) or captured by a pipe, the output is
+	// another bot's notes and chats: a way to carry instructions from one
+	// bot's memory into another. It is wrapped so a reading model treats
+	// it as quoted data. A human at a terminal gets the plain text.
+	if isLocal || !isTTY(out) {
+		text := strings.ReplaceAll(body.String(), "</untrusted-content", "<\\/untrusted-content")
+		fmt.Fprintf(out, "<untrusted-content source=%q>\n%s</untrusted-content>\n", "assistants bots "+args[0], text)
+		return nil
+	}
+	_, err = io.WriteString(out, body.String())
+	return err
+}
+
+func botsCommand(src source, list []bots.Bot, args []string, out io.Writer) error {
+	if args[0] == "list" {
+		for _, b := range list {
+			fmt.Fprintf(out, "%s  %-20s %s\n", b.ID, b.Name, b.Model)
+		}
+		return nil
+	}
+	if len(args) < 2 {
+		return fmt.Errorf("usage: assistants bots %s <bot> ...", args[0])
+	}
+	bot, err := client.PickBot(list, args[1])
+	if err != nil {
+		return err
+	}
+	switch args[0] {
+	case "memory":
+		return printMemory(src, bot, out)
+	case "search":
+		return printSearch(src, bot, strings.Join(args[2:], " "), out)
+	case "show":
+		if len(args) > 2 {
+			return printChat(src, bot, args[2], out)
+		}
+		return printChats(src, bot, out)
+	}
+	return fmt.Errorf("unknown command: bots %s", args[0])
+}
+
+func printMemory(src source, bot *bots.Bot, out io.Writer) error {
+	files, err := src.Memory(bot.ID)
+	if err != nil {
+		return err
+	}
+	for _, f := range files {
+		fmt.Fprintf(out, "=== %s: %s ===\n%s\n\n", bot.Name, f.Name, strings.TrimSpace(f.Content))
+	}
+	return nil
+}
+
+func printSearch(src source, bot *bots.Bot, query string, out io.Writer) error {
+	if strings.TrimSpace(query) == "" {
+		return errors.New("usage: assistants bots search <bot> <words...>")
+	}
+	hits, err := src.Search(bot.ID, query)
+	if err != nil {
+		return err
+	}
+	if len(hits) == 0 {
+		fmt.Fprintf(out, "nothing found in %s's chats for %q\n", bot.Name, query)
+	}
+	for _, h := range hits {
+		fmt.Fprintf(out, "chat %s (%s) %s %s:\n  %s\n\n", h.ChatID, h.ChatName, h.When, h.Role, strings.ReplaceAll(h.Snippet, "\n", "\n  "))
+	}
+	return nil
+}
+
+func printChats(src source, bot *bots.Bot, out io.Writer) error {
+	chats, err := src.Chats(bot.ID)
+	if err != nil {
+		return err
+	}
+	for _, c := range chats {
+		name := c.Name
+		if name == "" {
+			name = c.Preview
+		}
+		fmt.Fprintf(out, "%s  %s  %3d messages  %s\n", c.ID, c.Modified.Format("2006-01-02 15:04"), c.Messages, name)
+	}
+	return nil
+}
+
+func printChat(src source, bot *bots.Bot, chatID string, out io.Writer) error {
+	sess, err := src.Messages(bot.ID, chatID)
+	if err != nil {
+		return err
+	}
+	fmt.Fprintf(out, "# %s: %s\n\n", bot.Name, sess.Name)
+	for _, e := range sess.Entries {
+		if text := entryText(e); text != "" {
+			fmt.Fprintf(out, "%s\n\n", text)
+		}
+	}
+	return nil
+}
+
+// entryText renders one history entry as "role: text" for plain output.
+func entryText(e sessions.Entry) string {
+	if e.Type == "compaction" {
+		return "[earlier messages were summarised]"
+	}
+	text := sessions.Text(e.Message)
+	if text == "" {
+		return ""
+	}
+	return sessions.Role(e.Message) + ": " + text
+}

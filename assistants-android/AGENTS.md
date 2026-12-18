@@ -1,0 +1,35 @@
+# Assistants Android agent notes
+
+Flutter client for the assistants server in the repository root; same
+stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
+
+- `../docs/API.md` is the contract. Change the app and the server
+  together, and keep the doc in step. The app speaks API level 1
+  (`appApiLevel` in `lib/net/endpoint.dart`).
+- The token goes in `X-Assistants-Token`, never in `Authorization`: that
+  header belongs to a reverse proxy's basic auth. No `Origin` is sent; the
+  server refuses mutating requests and websockets with a foreign one.
+- One reducer (`lib/chat/transcript.dart`) for history entries and live
+  events. Do not add a second code path for either.
+- The stream opening's `seq` is the last event sent; the replay of the run
+  in flight follows with seqs at or below it. `ChatSession` therefore
+  starts at 0 after a running `history` and keeps its own seq after
+  `resumed` (see `_history`, `_resumed`).
+- A user message's events echo the sender's `client_id`; the outbox
+  matches by it (`matchArrived`) and the bubble keeps the typed text
+  (`Msg.typed`), since a prompt template comes back expanded. Text
+  matching is only the fallback for events without one.
+- F-Droid clean: no Play services, Firebase or other proprietary
+  dependency, also transitively (README, "Dependencies").
+- Generic: no server address, token or other site value in the code,
+  tests or store listing.
+- `flutter analyze` and `flutter test` must pass. Tests never depend on a
+  running server; `test_e2e/` is the only place that talks to one.
+- Widget tests use `frames()` from `test/harness.dart`, not
+  `pumpAndSettle`: spinners and the status line's clock never settle.
+- Do not commit `android/key.properties`, keystores, or build output.
+- Releases use `android-vX.Y.Z` tags, created by the release workflow
+  (README, "Release"). Do not create or push the tag with git, and do not
+  bump the version just to have something to release. The changelog is
+  `fastlane/metadata/android/en-US/changelogs/default.txt` (per-ABI
+  version codes).

@@ -1,0 +1,231 @@
+// The API client of the web UI. The browser authenticates with the
+// session cookie, so no token is kept in script-readable storage.
+
+export interface Bot {
+	id: string;
+	name: string;
+	persona: string;
+	model: string;
+	thinking: string;
+	web: boolean;
+	skills: string[];
+	disabled_tools: string[];
+	accent: string;
+	created: string;
+	avatar_version: number;
+	// Where the bot's conversations stand (bot lists only).
+	chats?: number;
+	running?: number;
+	last_active?: string;
+	last_preview?: string;
+	last_role?: string;
+	last_chat?: string;
+}
+
+export interface ChatInfo {
+	id: string;
+	name: string;
+	created: string;
+	modified: string;
+	preview: string;
+	last_preview?: string;
+	last_role?: string;
+	messages: number;
+	model: string;
+	running?: boolean;
+	run_started?: string;
+}
+
+export interface Model {
+	id: string;
+	name: string;
+	vision: boolean;
+	reasoning: boolean;
+	simulated: boolean;
+	provider: string;
+	available: boolean;
+	reason?: string;
+	context_window?: number;
+	web_builtin?: boolean;
+}
+
+// A content block of a pi message.
+export interface Block {
+	type: string; // text, image, thinking, toolCall
+	text?: string;
+	thinking?: string;
+	data?: string;
+	mimeType?: string;
+	id?: string;
+	name?: string;
+	arguments?: unknown;
+	omitted?: boolean;
+}
+
+// A file the user sent with a message.
+export interface Attachment {
+	id: string;
+	name: string;
+	kind: string; // image, document, file
+}
+
+// A pi message, as stored in the session file and sent in events.
+export interface Message {
+	role: string; // user, assistant, toolResult, custom, bashExecution, …
+	content?: string | Block[];
+	timestamp?: number;
+	stopReason?: string;
+	errorMessage?: string;
+	model?: string;
+	toolCallId?: string;
+	toolName?: string;
+	isError?: boolean;
+	usage?: { input: number; output: number; totalTokens: number };
+	command?: string;
+	output?: string;
+	attachments?: Attachment[];
+	details?: unknown;
+}
+
+export interface Entry {
+	id: string;
+	type: string; // message, compaction, custom_message
+	timestamp: string;
+	message?: Message;
+	summary?: string;
+}
+
+export interface Command {
+	name: string;
+	description?: string;
+	argument_hint?: string;
+	source: string;
+}
+
+export interface Upload {
+	id: string;
+	name: string;
+	kind: string;
+	mime: string;
+	size: number;
+	extracted?: boolean;
+}
+
+export interface MemoryFile {
+	name: string;
+	content: string;
+}
+
+export interface Resource {
+	name: string;
+	content: string;
+}
+
+export interface FileEntry {
+	name: string;
+	dir: boolean;
+	size: number;
+	modified: string;
+}
+
+export interface Info {
+	name: string;
+	api: number;
+	version: string;
+	usage: { day: string; requests: number; tokens: number };
+	limits: { requests: number; tokens: number };
+	resets_at: string;
+	providers: Record<string, boolean>;
+	ready: boolean;
+}
+
+export class ApiError extends Error {
+	constructor(public status: number, message: string, public code = "") {
+		super(message);
+	}
+}
+
+// onUnauthorized is called when the server answers 401: the cookie is
+// missing or expired and the login screen has to come back.
+let onUnauthorized: () => void = () => {};
+export function setUnauthorizedHandler(fn: () => void): void {
+	onUnauthorized = fn;
+}
+
+async function request<T>(method: string, path: string, body?: unknown, raw?: BodyInit, contentType?: string): Promise<T> {
+	const headers: Record<string, string> = {};
+	let payload: BodyInit | undefined = raw;
+	if (body !== undefined) {
+		headers["Content-Type"] = "application/json";
+		payload = JSON.stringify(body);
+	} else if (contentType) {
+		headers["Content-Type"] = contentType;
+	}
+	let res: Response;
+	try {
+		res = await fetch(path, { method, headers, body: payload, credentials: "same-origin" });
+	} catch {
+		throw new ApiError(0, "The server cannot be reached.");
+	}
+	if (res.status === 401 && path !== "/api/login") onUnauthorized();
+	const text = await res.text();
+	let data: unknown = undefined;
+	try {
+		data = text ? JSON.parse(text) : undefined;
+	} catch {
+		// A proxy's error page, not ours.
+	}
+	if (!res.ok) {
+		const body = data as { error?: string; code?: string } | undefined;
+		throw new ApiError(res.status, body?.error ?? `The server answered ${res.status}.`, body?.code ?? "");
+	}
+	return data as T;
+}
+
+const enc = encodeURIComponent;
+
+export const api = {
+	login: (token: string) => request<void>("POST", "/api/login", { token }),
+	logout: () => request<void>("POST", "/api/logout"),
+	info: () => request<Info>("GET", "/api/info"),
+
+	bots: async () => (await request<{ bots: Bot[] }>("GET", "/api/bots")).bots,
+	createBot: (bot: Partial<Bot>) => request<Bot>("POST", "/api/bots", bot),
+	patchBot: (id: string, fields: Partial<Bot>) => request<Bot>("PATCH", `/api/bots/${id}`, fields),
+	deleteBot: (id: string) => request<void>("DELETE", `/api/bots/${id}`),
+	duplicateBot: (id: string) => request<Bot>("POST", `/api/bots/${id}/duplicate`),
+	putAvatar: (id: string, file: Blob) => request<Bot>("PUT", `/api/bots/${id}/avatar`, undefined, file, "application/octet-stream"),
+	avatarURL: (bot: Bot) => `/api/bots/${bot.id}/avatar?v=${bot.avatar_version}`,
+
+	memory: async (id: string) => (await request<{ files: MemoryFile[] }>("GET", `/api/bots/${id}/memory`)).files,
+	putMemory: (id: string, file: MemoryFile) => request<void>("PUT", `/api/bots/${id}/memory`, file),
+	search: async (id: string, q: string) =>
+		(await request<{ hits: { chat_id: string; chat_name: string; role: string; when: string; snippet: string }[] }>("GET", `/api/bots/${id}/search?q=${enc(q)}`)).hits,
+
+	chats: async (bot: string) => (await request<{ chats: ChatInfo[] }>("GET", `/api/bots/${bot}/chats`)).chats,
+	createChat: (bot: string) => request<ChatInfo>("POST", `/api/bots/${bot}/chats`),
+	renameChat: (bot: string, chat: string, name: string) => request<void>("PATCH", `/api/bots/${bot}/chats/${chat}`, { name }),
+	deleteChat: (bot: string, chat: string) => request<void>("DELETE", `/api/bots/${bot}/chats/${chat}`),
+	setModel: (bot: string, chat: string, model: string) => request<void>("PUT", `/api/bots/${bot}/chats/${chat}/model`, { model }),
+	restoreChat: (bot: string, chat: string) => request<void>("POST", `/api/bots/${bot}/chats/${chat}/restore`),
+	commands: async (bot: string) => (await request<{ commands: Command[] }>("GET", `/api/bots/${bot}/commands`)).commands,
+
+	models: async () => (await request<{ models: Model[] }>("GET", "/api/models")).models,
+	upload: (file: File) => {
+		const form = new FormData();
+		form.append("file", file, file.name || "pasted.png");
+		return request<Upload>("POST", "/api/uploads", undefined, form);
+	},
+	files: (path: string) => request<{ path: string; entries: FileEntry[] }>("GET", `/api/files?path=${enc(path)}`),
+	fileURL: (path: string) => `/api/files?path=${enc(path)}`,
+
+	resources: async (kind: "skills" | "prompts") => (await request<Record<string, Resource[]>>("GET", `/api/${kind}`))[kind] ?? [],
+	putResource: (kind: "skills" | "prompts", name: string, content: string) => request<void>("PUT", `/api/${kind}/${enc(name)}`, { content }),
+	deleteResource: (kind: "skills" | "prompts", name: string) => request<void>("DELETE", `/api/${kind}/${enc(name)}`),
+
+	uploadURL: (id: string) => `/api/uploads/${id}`,
+	streamURL: (bot: string, chat: string, since: number, epoch: string) => {
+		const scheme = location.protocol === "https:" ? "wss:" : "ws:";
+		return `${scheme}//${location.host}/api/bots/${bot}/chats/${chat}/stream?since=${since}&epoch=${enc(epoch)}`;
+	},
+};

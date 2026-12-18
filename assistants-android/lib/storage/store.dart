@@ -1,0 +1,103 @@
+/// Where the app keeps its settings: the server address and proxy user in
+/// shared preferences, the app token and proxy password in the Android
+/// keystore-backed secure storage.
+library;
+
+import 'dart:convert';
+
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../net/endpoint.dart';
+
+/// Secrets by name. An interface so tests need no keystore.
+abstract class SecretStore {
+  Future<String> read(String key);
+  Future<void> write(String key, String value);
+}
+
+class KeystoreSecrets implements SecretStore {
+  const KeystoreSecrets();
+  static const _storage = FlutterSecureStorage();
+
+  @override
+  Future<String> read(String key) async => await _storage.read(key: key) ?? '';
+
+  @override
+  Future<void> write(String key, String value) => _storage.write(key: key, value: value);
+}
+
+class MemorySecrets implements SecretStore {
+  final values = <String, String>{};
+
+  @override
+  Future<String> read(String key) async => values[key] ?? '';
+
+  @override
+  Future<void> write(String key, String value) async => values[key] = value;
+}
+
+/// The one server the app talks to.
+class ServerSettings {
+  const ServerSettings({required this.url, this.username = '', this.password = '', this.token = ''});
+
+  final String url;
+  final String username;
+  final String password;
+  final String token;
+
+  Endpoint get endpoint =>
+      Endpoint(normalizeBaseUrl(url), token: token, username: username, password: password);
+
+  /// Plain http sends the token and every message unencrypted.
+  bool get isCleartext => endpoint.base.scheme == 'http';
+}
+
+const _serverKey = 'server';
+const _tokenKey = 'token';
+const _passwordKey = 'proxy_password';
+
+/// Reads and writes [ServerSettings], each part where it belongs.
+class SettingsStore {
+  SettingsStore(this._prefs, this._secrets);
+  final SharedPreferences _prefs;
+  final SecretStore _secrets;
+
+  /// The saved server, or null before the first setup. A keystore that
+  /// cannot be read leaves the secrets empty: setup then asks again.
+  Future<ServerSettings?> load() async {
+    final text = _prefs.getString(_serverKey);
+    if (text == null) return null;
+    final Map<String, dynamic> j;
+    try {
+      j = jsonDecode(text) as Map<String, dynamic>;
+    } on FormatException {
+      return null;
+    } on TypeError {
+      return null;
+    }
+    final url = j['url'];
+    if (url is! String || url.isEmpty) return null;
+    final user = j['username'];
+    return ServerSettings(
+      url: url,
+      username: user is String ? user : '',
+      token: await _safeRead(_tokenKey),
+      password: await _safeRead(_passwordKey),
+    );
+  }
+
+  Future<String> _safeRead(String key) async {
+    try {
+      return await _secrets.read(key);
+    } on Exception {
+      return '';
+    }
+  }
+
+  Future<void> save(ServerSettings s) async {
+    await _secrets.write(_tokenKey, s.token);
+    await _secrets.write(_passwordKey, s.password);
+    await _prefs.setString(_serverKey, jsonEncode({'url': s.url, 'username': s.username}));
+  }
+}

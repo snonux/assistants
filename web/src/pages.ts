@@ -1,0 +1,330 @@
+// The pages beside the chat: bot editor, memory, library (skills and
+// prompts) and a bot's files.
+
+import { api, type Bot, type MemoryFile, type Model, type Resource } from "./api.js";
+import { add, clear, confirmDialog, h, icon, iconButton, toast } from "./dom.js";
+import { avatar } from "./render.js";
+
+export interface PageHost {
+	models: Model[];
+	navigate(hash: string, replace?: boolean): void;
+	refreshLists(): void;
+	showSidebar(): void;
+}
+
+function page(title: string, host: PageHost, back?: string): { el: HTMLElement; body: HTMLElement } {
+	const body = h("div", { class: "page" });
+	const head = h("header", { class: "chat-head" },
+		iconButton("back", "Back", () => (back ? host.navigate(back) : host.showSidebar()), back ? "" : "only-phone"),
+		h("div", { class: "title" }, h("b", {}, title)));
+	return { el: h("div", { style: "display:flex;flex-direction:column;flex:1;min-height:0" }, head, body), body };
+}
+
+function field(label: string, control: HTMLElement, help = ""): HTMLElement {
+	const id = `f${Math.random().toString(36).slice(2)}`;
+	control.id = id;
+	return h("div", { class: "field" }, h("label", { for: id }, label), control, help ? h("div", { class: "help" }, help) : null);
+}
+
+// --- bot editor ---
+
+const ACCENTS = ["#4f6bed", "#0e9f8e", "#d9480f", "#b5179e", "#2f9e44", "#e0a100", "#5f3dc4", "#c2255c"];
+const FILE_TOOLS = ["read", "write", "edit", "grep", "find", "ls"];
+const PRESETS: { id: string; label: string; help: string; disabled: string[] }[] = [
+	{ id: "full", label: "Everything", help: "Files and a shell in its own sandbox. Needed for memory, attachments and the other bots' knowledge.", disabled: [] },
+	{ id: "noshell", label: "No shell", help: "Reads and writes its files (memory and attachments work), runs no commands. Cannot ask the other bots.", disabled: ["bash"] },
+	{ id: "chat", label: "Chat only", help: "No tools: it cannot remember anything new or open attached files. Images still work.", disabled: ["bash", ...FILE_TOOLS] },
+];
+
+function presetOf(disabled: string[]): string {
+	const key = [...disabled].sort().join(",");
+	return PRESETS.find((p) => [...p.disabled].sort().join(",") === key)?.id ?? "custom";
+}
+
+export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
+	const draft: Partial<Bot> = bot ? { ...bot } : { name: "", persona: "", model: host.models.find((m) => m.available && !m.simulated)?.id ?? "", thinking: "off", web: true, skills: ["bots"], disabled_tools: [], accent: ACCENTS[0] };
+	const { el, body } = page(bot ? `Edit ${bot.name}` : "New bot", host, bot ? `#/b/${bot.id}` : "#/");
+	const name = h("input", { type: "text", maxlength: 60, placeholder: "Ada" });
+	name.value = draft.name ?? "";
+	const persona = h("textarea", { rows: 8, maxlength: 8000, placeholder: "You are a patient cooking teacher. You explain why, not only how…" });
+	persona.value = draft.persona ?? "";
+	const counter = h("div", { class: "help" });
+	const count = () => (counter.textContent = `${persona.value.length} of 8000 characters. Who the bot is and how it talks.`);
+	persona.addEventListener("input", count);
+	count();
+
+	const model = modelSelect(host.models, draft.model ?? "");
+	const thinking = h("select", {});
+	for (const level of ["off", "minimal", "low", "medium", "high"]) thinking.appendChild(h("option", { value: level }, level === "off" ? "Off (fastest)" : level));
+	thinking.value = draft.thinking || "off";
+	const thinkingField = field("Thinking", thinking, "More thinking gives better answers to hard questions and longer waits.");
+	const modelHelp = h("div", { class: "help" });
+	const modelChanged = () => {
+		const m = host.models.find((x) => x.id === model.value);
+		thinkingField.classList.toggle("hidden", !m?.reasoning);
+		modelHelp.textContent = [m?.vision ? "Sees images." : "Text only: it cannot see photos.", m?.simulated ? "Paced like a Mac Studio: answers start after 20 s or more." : "",
+			bot ? "Applies to new chats; open chats keep their model until you switch them." : ""].filter(Boolean).join(" ");
+	};
+	model.addEventListener("change", modelChanged);
+	modelChanged();
+
+	const web = h("input", { type: "checkbox" });
+	web.checked = draft.web !== false;
+	const preset = h("select", {});
+	for (const p of PRESETS) preset.appendChild(h("option", { value: p.id }, p.label));
+	if (presetOf(draft.disabled_tools ?? []) === "custom") preset.appendChild(h("option", { value: "custom" }, "Custom"));
+	preset.value = presetOf(draft.disabled_tools ?? []);
+	const presetHelp = h("div", { class: "help" });
+	const presetChanged = () => (presetHelp.textContent = (PRESETS.find((p) => p.id === preset.value)?.help ?? "A set of tools chosen through the API.") +
+		" Commands run without asking, inside the bots' container, which can reach the internet but not your network.");
+	preset.addEventListener("change", presetChanged);
+	presetChanged();
+
+	const skills = h("div", { class: "checks" });
+	const chosen = new Set(draft.skills ?? []);
+	api.resources("skills").then((list) => {
+		for (const s of list) {
+			const box = h("input", { type: "checkbox", value: s.name });
+			box.checked = chosen.has(s.name);
+			box.addEventListener("change", () => (box.checked ? chosen.add(s.name) : chosen.delete(s.name)));
+			skills.appendChild(h("label", {}, box, h("span", {}, h("b", {}, s.name), ` ${describe(s)}`)));
+		}
+	}, () => {});
+
+	let accent = draft.accent || ACCENTS[0]!;
+	const swatches = h("div", { class: "swatches" });
+	const drawSwatches = () => {
+		clear(swatches);
+		for (const c of ACCENTS) {
+			const b = h("button", { type: "button", class: c === accent ? "on" : "", "aria-label": `Colour ${c}`, onclick: () => { accent = c; drawSwatches(); } });
+			b.style.background = c;
+			swatches.appendChild(b);
+		}
+	};
+	drawSwatches();
+
+	const collect = (): Partial<Bot> => ({
+		name: name.value.trim(), persona: persona.value, model: model.value, thinking: thinking.value, web: web.checked, accent,
+		skills: [...chosen], disabled_tools: preset.value === "custom" ? draft.disabled_tools ?? [] : PRESETS.find((p) => p.id === preset.value)!.disabled,
+	});
+	const save = h("button", { class: "primary", type: "button", onclick: async () => {
+		if (!name.value.trim()) { toast("The bot needs a name."); name.focus(); return; }
+		try {
+			const saved = bot ? await api.patchBot(bot.id, collect()) : await api.createBot(collect());
+			host.refreshLists();
+			toast(bot ? "Saved. It applies from your next message." : `${saved.name} is ready.`);
+			host.navigate(`#/b/${saved.id}`);
+		} catch (err) { toast((err as Error).message); }
+	} }, bot ? "Save" : "Create bot");
+
+	if (bot) body.appendChild(avatarField(bot, host));
+	add(body, field("Name", name), h("div", { class: "field" }, h("label", {}, "Persona"), persona, counter),
+		h("div", { class: "field" }, h("label", {}, "Model"), model, modelHelp), thinkingField,
+		h("div", { class: "field" }, h("div", { class: "checks" }, h("label", {}, web, h("span", {}, h("b", {}, "Web access"), " It can search the web and read pages.")))),
+		h("div", { class: "field" }, h("label", {}, "Tools"), preset, presetHelp),
+		h("div", { class: "field" }, h("div", { class: "label" }, "Skills"), skills),
+		h("div", { class: "field" }, h("div", { class: "label" }, "Colour"), swatches),
+		h("div", { class: "row" }, save, bot ? h("button", { type: "button", onclick: () => host.navigate(`#/b/${bot.id}/files`) }, "Files") : null));
+	if (bot) body.appendChild(dangerZone(bot, host));
+	return el;
+}
+
+function describe(r: Resource): string {
+	const m = /^description:\s*(.+)$/m.exec(r.content);
+	const text = m ? m[1]!.replace(/^["']|["']$/g, "") : "";
+	return text.length > 110 ? `${text.slice(0, 110)}…` : text;
+}
+
+export function modelSelect(models: Model[], value: string): HTMLSelectElement {
+	const select = h("select", {});
+	for (const m of models) {
+		const flags = [m.simulated ? "simulated Mac, slow" : "", m.vision ? "images" : "text only", m.reasoning ? "thinking" : "", m.web_builtin ? "web built in" : ""].filter(Boolean).join(", ");
+		select.appendChild(h("option", { value: m.id, disabled: !m.available }, `${m.name} (${flags})${m.available ? "" : ": no API key"}`));
+	}
+	if (value && !models.some((m) => m.id === value)) select.appendChild(h("option", { value }, value));
+	select.value = value;
+	return select;
+}
+
+function avatarField(bot: Bot, host: PageHost): HTMLElement {
+	const holder = h("div", {}, avatar(bot, "big"));
+	const picker = h("input", { type: "file", accept: "image/*", class: "hidden" });
+	picker.addEventListener("change", async () => {
+		const file = picker.files?.[0];
+		if (!file) return;
+		try {
+			const updated = await api.putAvatar(bot.id, await squareCrop(file));
+			bot.avatar_version = updated.avatar_version;
+			clear(holder);
+			holder.appendChild(avatar(bot, "big"));
+			host.refreshLists();
+		} catch (err) { toast((err as Error).message); }
+	});
+	return h("div", { class: "field row" }, holder, h("button", { type: "button", onclick: () => picker.click() }, "Change picture"), picker);
+}
+
+// squareCrop cuts the middle square out of a picture and scales it to
+// 512 px, so the upload is small and the face stays in the circle.
+async function squareCrop(file: File): Promise<Blob> {
+	const bitmap = await createImageBitmap(file);
+	const side = Math.min(bitmap.width, bitmap.height);
+	const canvas = document.createElement("canvas");
+	canvas.width = canvas.height = Math.min(512, side);
+	canvas.getContext("2d")!.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
+	return new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error("The picture could not be read."))), "image/png"));
+}
+
+function dangerZone(bot: Bot, host: PageHost): HTMLElement {
+	const duplicate = h("button", { type: "button", onclick: async () => {
+		const copy = await api.duplicateBot(bot.id).catch((e: Error) => { toast(e.message); return null; });
+		if (!copy) return;
+		host.refreshLists();
+		host.navigate(`#/b/${copy.id}/edit`);
+	} }, "Duplicate");
+	const remove = h("button", { class: "danger", type: "button", onclick: async () => {
+		if (!(await confirmDialog(`Delete ${bot.name}?`, "Its chats and its memory move to the trash on the server. They no longer show up here.", "Delete"))) return;
+		await api.deleteBot(bot.id).then(() => { host.refreshLists(); host.navigate("#/", true); }, (e: Error) => toast(e.message));
+	} }, "Delete bot");
+	return h("div", {}, h("h2", {}, "More"), h("div", { class: "row" }, duplicate, remove),
+		h("div", { class: "help", style: "margin-top:.5rem" }, "A duplicate gets the profile and the picture, not the chats or the memory."));
+}
+
+// --- memory ---
+
+const INDEX = "MEMORY.md";
+const INDEX_CAP = 16 * 1024;
+
+export function memoryPage(bot: Bot, host: PageHost, open?: string): HTMLElement {
+	const { el, body } = page(`What ${bot.name} remembers`, host, `#/b/${bot.id}`);
+	const load = async () => {
+		clear(body);
+		let files: MemoryFile[];
+		try { files = await api.memory(bot.id); } catch (err) { body.appendChild(h("div", { class: "card warn" }, (err as Error).message)); return; }
+		const wanted = open ? files.find((f) => f.name === open || f.name === `memory/${open}`) : undefined;
+		if (wanted) { body.appendChild(memoryEditor(bot, wanted, files, () => { open = undefined; void load(); })); return; }
+		drawMemoryList(body, bot, files, (f) => { open = f.name; void load(); }, () => void load());
+	};
+	void load();
+	return el;
+}
+
+function drawMemoryList(body: HTMLElement, bot: Bot, files: MemoryFile[], edit: (f: MemoryFile) => void, reload: () => void): void {
+	const index = files.find((f) => f.name === INDEX) ?? { name: INDEX, content: "" };
+	const size = new Blob([index.content]).size;
+	add(body, h("p", { class: "muted" }, `${bot.name} reads the index before every answer and opens the topic files when they matter. Tell it "remember that…" in a chat, or edit here.`));
+	const meter = h("div", { class: `meter ${size > INDEX_CAP ? "full" : size > INDEX_CAP * 0.8 ? "warn" : ""}` }, h("div", {}));
+	(meter.firstChild as HTMLElement).style.width = `${Math.min(100, (size / INDEX_CAP) * 100)}%`;
+	const card = h("div", { class: "card click", role: "button", tabindex: 0, onclick: () => edit(index) }, h("b", {}, "The index"),
+		h("div", { class: "small muted" }, `${(size / 1024).toFixed(1)} of 16 KB. ${size > INDEX_CAP ? "Too long: the end is cut off before the bot sees it." : ""}`), meter,
+		h("div", { class: "small", style: "white-space:pre-wrap;max-height:9rem;overflow:hidden" }, index.content.trim() || "Empty so far."));
+	body.appendChild(card);
+	const topics = files.filter((f) => f.name !== INDEX);
+	if (topics.length) body.appendChild(h("h2", {}, "Topic files"));
+	for (const f of topics) {
+		const short = f.name.replace(/^memory\//, "");
+		const listed = index.content.includes(short);
+		body.appendChild(h("div", { class: "card click", role: "button", tabindex: 0, onclick: () => edit(f) }, h("b", {}, short),
+			listed ? null : h("div", { class: "small", style: "color:var(--warn)" }, `Not in the index: ${bot.name} will not find this file. Add a line for it to the index.`),
+			h("div", { class: "small muted", style: "white-space:pre-wrap;max-height:4.5rem;overflow:hidden" }, f.content.trim().slice(0, 300))));
+	}
+	body.appendChild(h("button", { type: "button", onclick: () => void newTopic(bot, index, reload) }, "New topic file"));
+}
+
+async function newTopic(bot: Bot, index: MemoryFile, reload: () => void): Promise<void> {
+	const name = prompt("File name (letters, digits, dashes), for example: family")?.trim().toLowerCase().replace(/\.md$/, "");
+	if (!name) return;
+	if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) { toast("Use letters, digits and dashes."); return; }
+	const about = prompt("One line for the index: what is in this file?")?.trim() ?? "";
+	try {
+		await api.putMemory(bot.id, { name: `memory/${name}.md`, content: `# ${name}\n\n` });
+		const line = `- [${name}](memory/${name}.md): ${about || name}`;
+		await api.putMemory(bot.id, { name: INDEX, content: `${index.content.trimEnd()}\n${line}\n`.trimStart() });
+		reload();
+	} catch (err) { toast((err as Error).message); }
+}
+
+function memoryEditor(bot: Bot, file: MemoryFile, all: MemoryFile[], back: () => void): HTMLElement {
+	const area = h("textarea", { class: "editor", spellcheck: "false", "aria-label": file.name });
+	area.value = file.content;
+	const save = async (content: string) => {
+		await api.putMemory(bot.id, { name: file.name, content }).then(() => { toast("Saved"); back(); }, (e: Error) => toast(e.message));
+	};
+	const buttons = h("div", { class: "row", style: "margin-top:.6rem" },
+		h("button", { class: "primary", type: "button", onclick: () => void save(area.value) }, "Save"),
+		h("button", { type: "button", onclick: back }, "Cancel"));
+	if (file.name !== INDEX) {
+		buttons.appendChild(h("button", { class: "danger", type: "button", onclick: async () => {
+			if (!(await confirmDialog(`Delete ${file.name}?`, `${bot.name} forgets what is in it.`, "Delete"))) return;
+			const index = all.find((f) => f.name === INDEX);
+			const short = file.name.replace(/^memory\//, "");
+			// The index line goes too: a line that points nowhere misleads the bot.
+			if (index) await api.putMemory(bot.id, { name: INDEX, content: index.content.split("\n").filter((l) => !l.includes(short)).join("\n") }).catch(() => {});
+			await save("");
+		} }, "Delete file"));
+	}
+	return h("div", {}, h("h2", { style: "margin-top:0" }, file.name), area, buttons);
+}
+
+// --- library: skills and prompts ---
+
+export function libraryPage(host: PageHost): HTMLElement {
+	const { el, body } = page("Skills and prompts", host, "#/");
+	const draw = async () => {
+		clear(body);
+		add(body, h("p", { class: "muted" }, "Skills teach a bot how to do something; turn them on per bot. Prompts are the slash commands. Saving restarts idle assistants, so save when you are done."));
+		for (const kind of ["skills", "prompts"] as const) {
+			const list = await api.resources(kind).catch(() => [] as Resource[]);
+			body.appendChild(h("h2", {}, kind === "skills" ? "Skills" : "Prompts"));
+			for (const r of list) {
+				body.appendChild(h("div", { class: "card click", role: "button", tabindex: 0, onclick: () => edit(kind, r) },
+					h("b", {}, kind === "prompts" ? `/${r.name}` : r.name), h("div", { class: "small muted" }, describe(r))));
+			}
+			body.appendChild(h("button", { type: "button", onclick: () => {
+				const name = prompt("Name (letters, digits, dashes)")?.trim().toLowerCase();
+				if (!name) return;
+				if (!/^[a-z0-9][a-z0-9-]*$/.test(name)) { toast("Use letters, digits and dashes."); return; }
+				edit(kind, { name, content: kind === "skills" ? `---\nname: ${name}\ndescription: When to use this skill.\n---\n\n# ${name}\n\n` : `---\ndescription: What this command does\n---\n` });
+			} }, kind === "skills" ? "New skill" : "New prompt"));
+		}
+	};
+	const edit = (kind: "skills" | "prompts", r: Resource) => {
+		clear(body);
+		const area = h("textarea", { class: "editor", spellcheck: "false", "aria-label": r.name });
+		area.value = r.content;
+		add(body, h("h2", { style: "margin-top:0" }, kind === "prompts" ? `/${r.name}` : r.name), area, h("div", { class: "row", style: "margin-top:.6rem" },
+			h("button", { class: "primary", type: "button", onclick: () => api.putResource(kind, r.name, area.value).then(() => { toast("Saved"); void draw(); }, (e: Error) => toast(e.message)) }, "Save"),
+			h("button", { type: "button", onclick: () => void draw() }, "Cancel"),
+			h("button", { class: "danger", type: "button", onclick: async () => {
+				if (!(await confirmDialog(`Delete ${r.name}?`, "Bots that use it lose it.", "Delete"))) return;
+				await api.deleteResource(kind, r.name).then(() => void draw(), (e: Error) => toast(e.message));
+			} }, "Delete")));
+	};
+	void draw();
+	return el;
+}
+
+// --- a bot's files ---
+
+export function filesPage(bot: Bot, host: PageHost): HTMLElement {
+	const root = `bots/${bot.id}`;
+	const { el, body } = page(`${bot.name}'s files`, host, `#/b/${bot.id}/edit`);
+	const show = async (path: string) => {
+		clear(body);
+		const rel = path.slice(root.length) || "/";
+		add(body, h("p", { class: "muted" }, `Everything ${bot.name} has written: memory, notes, research. Read-only here. ${rel}`));
+		const list = h("div", { class: "file-list" });
+		if (path !== root) list.appendChild(h("button", { type: "button", onclick: () => void show(path.slice(0, path.lastIndexOf("/"))) }, icon("back"), ".."));
+		try {
+			const dir = await api.files(path);
+			for (const e of dir.entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name))) {
+				const full = `${path}/${e.name}`;
+				if (e.dir) list.appendChild(h("button", { type: "button", onclick: () => void show(full) }, icon("folder"), e.name));
+				else list.appendChild(h("a", { href: api.fileURL(full), target: "_blank", rel: "noopener" }, icon("file"), h("span", { class: "grow" }, e.name), h("span", { class: "muted small" }, `${Math.ceil(e.size / 1024)} KB`)));
+			}
+			if (!dir.entries.length) list.appendChild(h("div", { class: "muted", style: "padding:.5rem" }, "Nothing here yet."));
+		} catch (err) { list.appendChild(h("div", { class: "card warn" }, (err as Error).message)); }
+		body.appendChild(list);
+	};
+	void show(root);
+	return el;
+}

@@ -1,0 +1,224 @@
+package tui
+
+import (
+	"strings"
+	"time"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/snonux/assistants/internal/client"
+)
+
+// onRecord handles one record of the stream and asks for the next.
+func (m *Model) onRecord(msg recMsg) tea.Cmd {
+	if msg.gen != m.gen {
+		return nil
+	}
+	if msg.rec != nil && msg.rec.Type == "closed" {
+		return m.onClosed(msg.rec.Reason)
+	}
+	if msg.err != nil {
+		return m.connLost(msg.err)
+	}
+	cmds := []tea.Cmd{m.handleRecord(msg.rec)}
+	if m.conn != nil && m.gen == msg.gen {
+		cmds = append(cmds, m.readCmd())
+	}
+	m.refreshView(false)
+	return tea.Batch(cmds...)
+}
+
+// onClosed handles the server ending the stream: a deleted chat is
+// final, a lagging client reconnects at once and resumes.
+func (m *Model) onClosed(reason string) tea.Cmd {
+	if reason == "deleted" {
+		return m.chatGone("this chat was deleted")
+	}
+	m.attempt = 0
+	return m.connLost(errClosed)
+}
+
+type closedError struct{}
+
+func (closedError) Error() string { return "stream closed" }
+
+var errClosed error = closedError{}
+
+func (m *Model) handleRecord(rec *client.Record) tea.Cmd {
+	switch rec.Type {
+	case "history":
+		return m.onHistory(rec)
+	case "resumed":
+		return m.onResumed(rec)
+	case "ack":
+		m.tr.Ack(rec.ClientID, rec.Disposition)
+		delete(m.outbox, rec.ClientID)
+		return nil
+	case "error":
+		return m.onNoticeError(rec)
+	case "":
+		return m.onSeqEvent(rec)
+	}
+	return nil
+}
+
+// opened is the common part of both opening records.
+func (m *Model) opened(rec *client.Record) {
+	m.reconnecting, m.attempt = false, 0
+	m.openSeq, m.epoch = rec.LastSeq, rec.Epoch
+	m.setRunning(rec.Running, rec.RunStarted)
+	if rec.Model != "" {
+		m.chatModel = rec.Model
+	}
+}
+
+// onHistory replaces the transcript: a fresh open, or a reconnect to a
+// restarted server (a new epoch). The events of a run in flight follow
+// from their first one, so the event counter starts again.
+func (m *Model) onHistory(rec *client.Record) tea.Cmd {
+	m.opened(rec)
+	m.lastEv = 0
+	m.tr.Reset(rec.Entries)
+	m.tr.Running = rec.Running
+	return m.flushOutbox()
+}
+
+// onResumed keeps what the screen has: the events after lastEv follow.
+func (m *Model) onResumed(rec *client.Record) tea.Cmd {
+	m.opened(rec)
+	m.tr.Running = rec.Running
+	return m.flushOutbox()
+}
+
+// flushOutbox sends the prompts nobody has acknowledged yet. The server
+// answers a repeated client id with an ack and does not run it twice,
+// so this is safe after a reconnect.
+func (m *Model) flushOutbox() tea.Cmd {
+	var cmds []tea.Cmd
+	for _, it := range m.tr.Outstanding() {
+		if out, ok := m.outbox[it.ClientID]; ok {
+			cmds = append(cmds, m.sendPrompt(it.ClientID, out))
+		}
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m *Model) sendPrompt(clientID string, out outgoing) tea.Cmd {
+	conn := m.conn
+	if conn == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		_, err := conn.PromptAs(clientID, out.text, out.atts, false)
+		return sentMsg{err: err}
+	}
+}
+
+// onNoticeError is the server's answer to a command of ours that
+// failed (an error notice carrying a client id), or some other error.
+func (m *Model) onNoticeError(rec *client.Record) tea.Cmd {
+	if rec.ClientID == "" {
+		return m.setNotify(rec.Message, 8*time.Second)
+	}
+	msg := rec.Message
+	if rec.Code == "stopped" {
+		msg = "stopped before it was sent"
+	}
+	out, hadOut := m.outbox[rec.ClientID]
+	delete(m.outbox, rec.ClientID)
+	m.tr.FailSend(rec.ClientID, msg)
+	if hadOut && m.ta.Value() == "" {
+		m.ta.SetValue(out.text) // keep the user's words
+	}
+	return nil
+}
+
+// onSeqEvent handles {"seq":N,"event":{…}}. Events at or below the last
+// one seen are dropped: a resumed stream may repeat the edge.
+func (m *Model) onSeqEvent(rec *client.Record) tea.Cmd {
+	if rec.Seq <= m.lastEv {
+		return nil
+	}
+	m.lastEv = rec.Seq
+	return m.onEvent(DecodeEvent(rec.Event))
+}
+
+// onEvent applies one event to the transcript and to the screen state.
+func (m *Model) onEvent(ev Event) tea.Cmd {
+	var cmds []tea.Cmd
+	switch ev.Type {
+	case "starting":
+		if !m.starting && !m.running {
+			m.runStarted = m.now() // the clock of "waking…" starts now
+		}
+		m.starting = true
+		cmds = append(cmds, m.startTicker())
+	case "agent_start":
+		m.starting, m.fatal = false, ""
+		if !m.running {
+			m.setRunning(true, "")
+			cmds = append(cmds, m.startTicker())
+		}
+	case "agent_settled":
+		m.starting = false
+		m.setRunning(false, "")
+		cmds = append(cmds, m.loadChats(m.botID), m.loadBots(false))
+	case "model_changed":
+		m.chatModel = ev.Model
+		m.tr.Notice("model-"+ev.Model, "model: "+ev.Model)
+	case "dialog_closed":
+		if m.dlg != nil && m.dlg.id == ev.ID {
+			m.dlg, m.mode = nil, modeChat
+		}
+	case "error":
+		cmds = append(cmds, m.onFatal(ev))
+	case "extension_ui_request":
+		cmds = append(cmds, m.onExtensionUI(ev))
+	case "session_info_changed":
+		cmds = append(cmds, m.loadChats(m.botID))
+	}
+	res := m.tr.Apply(ev)
+	if len(res.Restored) > 0 {
+		m.restoreToComposer(res.Restored)
+	}
+	return tea.Batch(cmds...)
+}
+
+func (m *Model) setRunning(running bool, since string) {
+	m.running = running
+	m.tr.Running = running
+	if !running {
+		return
+	}
+	m.runStarted = m.now()
+	if t, err := time.Parse(time.RFC3339Nano, since); err == nil && since != "" {
+		m.runStarted = t
+	}
+}
+
+// restoreToComposer puts stopped, queued messages back for editing.
+func (m *Model) restoreToComposer(texts []string) {
+	joined := strings.Join(texts, "\n")
+	if cur := m.ta.Value(); cur != "" {
+		joined = cur + "\n" + joined
+	}
+	m.ta.SetValue(joined)
+	m.layout()
+}
+
+// onFatal shows an error event quietly: one line in the transcript and
+// the retry hint in the status line.
+func (m *Model) onFatal(ev Event) tea.Cmd {
+	text := ev.MessageText()
+	if text == "" {
+		text = ev.Code
+	}
+	if !ev.Fatal {
+		return m.setNotify(text, 8*time.Second)
+	}
+	m.fatal = text
+	m.starting = false
+	m.setRunning(false, "")
+	m.tr.Notice("fatal", "the assistant stopped: "+text)
+	return nil
+}

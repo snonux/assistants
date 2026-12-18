@@ -1,0 +1,212 @@
+// Package uploads takes the files a user attaches to a message.
+//
+// A file is stored in the agent's home (through the runner, which owns
+// the home) so the bot can open it with its tools. Images also go to
+// the model inline. Documents (PDF, docx, ...) are converted to text in
+// the agent container, the one without secrets, because document
+// parsers are a classic way in.
+package uploads
+
+import (
+	"encoding/base64"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"path"
+	"regexp"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/pirpc"
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+// MaxBytes caps one upload.
+const MaxBytes = 25 << 20
+
+// textSuffix marks the converted text next to a document.
+const textSuffix = ".extracted.txt"
+
+// Home is the runner's part: writing and converting inside the home.
+type Home interface {
+	Write(path string, data []byte) error
+	Convert(from, to string) error
+}
+
+// Upload describes a stored file.
+type Upload struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"` // image, text, document, file
+	Mime string `json:"mime"`
+	Size int64  `json:"size"`
+	// Extracted is set for a document: whether its text could be read.
+	// false usually means a scan without a text layer.
+	Extracted *bool `json:"extracted,omitempty"`
+}
+
+// Store saves and resolves uploads.
+type Store struct {
+	root      *os.Root // the home, read-only here
+	home      Home
+	agentHome string // the home's path as the bot sees it
+}
+
+// NewStore reads through root and writes through home. agentHome is
+// where the agent container mounts the home.
+func NewStore(root *os.Root, home Home, agentHome string) *Store {
+	return &Store{root: root, home: home, agentHome: agentHome}
+}
+
+var (
+	idRE     = regexp.MustCompile(`^[0-9a-f-]{36}$`)
+	unsafeRE = regexp.MustCompile(`[^A-Za-z0-9._-]+`)
+)
+
+// safeName keeps a file name's letters and extension and nothing that
+// means something to a shell or a path.
+func safeName(name string) string {
+	name = unsafeRE.ReplaceAllString(path.Base(strings.ReplaceAll(name, "\\", "/")), "_")
+	name = strings.TrimLeft(name, ".-_")
+	if len(name) > 100 {
+		name = name[len(name)-100:]
+	}
+	if name == "" {
+		name = "file"
+	}
+	return name
+}
+
+var documentExts = map[string]bool{".pdf": true, ".docx": true, ".odt": true, ".epub": true, ".rtf": true, ".html": true, ".htm": true}
+
+var imageTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
+
+// classify decides by content first: the name is the uploader's claim.
+func classify(name string, data []byte) (kind, mime string) {
+	mime = http.DetectContentType(data)
+	switch {
+	case imageTypes[mime]:
+		return "image", mime
+	case documentExts[strings.ToLower(path.Ext(name))]:
+		return "document", mime
+	case utf8.Valid(data):
+		return "text", "text/plain; charset=utf-8"
+	}
+	return "file", mime
+}
+
+// Save stores one upload and converts it if it is a document.
+func (s *Store) Save(name string, data []byte) (*Upload, error) {
+	if len(data) == 0 {
+		return nil, errors.New("the file is empty")
+	}
+	if len(data) > MaxBytes {
+		return nil, fmt.Errorf("the file is larger than %d MB", MaxBytes>>20)
+	}
+	up := &Upload{ID: bots.NewID(), Name: safeName(name), Size: int64(len(data))}
+	up.Kind, up.Mime = classify(up.Name, data)
+	file := path.Join("uploads", up.ID, up.Name)
+	if err := s.home.Write(file, data); err != nil {
+		return nil, err
+	}
+	if up.Kind == "document" {
+		// A failed conversion is not a failed upload: the bot still has
+		// the file and tools of its own to try.
+		ok := s.home.Convert(file, file+textSuffix) == nil
+		if ok {
+			st, err := s.root.Stat(file + textSuffix)
+			ok = err == nil && st.Size() > 0
+		}
+		up.Extracted = &ok
+	}
+	return up, nil
+}
+
+// find returns an upload's file name (not the converted text).
+func (s *Store) find(id string) (string, bool, error) {
+	if !idRE.MatchString(id) {
+		return "", false, fmt.Errorf("bad attachment id %q", id)
+	}
+	entries, err := fs.ReadDir(s.root.FS(), path.Join("uploads", id))
+	if err != nil {
+		return "", false, fmt.Errorf("attachment %s not found", id)
+	}
+	name, hasText := "", false
+	for _, e := range entries {
+		if strings.HasSuffix(e.Name(), textSuffix) {
+			hasText = true
+		} else if !strings.Contains(e.Name(), ".tmp-") {
+			name = e.Name()
+		}
+	}
+	if name == "" {
+		return "", false, fmt.Errorf("attachment %s not found", id)
+	}
+	return name, hasText, nil
+}
+
+// Open returns an upload for download: its name, type and content.
+func (s *Store) Open(id string) (*Upload, []byte, error) {
+	name, _, err := s.find(id)
+	if err != nil {
+		return nil, nil, fs.ErrNotExist
+	}
+	data, err := s.read(path.Join("uploads", id, name))
+	if err != nil {
+		return nil, nil, err
+	}
+	up := &Upload{ID: id, Name: name, Size: int64(len(data))}
+	up.Kind, up.Mime = classify(name, data)
+	return up, data, nil
+}
+
+// Attach turns attachment ids into the prompt pi gets: the user's text
+// with a note that names each file, plus the images inline. A model
+// without vision gets no image and is told so: it would otherwise
+// describe a picture it never saw. The note's format is parsed again by
+// sessions.Lean, which gives it to the clients as data.
+func (s *Store) Attach(text string, ids []string, vision bool) (string, []pirpc.Image, error) {
+	var notes []string
+	var images []pirpc.Image
+	for _, id := range ids {
+		name, hasText, err := s.find(id)
+		if err != nil {
+			return "", nil, err
+		}
+		rel := path.Join("uploads", id, name)
+		full := path.Join(s.agentHome, rel)
+		data, err := s.read(rel)
+		if err != nil {
+			return "", nil, err
+		}
+		kind, mime := classify(name, data)
+		switch {
+		case kind == "image" && !vision:
+			notes = append(notes, fmt.Sprintf("- %s (image; your current model cannot see images: say so, do not guess what it shows)", full))
+		case kind == "image":
+			images = append(images, pirpc.Image{Type: "image", Data: base64.StdEncoding.EncodeToString(data), MimeType: mime})
+			notes = append(notes, fmt.Sprintf("- %s (image, shown to you with this message)", full))
+		case hasText:
+			notes = append(notes, fmt.Sprintf("- %s (its text is in %s)", full, full+textSuffix))
+		default:
+			notes = append(notes, "- "+full)
+		}
+	}
+	if len(notes) > 0 {
+		text = strings.TrimSpace(text + "\n\n" + sessions.NoteStart + strings.Join(notes, "\n") + "]")
+	}
+	return text, images, nil
+}
+
+func (s *Store) read(rel string) ([]byte, error) {
+	f, err := s.root.Open(rel)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	return io.ReadAll(io.LimitReader(f, MaxBytes+1))
+}

@@ -1,0 +1,61 @@
+{{- if .Values.networkPolicy.enabled }}
+# The pod's fence. Egress: DNS, and the internet without the private,
+# link-local and carrier-grade ranges. That keeps a bot's curl and
+# web_fetch off the LAN, off other pods and off the Kubernetes API,
+# while the LLM providers and the web stay reachable. Ingress: only the
+# server port; the LLM proxy listens on the pod's loopback.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "assistants.name" . }}
+  labels:
+    {{- include "assistants.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "assistants.labels" . | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - ports:
+        - {protocol: TCP, port: 8080}
+      {{- with .Values.networkPolicy.ingressFrom }}
+      from:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ .Values.networkPolicy.dnsNamespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml .Values.networkPolicy.dnsPodLabels | nindent 14 }}
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    - to:
+        - ipBlock:
+            cidr: 0.0.0.0/0
+            except:
+              - 10.0.0.0/8
+              - 172.16.0.0/12
+              - 192.168.0.0/16
+              - 169.254.0.0/16
+              - 100.64.0.0/10
+              - 127.0.0.0/8
+              {{- range .Values.networkPolicy.blockedCIDRs }}
+              {{- if not (contains ":" .) }}
+              - {{ . }}
+              {{- end }}
+              {{- end }}
+        - ipBlock:
+            cidr: ::/0
+            except:
+              - fc00::/7
+              - fe80::/10
+              {{- range .Values.networkPolicy.blockedCIDRs }}
+              {{- if contains ":" . }}
+              - {{ . }}
+              {{- end }}
+              {{- end }}
+{{- end }}

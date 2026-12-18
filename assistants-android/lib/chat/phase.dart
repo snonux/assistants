@@ -1,0 +1,78 @@
+/// What a chat is doing while an answer is on its way, for the status
+/// line under it.
+library;
+
+import '../models/json.dart';
+
+enum PhaseKind { idle, sending, waking, reading, thinking, tool, streaming, compacting, retrying }
+
+class Phase {
+  const Phase(this.kind, {this.tool = '', this.args = const {}, this.seconds = 0});
+
+  static const idle = Phase(PhaseKind.idle);
+
+  final PhaseKind kind;
+
+  /// tool: the tool that runs, and its arguments.
+  final String tool;
+  final Json args;
+
+  /// reading: the simulated prefill's estimate; retrying: the wait.
+  final int seconds;
+
+  /// The status line's text; empty while the answer streams in, since
+  /// the text itself shows progress then.
+  String label(String bot) => switch (kind) {
+        PhaseKind.idle || PhaseKind.streaming => '',
+        PhaseKind.sending => 'Sending…',
+        PhaseKind.waking => 'Waking $bot…',
+        PhaseKind.reading => 'Reading the conversation, about $seconds s',
+        PhaseKind.thinking => 'Thinking…',
+        PhaseKind.tool => toolPhase(tool, args),
+        PhaseKind.compacting => 'Summarising earlier messages…',
+        PhaseKind.retrying => 'The provider is busy, trying again in $seconds s…',
+      };
+}
+
+/// The status line while a tool runs.
+String toolPhase(String name, Json args) {
+  switch (name) {
+    case 'web_search':
+      return 'Searching the web…';
+    case 'web_fetch':
+      return 'Reading a page…';
+    case 'bash':
+      return 'Running a command…';
+    case 'read':
+    case 'grep':
+    case 'find':
+    case 'ls':
+      return 'Reading files…';
+    case 'write':
+    case 'edit':
+      return isMemoryPath(str(args, 'path')) ? 'Remembering…' : 'Writing…';
+  }
+  return 'Working…';
+}
+
+/// Whether [path] is the bot's memory: MEMORY.md or a file under memory/,
+/// relative to the bot's directory or absolute.
+bool isMemoryPath(String path) {
+  final p = path.replaceAll('\\', '/');
+  return p == 'MEMORY.md' ||
+      p.endsWith('/MEMORY.md') ||
+      p.startsWith('memory/') ||
+      p.startsWith('./memory/') ||
+      p.contains('/memory/');
+}
+
+/// The simulated models report their pacing as a status line, e.g.
+/// "sim M5 Max 64GB | ctx 1K | cached 0 | prefill ~24s". The estimate in
+/// seconds, or null when the text has none (it changes to a speed report
+/// once tokens flow).
+int? prefillSeconds(String statusText) {
+  final m = RegExp(r'prefill ~\s*([0-9]+(?:\.[0-9]+)?)\s*s').firstMatch(statusText);
+  if (m == null) return null;
+  final s = double.parse(m.group(1)!).round();
+  return s < 1 ? 1 : s;
+}

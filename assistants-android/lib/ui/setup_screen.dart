@@ -1,0 +1,175 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../net/endpoint.dart';
+import '../net/server_check.dart';
+import '../state/providers.dart';
+import '../storage/store.dart';
+
+/// The server's address, the reverse proxy's login and the app token.
+/// "Test" runs the three-step check; Save stores without it, so a server
+/// that is down today can still be set up.
+class SetupScreen extends ConsumerStatefulWidget {
+  const SetupScreen({super.key, this.firstRun = false});
+
+  /// Shown instead of the home screen: no back button, and saving shows
+  /// the bots in its place.
+  final bool firstRun;
+
+  @override
+  ConsumerState<SetupScreen> createState() => _SetupScreenState();
+}
+
+class _SetupScreenState extends ConsumerState<SetupScreen> {
+  final _form = GlobalKey<FormState>();
+  late final ServerSettings? _saved = ref.read(serverProvider);
+  late final _url = TextEditingController(text: _saved?.url);
+  late final _user = TextEditingController(text: _saved?.username);
+  late final _password = TextEditingController(text: _saved?.password);
+  late final _token = TextEditingController(text: _saved?.token);
+  bool _testing = false;
+  bool _showSecrets = false;
+  CheckResult? _result;
+
+  @override
+  void dispose() {
+    for (final c in [_url, _user, _password, _token]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  ServerSettings _settings() => ServerSettings(
+        url: normalizeBaseUrl(_url.text).toString(),
+        username: _user.text.trim(),
+        password: _password.text,
+        token: _token.text.trim(),
+      );
+
+  Future<void> _test() async {
+    if (!_form.currentState!.validate()) return;
+    setState(() {
+      _testing = true;
+      _result = null;
+    });
+    CheckResult result;
+    try {
+      result = await checkServer(_settings().endpoint, ref.read(transportProvider));
+    } on Object catch (e) {
+      // Never leave the form stuck on "Testing…".
+      result = CheckResult(false, 'Connection error ($e)');
+    }
+    if (mounted) {
+      setState(() {
+        _testing = false;
+        _result = result;
+      });
+    }
+  }
+
+  Future<void> _save() async {
+    if (!_form.currentState!.validate()) return;
+    await ref.read(serverProvider.notifier).save(_settings());
+    ref.invalidate(botsProvider);
+    ref.invalidate(infoProvider);
+    ref.invalidate(modelsProvider);
+    if (mounted && !widget.firstRun) Navigator.of(context).pop();
+  }
+
+  void _edited(String _) {
+    if (_result != null) setState(() => _result = null);
+  }
+
+  Widget _secret(TextEditingController c, String label, {String? helper}) => TextFormField(
+        controller: c,
+        obscureText: !_showSecrets,
+        autocorrect: false,
+        enableSuggestions: false,
+        onChanged: _edited,
+        decoration: InputDecoration(
+          labelText: label,
+          helperText: helper,
+          suffixIcon: IconButton(
+            tooltip: _showSecrets ? 'Hide secrets' : 'Show secrets',
+            icon: Icon(_showSecrets ? Icons.visibility_off : Icons.visibility),
+            onPressed: () => setState(() => _showSecrets = !_showSecrets),
+          ),
+        ),
+      );
+
+  List<Widget> _fields() => [
+        TextFormField(
+          controller: _url,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          onChanged: (v) => setState(() => _result = null),
+          validator: (v) => validateServerUrl(v ?? ''),
+          decoration: const InputDecoration(labelText: 'Server address', hintText: 'https://bots.example.org'),
+        ),
+        _secret(_token, 'App token', helper: 'From the server\'s configuration'),
+        const SizedBox(height: 16),
+        Text('Reverse proxy login (optional)', style: Theme.of(context).textTheme.titleSmall),
+        TextFormField(
+          controller: _user,
+          autocorrect: false,
+          enableSuggestions: false,
+          onChanged: _edited,
+          decoration: const InputDecoration(labelText: 'User name'),
+        ),
+        _secret(_password, 'Password'),
+      ];
+
+  @override
+  Widget build(BuildContext context) {
+    final result = _result;
+    return Scaffold(
+      appBar: AppBar(title: const Text('Server'), automaticallyImplyLeading: !widget.firstRun),
+      body: Form(
+        key: _form,
+        child: ListView(padding: const EdgeInsets.all(16), children: [
+          if (widget.firstRun)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 8),
+              child: Text('Connect the app to your assistants server.'),
+            ),
+          ..._fields(),
+          const SizedBox(height: 16),
+          if (_url.text.trim().startsWith('http://'))
+            const _Notice(Icons.lock_open, 'http:// sends your token and messages unencrypted.', warn: true),
+          if (result != null) _Notice(result.ok ? Icons.check_circle_outline : Icons.error_outline, result.message, warn: !result.ok),
+          Row(children: [
+            OutlinedButton(onPressed: _testing ? null : _test, child: Text(_testing ? 'Testing…' : 'Test')),
+            const SizedBox(width: 12),
+            FilledButton(onPressed: _testing ? null : _save, child: const Text('Save')),
+          ]),
+        ]),
+      ),
+    );
+  }
+}
+
+class _Notice extends StatelessWidget {
+  const _Notice(this.icon, this.text, {this.warn = false});
+  final IconData icon;
+  final String text;
+  final bool warn;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 16),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Icon(icon, color: warn ? scheme.error : scheme.primary),
+        const SizedBox(width: 12),
+        Expanded(child: Text(text)),
+      ]),
+    );
+  }
+}
+
+/// Opens the setup screen from the home screen's menu.
+void openSetup(BuildContext context) =>
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const SetupScreen())));

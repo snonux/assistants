@@ -1,0 +1,61 @@
+package cli
+
+import (
+	"context"
+	"errors"
+	"net"
+
+	"github.com/snonux/assistants/internal/client"
+)
+
+// Exit codes of the one-shot commands. Scripts rely on them, so they
+// are part of the interface: `assistants ask` can be told apart a bad
+// call, a bad token and a dead server without parsing messages.
+const (
+	exitOK          = 0
+	exitError       = 1   // the request failed or the bot answered with an error
+	exitUsage       = 2   // the command line is wrong
+	exitAuth        = 3   // the server refused the credentials (401, 403)
+	exitUnreachable = 4   // no connection to the server
+	exitTimeout     = 124 // --timeout ran out (the same code as timeout(1))
+	exitInterrupted = 130 // Ctrl-C (128 + SIGINT)
+)
+
+// usageError is a mistake in the command line.
+type usageError struct{ msg string }
+
+func (e *usageError) Error() string { return e.msg }
+
+func usagef(msg string) error { return &usageError{msg: msg} }
+
+var (
+	errInterrupted = errors.New("interrupted")
+	errTimeout     = errors.New("timed out")
+)
+
+// exitCode maps an error to the process exit code.
+func exitCode(err error) int {
+	var (
+		usage  *usageError
+		apiErr *client.Error
+		netErr net.Error
+	)
+	switch {
+	case err == nil:
+		return exitOK
+	case errors.As(err, &usage):
+		return exitUsage
+	case errors.Is(err, errInterrupted), errors.Is(err, context.Canceled):
+		return exitInterrupted
+	case errors.Is(err, errTimeout), errors.Is(err, context.DeadlineExceeded):
+		return exitTimeout
+	case errors.As(err, &apiErr):
+		if apiErr.Status == 401 || apiErr.Status == 403 {
+			return exitAuth
+		}
+		return exitError
+	case errors.As(err, &netErr):
+		return exitUnreachable
+	}
+	return exitError
+}

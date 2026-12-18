@@ -1,0 +1,442 @@
+/// One open chat: its stream connection, the transcript it feeds, and
+/// the messages on their way. Keeps the three together across lost
+/// connections (docs/API.md, "Stream").
+library;
+
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:clock/clock.dart';
+import 'package:flutter/foundation.dart';
+
+import '../models/catalog.dart';
+import '../models/chat.dart';
+import '../models/json.dart';
+import '../net/api.dart';
+import '../net/transport.dart';
+import 'outbox.dart';
+import 'phase.dart';
+import 'transcript.dart';
+
+enum LinkState {
+  /// A new chat that exists only in the app until its first message.
+  draft,
+  connecting,
+  live,
+
+  /// The link dropped; a new attempt is scheduled or running.
+  reconnecting,
+
+  /// The chat was deleted, or cannot be opened.
+  gone,
+}
+
+/// Waits between reconnect attempts; the last one repeats.
+const reconnectDelays = [
+  Duration.zero,
+  Duration(seconds: 1),
+  Duration(seconds: 2),
+  Duration(seconds: 4),
+  Duration(seconds: 8),
+  Duration(seconds: 15),
+];
+
+/// The server pings every 25 s; nothing for this long means a dead link
+/// (a phone back from sleep keeps a socket that looks open).
+const heartbeatTimeout = Duration(seconds: 60);
+
+/// Something for the screen to show once: a notice, a dialog, text for
+/// the composer.
+sealed class SessionSignal {
+  const SessionSignal();
+}
+
+class ShowEffect extends SessionSignal {
+  const ShowEffect(this.effect);
+  final Effect effect;
+}
+
+/// Text that goes back into the composer (stopped or cleared messages).
+class RestoreText extends SessionSignal {
+  const RestoreText(this.text);
+  final String text;
+}
+
+class ChatGone extends SessionSignal {
+  const ChatGone(this.message);
+  final String message;
+}
+
+class ChatSession extends ChangeNotifier {
+  ChatSession({
+    required this.api,
+    required this.botId,
+    this.chatId,
+    DateTime Function()? now,
+  })  : _now = now ?? clock.now,
+        transcript = Transcript(now: now) {
+    link = chatId == null ? LinkState.draft : LinkState.connecting;
+  }
+
+  final ApiClient api;
+  final String botId;
+  final DateTime Function() _now;
+  final Transcript transcript;
+
+  /// Null while the chat is a draft.
+  String? chatId;
+  late LinkState link;
+
+  /// The last connection failure, shown while reconnecting.
+  String? error;
+
+  final outbox = <Outgoing>[];
+
+  /// The model to set when the draft becomes a chat.
+  String? draftModel;
+
+  int seq = 0;
+  String epoch = '';
+
+  final _signals = StreamController<SessionSignal>.broadcast();
+  Stream<SessionSignal> get signals => _signals.stream;
+
+  WireSocket? _socket;
+  StreamSubscription<String>? _sub;
+  Timer? _retry;
+  Timer? _heartbeat;
+  int _attempt = 0;
+  int _generation = 0;
+  bool _disposed = false;
+  bool _opened = false;
+
+  /// Whether the server took the last connection's opening: messages
+  /// are only sent after it.
+  bool get isOpen => _opened && link == LinkState.live;
+
+  /// An answer is on its way: a run, or a message not yet taken.
+  bool get busy => transcript.running || outbox.any((o) => o.state == SendState.sending);
+
+  /// The status line's phase: "Sending…" until a run takes over.
+  Phase get phase {
+    if (transcript.running) return transcript.phase;
+    if (outbox.any((o) => o.state == SendState.sending)) return const Phase(PhaseKind.sending);
+    return Phase.idle;
+  }
+
+  DateTime get phaseSince {
+    if (transcript.running) return transcript.phaseSince;
+    final sending = outbox.where((o) => o.state == SendState.sending);
+    return sending.isEmpty ? _now() : sending.first.at;
+  }
+
+  void start() {
+    if (chatId != null) unawaited(_connect());
+  }
+
+  /// Sends a message; a draft first becomes a chat on the server.
+  Future<void> send(String text, {List<Attachment> attachments = const []}) async {
+    final o = Outgoing(text, attachments: attachments, at: _now());
+    outbox.add(o);
+    _changed();
+    if (chatId == null) return _createChat();
+    _transmit(o);
+  }
+
+  Future<void> _createChat() async {
+    if (link == LinkState.connecting) return; // the first send already creates it
+    link = LinkState.connecting;
+    try {
+      final chat = await api.createChat(botId);
+      chatId = chat.id;
+      final model = draftModel;
+      if (model != null) await api.setChatModel(botId, chat.id, model);
+    } on ApiException catch (e) {
+      link = LinkState.draft;
+      for (final o in outbox) {
+        o.state = SendState.failed;
+        o.error = e.message;
+      }
+      return _changed();
+    }
+    if (_disposed) return;
+    unawaited(_connect());
+  }
+
+  void _transmit(Outgoing o) {
+    o.state = SendState.sending;
+    if (isOpen) _socket?.send(jsonEncode(o.toPrompt()));
+  }
+
+  /// Sends a failed message again, with its own client_id.
+  void retry(Outgoing o) {
+    o.error = '';
+    if (chatId == null) {
+      o.state = SendState.sending;
+      unawaited(_createChat());
+    } else {
+      _transmit(o);
+    }
+    _changed();
+  }
+
+  /// Stop: the run ends and the queue is cleared.
+  void abort() => _command({'type': 'abort'});
+
+  void answerDialog(String id, {String? value, bool? confirmed, bool cancelled = false}) => _command({
+        'type': 'dialog',
+        'id': id,
+        if (cancelled) 'cancelled': true else if (confirmed != null) 'confirmed': confirmed else 'value': value ?? '',
+      });
+
+  void _command(Json message) {
+    if (isOpen) _socket?.send(jsonEncode(message));
+  }
+
+  /// The app is back in the foreground, where Android may have cut the
+  /// socket meanwhile. A waiting reconnect happens now instead of after
+  /// its backoff; a link that looks alive must answer a ping within a few
+  /// seconds or is replaced.
+  void reconnectNow() {
+    if (_disposed || chatId == null) return;
+    if (link == LinkState.reconnecting) {
+      _attempt = 0;
+      unawaited(_connect());
+    } else if (isOpen) {
+      _command({'type': 'ping'});
+      _beat(const Duration(seconds: 5));
+    }
+  }
+
+  Future<void> _connect() async {
+    final generation = ++_generation;
+    _retry?.cancel();
+    _opened = false;
+    if (link != LinkState.reconnecting) link = LinkState.connecting;
+    _changed();
+    try {
+      final socket = await api.openStream(botId, chatId!, since: seq, epoch: epoch);
+      if (generation != _generation || _disposed) {
+        unawaited(socket.close());
+        return;
+      }
+      _attach(socket, generation);
+    } on ApiException catch (e) {
+      if (generation != _generation || _disposed) return;
+      _lost(e.message);
+    }
+  }
+
+  void _attach(WireSocket socket, int generation) {
+    _socket = socket;
+    link = LinkState.live;
+    error = null;
+    _beat();
+    _sub = socket.messages.listen(
+      (text) => _onText(text, generation),
+      onDone: () => _onDone(generation),
+      onError: (Object _) => _onDone(generation),
+    );
+    _changed();
+  }
+
+  void _onDone(int generation) {
+    if (generation != _generation || _disposed || link == LinkState.gone) return;
+    _lost('Connection lost');
+  }
+
+  void _lost(String why) {
+    _drop();
+    error = why;
+    link = LinkState.reconnecting;
+    final delay = reconnectDelays[_attempt < reconnectDelays.length ? _attempt : reconnectDelays.length - 1];
+    _attempt++;
+    _retry = Timer(delay, () => unawaited(_connect()));
+    _changed();
+  }
+
+  void _drop() {
+    _generation++;
+    _heartbeat?.cancel();
+    unawaited(_sub?.cancel());
+    _sub = null;
+    final s = _socket;
+    _socket = null;
+    _opened = false;
+    if (s != null) unawaited(s.close());
+  }
+
+  /// Restarts the silence timer; any record from the server resets it.
+  void _beat([Duration timeout = heartbeatTimeout]) {
+    _heartbeat?.cancel();
+    _heartbeat = Timer(timeout, () => _lost('No word from the server'));
+  }
+
+  void _onText(String text, int generation) {
+    if (generation != _generation || _disposed) return;
+    _beat();
+    final Object? decoded;
+    try {
+      decoded = jsonDecode(text);
+    } on FormatException {
+      return;
+    }
+    if (decoded is! Json) return;
+    _record(decoded);
+  }
+
+  void _record(Json rec) {
+    if (rec['event'] is Json) return _event(rec);
+    switch (str(rec, 'type')) {
+      case 'history':
+        _history(rec);
+      case 'resumed':
+        _resumed(rec);
+      case 'ack':
+        _ack(rec);
+      case 'error':
+        _commandError(rec);
+      case 'closed':
+        _closed(str(rec, 'reason'));
+      default:
+        return; // ping, pong
+    }
+    _changed();
+  }
+
+  void _history(Json rec) {
+    final chat = ChatInfo.fromJson(obj(rec, 'chat'));
+    final running = flag(rec, 'running');
+    transcript.loadHistory(objects(rec, 'entries'),
+        running: running, model: str(rec, 'model'), name: chat.name, runStarted: time(rec, 'run_started'));
+    // The opening's seq is the last event sent so far; the run in
+    // flight's events (all at or below it) follow as the replay and
+    // raise seq as they are applied. Without a run there is no replay.
+    seq = running ? 0 : integer(rec, 'seq');
+    _opening(rec);
+    _forgetDelivered();
+  }
+
+  /// The client keeps what it has; the replay continues right after its
+  /// seq, so seq stays as it is. The model comes along because a change
+  /// made while this client was away is not in the replay of a run.
+  void _resumed(Json rec) {
+    transcript.running = flag(rec, 'running');
+    transcript.model = str(rec, 'model', transcript.model);
+    _opening(rec);
+  }
+
+  /// Keeps the epoch for the next reconnect, and sends what waited for
+  /// the connection, with the same client_ids.
+  void _opening(Json rec) {
+    epoch = str(rec, 'epoch');
+    _attempt = 0;
+    _opened = true;
+    for (final o in outbox.where((o) => o.state == SendState.sending)) {
+      _socket?.send(jsonEncode(o.toPrompt()));
+    }
+  }
+
+  /// After a full history (a new epoch: the server restarted) the
+  /// messages that were started are in it, or lost with the run.
+  void _forgetDelivered() {
+    final users = transcript.messages.where((m) => m.role == 'user').map((m) => m.text.trim()).toSet();
+    outbox.removeWhere((o) =>
+        (o.state == SendState.sent && !transcript.running) ||
+        ((o.state == SendState.sent || o.state == SendState.queued) && users.contains(o.text.trim())));
+  }
+
+  void _event(Json rec) {
+    final n = integer(rec, 'seq');
+    if (n != 0 && n <= seq) return; // seen before this reconnect
+    if (n != 0) seq = n;
+    for (final effect in transcript.apply(obj(rec, 'event'))) {
+      _effect(effect);
+    }
+    _changed();
+  }
+
+  void _effect(Effect effect) {
+    switch (effect) {
+      case UserArrived(:final msg, :final clientId):
+        final o = matchArrived(outbox, msg.text, clientId: clientId);
+        if (o == null) break;
+        outbox.remove(o);
+        if (o.text.trim() != msg.text.trim()) msg.typed = o.text;
+      case QueueCleared(:final texts):
+        outbox.removeWhere((o) => o.state == SendState.queued);
+        if (texts.isNotEmpty) _signals.add(RestoreText(texts.join('\n\n')));
+      case RunSettled():
+        // Started messages that produced no user message (an extension
+        // took them) have nothing left to wait for.
+        outbox.removeWhere((o) => o.state == SendState.sent);
+      default:
+        _signals.add(ShowEffect(effect));
+    }
+  }
+
+  void _ack(Json rec) {
+    final o = _byClientId(str(rec, 'client_id'));
+    if (o == null) return;
+    switch (str(rec, 'disposition')) {
+      case 'started':
+        o.state = SendState.sent;
+      case 'queued':
+        o.state = SendState.queued;
+      default: // handled, builtin: no run follows
+        outbox.remove(o);
+    }
+  }
+
+  void _commandError(Json rec) {
+    final message = str(rec, 'message', 'The server refused the message');
+    final o = _byClientId(str(rec, 'client_id'));
+    if (o == null) {
+      _signals.add(ShowEffect(Notice(message, level: 'error')));
+      return;
+    }
+    if (str(rec, 'code') == 'stopped') {
+      // Stop cancelled it on its way: its text goes back to the composer.
+      outbox.remove(o);
+      _signals.add(RestoreText(o.text));
+      return;
+    }
+    o.state = SendState.failed;
+    o.error = message;
+  }
+
+  void _closed(String reason) {
+    if (reason == 'deleted') {
+      _drop();
+      link = LinkState.gone;
+      _signals.add(const ChatGone('This chat was deleted.'));
+      return;
+    }
+    // "lagging": this client fell behind; resume from the last seq.
+    _drop();
+    _attempt = 0;
+    unawaited(_connect());
+  }
+
+  Outgoing? _byClientId(String id) {
+    for (final o in outbox) {
+      if (o.clientId == id) return o;
+    }
+    return null;
+  }
+
+  ChatInfo get info => ChatInfo(id: chatId ?? '', name: transcript.name, model: transcript.model);
+
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _retry?.cancel();
+    _drop();
+    unawaited(_signals.close());
+    super.dispose();
+  }
+}

@@ -1,0 +1,139 @@
+// Small DOM helpers. Everything the UI shows is built with these from
+// text nodes and elements, never from HTML strings: chat messages, file
+// names and tool output come from models and web pages, and must not be
+// able to become markup.
+
+type Child = Node | string | null | undefined | false;
+type Attrs = Record<string, string | number | boolean | EventListener | null | undefined>;
+
+// h creates an element. Attributes starting with "on" are listeners;
+// "class" sets the class; true/false toggle boolean attributes.
+export function h<K extends keyof HTMLElementTagNameMap>(tag: K, attrs: Attrs = {}, ...children: Child[]): HTMLElementTagNameMap[K] {
+	const el = document.createElement(tag);
+	for (const [key, value] of Object.entries(attrs)) {
+		if (value === null || value === undefined || value === false) continue;
+		if (key.startsWith("on") && typeof value === "function") {
+			el.addEventListener(key.slice(2), value);
+		} else if (value === true) {
+			el.setAttribute(key, "");
+		} else {
+			el.setAttribute(key, String(value));
+		}
+	}
+	add(el, ...children);
+	return el;
+}
+
+export function add(parent: Node, ...children: Child[]): void {
+	for (const child of children) {
+		if (child === null || child === undefined || child === false) continue;
+		parent.appendChild(typeof child === "string" ? document.createTextNode(child) : child);
+	}
+}
+
+export function clear(el: Element): void {
+	el.replaceChildren();
+}
+
+export function $(selector: string, root: ParentNode = document): HTMLElement {
+	const el = root.querySelector<HTMLElement>(selector);
+	if (!el) throw new Error(`missing element ${selector}`);
+	return el;
+}
+
+// icon returns one of the inline SVG icons. The paths are constants of
+// this file, so innerHTML sees no outside data here.
+const ICONS: Record<string, string> = {
+	send: '<path d="M3 11.5 21 3l-8.5 18-2.2-7.3z"/>',
+	stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+	plus: '<path d="M12 5v14M5 12h14"/>',
+	back: '<path d="m15 5-7 7 7 7"/>',
+	clip: '<path d="M20 11.5 12 19.5a5 5 0 0 1-7-7l8.5-8.5a3.5 3.5 0 0 1 5 5L10 17.5a2 2 0 0 1-3-3l7.5-7.5"/>',
+	camera: '<path d="M4 8h3l2-2.5h6L17 8h3v11H4z"/><circle cx="12" cy="13" r="3.5"/>',
+	copy: '<rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/>',
+	edit: '<path d="M4 20h4L19 9l-4-4L4 16z"/>',
+	trash: '<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
+	search: '<circle cx="11" cy="11" r="6"/><path d="m20 20-4.5-4.5"/>',
+	menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
+	brain: '<path d="M9 4a3 3 0 0 0-3 3 3 3 0 0 0-2 5 3 3 0 0 0 2 5 3 3 0 0 0 6 0V7a3 3 0 0 0-3-3zM15 4a3 3 0 0 1 3 3 3 3 0 0 1 2 5 3 3 0 0 1-2 5 3 3 0 0 1-6 0"/>',
+	folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+	file: '<path d="M7 3h7l5 5v13H7z"/><path d="M14 3v5h5"/>',
+	gear: '<circle cx="12" cy="12" r="3"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M5.6 18.4l2.1-2.1M16.3 7.7l2.1-2.1"/>',
+	down: '<path d="m6 9 6 6 6-6"/>',
+	retry: '<path d="M4 12a8 8 0 1 0 2.5-5.8M4 4v5h5"/>',
+	check: '<path d="m5 12 5 5 9-10"/>',
+	close: '<path d="M6 6l12 12M18 6 6 18"/>',
+	tool: '<path d="M14 6a4 4 0 0 0 5 5l-9 9-4-4 9-9a4 4 0 0 1-1-1z"/>',
+	globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+	mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+};
+
+export function icon(name: string, label?: string): SVGElement {
+	const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+	svg.setAttribute("viewBox", "0 0 24 24");
+	svg.setAttribute("class", "icon");
+	svg.setAttribute("fill", "none");
+	svg.setAttribute("stroke", "currentColor");
+	svg.setAttribute("stroke-width", "2");
+	svg.setAttribute("stroke-linecap", "round");
+	svg.setAttribute("stroke-linejoin", "round");
+	if (label) {
+		svg.setAttribute("role", "img");
+		svg.setAttribute("aria-label", label);
+	} else {
+		svg.setAttribute("aria-hidden", "true");
+	}
+	svg.innerHTML = ICONS[name] ?? "";
+	return svg;
+}
+
+// button with an icon and an accessible name.
+export function iconButton(name: string, label: string, onclick: EventListener, cls = ""): HTMLButtonElement {
+	const b = h("button", { class: `icon-button ${cls}`.trim(), type: "button", title: label, "aria-label": label, onclick });
+	b.appendChild(icon(name));
+	return b;
+}
+
+// toast shows a short notice at the bottom; an optional action button
+// (for example "Undo") stays as long as the notice does.
+export function toast(message: string, action?: { label: string; run: () => void }, ms = 5000): void {
+	let host = document.querySelector<HTMLElement>("#toasts");
+	if (!host) {
+		host = h("div", { id: "toasts", role: "status", "aria-live": "polite" });
+		document.body.appendChild(host);
+	}
+	const t = h("div", { class: "toast" }, message);
+	if (action) {
+		t.appendChild(h("button", { type: "button", onclick: () => { action.run(); t.remove(); } }, action.label));
+	}
+	host.appendChild(t);
+	setTimeout(() => t.remove(), ms);
+}
+
+// confirmDialog asks before something destructive.
+export function confirmDialog(title: string, text: string, okLabel: string): Promise<boolean> {
+	return new Promise((resolve) => {
+		const dialog = h("dialog", { class: "confirm" });
+		const done = (value: boolean) => { dialog.close(); dialog.remove(); resolve(value); };
+		add(dialog,
+			h("h2", {}, title), h("p", {}, text),
+			h("div", { class: "row end" },
+				h("button", { type: "button", onclick: () => done(false) }, "Cancel"),
+				h("button", { type: "button", class: "danger", onclick: () => done(true) }, okLabel)));
+		dialog.addEventListener("cancel", () => done(false));
+		document.body.appendChild(dialog);
+		dialog.showModal();
+	});
+}
+
+// relativeTime: "now", "5 min", "3 h", "Tue", "12 Mar".
+export function relativeTime(iso: string): string {
+	const then = new Date(iso);
+	const mins = Math.floor((Date.now() - then.getTime()) / 60000);
+	if (Number.isNaN(mins)) return "";
+	if (mins < 1) return "now";
+	if (mins < 60) return `${mins} min`;
+	if (mins < 24 * 60) return `${Math.floor(mins / 60)} h`;
+	if (mins < 7 * 24 * 60) return then.toLocaleDateString(undefined, { weekday: "short" });
+	return then.toLocaleDateString(undefined, { day: "numeric", month: "short" });
+}

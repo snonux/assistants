@@ -1,0 +1,485 @@
+package cli
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/signal"
+	"strings"
+	"time"
+
+	"github.com/charmbracelet/lipgloss"
+	"golang.org/x/term"
+
+	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/client"
+	"github.com/snonux/assistants/internal/tui"
+)
+
+// Timings of an ask run.
+const (
+	// handledGrace is how long to keep reading after a command was
+	// "handled" or "builtin": its notify text may arrive just after the ack.
+	handledGrace = 300 * time.Millisecond
+	// abortGrace is how long to wait for agent_settled after an abort
+	// before giving up (the timeout case; Ctrl-C twice exits at once).
+	abortGrace  = 5 * time.Second
+	maxResumes  = 3
+	simStatusID = "mac-studio-sim"
+)
+
+// askRun is one `assistants ask` invocation.
+type askRun struct {
+	o              *askOptions
+	c              *client.Client
+	stdout, stderr io.Writer
+	progress       bool // progress lines go to stderr: it is a terminal, and not --quiet
+	sig            <-chan os.Signal
+	stopSignals    func()
+
+	res     askResult
+	out     *answerWriter
+	started time.Time
+	tools   map[string]int // tool call id → index in res.Tools
+
+	botID, clientID string
+	attachments     []string
+	acked, noRun    bool
+	openRunning     bool
+	interrupted     bool
+	timedOut        bool
+	lastErr         string
+	notes           []string // notify texts: the answer of a command that starts no run
+}
+
+// notifyInterrupt delivers Ctrl-C as a channel. Ctrl-C is the user
+// stopping a run that costs tokens, so it is handled, not fatal.
+func notifyInterrupt() <-chan os.Signal {
+	ch := make(chan os.Signal, 2)
+	signal.Notify(ch, os.Interrupt)
+	return ch
+}
+
+func newAskRun(o *askOptions, c *client.Client, stdout, stderr io.Writer) *askRun {
+	r := &askRun{o: o, c: c, stdout: stdout, stderr: stderr, tools: map[string]int{},
+		stopSignals: func() {}, clientID: bots.NewID()}
+	r.progress = isTTY(stderr) && !o.quiet
+	r.res.Tools = []toolInfo{}
+	var w io.Writer = stdout
+	var render *tui.Renderer
+	switch {
+	case o.asJSON || o.asJSONL:
+		w = io.Discard // --json prints one object at the end; --jsonl prints records
+	case isTTY(stdout):
+		render = terminalRenderer(stdout)
+	}
+	r.out = newAnswerWriter(w, render)
+	return r
+}
+
+// terminalRenderer renders Markdown for a terminal answer, wrapped to
+// the terminal width (at most 100 columns, which reads better).
+func terminalRenderer(stdout io.Writer) *tui.Renderer {
+	width := 80
+	if f, ok := stdout.(*os.File); ok {
+		if w, _, err := term.GetSize(int(f.Fd())); err == nil && w > 0 {
+			width = min(w, 100)
+		}
+	}
+	return tui.NewRenderer(width-2, tui.GlamourStyle(os.Getenv("NO_COLOR") != "", lipgloss.HasDarkBackground()))
+}
+
+func (r *askRun) note(format string, args ...any) {
+	if r.progress {
+		fmt.Fprintf(r.stderr, format+"\n", args...)
+	}
+}
+
+// run does the whole call and prints the result; the returned error
+// decides the exit code.
+func (r *askRun) run() (err error) {
+	r.started = time.Now()
+	defer func() { r.finish(err) }()
+	if err = r.prepare(); err != nil {
+		return err
+	}
+	return r.converse()
+}
+
+// finish ends the output: the trailing newline of the answer, the
+// --json object.
+func (r *askRun) finish(err error) {
+	r.out.finish()
+	if r.noRun {
+		for _, n := range r.notes {
+			fmt.Fprintln(r.stdout, n) // a command's reply is its answer
+		}
+	}
+	r.res.Text = r.out.text()
+	r.res.DurationMS = time.Since(r.started).Milliseconds()
+	if err != nil && !errors.Is(err, errInterrupted) {
+		r.res.Error = err.Error()
+	}
+	if r.o.asJSON {
+		data, _ := json.Marshal(r.res)
+		fmt.Fprintln(r.stdout, string(data))
+	}
+}
+
+// prepare finds the bot and chat, applies --name and --model, and
+// uploads the attachments.
+func (r *askRun) prepare() error {
+	bot, err := r.c.Bot(r.o.bot)
+	if err != nil {
+		return err
+	}
+	r.botID, r.res.Bot = bot.ID, bot.Name
+	chatID, err := r.resolveChat(bot.ID)
+	if err != nil {
+		return err
+	}
+	r.res.ChatID = chatID
+	updateState(func(s *lastState) {
+		if s.Ask == nil {
+			s.Ask = map[string]string{}
+		}
+		s.Ask[bot.ID] = chatID
+	})
+	if !r.o.quiet {
+		fmt.Fprintf(r.stderr, "chat %s\n", chatID)
+	}
+	if r.o.name != "" {
+		if err := r.c.RenameChat(bot.ID, chatID, r.o.name); err != nil {
+			return fmt.Errorf("naming the chat: %w", err)
+		}
+	}
+	if r.o.model != "" {
+		if err := r.c.SetModel(bot.ID, chatID, r.o.model); err != nil {
+			return fmt.Errorf("switching to %s: %w", r.o.model, err)
+		}
+	}
+	return r.upload()
+}
+
+// resolveChat turns -c into a chat id: none makes a new chat, "last"
+// the one this bot's last ask used (a new chat if there is none yet).
+func (r *askRun) resolveChat(botID string) (string, error) {
+	chat := r.o.chat
+	if chat == "last" {
+		chat = loadState().Ask[botID]
+	}
+	if chat != "" {
+		return chat, nil
+	}
+	info, err := r.c.CreateChat(botID)
+	if err != nil {
+		return "", err
+	}
+	return info.ID, nil
+}
+
+func (r *askRun) upload() error {
+	for _, file := range r.o.files {
+		up, err := r.c.UploadFile(file)
+		if err != nil {
+			return fmt.Errorf("%s: %w", file, err)
+		}
+		r.attachments = append(r.attachments, up.ID)
+	}
+	if r.o.stdin != "" {
+		up, err := r.c.UploadBytes("stdin.txt", []byte(r.o.stdin))
+		if err != nil {
+			return fmt.Errorf("uploading the piped text: %w", err)
+		}
+		r.attachments = append(r.attachments, up.ID)
+	}
+	return nil
+}
+
+// recItem is what the reader goroutine hands over.
+type recItem struct {
+	rec *client.Record
+	raw []byte
+	err error
+}
+
+// pump reads records until the connection ends; the error comes last.
+func pump(s *client.Stream) <-chan recItem {
+	ch := make(chan recItem, 16)
+	go func() {
+		defer close(ch)
+		for {
+			rec, raw, err := s.NextRaw()
+			ch <- recItem{rec: rec, raw: raw, err: err}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return ch
+}
+
+// converse sends the prompt and follows the stream until the run has
+// settled, Ctrl-C, or the timeout.
+func (r *askRun) converse() error {
+	stream, err := r.c.Stream(context.Background(), r.botID, r.res.ChatID, 0, "")
+	if err != nil {
+		return err
+	}
+	defer func() { stream.Close() }()
+	ch := pump(stream)
+	var timeout, grace <-chan time.Time
+	if r.o.timeout > 0 {
+		timeout = time.After(r.o.timeout)
+	}
+	opened, resumes := false, 0
+	for {
+		select {
+		case it, ok := <-ch:
+			if !ok || it.err != nil {
+				if r.canResume(it, resumes) {
+					resumes++
+					if stream, ch, err = r.resume(stream); err != nil {
+						return err
+					}
+					continue
+				}
+				return streamError(it)
+			}
+			done, err := r.onRecord(stream, it, &opened)
+			if done || err != nil {
+				return err
+			}
+			if r.noRun && grace == nil {
+				grace = time.After(handledGrace)
+			}
+		case <-r.sig:
+			if r.interrupted {
+				return errInterrupted // the second Ctrl-C: out at once
+			}
+			r.onInterrupt(stream)
+		case <-timeout:
+			timeout, r.timedOut, r.res.Aborted = nil, true, true
+			_ = stream.Abort()
+			grace = time.After(abortGrace)
+		case <-grace:
+			if r.timedOut {
+				return errTimeout
+			}
+			return nil // the grace after a command that starts no run
+		}
+	}
+}
+
+// onInterrupt handles the first Ctrl-C: stop the run, so it stops
+// spending tokens, and wait for it to settle.
+func (r *askRun) onInterrupt(stream *client.Stream) {
+	r.interrupted, r.res.Aborted = true, true
+	fmt.Fprintln(r.stderr, "stopping the run… (Ctrl-C again to exit now)")
+	_ = stream.Abort()
+}
+
+// streamError is the error that ended the stream.
+func streamError(it recItem) error {
+	if it.err != nil {
+		return it.err
+	}
+	return errors.New("the connection closed")
+}
+
+// canResume reports whether a lost connection is worth reconnecting:
+// not once the run is over, and not for the server closing the chat.
+func (r *askRun) canResume(it recItem, resumes int) bool {
+	if it.rec != nil && it.rec.Type == "closed" {
+		return false
+	}
+	return resumes < maxResumes && !r.interrupted && !r.timedOut
+}
+
+// resume reconnects after the seq and epoch seen so far.
+func (r *askRun) resume(old *client.Stream) (*client.Stream, <-chan recItem, error) {
+	seq, epoch := old.Seq, old.Epoch
+	_ = old.Close()
+	time.Sleep(time.Second)
+	s, err := r.c.Stream(context.Background(), r.botID, r.res.ChatID, seq, epoch)
+	if err != nil {
+		return nil, nil, err
+	}
+	return s, pump(s), nil
+}
+
+// onRecord handles one record; done means the run is over.
+func (r *askRun) onRecord(s *client.Stream, it recItem, opened *bool) (bool, error) {
+	rec := it.rec
+	if r.o.asJSONL {
+		fmt.Fprintln(r.stdout, strings.TrimSpace(string(it.raw)))
+	}
+	switch rec.Type {
+	case "history", "resumed":
+		return false, r.onOpening(s, rec, opened)
+	case "ack":
+		if rec.ClientID == r.clientID {
+			return false, r.onAck(rec.Disposition)
+		}
+	case "error":
+		if rec.ClientID == r.clientID || rec.ClientID == "" {
+			return false, errors.New(rec.Message)
+		}
+	case "":
+		return r.onEvent(s, tui.DecodeEvent(rec.Event))
+	}
+	return false, nil
+}
+
+// onOpening sends the prompt once the stream is open. After a
+// reconnect it sends it again only if it was never acknowledged; the
+// server runs a repeated client id once. A new epoch means the server
+// restarted, and the run is gone.
+func (r *askRun) onOpening(s *client.Stream, rec *client.Record, opened *bool) error {
+	if *opened {
+		if rec.Type == "history" && r.acked {
+			return errors.New("the server restarted during the run")
+		}
+	} else {
+		r.openRunning = rec.Running
+	}
+	*opened = true
+	if r.acked {
+		return nil
+	}
+	_, err := s.PromptAs(r.clientID, r.o.prompt, r.attachments, false)
+	return err
+}
+
+// onAck records how the server took the prompt. "handled" and "builtin"
+// mean no run follows: the command's reply (a notify) is the answer.
+func (r *askRun) onAck(disposition string) error {
+	r.acked = true
+	if disposition == "handled" || disposition == "builtin" {
+		r.noRun = true
+	}
+	return nil
+}
+
+// onEvent handles one pi or server event.
+func (r *askRun) onEvent(s *client.Stream, ev tui.Event) (bool, error) {
+	switch ev.Type {
+	case "starting":
+		r.note("waking %s…", r.res.Bot)
+	case "message_start":
+		if messageRole(ev.Message) == "assistant" {
+			r.out.newMessage()
+			r.lastErr = ""
+		}
+	case "message_update":
+		if ev.AME.Type == "text_delta" {
+			r.out.delta(ev.AME.Delta)
+		}
+	case "message_end":
+		if e := assistantError(ev.Message); e != "" {
+			r.lastErr = e
+		}
+	case "tool_execution_start":
+		r.toolStart(ev)
+	case "tool_execution_end":
+		if i, ok := r.tools[ev.ToolCallID]; ok {
+			r.res.Tools[i].IsError = ev.IsError
+		}
+	case "extension_ui_request":
+		r.onExtensionUI(s, ev)
+	case "error":
+		return r.onErrorEvent(ev)
+	case "agent_settled":
+		if !r.openRunning || r.acked {
+			return true, r.settled(ev)
+		}
+	}
+	return false, nil
+}
+
+func (r *askRun) toolStart(ev tui.Event) {
+	label := tui.ToolLabel(ev.ToolName, ev.Args)
+	r.tools[ev.ToolCallID] = len(r.res.Tools)
+	r.res.Tools = append(r.res.Tools, toolInfo{ID: ev.ToolCallID, Name: ev.ToolName, Label: label, Args: ev.Args})
+	r.note("  · %s", label)
+}
+
+// onExtensionUI answers dialogs "cancelled" (a one-shot command has no
+// one to ask), shows the simulated models' pacing, and keeps notices.
+func (r *askRun) onExtensionUI(s *client.Stream, ev tui.Event) {
+	switch ev.Method {
+	case "select", "confirm", "input", "editor":
+		_ = s.AnswerDialog(ev.ID, map[string]any{"cancelled": true})
+	case "notify":
+		if text := ev.MessageText(); text != "" {
+			r.notes = append(r.notes, text)
+			r.note("  %s", text)
+		}
+	case "setStatus":
+		if ev.StatusKey == simStatusID && ev.StatusText != "" {
+			r.note("  %s", ev.StatusText)
+		}
+	}
+}
+
+// onErrorEvent: a fatal error ends the run as failed; others are noted.
+func (r *askRun) onErrorEvent(ev tui.Event) (bool, error) {
+	text := ev.MessageText()
+	if text == "" {
+		text = ev.Code
+	}
+	if ev.Detail != "" {
+		text += ": " + ev.Detail
+	}
+	if ev.Fatal {
+		return true, errors.New(text)
+	}
+	r.note("  %s", text)
+	return false, nil
+}
+
+// settled turns agent_settled into the run's outcome.
+func (r *askRun) settled(ev tui.Event) error {
+	switch {
+	case r.timedOut:
+		return errTimeout
+	case r.interrupted:
+		return errInterrupted
+	case ev.Aborted:
+		r.res.Aborted = true
+		return errors.New("the run was stopped")
+	case r.lastErr != "":
+		return errors.New(r.lastErr)
+	}
+	return nil
+}
+
+// messageRole returns the role of a pi message.
+func messageRole(raw json.RawMessage) string {
+	var m struct {
+		Role string `json:"role"`
+	}
+	_ = json.Unmarshal(raw, &m)
+	return m.Role
+}
+
+// assistantError returns the error text of an assistant message that
+// ended in one (a provider failure, a used-up budget).
+func assistantError(msg json.RawMessage) string {
+	var m struct {
+		Role         string `json:"role"`
+		StopReason   string `json:"stopReason"`
+		ErrorMessage string `json:"errorMessage"`
+	}
+	_ = json.Unmarshal(msg, &m)
+	if m.Role != "assistant" || m.StopReason != "error" {
+		return ""
+	}
+	if m.ErrorMessage == "" {
+		return "the model returned an error"
+	}
+	return m.ErrorMessage
+}

@@ -1,0 +1,529 @@
+package tui
+
+import (
+	"encoding/json"
+	"strings"
+
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+// ItemKind is what a transcript item is.
+type ItemKind int
+
+// The kinds of transcript items.
+const (
+	KindUser ItemKind = iota
+	KindAssistant
+	KindTool
+	KindNotice // a line of the client's own: "compacted", an error
+)
+
+// SendState is where a message typed in this client stands. Messages
+// that came from history or from another client have SendNone.
+type SendState int
+
+// The states of a sent message: sending until the server's ack, then
+// sent (a run began), queued (behind a run in flight), or failed.
+const (
+	SendNone SendState = iota
+	Sending
+	Sent
+	Queued
+	Failed
+)
+
+// Attachment is a file sent with a user message.
+type Attachment = sessions.Attachment
+
+// Item is one thing in the transcript. History entries and live events
+// both become Items through the same Transcript, so a reloaded chat
+// looks like the one that was streamed.
+type Item struct {
+	Kind ItemKind
+	Key  string // entry id, tool call id, client id or notice key
+	Text string
+	Done bool // the message is complete (assistant) or the echo has arrived (user)
+
+	// user
+	Attachments []Attachment
+	ClientID    string // set for messages typed here
+	State       SendState
+	FailMsg     string
+	echoed      bool
+	open        bool // between message_start and message_end of an echo
+
+	// assistant
+	Thinking string
+	Err      string // the model's error, when the answer ended in one
+
+	// tool
+	ToolName string
+	Args     json.RawMessage
+	Label    string
+	Output   string
+	IsError  bool
+	Finished bool
+}
+
+// Transcript reduces history entries and stream events to Items.
+type Transcript struct {
+	Items   []Item
+	Running bool // between agent_start and agent_settled
+	cur     int  // index of the assistant item being streamed, or -1
+}
+
+// NewTranscript returns an empty transcript.
+func NewTranscript() *Transcript { return &Transcript{cur: -1} }
+
+// message is the part of a pi message the reducer reads.
+type message struct {
+	Role         string          `json:"role"`
+	Content      json.RawMessage `json:"content"`
+	Attachments  []Attachment    `json:"attachments"`
+	StopReason   string          `json:"stopReason"`
+	ErrorMessage string          `json:"errorMessage"`
+	ToolCallID   string          `json:"toolCallId"`
+	ToolName     string          `json:"toolName"`
+	IsError      bool            `json:"isError"`
+	Command      string          `json:"command"` // bashExecution
+	Output       string          `json:"output"`
+	ExitCode     *int            `json:"exitCode"`
+}
+
+// block is one element of an assistant message's content array.
+type block struct {
+	Type      string          `json:"type"`
+	Text      string          `json:"text"`
+	Thinking  string          `json:"thinking"`
+	ID        string          `json:"id"`
+	Name      string          `json:"name"`
+	Arguments json.RawMessage `json:"arguments"`
+}
+
+func parseMessage(raw json.RawMessage) message {
+	var m message
+	_ = json.Unmarshal(raw, &m)
+	return m
+}
+
+func (m message) blocks() []block {
+	var bs []block
+	_ = json.Unmarshal(m.Content, &bs)
+	return bs
+}
+
+// text returns the answer text and the thinking text of a message.
+func (m message) text() (text, thinking string) {
+	var s string
+	if json.Unmarshal(m.Content, &s) == nil {
+		return s, ""
+	}
+	var t, th []string
+	for _, b := range m.blocks() {
+		switch b.Type {
+		case "text":
+			t = append(t, b.Text)
+		case "thinking":
+			th = append(th, b.Thinking)
+		}
+	}
+	return strings.Join(t, "\n"), strings.Join(th, "\n")
+}
+
+// Reset empties the transcript for a new history. Messages of this
+// client that the server has not acknowledged survive, unless the
+// history already holds them (the prompt reached the server before the
+// connection dropped).
+func (t *Transcript) Reset(entries []sessions.Entry) {
+	var keep []Item
+	for _, it := range t.Items {
+		if it.Kind == KindUser && it.ClientID != "" && !it.echoed && it.State != Failed {
+			keep = append(keep, it)
+		}
+	}
+	*t = Transcript{cur: -1}
+	t.LoadEntries(entries)
+	for _, it := range keep {
+		if !t.recentUser(it.Text) {
+			t.Items = append(t.Items, it)
+		}
+	}
+}
+
+// recentUser reports whether one of the last few user items has text.
+func (t *Transcript) recentUser(text string) bool {
+	seen := 0
+	for i := len(t.Items) - 1; i >= 0 && seen < 6; i-- {
+		seen++
+		if t.Items[i].Kind == KindUser && strings.TrimSpace(t.Items[i].Text) == strings.TrimSpace(text) {
+			return true
+		}
+	}
+	return false
+}
+
+// LoadEntries appends settled history entries.
+func (t *Transcript) LoadEntries(entries []sessions.Entry) {
+	for _, e := range entries {
+		switch e.Type {
+		case "compaction":
+			t.notice("compaction-"+e.ID, "earlier messages were summarised")
+		case "custom_message":
+			if text := sessions.Text(e.Message); text != "" {
+				t.notice("custom-"+e.ID, text)
+			}
+		case "message":
+			t.loadMessage(e.ID, parseMessage(e.Message))
+		}
+	}
+}
+
+// loadMessage turns one settled message into items.
+func (t *Transcript) loadMessage(id string, m message) {
+	switch m.Role {
+	case "user":
+		text, _ := m.text()
+		t.Items = append(t.Items, Item{Kind: KindUser, Key: id, Text: text, Attachments: m.Attachments, Done: true, echoed: true})
+	case "assistant":
+		t.finishAssistant(-1, id, m)
+	case "toolResult":
+		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError)
+	case "bashExecution":
+		it := t.ensureTool(id, "bash", mustJSON(map[string]string{"command": m.Command}))
+		it.Output, it.Finished = m.Output, true
+		it.IsError = m.ExitCode != nil && *m.ExitCode != 0
+	}
+}
+
+func resultFromContent(m message) string { return blocksText(m.Content) }
+
+func mustJSON(v any) json.RawMessage {
+	b, _ := json.Marshal(v)
+	return b
+}
+
+// finishAssistant stores a complete assistant message: into the item at
+// idx when it was streamed, else as a new item. Its tool calls become
+// tool items right after it.
+func (t *Transcript) finishAssistant(idx int, id string, m message) {
+	text, thinking := m.text()
+	if idx < 0 {
+		t.Items = append(t.Items, Item{Kind: KindAssistant, Key: id})
+		idx = len(t.Items) - 1
+	}
+	it := &t.Items[idx]
+	if text != "" || it.Text == "" {
+		it.Text = text
+	}
+	if thinking != "" || it.Thinking == "" {
+		it.Thinking = thinking
+	}
+	it.Done = true
+	if m.StopReason == "error" {
+		it.Err = m.ErrorMessage
+		if it.Err == "" {
+			it.Err = "the model returned an error"
+		}
+	}
+	for _, b := range m.blocks() {
+		if b.Type == "toolCall" {
+			t.ensureTool(b.ID, b.Name, b.Arguments)
+		}
+	}
+}
+
+// ensureTool finds the tool item with this call id or appends it.
+func (t *Transcript) ensureTool(id, name string, args json.RawMessage) *Item {
+	for i := len(t.Items) - 1; i >= 0; i-- {
+		if t.Items[i].Kind == KindTool && t.Items[i].Key == id {
+			if len(args) > 0 && len(t.Items[i].Args) == 0 {
+				t.Items[i].Args, t.Items[i].Label = args, ToolLabel(name, args)
+			}
+			return &t.Items[i]
+		}
+	}
+	t.Items = append(t.Items, Item{Kind: KindTool, Key: id, ToolName: name, Args: args, Label: ToolLabel(name, args)})
+	return &t.Items[len(t.Items)-1]
+}
+
+// endTool pairs a result with its call by id.
+func (t *Transcript) endTool(id, name string, args json.RawMessage, output string, isErr bool) {
+	it := t.ensureTool(id, name, args)
+	it.Output, it.IsError, it.Finished = output, isErr, true
+}
+
+// notice appends a client-side line, or replaces the one with the same
+// key so repeated events (retries) do not pile up.
+func (t *Transcript) notice(key, text string) {
+	for i := range t.Items {
+		if t.Items[i].Kind == KindNotice && t.Items[i].Key == key {
+			t.Items[i].Text = text
+			return
+		}
+	}
+	t.Items = append(t.Items, Item{Kind: KindNotice, Key: key, Text: text, Done: true})
+}
+
+// Notice adds a line of the client's own to the transcript.
+func (t *Transcript) Notice(key, text string) { t.notice(key, text) }
+
+// Result tells the caller what an event did beyond changing Items.
+type Result struct {
+	// Restored holds the texts of this client's queued messages that
+	// the server removed (stop); they belong back in the composer.
+	Restored []string
+	Settled  bool // agent_settled: the run is over
+}
+
+// Apply reduces one event.
+func (t *Transcript) Apply(ev Event) Result {
+	var res Result
+	switch ev.Type {
+	case "agent_start":
+		t.Running = true
+	case "agent_settled":
+		t.settle()
+		res.Settled = true
+	case "message_start":
+		t.messageStart(parseMessage(ev.Message), ev.ClientID)
+	case "message_update":
+		t.messageUpdate(ev)
+	case "message_end":
+		t.messageEnd(parseMessage(ev.Message))
+	case "tool_execution_start":
+		it := t.ensureTool(ev.ToolCallID, ev.ToolName, ev.Args)
+		it.Finished = false
+	case "tool_execution_update":
+		if out := resultText(ev.PartialResult); out != "" {
+			t.ensureTool(ev.ToolCallID, ev.ToolName, ev.Args).Output = out
+		}
+	case "tool_execution_end":
+		t.endTool(ev.ToolCallID, ev.ToolName, ev.Args, resultText(ev.Result), ev.IsError)
+	case "compaction_start":
+		t.notice("compaction", "compacting the chat…")
+	case "compaction_end":
+		t.notice("compaction", "chat compacted")
+	case "auto_retry_start":
+		t.notice("retry", "the model failed; retrying…")
+	case "auto_retry_end":
+		t.dropNotice("retry")
+	case "queue_cleared":
+		res.Restored = t.restoreQueued(append(queued(ev.Steering), queued(ev.FollowUp)...))
+	}
+	return res
+}
+
+func (t *Transcript) dropNotice(key string) {
+	for i := range t.Items {
+		if t.Items[i].Kind == KindNotice && t.Items[i].Key == key {
+			t.Items = append(t.Items[:i], t.Items[i+1:]...)
+			t.cur = -1 // indices moved; the streamed item is found again by messageUpdate
+			return
+		}
+	}
+}
+
+// settle ends the run: nothing streams any more.
+func (t *Transcript) settle() {
+	t.Running = false
+	if t.cur >= 0 && t.cur < len(t.Items) {
+		t.Items[t.cur].Done = true
+	}
+	t.cur = -1
+	for i := range t.Items {
+		if t.Items[i].Kind == KindTool {
+			t.Items[i].Finished = true
+		}
+	}
+}
+
+func (t *Transcript) messageStart(m message, clientID string) {
+	switch m.Role {
+	case "assistant":
+		t.Items = append(t.Items, Item{Kind: KindAssistant})
+		t.cur = len(t.Items) - 1
+	case "user":
+		t.userEcho(m, clientID)
+	}
+}
+
+func (t *Transcript) messageUpdate(ev Event) {
+	if ev.AME.Type != "text_delta" && ev.AME.Type != "thinking_delta" {
+		return
+	}
+	if t.cur < 0 || t.cur >= len(t.Items) || t.Items[t.cur].Kind != KindAssistant || t.Items[t.cur].Done {
+		// An update without its message_start (a notice was dropped
+		// and the index lost, say): continue the last open assistant
+		// item or start one.
+		t.cur = t.openAssistant()
+	}
+	if ev.AME.Type == "text_delta" {
+		t.Items[t.cur].Text += ev.AME.Delta
+	} else {
+		t.Items[t.cur].Thinking += ev.AME.Delta
+	}
+}
+
+func (t *Transcript) openAssistant() int {
+	for i := len(t.Items) - 1; i >= 0; i-- {
+		if t.Items[i].Kind == KindAssistant && !t.Items[i].Done {
+			return i
+		}
+		if t.Items[i].Kind == KindUser {
+			break
+		}
+	}
+	t.Items = append(t.Items, Item{Kind: KindAssistant})
+	return len(t.Items) - 1
+}
+
+func (t *Transcript) messageEnd(m message) {
+	switch m.Role {
+	case "assistant":
+		idx := t.cur
+		if idx < 0 || idx >= len(t.Items) || t.Items[idx].Done {
+			idx = t.openAssistant()
+		}
+		t.finishAssistant(idx, "", m)
+		t.cur = -1
+	case "user":
+		t.userEnd(m)
+	case "toolResult":
+		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError)
+	}
+}
+
+// userEcho handles message_start of a user message. The server echoes
+// the message this client sent. It belongs to the local item already on
+// screen, matched by the client id the event carries. A prompt template
+// ("/remember x") comes back expanded, so text would not match; the
+// bubble keeps what was typed. Only an event without a client id falls
+// back to comparing text. A message of another client becomes a new
+// item. The item stays "open" until its message_end.
+func (t *Transcript) userEcho(m message, clientID string) {
+	text, _ := m.text()
+	for i := range t.Items {
+		it := &t.Items[i]
+		if it.Kind != KindUser || it.ClientID == "" || it.echoed {
+			continue
+		}
+		byID := clientID != "" && it.ClientID == clientID
+		byText := clientID == "" && strings.TrimSpace(it.Text) == strings.TrimSpace(text)
+		if byID || byText {
+			it.echoed, it.Done, it.open = true, true, true
+			if it.State == Sending || it.State == Queued {
+				it.State = Sent // delivered, whatever the ack's order
+			}
+			if len(m.Attachments) > 0 {
+				it.Attachments = m.Attachments
+			}
+			return
+		}
+	}
+	t.Items = append(t.Items, Item{Kind: KindUser, Text: text, Attachments: m.Attachments, echoed: true, open: true})
+}
+
+// userEnd closes the user item that message_start opened; a message_end
+// without a start (a replay that began mid-message) is handled as a
+// whole message.
+func (t *Transcript) userEnd(m message) {
+	for i := len(t.Items) - 1; i >= 0; i-- {
+		if t.Items[i].Kind == KindUser && t.Items[i].open {
+			t.Items[i].open, t.Items[i].Done = false, true
+			return
+		}
+	}
+	t.userEcho(m, "")
+	t.userEnd(m)
+}
+
+// AddLocalUser puts a message of this client on screen as "sending".
+func (t *Transcript) AddLocalUser(clientID, text string, atts []Attachment) {
+	t.Items = append(t.Items, Item{Kind: KindUser, Key: clientID, ClientID: clientID, Text: text, Attachments: atts, State: Sending})
+}
+
+// Ack records the server's answer to a prompt.
+func (t *Transcript) Ack(clientID, disposition string) {
+	it := t.local(clientID)
+	if it == nil || it.State == Failed || it.echoed {
+		return // the echo may come before the ack; it already says "sent"
+	}
+	if disposition == "queued" {
+		it.State = Queued
+	} else {
+		it.State = Sent
+	}
+}
+
+// FailSend marks a message as not sent.
+func (t *Transcript) FailSend(clientID, msg string) {
+	if it := t.local(clientID); it != nil {
+		it.State, it.FailMsg = Failed, msg
+	}
+}
+
+// Outstanding returns the unacknowledged messages, to send them again
+// after a reconnect (the server acks a repeated client id without
+// running it twice).
+func (t *Transcript) Outstanding() []Item {
+	var out []Item
+	for _, it := range t.Items {
+		if it.Kind == KindUser && it.ClientID != "" && it.State == Sending {
+			out = append(out, it)
+		}
+	}
+	return out
+}
+
+func (t *Transcript) local(clientID string) *Item {
+	for i := len(t.Items) - 1; i >= 0; i-- {
+		if t.Items[i].Kind == KindUser && t.Items[i].ClientID == clientID {
+			return &t.Items[i]
+		}
+	}
+	return nil
+}
+
+// RemoveLocal deletes a local message (a failed one whose text went
+// back to the composer).
+func (t *Transcript) RemoveLocal(clientID string) {
+	for i := range t.Items {
+		if t.Items[i].Kind == KindUser && t.Items[i].ClientID == clientID {
+			t.Items = append(t.Items[:i], t.Items[i+1:]...)
+			t.cur = -1
+			return
+		}
+	}
+}
+
+// restoreQueued removes this client's queued, not yet echoed messages
+// whose text is in texts and returns those texts.
+func (t *Transcript) restoreQueued(texts []string) []string {
+	var restored []string
+	for _, text := range texts {
+		for i := range t.Items {
+			it := t.Items[i]
+			if it.Kind == KindUser && it.ClientID != "" && !it.echoed && strings.TrimSpace(it.Text) == strings.TrimSpace(text) {
+				t.Items = append(t.Items[:i], t.Items[i+1:]...)
+				t.cur = -1
+				restored = append(restored, it.Text)
+				break
+			}
+		}
+	}
+	return restored
+}
+
+// LastAnswer returns the text of the last assistant message that has
+// any, for Ctrl-Y.
+func (t *Transcript) LastAnswer() string {
+	for i := len(t.Items) - 1; i >= 0; i-- {
+		if t.Items[i].Kind == KindAssistant && strings.TrimSpace(t.Items[i].Text) != "" {
+			return t.Items[i].Text
+		}
+	}
+	return ""
+}
+
+// RemoveNotice deletes the notice with this key.
+func (t *Transcript) RemoveNotice(key string) { t.dropNotice(key) }

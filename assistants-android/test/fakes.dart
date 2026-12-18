@@ -1,0 +1,496 @@
+/// A scripted stand-in for an assistants server (REST and the chat
+/// stream, per docs/API.md), for tests without a network.
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:assistants/net/endpoint.dart';
+import 'package:assistants/net/transport.dart';
+import 'package:assistants/platform/pickers.dart';
+import 'package:assistants/platform/share_intake.dart';
+
+typedef Json = Map<String, dynamic>;
+
+/// The server's end of one websocket.
+class FakeSocket implements WireSocket {
+  FakeSocket(this.server, this.url, this.chat);
+
+  final FakeServer server;
+  final Uri url;
+  final FakeChat chat;
+  final _in = StreamController<String>();
+
+  /// What the client sent, decoded.
+  final sent = <Json>[];
+  bool closedByClient = false;
+
+  @override
+  Stream<String> get messages => _in.stream;
+
+  @override
+  void send(String text) {
+    final msg = jsonDecode(text) as Json;
+    sent.add(msg);
+    server.received(this, msg);
+  }
+
+  @override
+  Future<void> close() async {
+    closedByClient = true;
+    await drop();
+  }
+
+  /// The server sends [record].
+  void push(Json record) {
+    if (!_in.isClosed) _in.add(jsonEncode(record));
+  }
+
+  /// The link breaks.
+  Future<void> drop() async {
+    if (!_in.isClosed) await _in.close();
+  }
+
+  bool get isOpen => !_in.isClosed;
+}
+
+/// One chat on the fake server: settled entries, and the seq records of
+/// the run in flight (what a resume replays).
+class FakeChat {
+  FakeChat(this.id, {this.name = ''});
+  final String id;
+  String name;
+  String model = 'ollama-cloud/vision-model';
+  final entries = <Json>[];
+  final log = <Json>[];
+  int seq = 0;
+  bool running = false;
+  DateTime modified = DateTime.utc(2026, 12, 18, 10);
+}
+
+class FakeServer implements Transport {
+  String token = 'tok';
+
+  /// Set: the reverse proxy wants this basic-auth user, with [proxyPassword].
+  String? proxyUser;
+  String proxyPassword = '';
+  Json info = {
+    'name': 'assistants',
+    'api': 1,
+    'version': '0.1.0',
+    'ready': true,
+    'providers': {'ollama': true, 'openrouter': false},
+    'usage': {'day': '2026-12-18', 'requests': 212, 'tokens': 4100000},
+    'limits': {'requests': 3000, 'tokens': 30000000},
+  };
+  String epoch = 'e1';
+
+  final bots = <Json>[];
+  final chats = <String, List<FakeChat>>{};
+  final memory = <String, Map<String, String>>{};
+  final uploads = <String, List<int>>{};
+  final requests = <(String, Uri, Map<String, String>)>[];
+  final sockets = <FakeSocket>[];
+  final deleted = <String>[];
+
+  /// When true, a prompt gets a scripted answer at once; tests that
+  /// drive a run step by step turn it off.
+  bool autoAnswer = true;
+
+  /// When true, prompts are recorded but get no answer at all (no ack).
+  bool silent = false;
+  String reply = 'Hello from **the fake**.';
+
+  List<Json> models = [
+    {'id': 'ollama-cloud/vision-model', 'name': 'Vision Model', 'vision': true, 'reasoning': true, 'available': true},
+    {'id': 'ollama-cloud/text-model', 'name': 'Text Model', 'vision': false, 'reasoning': false, 'available': true},
+    {'id': 'mac-studio-sim/slow', 'name': 'Slow Sim', 'vision': true, 'simulated': true, 'available': true},
+    {'id': 'openrouter/x', 'name': 'Router X', 'available': false, 'reason': 'no OpenRouter key'},
+  ];
+  List<Json> commands = [
+    {'name': 'new', 'description': 'Start a new chat', 'source': 'builtin'},
+    {'name': 'nutrition', 'description': 'Estimate calories', 'argument_hint': '[what it is]', 'source': 'prompt'},
+    {'name': 'remember', 'description': 'Save something to memory', 'argument_hint': '<what>', 'source': 'prompt'},
+  ];
+
+  Json addBot(String id, String name, {DateTime? lastActive, String lastChat = '', int running = 0, String preview = ''}) {
+    final bot = {
+      'id': id,
+      'name': name,
+      'persona': 'You are $name.',
+      'model': 'ollama-cloud/vision-model',
+      'thinking': 'off',
+      'web': true,
+      'skills': <String>[],
+      'disabled_tools': <String>[],
+      'accent': '#5b8def',
+      'created': '2026-12-01T00:00:00Z',
+      'avatar_version': 0,
+      'chats': 0,
+      'running': running,
+      'last_active': lastActive?.toUtc().toIso8601String(),
+      'last_preview': preview,
+      'last_role': 'assistant',
+      'last_chat': lastChat,
+    };
+    bots.add(bot);
+    memory[id] = {'MEMORY.md': '# Memory index\n'};
+    chats[id] = [];
+    return bot;
+  }
+
+  FakeChat addChat(String bot, String id, {String name = ''}) {
+    final chat = FakeChat(id, name: name);
+    chats.putIfAbsent(bot, () => []).add(chat);
+    return chat;
+  }
+
+  FakeChat? chat(String bot, String id) {
+    for (final c in chats[bot] ?? const <FakeChat>[]) {
+      if (c.id == id) return c;
+    }
+    return null;
+  }
+
+  // ---- REST -------------------------------------------------------------
+
+  @override
+  Future<HttpReply> request(String method, Uri url,
+      {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
+    requests.add((method, url, headers));
+    if (proxyUser != null && headers['Authorization'] != basicAuth(proxyUser!, proxyPassword)) {
+      return const HttpReply(401, [], {'www-authenticate': 'Basic realm="proxy"'});
+    }
+    if (url.path == '/healthz') return HttpReply(200, utf8.encode('ok\n'));
+    if (headers['X-Assistants-Token'] != token) {
+      return HttpReply(401, utf8.encode('{"error":"authentication required","code":"auth"}'),
+          {'content-type': 'application/json'});
+    }
+    if (body != null && onProgress != null) {
+      onProgress(body.length ~/ 2, body.length);
+      onProgress(body.length, body.length);
+    }
+    return _route(method, url, body == null ? null : Uint8List.fromList(body));
+  }
+
+  HttpReply _json(Object value, [int status = 200]) => HttpReply(status, utf8.encode(jsonEncode(value)));
+
+  HttpReply get _notFound => _json({'error': 'not found', 'code': 'not_found'}, 404);
+
+  HttpReply _route(String method, Uri url, Uint8List? body) {
+    final p = url.pathSegments;
+    final key = '$method ${p.join('/')}';
+    if (key == 'GET api/info') return _json(info);
+    if (key == 'GET api/bots') return _json({'bots': bots});
+    if (key == 'POST api/bots') return _createBot(_decode(body));
+    if (key == 'GET api/models') return _json({'models': models});
+    if (key == 'GET api/skills') {
+      return _json({
+        'skills': [
+          {'name': 'nutrition', 'content': '---\ndescription: Calories from photos\n---\n'},
+        ]
+      });
+    }
+    if (key == 'POST api/uploads') return _upload(body!);
+    if (p.length == 3 && p[1] == 'uploads') return HttpReply(200, uploads[p[2]] ?? const []);
+    if (p.length >= 3 && p[1] == 'bots') return _botRoute(method, p.sublist(2), url, body);
+    return _notFound;
+  }
+
+  Json _decode(Uint8List? body) => body == null ? {} : jsonDecode(utf8.decode(body)) as Json;
+
+  HttpReply _createBot(Json profile) {
+    final bot = addBot('b${bots.length + 1}', profile['name'] as String);
+    bot.addAll(profile);
+    return _json(bot, 201);
+  }
+
+  HttpReply _upload(Uint8List body) {
+    final head = latin1.decode(body.sublist(0, body.length < 400 ? body.length : 400));
+    final name = RegExp(r'filename="([^"]*)"').firstMatch(head)?.group(1) ?? 'file';
+    final type = RegExp(r'Content-Type: (\S+)').firstMatch(head)?.group(1) ?? '';
+    final id = 'up${uploads.length + 1}';
+    uploads[id] = body;
+    return _json({'id': id, 'name': name, 'kind': type.startsWith('image/') ? 'image' : 'text', 'mime': type, 'size': body.length});
+  }
+
+  HttpReply _botRoute(String method, List<String> p, Uri url, Uint8List? body) {
+    final bot = p[0];
+    Json? b;
+    for (final x in bots) {
+      if (x['id'] == bot) b = x;
+    }
+    if (b == null) return _notFound;
+    final rest = p.sublist(1).join('/');
+    switch ('$method $rest') {
+      case 'GET ':
+        return _json(b);
+      case 'PATCH ':
+        b.addAll(_decode(body));
+        return _json(b);
+      case 'DELETE ':
+        bots.remove(b);
+        return _json({'ok': true});
+      case 'GET commands':
+        return _json({'commands': commands});
+      case 'GET memory':
+        return _json({
+          'files': [for (final e in memory[bot]!.entries) {'name': e.key, 'content': e.value}]
+        });
+      case 'PUT memory':
+        final m = _decode(body);
+        final content = m['content'] as String;
+        if (content.isEmpty && m['name'] != 'MEMORY.md') {
+          memory[bot]!.remove(m['name']);
+        } else {
+          memory[bot]![m['name'] as String] = content;
+        }
+        return _json({'ok': true});
+      case 'GET search':
+        return _json({'hits': _search(bot, url.queryParameters['q'] ?? '')});
+      case 'GET chats':
+        return _json({'chats': [for (final c in (chats[bot] ?? <FakeChat>[]).reversed) _chatInfo(c)]});
+      case 'POST chats':
+        final c = addChat(bot, 'c${(chats[bot]?.length ?? 0) + 1}-$bot');
+        return _json(_chatInfo(c), 201);
+    }
+    if (p.length >= 3 && p[1] == 'chats') return _chatRoute(method, bot, p[2], p.sublist(3).join('/'), body);
+    return _notFound;
+  }
+
+  /// Deleted chats by id, for restore.
+  final trash = <String, FakeChat>{};
+
+  HttpReply _chatRoute(String method, String bot, String id, String rest, Uint8List? body) {
+    if (method == 'POST' && rest == 'restore') {
+      final back = trash.remove(id);
+      if (back == null) return _notFound;
+      chats[bot]!.add(back);
+      return _json({'ok': true});
+    }
+    final c = chat(bot, id);
+    if (c == null) return _notFound;
+    switch ('$method $rest') {
+      case 'PATCH ':
+        c.name = _decode(body)['name'] as String;
+        return _json(_chatInfo(c));
+      case 'DELETE ':
+        chats[bot]!.remove(c);
+        deleted.add(id);
+        trash[id] = c;
+        return _json({'ok': true});
+      case 'PUT model':
+        if (c.running) return _json({'error': 'a run is in flight', 'code': 'busy'}, 409);
+        c.model = _decode(body)['model'] as String;
+        emit(c, {'type': 'model_changed', 'model': c.model});
+        return _json({'ok': true});
+    }
+    return _notFound;
+  }
+
+  List<Json> _search(String bot, String q) => [
+        for (final c in chats[bot] ?? <FakeChat>[])
+          for (final e in c.entries)
+            if (jsonEncode(e).contains(q))
+              {'chat_id': c.id, 'chat_name': c.name, 'entry_id': e['id'], 'role': 'user', 'snippet': '…$q…'},
+      ];
+
+  Json _chatInfo(FakeChat c) => {
+        'id': c.id,
+        'name': c.name,
+        'created': '2026-12-18T09:00:00Z',
+        'modified': c.modified.toIso8601String(),
+        'preview': '',
+        'last_preview': 'last words of ${c.id}',
+        'last_role': 'assistant',
+        'messages': c.entries.length,
+        'model': c.model,
+        'running': c.running,
+      };
+
+  // ---- Stream -----------------------------------------------------------
+
+  @override
+  Future<WireSocket> connect(Uri url, Map<String, String> headers) async {
+    requests.add(('WS', url, headers));
+    if (headers['X-Assistants-Token'] != token) throw const TransportException('The chat stream was refused');
+    final p = url.pathSegments;
+    final c = chat(p[2], p[4]);
+    if (c == null) throw const TransportException('The chat stream was refused (404)');
+    final socket = FakeSocket(this, url, c);
+    sockets.add(socket);
+    scheduleMicrotask(() => _open(socket));
+    return socket;
+  }
+
+  /// The opening: "resumed" when the client's since is of this epoch and
+  /// covered by the log, else "history"; then the replay.
+  void _open(FakeSocket s) {
+    final c = s.chat;
+    final since = int.tryParse(s.url.queryParameters['since'] ?? '') ?? 0;
+    final sameEpoch = s.url.queryParameters['epoch'] == epoch;
+    final covered = c.log.isEmpty || since >= (c.log.first['seq'] as int) - 1;
+    if (sameEpoch && since > 0 && covered) {
+      s.push({'type': 'resumed', 'running': c.running, 'seq': c.seq, 'epoch': epoch, 'model': c.model});
+      for (final rec in c.log.where((r) => (r['seq'] as int) > since)) {
+        s.push(rec);
+      }
+      return;
+    }
+    s.push({
+      'type': 'history',
+      'chat': _chatInfo(c),
+      'entries': c.entries,
+      'model': c.model,
+      'running': c.running,
+      'seq': c.seq,
+      'epoch': epoch,
+    });
+    for (final rec in c.log) {
+      s.push(rec);
+    }
+  }
+
+  /// Sends a seq-tagged event to every client of [c].
+  void emit(FakeChat c, Json event) {
+    c.seq++;
+    final rec = {'seq': c.seq, 'event': event};
+    if (c.running || event['type'] == 'agent_start') c.log.add(rec);
+    for (final s in sockets.where((s) => s.chat == c && s.isOpen)) {
+      s.push(rec);
+    }
+  }
+
+  void received(FakeSocket s, Json msg) {
+    switch (msg['type']) {
+      case 'prompt':
+        if (!silent) _prompt(s, msg);
+      case 'abort':
+        _abort(s.chat);
+      case 'ping':
+        s.push({'type': 'pong'});
+    }
+  }
+
+  final _seen = <String, String>{};
+
+  void _prompt(FakeSocket s, Json msg) {
+    final id = msg['client_id'] as String;
+    final seen = _seen[id];
+    if (seen != null) return s.push({'type': 'ack', 'client_id': id, 'disposition': seen});
+    final c = s.chat;
+    if (c.running) {
+      _seen[id] = 'queued';
+      queued.add(msg['text'] as String);
+      return s.push({'type': 'ack', 'client_id': id, 'disposition': 'queued'});
+    }
+    _seen[id] = 'started';
+    s.push({'type': 'ack', 'client_id': id, 'disposition': 'started'});
+    startRun(c, msg['text'] as String,
+        attachments: (msg['attachments'] as List).cast<String>(), clientId: id);
+    if (autoAnswer) answer(c, reply);
+  }
+
+  /// Messages queued behind the run in flight.
+  final queued = <String>[];
+
+  /// Prompt templates, as pi expands them: the user message the chat
+  /// shows is the expansion, not what was typed.
+  final templates = <String, String>{'/nutrition': 'Estimate the calories of the meal in the picture.'};
+
+  /// Starts a run with a user message; [clientId] is echoed in its events
+  /// as the server does for the sender's prompts.
+  void startRun(FakeChat c, String text, {List<String> attachments = const [], String clientId = ''}) {
+    text = templates[text.trim()] ?? text;
+    c.log.clear();
+    emit(c, {'type': 'agent_start'});
+    c.running = true;
+    final user = {
+      'role': 'user',
+      'content': [
+        {'type': 'text', 'text': text}
+      ],
+      if (attachments.isNotEmpty)
+        'attachments': [for (final a in attachments) {'id': a, 'name': 'file', 'kind': 'text'}],
+    };
+    final echo = {if (clientId.isNotEmpty) 'client_id': clientId};
+    emit(c, {'type': 'message_start', 'message': user, ...echo});
+    emit(c, {'type': 'message_end', 'message': user, ...echo});
+    c.entries.add({'id': 'e${c.entries.length}', 'type': 'message', 'timestamp': '', 'message': user});
+  }
+
+  /// Streams [text] as the answer, in two deltas, and ends the run.
+  void answer(FakeChat c, String text, {bool settle = true}) {
+    emit(c, {'type': 'message_start', 'message': {'role': 'assistant', 'content': [], 'stopReason': 'pending'}});
+    final half = text.length ~/ 2;
+    for (final part in [text.substring(0, half), text.substring(half)]) {
+      emit(c, {
+        'type': 'message_update',
+        'assistantMessageEvent': {'type': 'text_delta', 'contentIndex': 0, 'delta': part},
+      });
+    }
+    final msg = {
+      'role': 'assistant',
+      'content': [
+        {'type': 'text', 'text': text}
+      ],
+      'stopReason': 'stop',
+    };
+    emit(c, {'type': 'message_end', 'message': msg});
+    c.entries.add({'id': 'e${c.entries.length}', 'type': 'message', 'timestamp': '', 'message': msg});
+    if (settle) settleRun(c);
+  }
+
+  void settleRun(FakeChat c, {bool aborted = false}) {
+    emit(c, {'type': 'agent_settled', 'aborted': aborted});
+    c.running = false;
+    c.log.clear();
+  }
+
+  void _abort(FakeChat c) {
+    if (!c.running) return;
+    final cleared = [...queued];
+    queued.clear();
+    emit(c, {'type': 'queue_cleared', 'steering': cleared, 'followUp': <String>[]});
+    settleRun(c, aborted: true);
+  }
+
+  /// The prompts clients sent, oldest first.
+  List<Json> get prompts => [for (final s in sockets) ...s.sent.where((m) => m['type'] == 'prompt')];
+}
+
+/// Hands the composer files without a picker UI.
+class FakePicker implements AttachmentPicker {
+  List<PickedFile> next = [];
+
+  @override
+  Future<PickedFile?> avatar() async => next.isEmpty ? null : next.first;
+
+  @override
+  Future<List<PickedFile>> files() async => next;
+
+  @override
+  Future<List<PickedFile>> gallery() async => next;
+
+  @override
+  Future<PickedFile?> photo() async => next.isEmpty ? null : next.first;
+}
+
+class FakeShare implements ShareChannel {
+  final controller = StreamController<SharedContent>.broadcast();
+  SharedContent? start;
+  final sharedOut = <String>[];
+
+  @override
+  Future<SharedContent?> initial() async => start;
+
+  @override
+  Stream<SharedContent> get incoming => controller.stream;
+
+  @override
+  Future<void> shareText(String text) async => sharedOut.add(text);
+}
+
+/// Lets queued microtasks and zero-length timers run (unit tests).
+Future<void> settle() => Future<void>.delayed(const Duration(milliseconds: 20));

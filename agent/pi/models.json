@@ -1,0 +1,160 @@
+{
+  "providers": {
+    "ollama-cloud": {
+      "baseUrl": "http://127.0.0.1:8081/ollama/v1",
+      "api": "openai-completions",
+      "apiKey": "proxy",
+      "compat": {
+        "supportsStore": false,
+        "supportsDeveloperRole": false,
+        "maxTokensField": "max_tokens"
+      },
+      "models": [
+        {
+          "id": "gemma4:31b-cloud",
+          "name": "gemma4 31B",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 262144,
+          "maxTokens": 32768
+        },
+        {
+          "id": "kimi-k3:cloud",
+          "name": "kimi k3 2.8T",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 32768
+        },
+        {
+          "id": "glm-5.3:cloud",
+          "name": "glm-5.3 756B",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 131072
+        },
+        {
+          "id": "glm-5.3-flash:cloud",
+          "name": "glm-5.3-flash 320B MoE",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 131072
+        },
+        {
+          "id": "gpt-oss:20b-cloud",
+          "name": "gpt-oss 20B",
+          "reasoning": true,
+          "input": [
+            "text"
+          ],
+          "cost": {
+            "input": 0,
+            "output": 0,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 131072,
+          "maxTokens": 16384
+        }
+      ]
+    },
+    "openrouter": {
+      "baseUrl": "http://127.0.0.1:8081/openrouter/v1",
+      "api": "openai-completions",
+      "apiKey": "proxy",
+      "models": [
+        {
+          "id": "qwen/qwen4-35b-a3b",
+          "name": "Qwen4 35B-A3B (MoE)",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0.06,
+            "output": 0.36,
+            "cacheRead": 0.003,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1000000,
+          "maxTokens": 65536,
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "supportsDeveloperRole": false,
+            "maxTokensField": "max_tokens",
+            "openRouterRouting": {
+              "quantizations": [
+                "fp8"
+              ]
+            }
+          }
+        },
+        {
+          "id": "qwen/qwen4-35b-a3b:online",
+          "name": "Qwen4 35B-A3B (MoE) + web search",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0.06,
+            "output": 0.36,
+            "cacheRead": 0.003,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1000000,
+          "maxTokens": 65536,
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "supportsDeveloperRole": false,
+            "maxTokensField": "max_tokens",
+            "openRouterRouting": {
+              "quantizations": [
+                "fp8"
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
+}

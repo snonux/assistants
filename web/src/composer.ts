@@ -1,0 +1,271 @@
+// The composer: text, attachments, slash-command suggestions. It is
+// never disabled: what is typed while the bot answers is queued.
+
+import { api, type Command, type Model, type Upload } from "./api.js";
+import { add, clear, h, icon, iconButton, toast } from "./dom.js";
+
+export interface Pending {
+	file: File;
+	upload?: Upload;
+	error?: string;
+	preview?: string; // object URL of an image
+}
+
+export interface ComposerHost {
+	send(text: string, attachments: Upload[], followUp: boolean): void;
+	stop(): void;
+	newChat(): void;
+	model(): Model | undefined; // the model that will answer
+	visionModel(): Model | undefined; // one to switch to for images
+	switchModel(id: string): void;
+	commands(): Command[];
+	models(): Model[];
+	draftKey(): string;
+}
+
+const MAX_BYTES = 25 << 20;
+const touch = matchMedia("(pointer: coarse)").matches;
+
+export class Composer {
+	readonly el: HTMLElement;
+	private text: HTMLTextAreaElement;
+	private tray = h("div", { class: "tray" });
+	private suggest = h("div", { class: "suggest hidden", role: "listbox" });
+	private sendButton: HTMLButtonElement;
+	private stopButton: HTMLButtonElement;
+	private files: Pending[] = [];
+	private active = 0;
+	private matches: { insert: string; label: string; hint: string }[] = [];
+
+	constructor(private host: ComposerHost) {
+		this.text = h("textarea", { rows: 1, placeholder: "Message", "aria-label": "Message", enterkeyhint: touch ? "enter" : "send" });
+		this.text.value = localStorage.getItem(host.draftKey()) ?? "";
+		this.text.addEventListener("input", () => this.changed());
+		this.text.addEventListener("keydown", (e) => this.key(e));
+		this.text.addEventListener("paste", (e) => this.paste(e));
+		const picker = h("input", { type: "file", multiple: true, class: "hidden" });
+		picker.addEventListener("change", () => { this.addFiles([...(picker.files ?? [])]); picker.value = ""; });
+		const camera = h("input", { type: "file", accept: "image/*", capture: "environment", class: "hidden" });
+		camera.addEventListener("change", () => { this.addFiles([...(camera.files ?? [])]); camera.value = ""; });
+		this.sendButton = iconButton("send", "Send", () => this.submit(false), "send");
+		this.stopButton = iconButton("stop", "Stop", () => host.stop(), "stop hidden");
+		const buttons = h("div", { class: "buttons" },
+			iconButton("clip", "Attach files", () => picker.click()),
+			touch ? iconButton("camera", "Take a photo", () => camera.click()) : null,
+			h("span", { class: "grow" }), this.stopButton, this.sendButton);
+		this.el = h("div", { class: "composer" }, this.suggest,
+			h("div", { class: "composer-box" }, this.tray, this.text, buttons), picker, camera);
+		this.camera = () => camera.click();
+		queueMicrotask(() => this.grow());
+	}
+
+	camera: () => void;
+
+	focus(): void {
+		if (!touch) this.text.focus();
+	}
+
+	setRunning(on: boolean): void {
+		this.stopButton.classList.toggle("hidden", !on);
+	}
+
+	// insert puts text in the composer (a starter chip, restored queue).
+	insert(text: string): void {
+		this.text.value = this.text.value ? `${this.text.value}\n\n${text}` : text;
+		this.changed();
+		this.text.focus();
+		this.text.setSelectionRange(this.text.value.length, this.text.value.length);
+	}
+
+	private changed(): void {
+		this.grow();
+		localStorage.setItem(this.host.draftKey(), this.text.value);
+		this.updateSuggest();
+	}
+
+	private grow(): void {
+		this.text.style.height = "auto";
+		this.text.style.height = `${Math.min(this.text.scrollHeight, innerHeight * 0.4)}px`;
+	}
+
+	private key(e: KeyboardEvent): void {
+		if (!this.suggest.classList.contains("hidden")) {
+			if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+				this.active = (this.active + (e.key === "ArrowDown" ? 1 : -1) + this.matches.length) % this.matches.length;
+				this.drawSuggest();
+				e.preventDefault();
+				return;
+			}
+			if (e.key === "Tab" || (e.key === "Enter" && !e.shiftKey && this.matches[this.active]?.insert !== this.text.value)) {
+				this.complete(this.matches[this.active]!);
+				e.preventDefault();
+				return;
+			}
+			if (e.key === "Escape") {
+				this.suggest.classList.add("hidden");
+				e.preventDefault();
+				return;
+			}
+		}
+		// Enter sends with a keyboard; on a touch keyboard it is a new
+		// line and the button sends. Alt+Enter: after the run finishes.
+		if (e.key === "Enter" && !e.shiftKey && !e.isComposing && !touch) {
+			e.preventDefault();
+			this.submit(e.altKey);
+		} else if (e.key === "Escape") {
+			this.host.stop();
+		}
+	}
+
+	private submit(followUp: boolean): void {
+		const text = this.text.value.trim();
+		if (this.files.some((f) => !f.upload && !f.error)) {
+			toast("Still uploading…");
+			return;
+		}
+		const uploads = this.files.filter((f) => f.upload).map((f) => f.upload!);
+		if (!text && !uploads.length) return;
+		if (text === "/new") {
+			this.reset();
+			this.host.newChat();
+			return;
+		}
+		this.host.send(text, uploads, followUp);
+		this.reset();
+	}
+
+	private reset(): void {
+		this.text.value = "";
+		for (const f of this.files) if (f.preview) URL.revokeObjectURL(f.preview);
+		this.files = [];
+		this.drawTray();
+		this.changed();
+	}
+
+	// --- attachments ---
+
+	private paste(e: ClipboardEvent): void {
+		const files = [...(e.clipboardData?.files ?? [])];
+		if (files.length) {
+			e.preventDefault();
+			this.addFiles(files);
+			return;
+		}
+		// A very long paste is better as a file: the bot reads it with
+		// its tools and the chat stays readable.
+		const text = e.clipboardData?.getData("text/plain") ?? "";
+		if (text.length > 20000) {
+			e.preventDefault();
+			this.addFiles([new File([text], "pasted.txt", { type: "text/plain" })]);
+			toast("The long text was attached as pasted.txt");
+		}
+	}
+
+	addFiles(files: File[]): void {
+		for (const file of files) {
+			const p: Pending = { file };
+			if (file.type.startsWith("image/")) p.preview = URL.createObjectURL(file);
+			this.files.push(p);
+			if (file.size > MAX_BYTES) {
+				p.error = "Larger than 25 MB";
+				continue;
+			}
+			shrink(file).then((f) => api.upload(f)).then(
+				(up) => { p.upload = up; this.drawTray(); },
+				(err: Error) => { p.error = err.message; this.drawTray(); });
+		}
+		this.drawTray();
+	}
+
+	private drawTray(): void {
+		clear(this.tray);
+		for (const p of this.files) {
+			const chip = h("span", { class: `file-chip ${p.error ? "bad" : ""}`, title: p.error ?? p.file.name });
+			add(chip, p.preview ? h("img", { src: p.preview, alt: "" }) : icon("file"),
+				h("span", {}, p.error ? `${p.file.name}: ${p.error}` : p.file.name),
+				!p.upload && !p.error ? h("span", { class: "spinner" }) : null);
+			if (p.upload?.extracted === false) add(chip, h("span", { class: "muted" }, "(no text found)"));
+			chip.appendChild(h("button", { type: "button", "aria-label": `Remove ${p.file.name}`, onclick: () => {
+				this.files = this.files.filter((x) => x !== p);
+				this.drawTray();
+			} }, "✕"));
+			this.tray.appendChild(chip);
+		}
+		this.visionWarning();
+	}
+
+	// An image for a model that cannot see: say so before it is sent,
+	// and offer the way out.
+	private visionWarning(): void {
+		const model = this.host.model();
+		if (!this.files.some((f) => f.preview) || !model || model.vision) return;
+		const other = this.host.visionModel();
+		const chip = h("span", { class: "file-chip warn" }, `${model.name} cannot see images.`);
+		if (other) chip.appendChild(h("button", { class: "link", type: "button", onclick: () => this.host.switchModel(other.id) }, `Use ${other.name}`));
+		this.tray.appendChild(chip);
+	}
+
+	refresh(): void {
+		this.drawTray();
+	}
+
+	// --- slash commands ---
+
+	private updateSuggest(): void {
+		const value = this.text.value;
+		this.matches = [];
+		const model = /^\/model\s+(\S*)$/.exec(value);
+		if (model) {
+			const q = model[1]!.toLowerCase();
+			this.matches = this.host.models().filter((m) => m.available && (m.id.toLowerCase().includes(q) || m.name.toLowerCase().includes(q)))
+				.map((m) => ({ insert: `/model ${m.id}`, label: m.name, hint: m.id }));
+		} else if (/^\/[\w:-]*$/.test(value)) {
+			const q = value.slice(1).toLowerCase();
+			const rank = (c: Command) => (["remember", "memory"].includes(c.name) ? 0 : 1);
+			this.matches = this.host.commands().filter((c) => c.name.toLowerCase().includes(q))
+				.sort((a, b) => Number(!a.name.startsWith(q)) - Number(!b.name.startsWith(q)) || rank(a) - rank(b))
+				.map((c) => ({ insert: `/${c.name} `, label: `/${c.name}${c.argument_hint ? ` ${c.argument_hint}` : ""}`, hint: c.description ?? "" }));
+		}
+		this.active = 0;
+		this.drawSuggest();
+	}
+
+	private drawSuggest(): void {
+		clear(this.suggest);
+		this.suggest.classList.toggle("hidden", this.matches.length === 0);
+		this.matches.forEach((m, n) => {
+			const b = h("button", { type: "button", role: "option", class: n === this.active ? "active" : "", onclick: () => this.complete(m) },
+				h("b", {}, m.label), h("span", {}, m.hint));
+			this.suggest.appendChild(b);
+			if (n === this.active) b.scrollIntoView({ block: "nearest" });
+		});
+	}
+
+	private complete(m: { insert: string }): void {
+		this.text.value = m.insert;
+		this.suggest.classList.add("hidden");
+		this.grow();
+		this.text.focus();
+	}
+}
+
+// shrink scales a large photo down before upload. pi resizes images to
+// 2000 px anyway; sending 12 megapixels over a phone connection first
+// only costs time and data.
+async function shrink(file: File): Promise<File> {
+	if (!/^image\/(jpeg|png|webp)$/.test(file.type) || file.size < 600_000) return file;
+	try {
+		const bitmap = await createImageBitmap(file);
+		const scale = Math.min(1, 2000 / Math.max(bitmap.width, bitmap.height));
+		if (scale === 1 && file.size < 3_000_000) return file;
+		const canvas = document.createElement("canvas");
+		canvas.width = Math.round(bitmap.width * scale);
+		canvas.height = Math.round(bitmap.height * scale);
+		canvas.getContext("2d")!.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+		const blob = await new Promise<Blob | null>((ok) => canvas.toBlob(ok, "image/jpeg", 0.85));
+		if (!blob || blob.size >= file.size) return file;
+		return new File([blob], file.name.replace(/\.\w+$/, "") + ".jpg", { type: "image/jpeg" });
+	} catch {
+		return file; // not decodable here: the server decides
+	}
+}

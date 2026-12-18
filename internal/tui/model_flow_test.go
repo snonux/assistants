@@ -1,0 +1,619 @@
+package tui
+
+import (
+	tea "github.com/charmbracelet/bubbletea"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/snonux/assistants/internal/client"
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+func TestStartupOpensLastChatAndShowsHistory(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	if d.m.botID != "b1" || d.m.chatID != "c1" {
+		t.Fatalf("opened %s/%s", d.m.botID, d.m.chatID)
+	}
+	d.wantView("› hello there", "Hi! How can I help?", "Ada", "gemma4 31B", "Message…")
+	if len(d.be.opens) != 1 || d.be.opens[0].since != 0 {
+		t.Errorf("opens = %+v", d.be.opens)
+	}
+	d.wantNotView("Espresso talk") // 80 columns: no sidebar by default
+}
+
+func TestRememberedChatAndBotSelection(t *testing.T) {
+	be := newBackend()
+	m := New(Options{Backend: be, Bot: "grace"})
+	d := &driver{t: t, m: m, be: be}
+	d.send(botsMsg{bots: be.bots, first: true})
+	if m.botID != "b2" || m.chatID != "" { // Grace has no last chat: a draft
+		t.Errorf("-b grace → %s/%q", m.botID, m.chatID)
+	}
+	m = New(Options{Backend: be, LoadLast: func() (string, string) { return "b2", "g1" }})
+	d = &driver{t: t, m: m, be: be}
+	d.send(botsMsg{bots: be.bots, first: true})
+	if m.botID != "b2" || m.chatID != "g1" {
+		t.Errorf("remembered → %s/%s", m.botID, m.chatID)
+	}
+	m = New(Options{Backend: be, Bot: "nobody"})
+	(&driver{t: t, m: m, be: be}).send(botsMsg{bots: be.bots, first: true})
+	if !strings.Contains(m.View(), "no bot named nobody") {
+		t.Errorf("view: %s", m.View())
+	}
+}
+
+func TestNoBotsSaysHowToCreateOne(t *testing.T) {
+	m := New(Options{Backend: newBackend(), URL: "https://a.example"})
+	m.Update(botsMsg{first: true})
+	if v := m.View(); !strings.Contains(v, "no bots yet") || !strings.Contains(v, "https://a.example") {
+		t.Errorf("view: %s", v)
+	}
+}
+
+func TestSendShowsSendingThenSentAndRendersTheAnswer(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("what is 2+2?")
+	d.key("enter")
+	d.wantView("› what is 2+2?", "sending…")
+	if got := d.be.conn.prompts; len(got) != 1 || got[0].text != "what is 2+2?" || got[0].id == "" {
+		t.Fatalf("prompts = %+v", got)
+	}
+	id := d.be.conn.prompts[0].id
+	d.feed(`{"type":"ack","client_id":"` + id + `","disposition":"started"}`)
+	d.wantNotView("sending…")
+	d.event(6, `{"type":"agent_start"}`)
+	d.event(7, `{"type":"message_start","message":{"role":"user","content":[{"type":"text","text":"what is 2+2?"}]}}`)
+	d.event(8, `{"type":"message_end","message":{"role":"user","content":[{"type":"text","text":"what is 2+2?"}]}}`)
+	d.event(9, `{"type":"message_start","message":{"role":"assistant","content":[]}}`)
+	d.wantView("answering 0:00")
+	d.event(10, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"- four"}}`)
+	d.wantView("- four") // while streaming the open block is raw text
+	d.event(11, `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"- four"}],"stopReason":"stop"}}`)
+	d.event(12, `{"type":"agent_settled","aborted":false}`)
+	d.wantView("• four")
+	d.wantNotView("- four", "answering") // rendered as Markdown once finished
+	if strings.Count(d.view(), "what is 2+2?") != 1 {
+		t.Errorf("the echo must not duplicate the message:\n%s", d.view())
+	}
+}
+
+func TestMessageDuringRunIsShownQueued(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"agent_start"}`)
+	d.typeText("and one more thing")
+	d.key("enter")
+	id := d.be.conn.prompts[0].id
+	d.feed(`{"type":"ack","client_id":"` + id + `","disposition":"queued"}`)
+	d.wantView("and one more thing", "queued", "1 queued")
+}
+
+func TestFailedSendKeepsTheTextInTheComposer(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("hello?")
+	d.key("enter")
+	id := d.be.conn.prompts[0].id
+	d.feed(`{"type":"error","client_id":"` + id + `","code":"busy","message":"a run is in flight"}`)
+	d.wantView("not sent: a run is in flight")
+	if d.m.ta.Value() != "hello?" {
+		t.Errorf("composer = %q", d.m.ta.Value())
+	}
+}
+
+func TestQueueClearedPutsTextBack(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"agent_start"}`)
+	d.typeText("steer left")
+	d.key("enter")
+	id := d.be.conn.prompts[0].id
+	d.feed(`{"type":"ack","client_id":"` + id + `","disposition":"queued"}`)
+	d.event(7, `{"type":"queue_cleared","steering":["steer left"],"followUp":[]}`)
+	if d.m.ta.Value() != "steer left" {
+		t.Errorf("composer = %q", d.m.ta.Value())
+	}
+	d.wantNotView("queued")
+}
+
+func TestEscStopsTheRunOnlyWhileRunning(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.key("esc")
+	if d.be.conn.aborts != 0 {
+		t.Error("nothing to stop")
+	}
+	d.event(6, `{"type":"agent_start"}`)
+	d.key("esc")
+	if d.be.conn.aborts != 1 {
+		t.Errorf("aborts = %d", d.be.conn.aborts)
+	}
+}
+
+func TestCtrlCTwiceQuits(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.key("ctrl+c")
+	if d.quitted() {
+		t.Fatal("one Ctrl-C only arms the quit")
+	}
+	d.wantView("press Ctrl-C again to quit")
+	d.key("ctrl+c")
+	if !d.quitted() {
+		t.Error("second Ctrl-C quits")
+	}
+}
+
+func TestReconnectBacksOffAndResumes(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"agent_start"}`)
+	d.event(7, `{"type":"message_start","message":{"role":"assistant","content":[]}}`)
+	d.typeText("pending")
+	d.key("enter")
+	first := d.be.conn
+	// the link drops: reconnecting shows quietly, the first retry is immediate
+	d.send(recMsg{gen: d.m.gen, err: errClosed})
+	if len(d.be.opens) != 2 || d.be.opens[1].since != 7 || d.be.opens[1].epoch != "e1" {
+		t.Fatalf("resume call: %+v", d.be.opens)
+	}
+	if !first.isClosed() {
+		t.Error("the dead connection is closed")
+	}
+	d.wantView("answering") // still shown; no modal
+	// the second failure waits (1 s): no dial until the tick
+	d.send(recMsg{gen: d.m.gen, err: errClosed})
+	if len(d.be.opens) != 2 || !d.m.reconnecting {
+		t.Errorf("should be waiting: %d opens", len(d.be.opens))
+	}
+	d.wantView("reconnecting…")
+	d.send(reconnectMsg{gen: d.m.gen})
+	if len(d.be.opens) != 3 {
+		t.Fatalf("opens = %d", len(d.be.opens))
+	}
+	// resumed: nothing is lost, the unacked prompt goes out again with the same id
+	d.feed(`{"type":"resumed","running":true,"seq":7,"epoch":"e1"}`)
+	d.wantNotView("reconnecting…")
+	if d.be.conn.promptCount() != 1 || d.be.conn.prompts[0].id != first.prompts[0].id {
+		t.Errorf("resend: %+v vs %+v", d.be.conn.prompts, first.prompts)
+	}
+	if d.m.attempt != 0 {
+		t.Error("a good opening resets the backoff")
+	}
+}
+
+func TestBackoffSchedule(t *testing.T) {
+	want := []string{"0s", "1s", "2s", "4s", "8s", "15s"}
+	for i, w := range want {
+		if backoff[i].String() != w {
+			t.Errorf("backoff[%d] = %v, want %s", i, backoff[i], w)
+		}
+	}
+}
+
+func TestSeqDedupeAndHistoryReplay(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"message_start","message":{"role":"assistant","content":[]}}`)
+	d.event(7, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"ab"}}`)
+	d.event(7, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"ab"}}`) // a repeat
+	d.wantView("ab")
+	d.wantNotView("abab")
+	// A run in flight is replayed after "history" with seqs below the
+	// opening's own: they must not be dropped as old.
+	d.feed(`{"type":"history","seq":3,"epoch":"e2","running":true,"entries":[]}`)
+	d.event(1, `{"type":"agent_start"}`)
+	d.event(2, `{"type":"message_start","message":{"role":"assistant","content":[]}}`)
+	d.event(3, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"replayed"}}`)
+	d.wantView("replayed")
+	d.wantNotView("ab")
+}
+
+func TestFatalErrorShowsRetryHintAndRetrySends(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("do it")
+	d.key("enter")
+	d.event(6, `{"type":"agent_start"}`)
+	d.event(7, `{"type":"error","code":"process_died","fatal":true,"message":"the assistant's process died"}`)
+	d.wantView("the assistant stopped: the assistant's process died", "press r to retry")
+	d.wantNotView("answering")
+	d.key("r")
+	if d.be.conn.promptCount() != 2 || d.be.conn.prompts[1].text != "do it" {
+		t.Errorf("prompts = %+v", d.be.conn.prompts)
+	}
+	d.wantNotView("press r to retry")
+}
+
+func TestStartingShowsWaking(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"starting"}`)
+	d.wantView("waking Ada…")
+	d.event(7, `{"type":"agent_start"}`)
+	d.wantNotView("waking")
+}
+
+func TestModelChangedStatusAndNotify(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"model_changed","model":"mac-studio-sim/gemma4-31b"}`)
+	d.wantView("gemma4 31B (sim)")
+	d.event(7, `{"type":"extension_ui_request","id":"s","method":"setStatus","statusKey":"mac-studio-sim","statusText":"prefill ~24s"}`)
+	d.wantView("prefill ~24s")
+	d.event(8, `{"type":"extension_ui_request","id":"s","method":"setStatus","statusKey":"mac-studio-sim","statusText":""}`)
+	d.wantNotView("prefill")
+	d.event(9, `{"type":"extension_ui_request","id":"n","method":"notify","message":"simulation on"}`)
+	d.wantView("simulation on")
+}
+
+func TestToolLinesAreQuietAndCtrlOShowsOutput(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"tool_execution_start","toolCallId":"c","toolName":"web_search","args":{"query":"go 1.27"}}`)
+	d.event(7, `{"type":"tool_execution_end","toolCallId":"c","toolName":"web_search","result":{"content":[{"type":"text","text":"RESULT BODY"}]},"isError":false}`)
+	d.wantView("searched: go 1.27")
+	d.wantNotView("RESULT BODY")
+	d.key("ctrl+o")
+	d.wantView("RESULT BODY")
+	d.key("ctrl+o")
+	d.wantNotView("RESULT BODY")
+}
+
+func TestCtrlTTogglesThinking(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"message_start","message":{"role":"assistant","content":[]}}`)
+	d.event(7, `{"type":"message_update","assistantMessageEvent":{"type":"thinking_delta","delta":"pondering"}}`)
+	d.event(8, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"answer"}}`)
+	d.wantNotView("pondering")
+	d.key("ctrl+t")
+	d.wantView("pondering")
+}
+
+func TestAttachmentChipsOnUserMessages(t *testing.T) {
+	d := newDriver(t, 80)
+	d.send(botsMsg{bots: d.be.bots, first: true})
+	d.feed(`{"type":"history","seq":0,"epoch":"e","entries":[{"id":"1","type":"message","message":{"role":"user","content":[{"type":"text","text":"see file"}],"attachments":[{"id":"u","name":"report.pdf","kind":"document"}]}}]}`)
+	d.wantView("see file", "[report.pdf]")
+}
+
+func TestDraftChatIsCreatedOnFirstSend(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.key("ctrl+n")
+	if d.m.chatID != "" || d.be.created != 0 {
+		t.Fatal("a new chat is a local draft")
+	}
+	d.wantView("new chat")
+	d.typeText("first words")
+	d.key("enter")
+	if d.be.created != 1 || d.m.chatID != "new-chat" {
+		t.Fatalf("created %d chatID %q", d.be.created, d.m.chatID)
+	}
+	d.feed(`{"type":"history","seq":0,"epoch":"e9","entries":[]}`)
+	if d.be.conn.promptCount() != 1 || d.be.conn.prompts[0].text != "first words" {
+		t.Errorf("the prompt follows the opening: %+v", d.be.conn.prompts)
+	}
+	d.wantView("first words") // kept through the history reset
+}
+
+func TestNewSlashCommandIsLocal(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	before := d.be.created
+	d.typeText("/new")
+	d.key("enter")
+	if d.m.chatID != "" || d.be.created != before || d.be.conn.promptCount() != 0 {
+		t.Errorf("chat %q created %d prompts %d", d.m.chatID, d.be.created, d.be.conn.promptCount())
+	}
+}
+
+func TestSlashPopupCompletesWithTab(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("/me")
+	d.wantView("/memory", "Show what this bot remembers", "[topic]")
+	if v := d.view(); strings.Index(v, "/memory") > strings.Index(v, "/remember") {
+		t.Error("commands that start with the typed text come first")
+	}
+	d.key("tab")
+	if d.m.ta.Value() != "/memory " {
+		t.Errorf("composer = %q", d.m.ta.Value())
+	}
+	d.key("ctrl+a") // not special: must not break anything
+}
+
+func TestEnterCompletesAHalfTypedCommandButSendsAFullOne(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("/rem")
+	d.key("enter")
+	if d.m.ta.Value() != "/remember " || d.be.conn.promptCount() != 0 {
+		t.Fatalf("composer %q prompts %d", d.m.ta.Value(), d.be.conn.promptCount())
+	}
+	d.typeText("milk is white")
+	d.key("enter")
+	if d.be.conn.promptCount() != 1 || d.be.conn.prompts[0].text != "/remember milk is white" {
+		t.Errorf("prompts = %+v", d.be.conn.prompts)
+	}
+}
+
+func TestModelCompletionUsesAvailableModels(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("/model ")
+	d.wantView("ollama-cloud/gemma4:31b-cloud", "mac-studio-sim/gemma4-31b", "simulated")
+	d.wantNotView("other/unavailable")
+	d.typeText("mac")
+	d.key("tab")
+	if d.m.ta.Value() != "/model mac-studio-sim/gemma4-31b" {
+		t.Errorf("composer = %q", d.m.ta.Value())
+	}
+	d.key("enter")
+	if d.be.conn.promptCount() != 1 || d.be.conn.prompts[0].text != "/model mac-studio-sim/gemma4-31b" {
+		t.Errorf("the server runs /model: %+v", d.be.conn.prompts)
+	}
+}
+
+func TestSidebarDefaultsAndToggle(t *testing.T) {
+	narrow := newDriver(t, 80)
+	narrow.open()
+	narrow.wantNotView("Espresso talk")
+	narrow.key("ctrl+b")
+	narrow.wantView("Espresso talk", "tax questions", "Grace")
+	narrow.key("ctrl+b")
+	narrow.wantNotView("Espresso talk")
+	wide := newDriver(t, 120)
+	wide.open()
+	wide.send(chatsMsg{bot: "b1", chats: wide.be.chats["b1"]})
+	wide.wantView("Espresso talk")
+	wide.key("ctrl+b")
+	wide.wantNotView("Espresso talk")
+	for _, line := range strings.Split(wide.view(), "\n") {
+		if w := len([]rune(line)); w > 400 { // a sanity bound; exact width needs ansi stripping
+			t.Errorf("line too long: %d", w)
+		}
+	}
+}
+
+func TestSwitcherFuzzyFilterOpensChat(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.key("ctrl+k")
+	d.send(chatsMsg{bot: "b1", chats: d.be.chats["b1"]})
+	d.send(chatsMsg{bot: "b2", chats: d.be.chats["b2"]})
+	d.wantView("Grace / Compilers", "Ada / Espresso talk")
+	d.typeText("grcomp")
+	d.wantView("Grace / Compilers")
+	d.wantNotView("Ada / Espresso talk")
+	d.key("enter")
+	if d.m.botID != "b2" || d.m.chatID != "g1" {
+		t.Errorf("switched to %s/%s", d.m.botID, d.m.chatID)
+	}
+	if d.m.mode != modeChat {
+		t.Error("the switcher closes")
+	}
+}
+
+func TestFuzzyScore(t *testing.T) {
+	if fuzzyScore("xyz", "Ada / Espresso") != 0 {
+		t.Error("no match")
+	}
+	if fuzzyScore("esp", "Ada / Espresso talk") <= fuzzyScore("esp", "Ada / Edit something plain") {
+		t.Error("word-start and consecutive matches rank higher")
+	}
+	if fuzzyScore("", "anything") == 0 {
+		t.Error("an empty query matches all")
+	}
+}
+
+func TestSearchOpensTheHitsChat(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.be.hits = []sessions.Hit{{ChatID: "c2", ChatName: "tax questions", Snippet: "the **deadline** is in April"}}
+	d.key("ctrl+r")
+	d.typeText("deadline")
+	d.key("enter")
+	d.wantView("tax questions", "deadline")
+	d.key("enter")
+	if d.m.chatID != "c2" {
+		t.Errorf("chat = %q", d.m.chatID)
+	}
+}
+
+func TestExtensionDialogSelect(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"extension_ui_request","id":"d1","method":"select","title":"Pick a colour","options":["red","green","blue"]}`)
+	d.wantView("Pick a colour", "red", "green", "blue")
+	d.key("down")
+	d.key("enter")
+	if len(d.be.conn.answers) != 1 || d.be.conn.answers[0]["id"] != "d1" {
+		t.Fatalf("answers = %+v", d.be.conn.answers)
+	}
+	if a := d.be.conn.answers[0]["answer"].(map[string]any); a["value"] != "green" {
+		t.Errorf("answer = %v", a)
+	}
+	d.wantNotView("Pick a colour")
+}
+
+func TestExtensionDialogConfirmCancelAndClosedByAnotherClient(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"extension_ui_request","id":"d2","method":"confirm","title":"Delete it?"}`)
+	d.key("n")
+	if a := d.be.conn.answers[0]["answer"].(map[string]any); a["confirmed"] != false {
+		t.Errorf("answer = %v", a)
+	}
+	d.event(7, `{"type":"extension_ui_request","id":"d3","method":"input","title":"Name?"}`)
+	d.key("esc")
+	if a := d.be.conn.answers[1]["answer"].(map[string]any); a["cancelled"] != true {
+		t.Errorf("answer = %v", a)
+	}
+	d.event(8, `{"type":"extension_ui_request","id":"d4","method":"confirm","title":"Again?"}`)
+	d.event(9, `{"type":"dialog_closed","id":"d4"}`)
+	d.wantNotView("Again?")
+}
+
+func TestHelpWithEmptyComposer(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.key("?")
+	d.wantView("keys (any key closes)", "Ctrl-K")
+	d.key("x") // any key closes it
+	d.wantNotView("keys (any key closes)")
+	d.key("x")
+	d.key("?") // with text in the composer a question mark is just text
+	if d.m.ta.Value() != "x?" {
+		t.Errorf("composer = %q", d.m.ta.Value())
+	}
+}
+
+func TestComposerGrowsToEightLinesAndAltEnterAddsLines(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	for i := 0; i < 12; i++ {
+		d.typeText("line")
+		d.key("alt+enter")
+	}
+	if h := d.m.ta.Height(); h != 8 {
+		t.Errorf("composer height = %d", h)
+	}
+	if d.be.conn.promptCount() != 0 {
+		t.Error("Alt-Enter must not send")
+	}
+	if !strings.Contains(d.m.ta.Value(), "line\nline") {
+		t.Errorf("value = %q", d.m.ta.Value())
+	}
+}
+
+func TestPastedFilePathOffersAttachAndUploads(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(file, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	d := newDriver(t, 80)
+	d.open()
+	d.send(pasteMsg(file))
+	d.wantView("attach " + file)
+	d.key("y")
+	if len(d.be.uploads) != 1 {
+		t.Fatalf("uploads = %v", d.be.uploads)
+	}
+	d.wantView("[notes.txt ✓]")
+	d.typeText("look")
+	d.key("enter")
+	if p := d.be.conn.prompts[0]; len(p.atts) != 1 || p.atts[0] != "up1" {
+		t.Errorf("prompt = %+v", p)
+	}
+	d.wantView("[notes.txt]")
+	d.wantNotView("[notes.txt ✓]") // the chip above the composer is gone after sending
+}
+
+func TestAttachCommandAndPathCompletion(t *testing.T) {
+	dir := t.TempDir()
+	_ = os.WriteFile(filepath.Join(dir, "alpha.txt"), []byte("a"), 0o600)
+	_ = os.WriteFile(filepath.Join(dir, "beta.txt"), []byte("b"), 0o600)
+	_ = os.Mkdir(filepath.Join(dir, "adir"), 0o700)
+	got := completePath(filepath.Join(dir, "a"))
+	if len(got) != 2 || !strings.HasSuffix(got[0], "adir/") && !strings.HasSuffix(got[1], "adir/") {
+		t.Errorf("completions = %v", got)
+	}
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("/attach " + filepath.Join(dir, "be"))
+	d.key("tab")
+	if d.m.ta.Value() != "/attach "+filepath.Join(dir, "beta.txt") {
+		t.Errorf("composer = %q", d.m.ta.Value())
+	}
+	d.key("enter")
+	if len(d.be.uploads) != 1 || d.m.ta.Value() != "" {
+		t.Errorf("uploads %v composer %q", d.be.uploads, d.m.ta.Value())
+	}
+}
+
+func TestChatDeletedAndGoneFallBackToDraft(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.send(recMsg{gen: d.m.gen, rec: rec(t, `{"type":"closed","reason":"deleted"}`), err: errClosed})
+	if d.m.chatID != "" {
+		t.Errorf("chat = %q", d.m.chatID)
+	}
+	d.wantView("this chat was deleted")
+	d.send(recMsg{gen: d.m.gen, err: &client.Error{Status: 401}})
+	d.wantView("run `assistants login`")
+}
+
+func TestStaleMessagesFromAnOldConnectionAreDropped(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	old := d.m.gen
+	d.key("ctrl+n")
+	d.send(recMsg{gen: old, rec: rec(t, `{"seq":99,"event":{"type":"message_start","message":{"role":"assistant"}}}`)})
+	d.wantNotView("answering")
+}
+
+func TestCopyLastAnswerWritesOSC52(t *testing.T) {
+	var out strings.Builder
+	d := newDriver(t, 80)
+	d.m.opts.Out = &out
+	d.open()
+	d.key("ctrl+y")
+	if !strings.Contains(out.String(), "\x1b]52;c;") || !strings.Contains(out.String(), "SGkhIEhvdyBjYW4gSSBoZWxwPw==") {
+		t.Errorf("osc52 = %q", out.String())
+	}
+}
+
+func TestStatusLineFormat(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.event(6, `{"type":"agent_start"}`)
+	d.m.now = func() time.Time { return time.Unix(1042, 0) }
+	if line := d.m.statusLine(); !strings.Contains(line, "Ada · gemma4 31B · answering 0:42") {
+		t.Errorf("status = %q", line)
+	}
+}
+
+// pasteMsg is a bracketed paste of text.
+func pasteMsg(text string) tea.KeyMsg {
+	return tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(text), Paste: true}
+}
+
+func TestExpandedTemplateEchoDoesNotDuplicateBubble(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.typeText("/remember milk")
+	d.key("enter")
+	id := d.be.conn.prompts[0].id
+	d.event(6, `{"type":"message_start","client_id":"`+id+`","message":{"role":"user","content":[{"type":"text","text":"Please save to memory: milk"}]}}`)
+	d.event(7, `{"type":"message_end","client_id":"`+id+`","message":{"role":"user","content":[{"type":"text","text":"Please save to memory: milk"}]}}`)
+	d.feed(`{"type":"ack","client_id":"` + id + `","disposition":"started"}`)
+	d.wantView("› /remember milk")
+	d.wantNotView("Please save", "sending…", "queued")
+}
+
+func TestSearchHitScrollsToEntry(t *testing.T) {
+	d := newDriver(t, 80)
+	d.m.height = 12
+	d.send(tea.WindowSizeMsg{Width: 80, Height: 12})
+	d.open()
+	d.be.hits = []sessions.Hit{{ChatID: "c2", ChatName: "long", EntryID: "e2", Snippet: "needle"}}
+	d.key("ctrl+r")
+	d.typeText("needle")
+	d.key("enter")
+	d.key("enter")
+	var entries []string
+	for i := 0; i < 30; i++ {
+		id := "e" + itoa(i)
+		entries = append(entries, `{"id":"`+id+`","type":"message","message":{"role":"user","content":[{"type":"text","text":"msg `+id+`"}]}}`)
+	}
+	entries[2] = `{"id":"e2","type":"message","message":{"role":"user","content":[{"type":"text","text":"TARGET"}]}}`
+	d.feed(`{"type":"history","seq":0,"epoch":"x","entries":[` + strings.Join(entries, ",") + `]}`)
+	d.wantView("TARGET")
+}

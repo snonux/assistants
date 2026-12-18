@@ -1,0 +1,189 @@
+// Turning transcript items into DOM. Everything here builds elements
+// from text; nothing parses HTML (see dom.ts and md.ts).
+
+import { api, type Attachment, type Bot } from "./api.js";
+import { add, h, icon, iconButton, toast } from "./dom.js";
+import { renderMarkdown } from "./md.js";
+import { summarise, toolLabel, type Item, type Part, type ToolCall } from "./transcript.js";
+
+export interface ItemActions {
+	retry(item: Item): void; // send the user message again
+	discard(item: Item): void; // drop a failed bubble
+	openMemory(file: string): void;
+}
+
+// avatar draws a bot's picture, or its initial on its colour while it
+// has none: a list of bots that all show the same logo tells nobody apart.
+export function avatar(bot: Bot, cls = ""): HTMLElement {
+	if (bot.avatar_version > 0) {
+		return h("img", { class: `avatar ${cls}`.trim(), src: api.avatarURL(bot), alt: "", loading: "lazy" });
+	}
+	const el = h("span", { class: `avatar ${cls}`.trim(), "aria-hidden": "true" }, (bot.name.trim()[0] ?? "?").toUpperCase());
+	el.style.background = bot.accent || "var(--accent)";
+	el.style.color = inkFor(bot.accent);
+	return el;
+}
+
+// inkFor picks black or white text for a background colour the user
+// chose, whichever reads better.
+export function inkFor(hex: string): string {
+	const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex ?? "");
+	if (!m) return "#fff";
+	const [r, g, b] = [m[1]!, m[2]!, m[3]!].map((x) => parseInt(x, 16) / 255);
+	const lum = 0.2126 * r! + 0.7152 * g! + 0.0722 * b!;
+	return lum > 0.6 ? "#14161c" : "#fff";
+}
+
+// signature changes when an item must be drawn again.
+export function signature(item: Item): string {
+	const parts = item.parts.map((p) => (p.kind === "tool" ? `t${p.call.state}${p.call.output.length}` : `${p.kind[0]}${p.text.length}`));
+	return [item.state ?? "", item.live ? 1 : 0, item.error ?? "", item.stopped ? 1 : 0, item.text.length, item.attachments.length, item.stats?.ms ?? "", parts.join(",")].join("|");
+}
+
+export function renderItem(item: Item, bot: Bot, actions: ItemActions): HTMLElement {
+	if (item.role === "user") return userItem(item, actions);
+	if (item.role === "note") {
+		return h("div", { class: `msg note ${item.noteKind ?? ""}` }, h("div", { class: "note-text" }, item.text));
+	}
+	return assistantItem(item, bot, actions);
+}
+
+function userItem(item: Item, actions: ItemActions): HTMLElement {
+	const col = h("div", { class: "grow", style: "display:flex;flex-direction:column;align-items:flex-end;min-width:0" });
+	if (item.text) col.appendChild(h("div", { class: "bubble" }, item.text));
+	if (item.attachments.length) col.appendChild(attachmentList(item.attachments));
+	if (item.state === "sending") col.appendChild(h("div", { class: "msg-state" }, "Sending…"));
+	if (item.state === "queued") col.appendChild(h("div", { class: "msg-state" }, "Queued: read after the current step"));
+	if (item.state === "failed") {
+		col.appendChild(h("div", { class: "msg-state failed" }, `${item.error ?? "Not sent."} `,
+			h("button", { class: "link", type: "button", onclick: () => actions.retry(item) }, "Retry"), " · ",
+			h("button", { class: "link", type: "button", onclick: () => actions.discard(item) }, "Discard")));
+	}
+	return h("div", { class: `msg user ${item.state ? "pending" : ""}`, "data-key": item.key }, col);
+}
+
+export function attachmentList(list: Attachment[]): HTMLElement {
+	const box = h("div", { class: "attachments" });
+	for (const a of list) {
+		if (a.kind === "image") {
+			box.appendChild(h("a", { href: api.uploadURL(a.id), target: "_blank", rel: "noopener" },
+				h("img", { src: api.uploadURL(a.id), alt: a.name, loading: "lazy" })));
+		} else {
+			const chip = h("a", { class: "file-chip", href: api.uploadURL(a.id), download: a.name });
+			add(chip, icon("file"), h("span", {}, a.name));
+			box.appendChild(chip);
+		}
+	}
+	return box;
+}
+
+function assistantItem(item: Item, bot: Bot, actions: ItemActions): HTMLElement {
+	const body = h("div", { class: "body" });
+	let group: ToolCall[] = [];
+	const flush = () => {
+		if (group.length) body.appendChild(toolGroup(group));
+		group = [];
+	};
+	const lastText = lastIndex(item.parts, "text");
+	item.parts.forEach((part, n) => {
+		if (part.kind === "tool") {
+			group.push(part.call);
+			return;
+		}
+		flush();
+		if (part.kind === "thinking") body.appendChild(thinking(part.text, item.live === true && n === item.parts.length - 1));
+		else body.appendChild(markdown(part.text, item.live === true && n === lastText && n === item.parts.length - 1));
+	});
+	flush();
+	extras(body, item, actions);
+	return h("div", { class: "msg assistant", "data-key": item.key }, avatar(bot, "small"), body);
+}
+
+function lastIndex(parts: Part[], kind: Part["kind"]): number {
+	for (let i = parts.length - 1; i >= 0; i--) if (parts[i]!.kind === kind) return i;
+	return -1;
+}
+
+function markdown(text: string, live: boolean): HTMLElement {
+	const el = h("div", { class: `md ${live ? "cursor" : ""}` });
+	el.appendChild(renderMarkdown(text));
+	for (const block of el.querySelectorAll<HTMLElement>(".code")) {
+		block.appendChild(iconButton("copy", "Copy code", () => copy(block.querySelector("code")?.textContent ?? ""), "copy"));
+	}
+	return el;
+}
+
+export function copy(text: string): void {
+	navigator.clipboard.writeText(text).then(() => toast("Copied"), () => toast("Copying is not allowed here"));
+}
+
+function thinking(text: string, live: boolean): HTMLElement {
+	const lines = text.trim().split("\n");
+	const summary = h("summary", {}, live ? h("span", { class: "spinner" }) : null, live ? `Thinking: ${lines[lines.length - 1]!.slice(0, 60)}` : "Thought about it");
+	return h("details", { class: "thinking" }, summary, h("div", { class: "thinking-text" }, text.trim()));
+}
+
+// toolGroup is the quiet line for a run of tool calls, with the calls
+// behind it.
+function toolGroup(calls: ToolCall[]): HTMLElement {
+	const busy = calls.some((c) => c.state === "running");
+	const summary = h("summary", {}, busy ? h("span", { class: "spinner" }) : null, summarise(calls));
+	const list = h("div", { class: "tool-list" });
+	for (const call of calls) list.appendChild(toolRow(call));
+	return h("details", { class: "tools" }, summary, list);
+}
+
+const OUTPUT_CAP = 6000;
+
+function toolRow(call: ToolCall): HTMLElement {
+	const label = toolLabel(call);
+	const row = h("div", { class: `tool-row ${call.state === "error" ? "error" : ""}` }, h("b", {}, label.verb), " ");
+	if (label.url && /^https?:\/\//.test(label.url)) {
+		row.appendChild(h("a", { href: label.url, target: "_blank", rel: "noopener noreferrer nofollow" }, label.detail));
+	} else if (label.detail) {
+		row.appendChild(h("code", {}, label.detail.length > 300 ? `${label.detail.slice(0, 300)}…` : label.detail));
+	}
+	if (call.started && call.ended) add(row, h("span", { class: "muted" }, ` · ${Math.max(1, Math.round((call.ended - call.started) / 1000))} s`));
+	if (call.output.trim()) {
+		// What a tool returns may come from the web: shown as plain text.
+		const text = call.output.replace(/<\/?untrusted-content[^>]*>/g, "").trim();
+		row.appendChild(h("details", {}, h("summary", {}, call.state === "error" ? "What went wrong" : "Result"),
+			h("pre", {}, text.length > OUTPUT_CAP ? `${text.slice(0, OUTPUT_CAP)}\n… (${text.length - OUTPUT_CAP} more characters)` : text)));
+	}
+	return row;
+}
+
+// extras are what follows the answer: memory and source chips, the
+// error box and the footer with its actions.
+function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
+	const calls = item.parts.filter((p): p is Extract<Part, { kind: "tool" }> => p.kind === "tool").map((p) => p.call);
+	const chips = h("div", { class: "chips" });
+	const seen = new Set<string>();
+	for (const call of calls) {
+		const label = toolLabel(call);
+		if (label.memory && call.state === "done" && !seen.has(label.memory)) {
+			seen.add(label.memory);
+			chips.appendChild(h("button", { class: "chip memory", type: "button", onclick: () => actions.openMemory(label.memory!) }, `Remembered → ${label.memory}`));
+		}
+		if (label.url && /^https?:\/\//.test(label.url) && !item.live && !seen.has(label.url)) {
+			seen.add(label.url);
+			chips.appendChild(h("a", { class: "chip", href: label.url, target: "_blank", rel: "noopener noreferrer nofollow", title: label.url }, icon("globe"), new URL(label.url).host.replace(/^www\./, "")));
+		}
+	}
+	if (chips.childElementCount) body.appendChild(chips);
+	if (item.error) body.appendChild(h("div", { class: "errbox" }, item.error));
+	if (item.live) return;
+	const text = item.parts.filter((p) => p.kind === "text").map((p) => (p as { text: string }).text).join("\n\n");
+	const foot = h("div", { class: "msg-foot" });
+	if (item.stopped) add(foot, "Stopped");
+	if (item.stats && !item.stopped) add(foot, statsLine(item.stats));
+	if (text) foot.appendChild(iconButton("copy", "Copy answer", () => copy(text)));
+	if (foot.childNodes.length) body.appendChild(foot);
+}
+
+function statsLine(stats: { ms: number; tokens: number }): string {
+	const s = stats.ms / 1000;
+	const parts = [s < 60 ? `${Math.round(s)} s` : `${Math.floor(s / 60)} min ${Math.round(s % 60)} s`];
+	if (stats.tokens > 20) parts.push(`about ${Math.round(stats.tokens)} tokens`);
+	return parts.join(" · ");
+}

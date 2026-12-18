@@ -1,0 +1,380 @@
+// The transcript model: what a chat looks like, built from two sources
+// that must give the same picture. History entries come from the
+// session file; live events come from the stream while the bot answers.
+// One reducer takes both, so a reload looks exactly like what the user
+// watched happen.
+
+import type { Attachment, Block, Entry, Message } from "./api.js";
+
+export interface ToolCall {
+	id: string;
+	name: string;
+	args: Record<string, unknown>;
+	state: "running" | "done" | "error";
+	output: string; // text of the result, capped by the renderer
+	started?: number; // ms, live calls only
+	ended?: number;
+}
+
+// One assistant turn part, in the order the model produced it.
+export type Part =
+	| { kind: "text"; text: string }
+	| { kind: "thinking"; text: string }
+	| { kind: "tool"; call: ToolCall };
+
+export interface Item {
+	key: string; // stable identity for the renderer
+	role: "user" | "assistant" | "note";
+	text: string; // user text or note text
+	attachments: Attachment[];
+	parts: Part[]; // assistant only
+	// user bubbles the server has not confirmed yet
+	state?: "sending" | "queued" | "failed";
+	clientID?: string;
+	error?: string; // a turn that ended in an error
+	stopped?: boolean; // the user stopped it
+	live?: boolean; // still being written
+	noteKind?: "info" | "error" | "compaction";
+	model?: string;
+	stats?: { ms: number; tokens: number };
+}
+
+export class Transcript {
+	items: Item[] = [];
+	private counter = 0;
+	private tools = new Map<string, ToolCall>();
+	// version changes whenever the items changed in a way that needs a
+	// repaint of more than the last item.
+	version = 0;
+
+	private key(prefix: string): string {
+		return `${prefix}${++this.counter}`;
+	}
+
+	reset(entries: Entry[]): void {
+		this.items = [];
+		this.tools.clear();
+		for (const e of entries) this.addEntry(e);
+		this.version++;
+	}
+
+	private addEntry(e: Entry): void {
+		if (e.type === "compaction") {
+			this.note("Earlier messages were summarised to make room.", "compaction");
+		} else if (e.message) {
+			this.addMessage(e.message, false);
+		}
+	}
+
+	note(text: string, kind: Item["noteKind"] = "info"): void {
+		this.items.splice(this.tail(), 0, { key: this.key("n"), role: "note", text, attachments: [], parts: [], noteKind: kind });
+		this.version++;
+	}
+
+	// addPending shows the user's message at once; the ack settles it.
+	addPending(clientID: string, text: string, attachments: Attachment[]): void {
+		this.items.push({ key: this.key("u"), role: "user", text, attachments, parts: [], state: "sending", clientID });
+		this.version++;
+	}
+
+	pending(clientID: string): Item | undefined {
+		return this.items.find((i) => i.clientID === clientID);
+	}
+
+	// dropQueued removes the bubbles of messages that stop took out of
+	// the queue; their text goes back to the composer.
+	dropQueued(): void {
+		this.items = this.items.filter((i) => i.state !== "queued");
+		this.version++;
+	}
+
+	// tail is where the user's unconfirmed bubbles begin. They stay at
+	// the end: the answer in flight is written above them, and a queued
+	// message is only part of the conversation once it is delivered.
+	private tail(): number {
+		let n = this.items.length;
+		while (n > 0 && this.items[n - 1]!.role === "user" && this.items[n - 1]!.clientID !== undefined) n--;
+		return n;
+	}
+
+	// last returns the newest confirmed item if it has the given role.
+	private last(role: Item["role"]): Item | undefined {
+		const item = this.items[this.tail() - 1];
+		return item && item.role === role ? item : undefined;
+	}
+
+	private newAssistant(live: boolean): Item {
+		const item: Item = { key: this.key("a"), role: "assistant", text: "", attachments: [], parts: [], live };
+		this.items.splice(this.tail(), 0, item);
+		this.version++;
+		return item;
+	}
+
+	// liveAssistant returns the assistant item being written, creating it.
+	// All messages of one run share an item: text, tools and more text
+	// read as one answer.
+	private liveAssistant(): Item {
+		const item = this.last("assistant");
+		return item?.live ? item : this.newAssistant(true);
+	}
+
+	// addMessage folds one complete message in. live says it arrived as
+	// an event (message_end) rather than from the history; clientID is
+	// the event's client_id, the sender's own id of a user message.
+	addMessage(m: Message, live: boolean, clientID?: string): void {
+		switch (m.role) {
+			case "user":
+				this.addUser(m, clientID);
+				break;
+			case "assistant":
+				this.addAssistant(m, live);
+				break;
+			case "toolResult":
+				this.toolResult(m.toolCallId ?? "", resultText(m.content), m.isError === true);
+				break;
+			case "bashExecution":
+				this.note(`$ ${m.command ?? ""}\n${m.output ?? ""}`.trim());
+				break;
+			case "custom":
+				if (textOf(m.content)) this.note(textOf(m.content));
+				break;
+		}
+	}
+
+	private addUser(m: Message, clientID?: string): void {
+		const text = textOf(m.content);
+		// The echo of a message this client sent: settle its bubble. It
+		// is known by its id. The text is no proof: a prompt template
+		// (/nutrition) arrives expanded, and the bubble keeps what was
+		// typed. Text only decides for a server that sends no id.
+		const waiting = (i: Item) => i.role === "user" && i.clientID !== undefined && i.state !== "failed";
+		const mine = clientID
+			? this.items.find((i) => waiting(i) && i.clientID === clientID)
+			: this.items.find((i) => waiting(i) && i.text.trim() === text.trim());
+		if (mine) {
+			mine.state = undefined;
+			mine.clientID = undefined;
+			if (m.attachments?.length) mine.attachments = m.attachments;
+			// A queued message is delivered now: it belongs after what
+			// was written since.
+			this.items = this.items.filter((i) => i !== mine);
+			this.closeLive();
+			this.items.splice(this.tail(), 0, mine);
+		} else {
+			this.closeLive();
+			this.items.splice(this.tail(), 0, { key: this.key("u"), role: "user", text, attachments: m.attachments ?? [], parts: [] });
+		}
+		this.version++;
+	}
+
+	private closeLive(): void {
+		for (const i of this.items) i.live = false;
+	}
+
+	private addAssistant(m: Message, live: boolean): void {
+		let item = this.last("assistant");
+		// History: consecutive assistant messages of one run (text, tool
+		// calls, text) are one item too; a user message starts a new one.
+		if (!item || (live && !item.live)) item = this.newAssistant(live);
+		// The complete message replaces what streaming built for it, in
+		// the same place: the drafts, and the tool calls that were
+		// announced before the message ended.
+		const blocks = blocksOf(m.content);
+		const ids = new Set(blocks.filter((b) => b.type === "toolCall").map((b) => b.id));
+		const streamed = (p: Part) => (p as { draft?: boolean }).draft === true || (p.kind === "tool" && ids.has(p.call.id));
+		const at = item.parts.findIndex(streamed);
+		const after = at < 0 ? [] : item.parts.slice(at).filter((p) => !streamed(p));
+		if (at >= 0) item.parts.length = at;
+		for (const b of blocks) this.addBlock(item, b);
+		item.parts.push(...after);
+		if (m.stopReason === "error") item.error = m.errorMessage || "The model returned an error.";
+		if (m.stopReason === "aborted") item.stopped = true;
+		if (m.model) item.model = m.model;
+		this.version++;
+	}
+
+	private addBlock(item: Item, b: Block): void {
+		if (b.type === "text" && b.text) item.parts.push({ kind: "text", text: b.text });
+		else if (b.type === "thinking" && b.thinking) item.parts.push({ kind: "thinking", text: b.thinking });
+		else if (b.type === "toolCall" && b.id) {
+			let call = this.tools.get(b.id);
+			if (!call) {
+				call = { id: b.id, name: b.name ?? "tool", args: (b.arguments as Record<string, unknown>) ?? {}, state: "running", output: "" };
+				this.tools.set(b.id, call);
+			}
+			if (!item.parts.some((p) => p.kind === "tool" && p.call === call)) item.parts.push({ kind: "tool", call });
+		}
+	}
+
+	private toolResult(id: string, output: string, isError: boolean): void {
+		const call = this.tools.get(id);
+		if (!call) return;
+		call.state = isError ? "error" : "done";
+		call.output = output;
+		call.ended ??= Date.now();
+		this.version++;
+	}
+
+	// --- live events ---
+
+	// delta appends streamed text or thinking to the answer in flight.
+	// Streamed parts are drafts: message_end replaces them with the
+	// final blocks.
+	delta(kind: "text" | "thinking", text: string): Item {
+		const item = this.liveAssistant();
+		const last = item.parts[item.parts.length - 1] as (Part & { draft?: boolean }) | undefined;
+		if (last && last.kind === kind && last.draft) {
+			(last as { text: string }).text += text;
+		} else {
+			item.parts.push({ kind, text, draft: true } as Part);
+		}
+		return item;
+	}
+
+	toolStart(id: string, name: string, args: Record<string, unknown>): void {
+		const item = this.liveAssistant();
+		let call = this.tools.get(id);
+		if (!call) {
+			call = { id, name, args, state: "running", output: "" };
+			this.tools.set(id, call);
+		}
+		call.started = Date.now();
+		if (!item.parts.some((p) => p.kind === "tool" && p.call === call)) item.parts.push({ kind: "tool", call });
+		this.version++;
+	}
+
+	toolEnd(id: string, output: string, isError: boolean): void {
+		this.toolResult(id, output, isError);
+	}
+
+	// settle ends the run: nothing is live any more.
+	settle(aborted: boolean, stats?: Item["stats"]): void {
+		const item = this.last("assistant");
+		if (item?.live) {
+			if (aborted) item.stopped = true;
+			if (stats) item.stats = stats;
+		}
+		this.closeLive();
+		for (const call of this.tools.values()) if (call.state === "running") call.state = aborted ? "error" : "done";
+		this.version++;
+	}
+
+	// fail marks the answer in flight as lost (the process died).
+	fail(message: string): void {
+		const item = this.last("assistant");
+		if (item?.live) {
+			item.error = message;
+			item.live = false;
+		} else {
+			this.note(message, "error");
+		}
+		this.closeLive();
+		this.version++;
+	}
+
+	// unanswered is the last user message if nothing answered it: the
+	// run was interrupted (a restart, a crash) and can be retried.
+	unanswered(): Item | undefined {
+		return this.items.length === this.tail() ? this.last("user") : undefined;
+	}
+}
+
+export function blocksOf(content: Message["content"]): Block[] {
+	if (typeof content === "string") return content ? [{ type: "text", text: content }] : [];
+	return content ?? [];
+}
+
+export function textOf(content: Message["content"]): string {
+	return blocksOf(content)
+		.filter((b) => b.type === "text" && b.text)
+		.map((b) => b.text)
+		.join("\n");
+}
+
+// resultText is a tool result for display: its text, with images named.
+export function resultText(content: unknown): string {
+	if (typeof content === "string") return content;
+	if (!Array.isArray(content)) return "";
+	return (content as Block[])
+		.map((b) => (b.type === "text" ? b.text ?? "" : b.type === "image" ? "[image]" : ""))
+		.join("\n");
+}
+
+// --- how a tool call reads to a person ---
+
+function str(v: unknown): string {
+	return typeof v === "string" ? v : "";
+}
+
+function shortURL(url: string): string {
+	try {
+		const u = new URL(url);
+		return u.host.replace(/^www\./, "") + (u.pathname.length > 1 ? u.pathname : "");
+	} catch {
+		return url;
+	}
+}
+
+// memoryFile returns the memory file a path names, or "".
+export function memoryFile(path: string): string {
+	const m = /(?:^|\/)(MEMORY\.md|memory\/[^/]+)$/.exec(path);
+	return m ? m[1]!.replace(/^memory\//, "") : "";
+}
+
+export interface ToolLabel {
+	verb: string; // "Searched the web"
+	detail: string; // the query, the path, the command
+	group: string; // for the one-line summary of a turn
+	url?: string;
+	memory?: string; // the memory file written
+}
+
+export function toolLabel(call: ToolCall): ToolLabel {
+	const a = call.args;
+	const path = str(a.path) || str(a.file_path);
+	switch (call.name) {
+		case "web_search":
+			return { verb: "Searched the web", detail: str(a.query), group: "search" };
+		case "web_fetch":
+			return { verb: "Read", detail: shortURL(str(a.url)), group: "page", url: str(a.url) };
+		case "bash": {
+			const cmd = str(a.command);
+			const bots = /^\s*assistants\s+bots\s+(list|memory|search|show)\b\s*(.*)$/s.exec(cmd);
+			if (bots) return { verb: "Asked the other bots", detail: `${bots[1]} ${bots[2]}`.trim(), group: "bots" };
+			return { verb: "Ran", detail: cmd, group: "command" };
+		}
+		case "read":
+			return { verb: "Read", detail: path, group: "file" };
+		case "write":
+		case "edit": {
+			const mem = memoryFile(path);
+			if (mem) return { verb: "Remembered", detail: mem, group: "memory", memory: mem };
+			return { verb: call.name === "write" ? "Wrote" : "Edited", detail: path, group: "file" };
+		}
+		case "grep":
+		case "find":
+		case "ls":
+			return { verb: "Looked through files", detail: str(a.pattern) || path, group: "file" };
+	}
+	return { verb: call.name, detail: "", group: "other" };
+}
+
+// summarise says in one line what a turn's tools did.
+export function summarise(calls: ToolCall[]): string {
+	const count = new Map<string, number>();
+	for (const c of calls) {
+		const g = toolLabel(c).group;
+		count.set(g, (count.get(g) ?? 0) + 1);
+	}
+	const n = (g: string) => count.get(g) ?? 0;
+	const parts: string[] = [];
+	if (n("search")) parts.push(n("search") > 1 ? `Searched the web ${n("search")} times` : "Searched the web");
+	if (n("page")) parts.push(`read ${n("page")} page${n("page") > 1 ? "s" : ""}`);
+	if (n("memory")) parts.push("updated its memory");
+	if (n("bots")) parts.push("asked the other bots");
+	if (n("file")) parts.push(`used ${n("file")} file${n("file") > 1 ? "s" : ""}`);
+	if (n("command")) parts.push(`ran ${n("command")} command${n("command") > 1 ? "s" : ""}`);
+	if (n("other")) parts.push(`used ${n("other")} tool${n("other") > 1 ? "s" : ""}`);
+	const line = parts.join(" · ");
+	return line.charAt(0).toUpperCase() + line.slice(1);
+}

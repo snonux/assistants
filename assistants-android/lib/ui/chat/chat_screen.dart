@@ -1,0 +1,278 @@
+import 'dart:async';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../chat/chat_session.dart';
+import '../../chat/composer_controller.dart';
+import '../../chat/messages.dart';
+import '../../chat/transcript.dart';
+import '../../models/bot.dart';
+import '../../models/catalog.dart';
+import '../../net/api.dart';
+import '../../platform/share_intake.dart';
+import '../../state/providers.dart';
+import '../auth_image.dart';
+import '../bot_editor.dart';
+import '../memory_screen.dart';
+import '../model_picker.dart';
+import '../navigation.dart';
+import 'attachment_chips.dart';
+import 'chat_actions.dart';
+import 'chat_list_drawer.dart';
+import 'command_suggestions.dart';
+import 'composer.dart';
+import 'extension_dialogs.dart';
+import 'status_line.dart';
+import 'transcript_list.dart';
+
+/// One chat with a bot over the stream; without [chatId] a new draft
+/// that becomes a chat when the first message is sent.
+class ChatScreen extends ConsumerStatefulWidget {
+  const ChatScreen({super.key, required this.botId, this.chatId, this.shared});
+  final String botId;
+  final String? chatId;
+
+  /// Content shared from another app, put into the composer.
+  final SharedContent? shared;
+
+  @override
+  ConsumerState<ChatScreen> createState() => _ChatScreenState();
+}
+
+class _ChatScreenState extends ConsumerState<ChatScreen> {
+  late final ApiClient _api = ref.read(apiProvider)!;
+  late final ChatSession session = ChatSession(api: _api, botId: widget.botId, chatId: widget.chatId);
+  late final ComposerController composer = ComposerController(_api, prepare: ref.read(prepareProvider));
+  StreamSubscription<SessionSignal>? _signals;
+  bool _speech = false;
+  bool _listening = false;
+  String? _openDialog;
+
+  @override
+  void initState() {
+    super.initState();
+    session.addListener(_rebuild);
+    composer.addListener(_rebuild);
+    composer.text.addListener(_rebuild);
+    _signals = session.signals.listen(_signal);
+    session.start();
+    _fillShared(widget.shared);
+    unawaited(ref.read(speechProvider).available().then((ok) {
+      if (mounted) setState(() => _speech = ok);
+    }));
+    // Back in the foreground: Android may have cut the socket meanwhile.
+    ref.listenManual(foregroundProvider, (_, now) {
+      if (now) session.reconnectNow();
+    });
+  }
+
+  void _fillShared(SharedContent? shared) {
+    if (shared == null) return;
+    composer.text.text = shared.text;
+    for (final f in shared.files) {
+      composer.add(f);
+    }
+  }
+
+  @override
+  void dispose() {
+    unawaited(_signals?.cancel());
+    session.dispose();
+    composer.dispose();
+    super.dispose();
+  }
+
+  void _rebuild() {
+    if (mounted) setState(() {});
+  }
+
+  Bot get _bot => botById(ref.read(botsProvider).value, widget.botId) ?? Bot(id: widget.botId, name: 'Assistant');
+
+  String get _modelId {
+    final live = session.transcript.model;
+    return live.isNotEmpty ? live : session.draftModel ?? _bot.model;
+  }
+
+  void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  void _signal(SessionSignal s) {
+    if (!mounted) return;
+    switch (s) {
+      case RestoreText(:final text):
+        composer.restore(text);
+      case ChatGone(:final message):
+        _snack(message);
+      case ShowEffect(:final effect):
+        _effect(effect);
+    }
+  }
+
+  void _effect(Effect e) {
+    switch (e) {
+      case Notice(:final message):
+        if (message.isNotEmpty) _snack(message);
+      case DialogRequest():
+        unawaited(_dialog(e));
+      case DialogClosed(:final id):
+        if (_openDialog == id) {
+          _openDialog = null;
+          Navigator.of(context, rootNavigator: true).pop();
+        }
+      default:
+        break;
+    }
+  }
+
+  Future<void> _dialog(DialogRequest r) async {
+    _openDialog = r.id;
+    final answer = await showExtensionDialog(context, r);
+    if (_openDialog == r.id) _openDialog = null;
+    if (answer == null) return; // answered elsewhere
+    session.answerDialog(r.id, value: answer.value, confirmed: answer.confirmed, cancelled: answer.cancelled);
+  }
+
+  /// Sends the composer's content, after its uploads; [command] goes in
+  /// front ("/nutrition" for the calories quick action).
+  Future<void> _send({String command = ''}) async {
+    final typed = composer.text.text.trim();
+    if (typed == '/new') {
+      composer.clear();
+      return _newChat();
+    }
+    final text = command.isEmpty ? typed : '$command $typed'.trim();
+    if (text.isEmpty && composer.attachments.isEmpty) return;
+    final attachments = await composer.uploads();
+    if (!mounted) return;
+    if (attachments == null) return _snack('An attachment did not upload. Retry or remove it.');
+    composer.clear();
+    await session.send(text, attachments: attachments);
+    unawaited(ref.read(botsProvider.notifier).refresh());
+  }
+
+  void _resend(Msg m) => unawaited(session.send(m.shownText, attachments: m.attachments));
+
+  void _newChat() => openChat(context, widget.botId, replace: true);
+
+  void _openOther(String chatId) {
+    if (chatId == session.chatId) return Navigator.of(context).pop(); // the drawer
+    openChat(context, widget.botId, chatId: chatId, replace: true);
+  }
+
+  Future<void> _pickModel() async {
+    final m = await pickModel(context, current: _modelId);
+    if (m != null) await _setModel(m);
+  }
+
+  Future<void> _setModel(ModelInfo m) async {
+    final chat = session.chatId;
+    if (chat == null) {
+      setState(() => session.draftModel = m.id);
+      return;
+    }
+    try {
+      await _api.setChatModel(widget.botId, chat, m.id);
+      setState(() => session.transcript.model = m.id);
+    } on ApiException catch (e) {
+      _snack(e.kind == ApiFailure.busy ? 'The chat is answering. Switch the model when it is done.' : e.message);
+    }
+  }
+
+  Future<void> _camera() async {
+    final photo = await ref.read(pickerProvider).photo();
+    if (photo != null) composer.add(photo);
+  }
+
+  Future<void> _attach() async {
+    final files = await pickAttachments(context, ref.read(pickerProvider));
+    files.forEach(composer.add);
+  }
+
+  Future<void> _mic() async {
+    final speech = ref.read(speechProvider);
+    if (_listening) return speech.stop();
+    final before = composer.text.text.trim();
+    setState(() => _listening = true);
+    await speech.listen(
+      onText: (words) => composer.text.text = before.isEmpty ? words : '$before $words',
+      onDone: () {
+        if (mounted) setState(() => _listening = false);
+      },
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    ref.watch(botsProvider);
+    final bot = _bot;
+    final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
+    return Scaffold(
+      appBar: _appBar(bot, models),
+      endDrawer: ChatListDrawer(
+          botId: widget.botId, currentChat: session.chatId, onOpen: _openOther, onNew: _newChat),
+      body: Column(children: [
+        LinkBanner(session),
+        Expanded(
+          child: TranscriptList(
+            session: session,
+            onAction: (a) => showMessageActions(context, ref, a, onRetry: _resend),
+            onResend: _resend,
+            empty: DraftHint(botName: bot.name, onCamera: _camera),
+          ),
+        ),
+        StatusLine(session: session, botName: bot.name, onStop: session.abort),
+        VisionWarning(composer: composer, models: models, modelId: _modelId, onSwitch: _setModel),
+        CommandSuggestions(botId: widget.botId, text: composer.text.text, onPick: _pickCommand),
+        AttachmentChips(controller: composer, onEstimateCalories: () => _send(command: '/nutrition')),
+        Composer(
+          controller: composer,
+          onSend: _send,
+          onAttach: _attach,
+          onCamera: _camera,
+          onMic: _speech ? _mic : null,
+          listening: _listening,
+        ),
+      ]),
+    );
+  }
+
+  void _pickCommand(CommandInfo c) {
+    composer.text.text = '/${c.name} ';
+    composer.text.selection = TextSelection.collapsed(offset: composer.text.text.length);
+  }
+
+  PreferredSizeWidget _appBar(Bot bot, List<ModelInfo> models) {
+    final model = findModel(models, _modelId);
+    final name = session.transcript.name;
+    return AppBar(
+      titleSpacing: 0,
+      title: Row(children: [
+        BotAvatar(bot, radius: 16),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(bot.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+            Text(name.isNotEmpty ? name : (model?.label ?? _modelId),
+                maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
+          ]),
+        ),
+      ]),
+      actions: [
+        IconButton(tooltip: 'Model: ${model?.label ?? _modelId}', icon: const Icon(Icons.tune), onPressed: _pickModel),
+        IconButton(tooltip: 'New chat', icon: const Icon(Icons.add_comment_outlined), onPressed: _newChat),
+        Builder(
+          builder: (context) => IconButton(
+              tooltip: 'Chats', icon: const Icon(Icons.forum_outlined), onPressed: Scaffold.of(context).openEndDrawer),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'More',
+          onSelected: (v) => v == 'memory' ? openMemory(context, bot) : openBotEditor(context, bot: bot),
+          itemBuilder: (_) => const [
+            PopupMenuItem(value: 'memory', child: Text('Memory')),
+            PopupMenuItem(value: 'edit', child: Text('Edit bot')),
+          ],
+        ),
+      ],
+    );
+  }
+}

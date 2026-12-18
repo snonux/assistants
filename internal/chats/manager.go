@@ -1,0 +1,316 @@
+// Package chats keeps the live chats: the pi processes, the clients
+// attached to them and the events of the run in flight. Everything that
+// has settled is read from pi's session files instead (package
+// sessions), so this package holds no history.
+package chats
+
+import (
+	"errors"
+	"io"
+	"path"
+	"sort"
+	"sync"
+	"time"
+
+	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/pirpc"
+	"github.com/snonux/assistants/internal/runner"
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+// Proc is a running pi: commands are written to it, its output is read
+// from it. Close ends its stdin, which asks pi to exit in order; Kill
+// drops the connection.
+type Proc interface {
+	io.Reader
+	io.Writer
+	Close() error
+	Kill() error
+}
+
+// Spawner starts pi processes; the runner client in production.
+type Spawner interface {
+	Spawn(*runner.Spawn) (Proc, error)
+}
+
+// RunnerSpawner adapts the runner client.
+type RunnerSpawner struct{ Client *runner.Client }
+
+// Spawn starts pi through the runner.
+func (r RunnerSpawner) Spawn(sp *runner.Spawn) (Proc, error) { return r.Client.Spawn(sp) }
+
+// Attach turns a prompt's attachment ids into what pi gets: text that
+// names the files, and images to pass inline. vision says whether the
+// chat's model takes images; a text-only model is told that it got none.
+type Attach func(text string, ids []string, vision bool) (string, []pirpc.Image, error)
+
+// Manager owns the chats.
+type Manager struct {
+	spawner  Spawner
+	bots     *bots.Store
+	sessions *sessions.Store
+	attach   Attach
+	// MaxProcs is how many pi processes may idle at once. pi is a node
+	// process of a few hundred MB; a handful is what a small pod affords.
+	MaxProcs int
+	// IdleAfter is when an unwatched, idle process is stopped.
+	IdleAfter time.Duration
+	// Vision reports whether a model ("provider/id") takes images. Nil
+	// means every model does.
+	Vision func(model string) bool
+
+	mu    sync.Mutex
+	chats map[string]*Chat // by chat id
+}
+
+// NewManager wires a manager. attach may be nil when there are no uploads.
+func NewManager(sp Spawner, b *bots.Store, s *sessions.Store, attach Attach) *Manager {
+	if attach == nil {
+		attach = func(text string, _ []string, _ bool) (string, []pirpc.Image, error) { return text, nil, nil }
+	}
+	return &Manager{spawner: sp, bots: b, sessions: s, attach: attach, MaxProcs: 5, IdleAfter: 15 * time.Minute, chats: map[string]*Chat{}}
+}
+
+// Create makes a new chat of a bot. pi writes the session file with the
+// first answer, so until then the chat exists only here.
+func (m *Manager) Create(botID string) (*Chat, error) {
+	if _, err := m.bots.Get(botID); err != nil {
+		return nil, err
+	}
+	return m.get(botID, bots.NewID(), true), nil
+}
+
+// Open returns a chat that already exists, live or on disk.
+func (m *Manager) Open(botID, chatID string) (*Chat, error) {
+	m.mu.Lock()
+	c := m.chats[chatID]
+	m.mu.Unlock()
+	if c != nil {
+		if c.BotID != botID {
+			return nil, sessions.ErrNotFound
+		}
+		return c, nil
+	}
+	if _, err := m.sessions.Find(botID, chatID); err != nil {
+		return nil, err
+	}
+	return m.get(botID, chatID, false), nil
+}
+
+func (m *Manager) get(botID, chatID string, fresh bool) *Chat {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if c := m.chats[chatID]; c != nil {
+		return c
+	}
+	c := &Chat{BotID: botID, ID: chatID, m: m, subs: map[*Sub]struct{}{}, dialogs: map[string]bool{},
+		lastUsed: time.Now(), created: time.Now(), named: !fresh, prompted: !fresh, epoch: bots.NewID()[:8]}
+	m.chats[chatID] = c
+	return c
+}
+
+// spawnFor builds the pi invocation of a chat from its bot's profile as
+// it is now. Called with the chat locked.
+func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
+	bot, err := m.bots.Get(c.BotID)
+	if err != nil {
+		return nil, err
+	}
+	m.evict(c)
+	sp := &runner.Spawn{Bot: bot.ID, Model: bot.Model, Thinking: bot.Thinking,
+		ExcludeTools: bot.DisabledTools, Skills: bot.Skills, Web: bot.Web}
+	file, err := m.sessions.Find(c.BotID, c.ID)
+	if err != nil {
+		sp.SessionID = c.ID // no file yet: a chat without an answer so far
+		return sp, nil
+	}
+	sp.SessionFile = path.Base(file)
+	// An existing chat keeps the model it was last using; the profile's
+	// model is for new chats.
+	if info, err := m.sessions.List(c.BotID); err == nil {
+		for _, in := range info {
+			if in.ID == c.ID && in.Model != "" && in.Model != "/" {
+				sp.Model = in.Model
+			}
+		}
+	}
+	return sp, nil
+}
+
+// evict stops the least recently used idle processes so that the new
+// one fits. A chat with a run in flight is never stopped, even if that
+// leaves more than MaxProcs running.
+func (m *Manager) evict(starting *Chat) {
+	// TryLock, never Lock: the caller holds its own chat's lock, and two
+	// chats starting at once must not wait for each other. A chat that
+	// is busy right now is not a candidate anyway.
+	var idle []*Chat
+	procs := 0
+	for _, c := range m.snapshot() {
+		if c == starting || !c.mu.TryLock() {
+			continue
+		}
+		if c.proc != nil {
+			procs++
+			if !c.running {
+				idle = append(idle, c)
+			}
+		}
+		c.mu.Unlock()
+	}
+	sort.Slice(idle, func(i, j int) bool { return idle[i].lastUsed.Before(idle[j].lastUsed) })
+	for _, c := range idle {
+		if procs < m.MaxProcs {
+			return
+		}
+		if !c.mu.TryLock() {
+			continue
+		}
+		if !c.running && c.proc != nil {
+			c.stopLocked()
+			procs--
+		}
+		c.mu.Unlock()
+	}
+}
+
+// Invalidate makes a bot's chats pick up an edited profile: idle
+// processes stop now and start again on their next use, and one with a
+// run in flight stops when the run settles.
+func (m *Manager) Invalidate(botID string) {
+	for _, c := range m.snapshot() {
+		if c.BotID != botID {
+			continue
+		}
+		c.mu.Lock()
+		if c.running {
+			c.stale = true
+		} else {
+			c.stopLocked()
+		}
+		c.mu.Unlock()
+	}
+}
+
+func (m *Manager) snapshot() []*Chat {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	list := make([]*Chat, 0, len(m.chats))
+	for _, c := range m.chats {
+		list = append(list, c)
+	}
+	return list
+}
+
+// Close ends a chat for good (it was deleted): pi stops and clients are
+// detached.
+func (m *Manager) Close(chatID string) {
+	m.mu.Lock()
+	c := m.chats[chatID]
+	delete(m.chats, chatID)
+	m.mu.Unlock()
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.stopLocked()
+	for sub := range c.subs {
+		delete(c.subs, sub)
+		sub.Reason = "deleted"
+		close(sub.C)
+	}
+}
+
+// CloseBot ends all live chats of a bot that is being deleted.
+func (m *Manager) CloseBot(botID string) {
+	for _, c := range m.snapshot() {
+		if c.BotID == botID {
+			m.Close(c.ID)
+		}
+	}
+}
+
+// Pending lists a bot's chats that have no session file yet, so that a
+// chat shows up in the list from its first message on. A chat nobody
+// has written in is a draft and is left out: opening "new chat" must
+// not litter the list.
+func (m *Manager) Pending(botID string, onDisk []sessions.Info) []sessions.Info {
+	have := map[string]bool{}
+	for _, in := range onDisk {
+		have[in.ID] = true
+	}
+	var out []sessions.Info
+	for _, c := range m.snapshot() {
+		if c.BotID != botID || have[c.ID] {
+			continue
+		}
+		c.mu.Lock()
+		if c.prompted {
+			out = append(out, sessions.Info{ID: c.ID, Name: c.name, Created: c.created, Modified: c.lastUsed, Model: c.model})
+		}
+		c.mu.Unlock()
+	}
+	return out
+}
+
+// Live is the state of a chat that only the manager knows.
+type Live struct {
+	Running    bool
+	RunStarted time.Time
+}
+
+// Live returns the chats of a bot that have a run in flight, by chat id.
+func (m *Manager) Live(botID string) map[string]Live {
+	out := map[string]Live{}
+	for _, c := range m.snapshot() {
+		if c.BotID != botID {
+			continue
+		}
+		c.mu.Lock()
+		if c.running {
+			out[c.ID] = Live{Running: true, RunStarted: c.runStart}
+		}
+		c.mu.Unlock()
+	}
+	return out
+}
+
+// Sweep stops processes nobody has used or watched for IdleAfter and
+// forgets chats that have neither a process nor a client. Run it
+// periodically.
+func (m *Manager) Sweep() {
+	now := time.Now()
+	for _, c := range m.snapshot() {
+		c.mu.Lock()
+		quiet := !c.running && len(c.subs) == 0 && now.Sub(c.lastUsed) > m.IdleAfter
+		if quiet && c.proc != nil {
+			c.stopLocked()
+		}
+		forget := quiet && c.proc == nil
+		c.mu.Unlock()
+		if forget {
+			m.mu.Lock()
+			delete(m.chats, c.ID)
+			m.mu.Unlock()
+		}
+	}
+}
+
+// Shutdown stops every process; called when the server exits.
+func (m *Manager) Shutdown() {
+	for _, c := range m.snapshot() {
+		c.mu.Lock()
+		c.stopLocked()
+		c.mu.Unlock()
+	}
+}
+
+// ErrBusy reports whether err means the chat has a run in flight.
+func ErrBusy(err error) bool { return errors.Is(err, errBusy) }
+
+// ErrStopped reports whether err means the user pressed stop before
+// the prompt reached the assistant.
+func ErrStopped(err error) bool { return errors.Is(err, errStopped) }
+
+func (m *Manager) vision(model string) bool { return m.Vision == nil || m.Vision(model) }

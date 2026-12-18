@@ -1,0 +1,6 @@
+# compiled web UI (just web)
+web/dist/*
+!web/dist/.gitkeep
+/bin/
+*.pyc
+__pycache__/

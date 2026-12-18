@@ -1,0 +1,267 @@
+package cli
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/snonux/assistants/internal/client"
+)
+
+// Config is the connection to a server. The file is flat TOML:
+//
+//	url = "https://assistants.example.org"
+//	token_cmd = "pass show assistants/token"
+//	basic_user = "paul"
+//	basic_pass_cmd = "pass show assistants/proxy"
+//
+// A *_cmd value is a shell command whose trimmed output replaces the
+// plain key, so a secret can stay in a password manager.
+type Config struct {
+	URL          string `json:"url"`
+	Token        string `json:"token"`
+	TokenCmd     string `json:"token_cmd,omitempty"`
+	BasicUser    string `json:"basic_user,omitempty"`
+	BasicPass    string `json:"basic_pass,omitempty"`
+	BasicPassCmd string `json:"basic_pass_cmd,omitempty"`
+}
+
+// xdgDir returns $env if set, else ~/<fallback>.
+func xdgDir(env, fallback string) string {
+	if d := os.Getenv(env); d != "" {
+		return d
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return "."
+	}
+	return filepath.Join(home, fallback)
+}
+
+// configFile is ~/.config/assistants/config.toml (or under
+// $XDG_CONFIG_HOME).
+func configFile() string {
+	return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "assistants", "config.toml")
+}
+
+// legacyConfigFile is the JSON file earlier versions wrote. It is still
+// read when there is no TOML file, so an upgrade breaks nothing.
+func legacyConfigFile() string {
+	return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "assistants", "config.json")
+}
+
+// stateFile is where the client remembers the last chats: under
+// $XDG_STATE_HOME, default ~/.local/state.
+func stateFile() string {
+	return filepath.Join(xdgDir("XDG_STATE_HOME", filepath.Join(".local", "state")), "assistants", "last.json")
+}
+
+// parseTOML reads the flat `key = "value"` subset the config uses:
+// comments, blank lines, basic strings with escapes, literal strings.
+// Tables and other value types are not supported and are an error, so
+// a typo does not silently drop a setting.
+func parseTOML(text string) (map[string]string, error) {
+	out := map[string]string{}
+	sc := bufio.NewScanner(strings.NewReader(text))
+	for n := 1; sc.Scan(); n++ {
+		line := strings.TrimSpace(sc.Text())
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
+		key, val, ok := strings.Cut(line, "=")
+		if !ok {
+			return nil, fmt.Errorf("line %d: expected key = \"value\"", n)
+		}
+		v, err := parseTOMLString(strings.TrimSpace(val))
+		if err != nil {
+			return nil, fmt.Errorf("line %d: %w", n, err)
+		}
+		out[strings.TrimSpace(key)] = v
+	}
+	return out, sc.Err()
+}
+
+// parseTOMLString parses one string value and drops a trailing comment.
+func parseTOMLString(v string) (string, error) {
+	if len(v) < 2 || (v[0] != '"' && v[0] != '\'') {
+		return "", errors.New("the value must be a quoted string")
+	}
+	quote := v[0]
+	end := -1
+	for i := 1; i < len(v); i++ {
+		if quote == '"' && v[i] == '\\' {
+			i++
+			continue
+		}
+		if v[i] == quote {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return "", errors.New("unterminated string")
+	}
+	if rest := strings.TrimSpace(v[end+1:]); rest != "" && !strings.HasPrefix(rest, "#") {
+		return "", errors.New("unexpected text after the string")
+	}
+	if quote == '\'' {
+		return v[1:end], nil // a literal string has no escapes
+	}
+	return unescapeTOML(v[1:end])
+}
+
+// unescapeTOML resolves the escapes of a TOML basic string.
+func unescapeTOML(s string) (string, error) {
+	var b strings.Builder
+	for i := 0; i < len(s); i++ {
+		if s[i] != '\\' {
+			b.WriteByte(s[i])
+			continue
+		}
+		i++
+		if i >= len(s) {
+			return "", errors.New("dangling backslash")
+		}
+		switch s[i] {
+		case 'n':
+			b.WriteByte('\n')
+		case 't':
+			b.WriteByte('\t')
+		case 'r':
+			b.WriteByte('\r')
+		case '"', '\\':
+			b.WriteByte(s[i])
+		case 'u', 'U':
+			n := 4
+			if s[i] == 'U' {
+				n = 8
+			}
+			if i+n >= len(s) {
+				return "", errors.New("short \\u escape")
+			}
+			code, err := strconv.ParseUint(s[i+1:i+1+n], 16, 32)
+			if err != nil {
+				return "", errors.New("bad \\u escape")
+			}
+			b.WriteRune(rune(code))
+			i += n
+		default:
+			return "", fmt.Errorf("unknown escape \\%c", s[i])
+		}
+	}
+	return b.String(), nil
+}
+
+// readConfigFile reads the TOML file, else the legacy JSON file. A
+// missing file is an empty config; a broken one is an error.
+func readConfigFile() (Config, error) {
+	var cfg Config
+	data, err := os.ReadFile(configFile())
+	if errors.Is(err, os.ErrNotExist) {
+		if legacy, lerr := os.ReadFile(legacyConfigFile()); lerr == nil {
+			return cfg, json.Unmarshal(legacy, &cfg)
+		}
+		return cfg, nil
+	}
+	if err != nil {
+		return cfg, err
+	}
+	kv, err := parseTOML(string(data))
+	if err != nil {
+		return cfg, fmt.Errorf("%s: %w", configFile(), err)
+	}
+	cfg = Config{URL: kv["url"], Token: kv["token"], TokenCmd: kv["token_cmd"],
+		BasicUser: kv["basic_user"], BasicPass: kv["basic_pass"], BasicPassCmd: kv["basic_pass_cmd"]}
+	return cfg, nil
+}
+
+// runSecretCmd runs a *_cmd value with the shell and returns its
+// trimmed output. It has no stdin, so it cannot swallow a piped prompt.
+func runSecretCmd(cmd string) (string, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	c := exec.CommandContext(ctx, "sh", "-c", cmd)
+	c.Stderr = os.Stderr // a password prompt or its error stays visible
+	out, err := c.Output()
+	if err != nil {
+		return "", fmt.Errorf("%q failed: %w", cmd, err)
+	}
+	return strings.TrimSpace(string(out)), nil
+}
+
+// loadConfig reads the file, lets the environment override it, and
+// runs the *_cmd commands for values still missing. A command runs only
+// when its value is needed.
+func loadConfig() (Config, error) {
+	cfg, err := readConfigFile()
+	if err != nil {
+		return cfg, err
+	}
+	for name, dst := range map[string]*string{
+		"ASSISTANTS_URL": &cfg.URL, "ASSISTANTS_TOKEN": &cfg.Token,
+		"ASSISTANTS_BASIC_USER": &cfg.BasicUser, "ASSISTANTS_BASIC_PASS": &cfg.BasicPass,
+	} {
+		if v := os.Getenv(name); v != "" {
+			*dst = v
+		}
+	}
+	for _, s := range []struct{ val, cmd *string }{{&cfg.Token, &cfg.TokenCmd}, {&cfg.BasicPass, &cfg.BasicPassCmd}} {
+		if *s.val == "" && *s.cmd != "" {
+			if *s.val, err = runSecretCmd(*s.cmd); err != nil {
+				return cfg, err
+			}
+		}
+	}
+	return cfg, nil
+}
+
+// quoteTOML writes s as a TOML basic string.
+func quoteTOML(s string) string {
+	r := strings.NewReplacer(`\`, `\\`, `"`, `\"`, "\n", `\n`, "\t", `\t`, "\r", `\r`)
+	return `"` + r.Replace(s) + `"`
+}
+
+// writeConfigFile saves the config as TOML with mode 0600: it holds the
+// token. Keys with empty values are left out.
+func writeConfigFile(cfg Config) error {
+	var b strings.Builder
+	b.WriteString("# written by `assistants login`\n")
+	for _, kv := range []struct{ k, v string }{
+		{"url", cfg.URL}, {"token", cfg.Token}, {"token_cmd", cfg.TokenCmd},
+		{"basic_user", cfg.BasicUser}, {"basic_pass", cfg.BasicPass}, {"basic_pass_cmd", cfg.BasicPassCmd},
+	} {
+		if kv.v != "" {
+			fmt.Fprintf(&b, "%s = %s\n", kv.k, quoteTOML(kv.v))
+		}
+	}
+	if err := os.MkdirAll(filepath.Dir(configFile()), 0o700); err != nil {
+		return err
+	}
+	tmp := configFile() + ".tmp"
+	if err := os.WriteFile(tmp, []byte(b.String()), 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, configFile())
+}
+
+// connect builds the API client from the configuration.
+func connect() (*client.Client, error) {
+	cfg, err := loadConfig()
+	if err != nil {
+		return nil, err
+	}
+	if cfg.URL == "" || cfg.Token == "" {
+		return nil, errors.New("no server configured: run `assistants login`, or set ASSISTANTS_URL and ASSISTANTS_TOKEN")
+	}
+	c := client.New(cfg.URL, cfg.Token)
+	c.BasicUser, c.BasicPass = cfg.BasicUser, cfg.BasicPass
+	return c, nil
+}

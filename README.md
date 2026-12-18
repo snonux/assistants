@@ -1,0 +1,186 @@
+<p align="center"><img src="assets/logo.svg" width="96" alt=""></p>
+
+# assistants
+
+Personal LLM bots that you host yourself. Each bot has a name, a face, a
+persona and a memory of its own, and you talk to it from a browser, an
+Android phone or a terminal. The same conversation is on all three.
+
+![The web UI: bots on the left, a chat with a table and a source link](assets/screenshot.png)
+
+A bot is useful for the things you would ask a knowledgeable friend:
+
+- plain conversation about anything, with a memory of what you told it
+  ("remember that my sister's birthday is 3 May"),
+- research on the web with sources (`/research which heat pump …`),
+- a photo of a meal for an estimate of calories and nutrients
+  (`/nutrition`), a PDF or a document to read and summarise,
+- and what one bot knows, another can look up (`/bots Ada what did we
+  decide about the roof?`).
+
+Under the hood every chat is a [pi](https://github.com/earendil-works/pi)
+agent session (`pi --mode rpc`) with file tools, a shell in a sandbox,
+skills and prompt templates. The models come from Ollama Cloud and
+OpenRouter through a proxy that keeps the API keys away from the bots.
+
+## How it is built
+
+One pod, two containers, one image:
+
+```
+ browser / Android app / terminal
+               │  HTTPS (optional basic auth at the ingress)
+               ▼
+ ┌─────────────────────────── pod ───────────────────────────┐
+ │ server (assistantsd, uid 1001)     agent (uid 1000)        │
+ │  API, web UI, websocket streams     assistants-runner      │
+ │  LLM proxy on 127.0.0.1:8081  ◄───  pi, one per live chat  │
+ │  holds the API keys and the token   bash, files, web tools │
+ │           │   unix socket /run/assistants/runner.sock  ▲   │
+ │           └────────────────────────────────────────────┘   │
+ │  config volume: rw here, ro there   home volume: ro here,  │
+ │  (profiles, skills, prompts)        rw there (memory,chats)│
+ └────────────────────────────────────────────────────────────┘
+```
+
+The agent container is treated as hostile, because a bot runs shell
+commands and reads web pages that may try to instruct it:
+
+- It has no secrets: no API key, no app token, no Kubernetes token.
+- It reaches the models only through the proxy, which allows a handful
+  of paths, puts the real key in, and enforces a daily budget.
+- It cannot change what it is: bot profiles, skills, prompts and pi's
+  configuration are on a volume it mounts read-only.
+- The chart's NetworkPolicy lets the pod reach the internet and DNS,
+  and nothing private: not your LAN, not other pods, not the API server.
+- The API it could reach on the pod's loopback wants the app token,
+  which it does not have.
+- Web content and attachments are marked as untrusted in the prompt, and
+  the web UI builds every message from text nodes under a strict
+  Content-Security-Policy.
+
+## Try it locally
+
+Needs podman, [just](https://github.com/casey/just), and an API key for
+Ollama Cloud (`OLLAMA_API_KEY`) or OpenRouter (`OPENROUTER_API_KEY`) in
+your environment.
+
+```sh
+just run        # builds the image, starts a pod on http://127.0.0.1:18480
+just stop
+```
+
+The token for the local pod is printed by `just run`.
+
+## Install with Helm
+
+```sh
+kubectl create secret generic assistants-keys \
+  --from-literal=token="$(openssl rand -base64 32)" \
+  --from-literal=ollama-api-key="$OLLAMA_API_KEY"
+
+helm install assistants deploy/helm/assistants \
+  --set image.repository=registry.example.org/assistants --set image.tag=0.1.1 \
+  --set secret.existingSecret=assistants-keys \
+  --set persistence.enabled=true \
+  --set ingress.enabled=true --set 'ingress.hosts[0]=assistants.example.org'
+```
+
+Build and push the image first (`just image`, then tag and push). See
+`deploy/helm/assistants/values.yaml` for the rest: basic auth with
+Traefik, existing volume claims, budget, time zone. Leave
+`networkPolicy.enabled` on, and use a CNI that enforces it.
+
+The app token is the login. Put the server behind TLS; basic auth at the
+ingress in front of it is a second door and works with all clients.
+
+## Clients
+
+**Web.** Open the server's address and sign in with the token. Bots on
+the left, their chats below, the conversation on the right; on a phone
+one pane at a time. Attach files by button, paste or drag and drop; type
+`/` for commands. A message sent while the bot answers is queued; Stop
+ends the run and gives queued text back.
+
+**Terminal.** `go install github.com/snonux/assistants/cmd/assistants@latest`
+
+```sh
+assistants login                      # asks for URL and token, checks both
+assistants                            # the chat (TUI); ? lists the keys
+assistants ask "why is the sky blue"
+git diff | assistants ask "explain this change"
+assistants ask -b Chef -a dinner.jpg "/nutrition"
+assistants ask -c last "and in fahrenheit?"
+assistants memory Ada                 # --edit opens $EDITOR
+assistants bots list
+```
+
+`ask` writes only the answer to stdout, so it pipes. Exit codes: 0 ok,
+1 failed, 2 usage, 3 not signed in, 4 unreachable, 124 timeout,
+130 interrupted.
+
+**Android.** `assistants-android/` is a Flutter app: bots, chats, photos
+from the camera, sharing into a bot from other apps, voice input. See
+its README.
+
+## Bots, memory, skills
+
+A bot's profile (name, persona, model, tools, skills, colour, picture)
+is edited in the web UI or the Android app. Its memory is plain Markdown
+in its own directory: `MEMORY.md` is an index it reads before every
+answer, `memory/*.md` are topic files it opens when they matter. You can
+read and edit all of it under "What … remembers".
+
+Skills (`agent/skills/`) teach a bot a procedure and are switched on per
+bot: `nutrition`, `research`, `bots` (asking the other bots). Prompts
+(`agent/prompts/`) are the slash commands: `/remember`, `/memory`,
+`/bots`, `/nutrition`, `/research`. Both can be edited in the web UI;
+your own survive upgrades, and built-in ones you have not touched are
+updated with the image.
+
+## Models
+
+`agent/pi/models.json` lists the models; the picker shows which see
+images, which think, and which have no API key on this server. A model
+without vision is told that it cannot see an attached picture, instead
+of guessing.
+
+The `mac-studio-sim/…` models are the same cloud models paced like a Mac
+Studio M5 Max with 64 GB running them locally: a wait before the first
+token that grows with the conversation, then about 35 tokens per second.
+They are for finding out what local hardware would feel like before
+buying it. `/macsim` in a chat shows and changes the pacing.
+
+## Configuration
+
+Environment of the server container:
+
+| Variable | Default | |
+|---|---|---|
+| `ASSISTANTS_TOKEN` | (required) | the app token, 16 characters or more |
+| `OLLAMA_API_KEY`, `OPENROUTER_API_KEY` | | at least one |
+| `ASSISTANTS_DAILY_REQUESTS` | 3000 | LLM requests per UTC day, 0 for no cap |
+| `ASSISTANTS_DAILY_TOKENS` | 30000000 | tokens per UTC day, 0 for no cap |
+| `ASSISTANTS_MAX_PROCS` | 5 | idle pi processes kept (a few hundred MB each) |
+| `ASSISTANTS_LISTEN` | `:8080` | |
+| `ASSISTANTS_HOME`, `ASSISTANTS_CONFIG` | `/home/agent`, `/config` | the two volumes |
+
+`TZ` in the agent container sets the bots' time zone.
+
+## Development
+
+```sh
+just test          # Go, web and chart tests, lint
+just run           # the local pod
+just e2e-local     # chats, memory, stop, resume, and the security checks, with a real model
+just e2e-web       # the web UI in headless Chrome
+just android-test
+```
+
+The API all three clients use is in [docs/API.md](docs/API.md).
+`PLAN.md` is the original plan.
+
+## License
+
+MIT, see [LICENSE](LICENSE). The image installs pi and other software
+under their own licenses.

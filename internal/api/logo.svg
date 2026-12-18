@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="assistants">
+  <!-- A speech bubble holding three heads: several bots, one conversation.
+       Mid-tone fill and light marks, so it reads on light and dark
+       backgrounds; three plain shapes, so it reads at 16 px. -->
+  <path fill="#4f6bed" d="M14 6h36a10 10 0 0 1 10 10v24a10 10 0 0 1-10 10H31L17.5 60.2a1.6 1.6 0 0 1-2.6-1.3V50H14A10 10 0 0 1 4 40V16A10 10 0 0 1 14 6z"/>
+  <circle cx="18.5" cy="28" r="6.2" fill="#fff"/>
+  <circle cx="32" cy="28" r="6.2" fill="#ffd166"/>
+  <circle cx="45.5" cy="28" r="6.2" fill="#fff"/>
+</svg>

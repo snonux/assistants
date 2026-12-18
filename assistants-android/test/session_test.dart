@@ -1,0 +1,195 @@
+import 'package:assistants/chat/chat_session.dart';
+import 'package:assistants/chat/outbox.dart';
+import 'package:assistants/net/api.dart';
+import 'package:assistants/net/endpoint.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fakes.dart';
+
+final endpoint = Endpoint(Uri.parse('https://h.example/'), token: 'tok');
+
+(FakeServer, FakeChat, ChatSession) open({bool auto = true}) {
+  final fake = FakeServer()
+    ..addBot('b', 'Ada')
+    ..autoAnswer = auto;
+  final chat = fake.addChat('b', 'c');
+  final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b', chatId: 'c');
+  addTearDown(session.dispose);
+  session.start();
+  return (fake, chat, session);
+}
+
+void main() {
+  test('opens with the history and keeps seq and epoch', () async {
+    final (fake, chat, session) = open();
+    chat.seq = 7;
+    await settle();
+    expect(session.link, LinkState.live);
+    expect([session.seq, session.epoch], [7, 'e1']);
+    expect(fake.sockets.single.url.queryParameters, isEmpty);
+  });
+
+  test('a sent message is acked, streamed and its bubble replaced by the chat\'s', () async {
+    final (fake, _, session) = open();
+    await settle();
+    await session.send('hi');
+    await settle();
+    expect(session.outbox, isEmpty);
+    expect(session.transcript.messages.map((m) => m.text), ['hi', 'Hello from **the fake**.']);
+    final prompt = fake.prompts.single;
+    expect(prompt['text'], 'hi');
+    expect(prompt['client_id'], matches(RegExp(r'^[0-9a-f-]{36}$')));
+  });
+
+  test('a message sent during a run is queued; stop puts it back', () async {
+    final (fake, chat, session) = open(auto: false);
+    final restored = <String>[];
+    session.signals.listen((s) {
+      if (s is RestoreText) restored.add(s.text);
+    });
+    await settle();
+    await session.send('first');
+    await settle();
+    expect(session.transcript.running, isTrue);
+    await session.send('second');
+    await settle();
+    expect(session.outbox.single.state, SendState.queued);
+    session.abort();
+    await settle();
+    expect(session.outbox, isEmpty);
+    expect(restored, ['second']);
+    expect(chat.running, isFalse);
+  });
+
+  test('a draft becomes a chat at the first message', () async {
+    final fake = FakeServer()..addBot('b', 'Ada');
+    final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b');
+    addTearDown(session.dispose);
+    session.draftModel = 'ollama-cloud/text-model';
+    expect(session.link, LinkState.draft);
+    await session.send('hello');
+    await settle();
+    expect(session.chatId, isNotNull);
+    expect(fake.chats['b']!.single.model, 'ollama-cloud/text-model');
+    expect(session.transcript.messages.last.text, 'Hello from **the fake**.');
+  });
+
+  test('a lost link reconnects with since and epoch and resumes the run', () async {
+    final (fake, chat, session) = open(auto: false);
+    await settle();
+    await session.send('long question');
+    await settle();
+    fake.answer(chat, 'Part one', settle: false);
+    await settle();
+    final seen = session.seq;
+    await fake.sockets.single.drop();
+    // Events the client misses while it is away.
+    fake.emit(chat, {
+      'type': 'message_update',
+      'assistantMessageEvent': {'type': 'text_delta', 'contentIndex': 0, 'delta': 'Part two'}
+    });
+    await settle(); // the first retry waits 0 s
+    expect(fake.sockets, hasLength(2));
+    expect(fake.sockets.last.url.queryParameters, {'since': '$seen', 'epoch': 'e1'});
+    expect(session.link, LinkState.live);
+    expect(session.transcript.live!.text, 'Part two');
+    expect(session.transcript.messages.last.text, 'Part one');
+  });
+
+  test('a template comes back expanded: the echoed client_id matches, the bubble keeps the typed text', () async {
+    final (fake, _, session) = open();
+    await settle();
+    await session.send('/nutrition');
+    await settle();
+    expect(session.outbox, isEmpty, reason: 'matched by client_id, not by text');
+    final user = session.transcript.messages.firstWhere((m) => m.role == 'user');
+    expect(user.text, 'Estimate the calories of the meal in the picture.');
+    expect(user.shownText, '/nutrition');
+    expect(fake.prompts.single['text'], '/nutrition');
+  });
+
+  test('the same text from another client does not take this client\'s bubble', () async {
+    final (fake, chat, session) = open(auto: false);
+    await settle();
+    fake.startRun(chat, 'other run');
+    await settle();
+    await session.send('hi');
+    await settle();
+    expect(session.outbox.single.state, SendState.queued);
+    fake.startRun(chat, 'hi', clientId: 'someone-else');
+    await settle();
+    expect(session.outbox.single.text, 'hi', reason: 'still waiting for its own echo');
+  });
+
+  test('a resume takes the model from the opening', () async {
+    final (fake, chat, session) = open();
+    await settle();
+    await session.send('hi'); // events, so the reconnect has a seq to resume from
+    await settle();
+    await fake.sockets.single.drop();
+    chat.model = 'ollama-cloud/text-model'; // changed while away
+    await settle();
+    expect(fake.sockets.last.url.queryParameters, contains('since'));
+    expect(session.transcript.model, 'ollama-cloud/text-model');
+  });
+
+  test('a message waits for the connection and goes out with the same client id', () async {
+    final (fake, _, session) = open();
+    await settle();
+    await fake.sockets.single.drop();
+    await session.send('while away');
+    expect(session.outbox.single.state, SendState.sending);
+    await settle();
+    final ids = fake.prompts.map((p) => p['client_id']).toSet();
+    expect(ids, hasLength(1));
+    expect(session.outbox, isEmpty);
+  });
+
+  test('reconnect delays back off up to 15 s; silence for a minute counts as lost', () {
+    fakeAsync((clock) {
+      final fake = FakeServer()..addBot('b', 'Ada');
+      fake.addChat('b', 'c');
+      fake.token = 'refused'; // every attempt fails
+      final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b', chatId: 'c')..start();
+      int attempts() => fake.requests.where((r) => r.$1 == 'WS').length;
+      clock.flushMicrotasks();
+      expect([attempts(), session.link], [1, LinkState.reconnecting]);
+      for (final (wait, total) in [(0, 2), (1, 3), (2, 4), (4, 5), (8, 6), (15, 7), (15, 8)]) {
+        clock.elapse(Duration(seconds: wait, milliseconds: 1));
+        expect(attempts(), total, reason: 'after $wait s');
+      }
+      fake.token = 'tok';
+      clock.elapse(const Duration(seconds: 15));
+      expect(session.link, LinkState.live);
+      final before = attempts();
+      clock.elapse(heartbeatTimeout + const Duration(seconds: 1));
+      expect(attempts(), before + 1, reason: 'a silent link is replaced');
+      session.dispose();
+    });
+  });
+
+  test('a deleted chat stops reconnecting', () async {
+    final (fake, _, session) = open();
+    await settle();
+    fake.sockets.single.push({'type': 'closed', 'reason': 'deleted'});
+    await settle();
+    expect(session.link, LinkState.gone);
+    expect(fake.sockets, hasLength(1));
+  });
+
+  test('a command error marks the message failed; retry resends it', () async {
+    final (fake, _, session) = open();
+    fake.silent = true;
+    await settle();
+    await session.send('x');
+    final id = session.outbox.single.clientId;
+    fake.sockets.single.push({'type': 'error', 'client_id': id, 'code': 'spawn_failed', 'message': 'No agent'});
+    await settle();
+    expect(session.outbox.single.state, SendState.failed);
+    expect(session.outbox.single.error, 'No agent');
+    session.retry(session.outbox.single);
+    await settle();
+    expect(fake.prompts.map((p) => p['client_id']), [id, id]);
+  });
+}

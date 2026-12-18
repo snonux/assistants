@@ -1,0 +1,148 @@
+{{- if not .Values.secret.existingSecret }}
+{{- fail "secret.existingSecret is required: a Secret with the keys token and ollama-api-key and/or openrouter-api-key" }}
+{{- end }}
+{{- $secret := .Values.secret.existingSecret }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "assistants.name" . }}
+  labels:
+    {{- include "assistants.labels" . | nindent 4 }}
+spec:
+  # One pod per release. Recreate: two pods would run pi on the same
+  # session files.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "assistants.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "assistants.labels" . | nindent 8 }}
+    spec:
+      # The bots' bash must find no token for the Kubernetes API.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+        # The agent's group, for both containers: it is how the server
+        # (uid 1001) reads the bots' home, which is 0750 agent:agent.
+        supplementalGroups: [1000]
+      {{- if or (and .Values.persistence.enabled .Values.persistence.chown) .Values.extraInitContainers }}
+      initContainers:
+        {{- with .Values.extraInitContainers }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}
+        {{- if and .Values.persistence.enabled .Values.persistence.chown }}
+        # A fresh volume belongs to root. Each top directory goes to the
+        # one container that writes it; the other mounts it read-only.
+        - name: chown
+          image: {{ .Values.persistence.chownImage }}
+          command: ["sh", "-c", "chown 1000:1000 /home/agent && chmod 0750 /home/agent && chown 1001:1001 /config && chmod 0755 /config"]
+          securityContext:
+            runAsUser: 0
+          volumeMounts:
+            - {name: home, mountPath: /home/agent}
+            - {name: config, mountPath: /config}
+        {{- end }}
+      {{- end }}
+      containers:
+        # The server: API, web UI and LLM proxy. The only container with
+        # the Secret. It reads the bots' home but cannot write it.
+        - name: server
+          image: {{ include "assistants.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["/usr/local/bin/assistantsd"]
+          securityContext:
+            runAsUser: 1001
+            runAsGroup: 1001
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: http
+          {{- with .Values.livenessProbe.server }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          env:
+            - name: ASSISTANTS_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: token}
+            - name: OLLAMA_API_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: ollama-api-key, optional: true}
+            - name: OPENROUTER_API_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: openrouter-api-key, optional: true}
+            - name: ASSISTANTS_DAILY_REQUESTS
+              value: {{ .Values.limits.dailyRequests | int64 | quote }}
+            - name: ASSISTANTS_DAILY_TOKENS
+              value: {{ .Values.limits.dailyTokens | int64 | quote }}
+            {{- with .Values.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.resources.server | nindent 12 }}
+          volumeMounts:
+            - {name: home, mountPath: /home/agent, readOnly: true}
+            - {name: config, mountPath: /config}
+            - {name: run, mountPath: /run/assistants}
+            - {name: server-tmp, mountPath: /tmp}
+            {{- with .Values.extraVolumeMounts }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+        # The agent: assistants-runner starts one pi per live chat here.
+        # Treated as hostile: no Secret, no env from it, another uid, and
+        # the configuration it runs from is mounted read-only.
+        - name: agent
+          image: {{ include "assistants.image" . }}
+          imagePullPolicy: {{ .Values.image.pullPolicy }}
+          command: ["tini", "--", "/usr/local/bin/assistants-runner"]
+          securityContext:
+            runAsUser: 1000
+            runAsGroup: 1000
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          {{- with .Values.timezone }}
+          env:
+            - name: TZ
+              value: {{ . | quote }}
+          {{- end }}
+          {{- with .Values.livenessProbe.agent }}
+          livenessProbe:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          resources:
+            {{- toYaml .Values.resources.agent | nindent 12 }}
+          volumeMounts:
+            - {name: home, mountPath: /home/agent}
+            - {name: config, mountPath: /config, readOnly: true}
+            - {name: run, mountPath: /run/assistants}
+            - {name: agent-tmp, mountPath: /tmp}
+      volumes:
+        {{- include "assistants.volume" (list . "home") | nindent 8 }}
+        {{- include "assistants.volume" (list . "config") | nindent 8 }}
+        # The runner's unix socket: the one channel between the containers.
+        - name: run
+          emptyDir: {}
+        - name: server-tmp
+          emptyDir: {}
+        - name: agent-tmp
+          emptyDir: {}
+        {{- with .Values.extraVolumes }}
+        {{- toYaml . | nindent 8 }}
+        {{- end }}

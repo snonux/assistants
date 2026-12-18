@@ -1,0 +1,26 @@
+{{- if .Values.persistence.enabled }}
+{{- range $key := list "home" "config" }}
+{{- $v := index $.Values.persistence $key }}
+{{- if not $v.existingClaim }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "assistants.name" $ }}-{{ $key }}
+  labels:
+    {{- include "assistants.labels" $ | nindent 4 }}
+  annotations:
+    # Bots, chats and memory outlive a `helm uninstall`.
+    helm.sh/resource-policy: keep
+spec:
+  {{- with $.Values.persistence.storageClassName }}
+  storageClassName: {{ . }}
+  {{- end }}
+  accessModes:
+    {{- toYaml $.Values.persistence.accessModes | nindent 4 }}
+  resources:
+    requests:
+      storage: {{ $v.size }}
+{{- end }}
+{{- end }}
+{{- end }}

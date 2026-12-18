@@ -1,0 +1,214 @@
+// Package api is the HTTP and websocket interface the three clients
+// share: the web UI, the Android app and the terminal client.
+package api
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"net/http"
+	"os"
+	"strings"
+	"time"
+
+	"github.com/snonux/assistants/internal/auth"
+	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/chats"
+	"github.com/snonux/assistants/internal/llmproxy"
+	"github.com/snonux/assistants/internal/runner"
+	"github.com/snonux/assistants/internal/sessions"
+	"github.com/snonux/assistants/internal/uploads"
+	"github.com/snonux/assistants/internal/version"
+)
+
+// Home is what the API changes in the agent's home, through the runner.
+type Home interface {
+	Write(path string, data []byte) error
+	Rename(from, to string) error
+	Remove(path string) error
+}
+
+// Server holds what the handlers need.
+type Server struct {
+	Auth     *auth.Auth
+	Bots     *bots.Store
+	Sessions *sessions.Store
+	Chats    *chats.Manager
+	Uploads  *uploads.Store
+	Home     Home
+	HomeRoot *os.Root              // the agent's home, read-only
+	Config   string                // the config volume
+	Usage    func() llmproxy.Usage // today's LLM usage
+	Limits   llmproxy.Limits       // the daily caps
+	// Providers says which LLM providers have a key: "ollama", "openrouter".
+	Providers map[string]bool
+	// Ready reports that the runner answers and the starter bot exists.
+	Ready   func() bool
+	Web     fs.FS // the web UI's page, styles and images
+	Scripts fs.FS // its compiled scripts, served under /js/
+}
+
+// Handler returns the router. Only the login, the health check and the
+// static UI are reachable without credentials; the UI holds no data.
+func (s *Server) Handler() http.Handler {
+	api := http.NewServeMux()
+	s.botRoutes(api)
+	s.chatRoutes(api)
+	s.resourceRoutes(api)
+	api.HandleFunc("GET /api/info", s.info)
+	api.HandleFunc("POST /api/logout", func(w http.ResponseWriter, _ *http.Request) {
+		s.Auth.Logout(w)
+		writeJSON(w, map[string]bool{"ok": true})
+	})
+
+	root := http.NewServeMux()
+	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
+	root.HandleFunc("POST /api/login", s.login)
+	root.Handle("/api/", s.Auth.Require(api))
+	root.Handle("/js/", http.StripPrefix("/js/", static(s.Scripts)))
+	root.Handle("/", static(s.Web))
+	return secure(root)
+}
+
+// secure sets the headers every response gets. The policy allows only
+// this origin's own scripts and styles: a chat message or an agent file
+// that carries markup has nothing it could load or run.
+func secure(next http.Handler) http.Handler {
+	const csp = "default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; " +
+		"connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", csp)
+		next.ServeHTTP(w, r)
+	})
+}
+
+func static(fsys fs.FS) http.Handler {
+	files := http.FileServerFS(fsys)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// The UI is rebuilt with every release; a stale cached script
+		// against a new API is worse than a revalidation.
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	})
+}
+
+func (s *Server) login(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Token string `json:"token"`
+	}
+	if !auth.OriginOK(r) || !readJSON(w, r, &body) {
+		fail(w, http.StatusForbidden, errors.New("login refused"))
+		return
+	}
+	if !s.Auth.Login(w, r, body.Token) {
+		fail(w, http.StatusUnauthorized, errors.New("wrong token"))
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// info tells a client what it talks to and whether the server can
+// work: without a provider key no bot answers, and until ready there is
+// no bot to talk to. Usage, limits and the reset time draw the budget
+// meter.
+func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
+	now := time.Now().UTC()
+	writeJSON(w, map[string]any{
+		"name": "assistants", "api": version.API, "version": version.Version,
+		"usage":     s.Usage(),
+		"limits":    map[string]int64{"requests": s.Limits.Requests, "tokens": s.Limits.Tokens},
+		"resets_at": time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC),
+		"providers": s.Providers,
+		"ready":     s.Ready == nil || s.Ready(),
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(v)
+}
+
+// fail answers with an error: {"error": text for a person, "code": a
+// stable word for a program}. Not-found errors of the stores map to
+// 404, a busy chat to 409; the status given is for everything else.
+func fail(w http.ResponseWriter, status int, err error) {
+	switch errorCode(err, "") {
+	case "not_found":
+		status = http.StatusNotFound
+	case "busy":
+		status = http.StatusConflict
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(map[string]string{"error": userMessage(err), "code": errorCode(err, statusCode(status))})
+}
+
+// errorCode names an error for clients, which word their own messages
+// for the cases they know: not_found, busy, stopped, spawn_failed.
+func errorCode(err error, fallback string) string {
+	switch {
+	case errors.Is(err, bots.ErrNotFound), errors.Is(err, sessions.ErrNotFound), errors.Is(err, fs.ErrNotExist):
+		return "not_found"
+	case chats.ErrBusy(err):
+		return "busy"
+	case chats.ErrStopped(err):
+		return "stopped"
+	case errors.Is(err, runner.ErrUnreachable):
+		return "spawn_failed"
+	}
+	return fallback
+}
+
+func statusCode(status int) string {
+	switch status {
+	case http.StatusBadRequest:
+		return "bad_request"
+	case http.StatusUnauthorized, http.StatusForbidden:
+		return "auth"
+	case http.StatusRequestEntityTooLarge:
+		return "too_large"
+	}
+	return "failed"
+}
+
+// userMessage words an error for a person. Go's "package: " prefixes
+// are for logs.
+func userMessage(err error) string {
+	switch errorCode(err, "") {
+	case "not_found":
+		return "Not found. It may have been deleted."
+	case "spawn_failed":
+		return "The assistant could not be started. Try again in a moment."
+	}
+	msg := err.Error()
+	for _, prefix := range []string{"sessions: ", "bots: ", "pirpc: ", "runner: ", "uploads: ", "pi: "} {
+		msg = strings.TrimPrefix(msg, prefix)
+	}
+	if msg == "connection closed" {
+		msg = "The assistant stopped before it answered."
+	}
+	return msg
+}
+
+// readJSON decodes a small JSON body; on failure it has answered.
+func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+	if err := dec.Decode(v); err != nil {
+		fail(w, http.StatusBadRequest, errors.New("bad JSON body: "+err.Error()))
+		return false
+	}
+	return true
+}
+
+// clean trims a name a user typed and bounds it.
+func clean(s string, max int) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if r := []rune(s); len(r) > max {
+		s = string(r[:max])
+	}
+	return s
+}

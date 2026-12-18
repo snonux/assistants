@@ -1,0 +1,288 @@
+package api
+
+import (
+	_ "embed"
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"net/http"
+	"path"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/snonux/assistants/internal/bots"
+)
+
+func (s *Server) botRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/bots", s.listBots)
+	mux.HandleFunc("POST /api/bots", s.createBot)
+	mux.HandleFunc("GET /api/bots/{bot}", s.getBot)
+	mux.HandleFunc("PATCH /api/bots/{bot}", s.patchBot)
+	mux.HandleFunc("DELETE /api/bots/{bot}", s.deleteBot)
+	mux.HandleFunc("POST /api/bots/{bot}/duplicate", s.duplicateBot)
+	mux.HandleFunc("GET /api/bots/{bot}/avatar", s.getAvatar)
+	mux.HandleFunc("PUT /api/bots/{bot}/avatar", s.putAvatar)
+	mux.HandleFunc("GET /api/bots/{bot}/memory", s.getMemory)
+	mux.HandleFunc("PUT /api/bots/{bot}/memory", s.putMemory)
+	mux.HandleFunc("GET /api/bots/{bot}/search", s.searchBot)
+}
+
+func (s *Server) listBots(w http.ResponseWriter, _ *http.Request) {
+	list, err := s.Bots.List()
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	out := make([]botInfo, 0, len(list))
+	for _, b := range list {
+		out = append(out, s.botInfo(b))
+	}
+	writeJSON(w, map[string]any{"bots": out})
+}
+
+// botInfo is a bot as the home screen shows it: the profile, plus where
+// its conversations stand. Bots are people you talk to; the list says
+// who spoke last and who is answering.
+type botInfo struct {
+	bots.Bot
+	Chats       int        `json:"chats"`
+	Running     int        `json:"running"` // chats with a run in flight
+	LastActive  *time.Time `json:"last_active,omitempty"`
+	LastPreview string     `json:"last_preview,omitempty"`
+	LastRole    string     `json:"last_role,omitempty"`
+	LastChat    string     `json:"last_chat,omitempty"` // the chat to continue
+}
+
+func (s *Server) botInfo(b bots.Bot) botInfo {
+	info := botInfo{Bot: b}
+	onDisk, _ := s.Sessions.List(b.ID) // cached per file; cheap after the first call
+	chats := s.chatList(b.ID, onDisk)
+	info.Chats = len(chats)
+	for _, c := range chats {
+		if c.Running {
+			info.Running++
+		}
+	}
+	if len(chats) > 0 {
+		last := chats[0] // newest first
+		info.LastActive, info.LastChat = &last.Modified, last.ID
+		info.LastPreview, info.LastRole = last.LastPreview, last.LastRole
+	}
+	return info
+}
+
+func (s *Server) createBot(w http.ResponseWriter, r *http.Request) {
+	var b bots.Bot
+	if !readJSON(w, r, &b) {
+		return
+	}
+	created, err := s.Bots.Create(b)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	writeJSON(w, created)
+}
+
+func (s *Server) getBot(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Bots.Get(r.PathValue("bot"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, b)
+}
+
+// botPatch has a pointer per field: only what the client sent changes.
+type botPatch struct {
+	Name          *string   `json:"name"`
+	Persona       *string   `json:"persona"`
+	Model         *string   `json:"model"`
+	Thinking      *string   `json:"thinking"`
+	Web           *bool     `json:"web"`
+	Skills        *[]string `json:"skills"`
+	DisabledTools *[]string `json:"disabled_tools"`
+	Accent        *string   `json:"accent"`
+}
+
+func (p *botPatch) apply(b *bots.Bot) {
+	set := func(dst, src *string) {
+		if src != nil {
+			*dst = *src
+		}
+	}
+	set(&b.Name, p.Name)
+	set(&b.Persona, p.Persona)
+	set(&b.Model, p.Model)
+	set(&b.Thinking, p.Thinking)
+	set(&b.Accent, p.Accent)
+	if p.Web != nil {
+		b.Web = *p.Web
+	}
+	if p.Skills != nil {
+		b.Skills = *p.Skills
+	}
+	if p.DisabledTools != nil {
+		b.DisabledTools = *p.DisabledTools
+	}
+}
+
+func (s *Server) patchBot(w http.ResponseWriter, r *http.Request) {
+	var patch botPatch
+	if !readJSON(w, r, &patch) {
+		return
+	}
+	b, err := s.Bots.Update(r.PathValue("bot"), patch.apply)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	// pi reads the profile when it starts: idle chats restart now, a
+	// running one when its run has settled.
+	s.Chats.Invalidate(b.ID)
+	writeJSON(w, b)
+}
+
+func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
+	id := r.PathValue("bot")
+	s.Chats.CloseBot(id)
+	if err := s.Bots.Delete(id); err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) duplicateBot(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Bots.Duplicate(r.PathValue("bot"))
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	w.WriteHeader(http.StatusCreated)
+	writeJSON(w, b)
+}
+
+// defaultAvatar is the logo; a bot without a picture wears it.
+//
+//go:embed logo.svg
+var defaultAvatar []byte
+
+func (s *Server) getAvatar(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Bots.Get(r.PathValue("bot"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	etag := `"` + strconv.FormatInt(b.AvatarVersion, 10) + `"`
+	w.Header().Set("ETag", etag)
+	w.Header().Set("Cache-Control", "private, no-cache")
+	if r.Header.Get("If-None-Match") == etag {
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+	if png := s.Bots.Avatar(b.ID); png != nil {
+		w.Header().Set("Content-Type", "image/png")
+		_, _ = w.Write(png)
+		return
+	}
+	w.Header().Set("Content-Type", "image/svg+xml")
+	_, _ = w.Write(defaultAvatar)
+}
+
+func (s *Server) putAvatar(w http.ResponseWriter, r *http.Request) {
+	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bots.AvatarMaxBytes+1))
+	if err != nil {
+		fail(w, http.StatusRequestEntityTooLarge, errors.New("the avatar is larger than 8 MB"))
+		return
+	}
+	b, err := s.Bots.SetAvatar(r.PathValue("bot"), data)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, b)
+}
+
+// memoryFile is one Markdown file of a bot's memory.
+type memoryFile struct {
+	Name    string `json:"name"` // "MEMORY.md" or "memory/<file>.md"
+	Content string `json:"content"`
+}
+
+// memoryNameRE is what a memory file may be called: the index, or a
+// Markdown file directly in memory/.
+var memoryNameRE = regexp.MustCompile(`^(MEMORY\.md|memory/[A-Za-z0-9][A-Za-z0-9._-]{0,80}\.md)$`)
+
+const memoryFileCap = 256 << 10
+
+func (s *Server) getMemory(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Bots.Get(r.PathValue("bot"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	base := path.Join("bots", b.ID)
+	files := []memoryFile{{Name: "MEMORY.md", Content: s.readHome(path.Join(base, "MEMORY.md"))}}
+	entries, _ := fs.ReadDir(s.HomeRoot.FS(), path.Join(base, "memory"))
+	for _, e := range entries {
+		name := "memory/" + e.Name()
+		if e.IsDir() || !memoryNameRE.MatchString(name) {
+			continue
+		}
+		files = append(files, memoryFile{Name: name, Content: s.readHome(path.Join(base, name))})
+	}
+	writeJSON(w, map[string]any{"files": files})
+}
+
+// readHome reads a small text file from the agent's home, through the
+// root, so a symlink the agent planted leads nowhere.
+func (s *Server) readHome(rel string) string {
+	f, err := s.HomeRoot.Open(rel)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	data, _ := io.ReadAll(io.LimitReader(f, memoryFileCap))
+	return string(data)
+}
+
+func (s *Server) putMemory(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Bots.Get(r.PathValue("bot"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	var f memoryFile
+	if !readJSON(w, r, &f) {
+		return
+	}
+	if !memoryNameRE.MatchString(f.Name) || len(f.Content) > memoryFileCap {
+		fail(w, http.StatusBadRequest, fmt.Errorf("bad memory file %q", f.Name))
+		return
+	}
+	file := path.Join("bots", b.ID, f.Name)
+	if strings.TrimSpace(f.Content) == "" && f.Name != "MEMORY.md" {
+		err = s.Home.Remove(file) // an emptied topic file is deleted
+	} else {
+		err = s.Home.Write(file, []byte(f.Content))
+	}
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) searchBot(w http.ResponseWriter, r *http.Request) {
+	hits, err := s.Sessions.Search(r.PathValue("bot"), r.URL.Query().Get("q"), 50)
+	if err != nil {
+		fail(w, http.StatusInternalServerError, err)
+		return
+	}
+	writeJSON(w, map[string]any{"hits": hits})
+}

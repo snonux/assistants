@@ -1,0 +1,221 @@
+package cli
+
+import (
+	"bufio"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"strings"
+
+	"golang.org/x/term"
+
+	"github.com/snonux/assistants/internal/client"
+	"github.com/snonux/assistants/internal/version"
+)
+
+// prompter asks questions on a terminal, or reads plain lines from a
+// pipe (which is how the tests and `assistants login < answers` work).
+type prompter struct {
+	in  *bufio.Reader
+	out io.Writer
+	fd  int // the terminal to read secrets from; -1 for none
+}
+
+func newPrompter(stdin io.Reader, out io.Writer) *prompter {
+	p := &prompter{in: bufio.NewReader(stdin), out: out, fd: -1}
+	if f, ok := stdin.(*os.File); ok && term.IsTerminal(int(f.Fd())) {
+		p.fd = int(f.Fd())
+	}
+	return p
+}
+
+// line asks for a value; an empty answer returns def.
+func (p *prompter) line(label, def string) (string, error) {
+	if def != "" {
+		fmt.Fprintf(p.out, "%s [%s]: ", label, def)
+	} else {
+		fmt.Fprintf(p.out, "%s: ", label)
+	}
+	text, err := p.in.ReadString('\n')
+	if err != nil && (err != io.EOF || text == "") {
+		return "", err
+	}
+	if text = strings.TrimSpace(text); text == "" {
+		return def, nil
+	}
+	return text, nil
+}
+
+// secret asks for a value without echoing it. An empty answer keeps
+// the old value, which is not shown.
+func (p *prompter) secret(label string, have bool) (string, error) {
+	if have {
+		label += " [keep the saved one]"
+	}
+	fmt.Fprintf(p.out, "%s: ", label)
+	if p.fd < 0 {
+		text, err := p.in.ReadString('\n')
+		if err != nil && (err != io.EOF || text == "") {
+			return "", err
+		}
+		return strings.TrimSpace(text), nil
+	}
+	data, err := term.ReadPassword(p.fd)
+	fmt.Fprintln(p.out)
+	return strings.TrimSpace(string(data)), err
+}
+
+// normalizeURL adds a missing scheme and drops a trailing slash.
+func normalizeURL(u string) string {
+	u = strings.TrimSpace(u)
+	if u != "" && !strings.Contains(u, "://") {
+		u = "https://" + u
+	}
+	return strings.TrimRight(u, "/")
+}
+
+// runLogin asks for the server details, checks them in three steps and
+// saves them. The token is typed or piped, never an argument: arguments
+// end up in ps and in the shell history.
+func runLogin(stdin io.Reader, stdout io.Writer) error {
+	cur, _ := readConfigFile()
+	p := newPrompter(stdin, stdout)
+	url, err := p.line("Server URL", cur.URL)
+	if err != nil {
+		return err
+	}
+	if url = normalizeURL(url); url == "" {
+		return usagef("a server URL is required")
+	}
+	cfg := Config{URL: url, TokenCmd: cur.TokenCmd, BasicPassCmd: cur.BasicPassCmd}
+	if err := askCredentials(p, cur, &cfg); err != nil {
+		return err
+	}
+	c := client.New(cfg.URL, cfg.Token)
+	c.BasicUser, c.BasicPass = cfg.BasicUser, cfg.BasicPass
+	res := checkServer(c)
+	for _, l := range res.lines {
+		fmt.Fprintln(stdout, l)
+	}
+	if !res.ok {
+		if res.err != nil {
+			return fmt.Errorf("the settings were not saved: %w", res.err)
+		}
+		return errors.New("the settings were not saved")
+	}
+	if err := writeConfigFile(cfg); err != nil {
+		return err
+	}
+	fmt.Fprintln(stdout, "Saved to", configFile())
+	return nil
+}
+
+// askCredentials fills the proxy login and the token. A blank answer
+// keeps what the config file already has.
+func askCredentials(p *prompter, cur Config, cfg *Config) error {
+	user, err := p.line("Reverse-proxy user (blank for none)", cur.BasicUser)
+	if err != nil {
+		return err
+	}
+	cfg.BasicUser = user
+	if user != "" {
+		pass, err := p.secret("Reverse-proxy password", cur.BasicPass != "" || cur.BasicPassCmd != "")
+		if err != nil {
+			return err
+		}
+		if cfg.BasicPass = pass; pass == "" {
+			cfg.BasicPass = cur.BasicPass
+		}
+	}
+	tok, err := p.secret("App token", cur.Token != "" || cur.TokenCmd != "")
+	if err != nil {
+		return err
+	}
+	if cfg.Token = tok; tok == "" {
+		cfg.Token = cur.Token
+	}
+	if cfg.Token == "" && cfg.TokenCmd != "" {
+		cfg.Token, err = runSecretCmd(cfg.TokenCmd)
+	}
+	return err
+}
+
+// checkResult is the outcome of the three login checks.
+type checkResult struct {
+	ok    bool
+	lines []string
+	// err is why the check failed, so the exit code can tell a refused
+	// login (3) from an unreachable server (4).
+	err error
+}
+
+// checkServer runs the three checks with a message for each failure,
+// because "login failed" would not say which door is shut:
+//  1. /healthz: a 401 with WWW-Authenticate: Basic is the reverse proxy
+//     rejecting the user name or password.
+//  2. /api/info: a 401 from the app is a wrong token.
+//  3. the API level against this client's.
+func checkServer(c *client.Client) checkResult {
+	var res checkResult
+	say := func(format string, args ...any) { res.lines = append(res.lines, fmt.Sprintf(format, args...)) }
+	status, hdr, _, err := c.Probe("/healthz")
+	switch {
+	case err != nil:
+		say("1/3 cannot reach %s: %v", c.URL, err)
+		res.err = err
+		return res
+	case status == 401 && strings.HasPrefix(strings.ToLower(hdr.Get("WWW-Authenticate")), "basic"):
+		say("1/3 the reverse proxy rejected the user name or password (HTTP 401 with Basic auth)")
+		res.err = &client.Error{Status: 401}
+		return res
+	case status != 200:
+		say("1/3 %s/healthz answered HTTP %d, not 200: is this the assistants server?", c.URL, status)
+		return res
+	}
+	say("1/3 server reachable, proxy login ok")
+	status, hdr, body, err := c.Probe("/api/info")
+	switch {
+	case err != nil:
+		say("2/3 %v", err)
+		res.err = err
+		return res
+	case status == 401 && strings.HasPrefix(strings.ToLower(hdr.Get("WWW-Authenticate")), "basic"):
+		say("2/3 the reverse proxy rejected the user name or password")
+		res.err = &client.Error{Status: 401}
+		return res
+	case status == 401 || status == 403:
+		say("2/3 the app token is wrong (HTTP %d from the server)", status)
+		res.err = &client.Error{Status: status}
+		return res
+	case status != 200:
+		say("2/3 /api/info answered HTTP %d", status)
+		return res
+	}
+	say("2/3 app token accepted")
+	res.ok = true
+	say("%s", compareAPI(body))
+	return res
+}
+
+// compareAPI says how the server's API level relates to this client's.
+func compareAPI(body []byte) string {
+	var info struct {
+		API     int    `json:"api"`
+		Version string `json:"version"`
+		Ready   *bool  `json:"ready"`
+	}
+	if json.Unmarshal(body, &info) != nil || info.API == 0 {
+		return "3/3 the server did not report an API level; it may be too old for this client"
+	}
+	switch {
+	case info.API > version.API:
+		return fmt.Sprintf("3/3 the server (%s) speaks API level %d, this client level %d: update assistants", info.Version, info.API, version.API)
+	case info.API < version.API:
+		return fmt.Sprintf("3/3 the server (%s) speaks API level %d, older than this client's %d: some features will not work until you update the server", info.Version, info.API, version.API)
+	case info.Ready != nil && !*info.Ready:
+		return fmt.Sprintf("3/3 API level %d matches; the server is still starting (no starter bot yet)", info.API)
+	}
+	return fmt.Sprintf("3/3 API level %d matches (server %s)", info.API, info.Version)
+}

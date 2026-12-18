@@ -1,0 +1,268 @@
+// Package llmproxy is the only place the provider API keys are used.
+//
+// The agent container runs arbitrary bash and reads untrusted web pages,
+// so it gets no key. pi and the extension's web tools talk to this
+// proxy on loopback with a dummy key; the proxy replaces the
+// Authorization header and forwards the few endpoints a chat needs.
+// Anything else (account, billing, key management, other models' APIs)
+// is refused, and a daily cap on requests and tokens bounds what a bot
+// that was talked into a loop can spend.
+package llmproxy
+
+import (
+	"encoding/json"
+	"io"
+	"log"
+	"net/http"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+)
+
+// route is one allowed method and path.
+type route struct{ method, path string }
+
+type upstream struct {
+	base   *url.URL
+	key    string
+	routes []route
+}
+
+// Limits are the daily caps; zero means no cap.
+type Limits struct {
+	Requests int64
+	Tokens   int64
+}
+
+// Usage is one day's count.
+type Usage struct {
+	Day      string `json:"day"` // UTC date
+	Requests int64  `json:"requests"`
+	Tokens   int64  `json:"tokens"`
+}
+
+// Proxy is the handler. Mount it at "/".
+type Proxy struct {
+	upstreams map[string]*upstream // by path prefix: "openrouter", "ollama"
+	limits    Limits
+	stateFile string // usage survives a restart, or a crash loop would reset the cap
+	now       func() time.Time
+
+	mu    sync.Mutex
+	usage Usage
+}
+
+// Config holds the keys and caps.
+type Config struct {
+	OpenRouterKey string
+	OllamaKey     string
+	Limits        Limits
+	StateFile     string
+	// Base URLs, overridden in tests.
+	OpenRouterURL string
+	OllamaURL     string
+}
+
+// New builds the proxy. A provider without a key is left out: its paths
+// answer 404.
+func New(cfg Config) *Proxy {
+	p := &Proxy{upstreams: map[string]*upstream{}, limits: cfg.Limits, stateFile: cfg.StateFile, now: time.Now}
+	if cfg.OpenRouterKey != "" {
+		p.upstreams["openrouter"] = &upstream{base: mustURL(cfg.OpenRouterURL, "https://openrouter.ai/api"), key: cfg.OpenRouterKey, routes: []route{
+			{"POST", "/v1/chat/completions"}, {"GET", "/v1/models"}, {"GET", "/v1/models/user"},
+		}}
+	}
+	if cfg.OllamaKey != "" {
+		p.upstreams["ollama"] = &upstream{base: mustURL(cfg.OllamaURL, "https://ollama.com"), key: cfg.OllamaKey, routes: []route{
+			{"POST", "/v1/chat/completions"}, {"GET", "/v1/models"},
+			{"POST", "/api/web_search"}, {"POST", "/api/web_fetch"},
+		}}
+	}
+	if data, err := os.ReadFile(cfg.StateFile); err == nil {
+		_ = json.Unmarshal(data, &p.usage)
+	}
+	return p
+}
+
+func mustURL(s, fallback string) *url.URL {
+	if s == "" {
+		s = fallback
+	}
+	u, err := url.Parse(s)
+	if err != nil {
+		panic(err)
+	}
+	return u
+}
+
+// Usage returns today's count.
+func (p *Proxy) Usage() Usage {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rollLocked()
+	return p.usage
+}
+
+func (p *Proxy) rollLocked() {
+	if day := p.now().UTC().Format("2006-01-02"); p.usage.Day != day {
+		p.usage = Usage{Day: day}
+	}
+}
+
+// admit counts a request, or refuses it when a cap is reached.
+func (p *Proxy) admit() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rollLocked()
+	if p.limits.Requests > 0 && p.usage.Requests >= p.limits.Requests {
+		return false
+	}
+	if p.limits.Tokens > 0 && p.usage.Tokens >= p.limits.Tokens {
+		return false
+	}
+	p.usage.Requests++
+	p.saveLocked()
+	return true
+}
+
+func (p *Proxy) addTokens(n int64) {
+	if n <= 0 {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rollLocked()
+	p.usage.Tokens += n
+	p.saveLocked()
+}
+
+func (p *Proxy) saveLocked() {
+	if p.stateFile == "" {
+		return
+	}
+	data, _ := json.Marshal(p.usage)
+	if err := os.WriteFile(p.stateFile, data, 0o600); err != nil {
+		log.Printf("llmproxy: saving usage: %v", err)
+	}
+}
+
+// maxBody bounds one request: a few photos as base64 fit, a runaway
+// upload does not.
+const maxBody = 48 << 20
+
+func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	name, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
+	up := p.upstreams[name]
+	if up == nil && (name == "openrouter" || name == "ollama") {
+		// A provider without a key has no upstream. Said plainly: the
+		// text ends up in front of the user, as the reason their bot
+		// did not answer.
+		refuse(w, http.StatusForbidden, "this server has no API key for "+name+": pick a model of another provider, or set the key")
+		return
+	}
+	if up == nil || !up.allows(r.Method, "/"+rest) {
+		refuse(w, http.StatusForbidden, "this path is not on the proxy's allowlist")
+		return
+	}
+	if !p.admit() {
+		refuse(w, http.StatusTooManyRequests, "the daily LLM budget of this server is used up")
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
+	p.forward(up, "/"+rest).ServeHTTP(w, r)
+}
+
+func (u *upstream) allows(method, path string) bool {
+	for _, rt := range u.routes {
+		if rt.method == method && rt.path == path {
+			return true
+		}
+	}
+	return false
+}
+
+func refuse(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(code)
+	_ = json.NewEncoder(w).Encode(map[string]any{"error": map[string]string{"message": msg}})
+}
+
+// passHeaders are the request headers that go upstream. Everything else
+// is dropped, the dummy Authorization first of all.
+var passHeaders = []string{"Content-Type", "Accept", "X-Session-Id", "X-Session-Affinity", "X-Client-Request-Id"}
+
+func (p *Proxy) forward(up *upstream, path string) *httputil.ReverseProxy {
+	return &httputil.ReverseProxy{
+		Rewrite: func(pr *httputil.ProxyRequest) {
+			pr.Out.URL.Scheme, pr.Out.URL.Host = up.base.Scheme, up.base.Host
+			pr.Out.URL.Path, pr.Out.URL.RawPath = up.base.Path+path, ""
+			pr.Out.URL.RawQuery = "" // no allowed endpoint takes one
+			pr.Out.Host = up.base.Host
+			pr.Out.Header = http.Header{}
+			for _, h := range passHeaders {
+				if v := pr.In.Header.Get(h); v != "" {
+					pr.Out.Header.Set(h, v)
+				}
+			}
+			pr.Out.Header.Set("Authorization", "Bearer "+up.key)
+			pr.Out.Header.Set("User-Agent", "assistants")
+		},
+		FlushInterval: -1, // answers stream token by token
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Body = &tokenCounter{ReadCloser: resp.Body, done: p.addTokens}
+			return nil
+		},
+		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
+			log.Printf("llmproxy: upstream: %v", err)
+			refuse(w, http.StatusBadGateway, "the LLM provider could not be reached")
+		},
+	}
+}
+
+// tokenCounter watches a response go by and reports its token usage.
+// Both providers put the usage object at the end of the answer (the
+// last streamed chunk, or the end of a JSON body), so the tail of the
+// stream is enough and nothing is buffered or re-parsed.
+type tokenCounter struct {
+	io.ReadCloser
+	tail []byte
+	once sync.Once
+	done func(int64)
+}
+
+const tailSize = 4096
+
+var totalTokensRE = regexp.MustCompile(`"total_tokens"\s*:\s*(\d+)`)
+
+func (t *tokenCounter) Read(p []byte) (int, error) {
+	n, err := t.ReadCloser.Read(p)
+	t.tail = append(t.tail, p[:n]...)
+	if len(t.tail) > 2*tailSize {
+		t.tail = append(t.tail[:0], t.tail[len(t.tail)-tailSize:]...)
+	}
+	if err != nil {
+		t.report()
+	}
+	return n, err
+}
+
+func (t *tokenCounter) Close() error {
+	t.report()
+	return t.ReadCloser.Close()
+}
+
+func (t *tokenCounter) report() {
+	t.once.Do(func() {
+		all := totalTokensRE.FindAllSubmatch(t.tail, -1)
+		if len(all) == 0 {
+			return
+		}
+		n, _ := strconv.ParseInt(string(all[len(all)-1][1]), 10, 64)
+		t.done(n)
+	})
+}

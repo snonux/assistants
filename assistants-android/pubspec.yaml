@@ -1,0 +1,58 @@
+name: assistants
+description: "Client for an assistants server: your own LLM bots"
+publish_to: 'none'
+
+# versionName+build number. The release tag is android-v<versionName>; the
+# build number must grow with every release (F-Droid serves the highest).
+version: 0.1.0+1
+
+environment:
+  sdk: ^3.13.4
+
+# Every dependency must stay F-Droid clean: free licence, no Google Play
+# services, Firebase or other proprietary library, also transitively.
+# Check `flutter pub deps` and the plugins' android/build.gradle before
+# adding one (README, "Dependencies").
+dependencies:
+  flutter:
+    sdk: flutter
+  # flutter_riverpod: state management, as in the other apps (MIT).
+  flutter_riverpod: ^3.5.0
+  # flutter_secure_storage: app token and proxy password in Android
+  # keystore-backed encrypted storage (BSD-3).
+  flutter_secure_storage: ^11.2.0
+  # shared_preferences: server address and user name (nothing secret; BSD-3).
+  shared_preferences: ^2.5.6
+  # flutter_markdown_plus: the maintained fork of flutter_markdown, for the
+  # bots' answers. It never renders raw HTML (BSD-3).
+  flutter_markdown_plus: ^1.1.0
+  # markdown: the parser under it; the app reads code blocks' languages (BSD-3).
+  markdown: ^7.4.0
+  # url_launcher: links in answers open in the browser (BSD-3).
+  url_launcher: ^6.3.3
+  # file_picker: "Attach a file" through the system's document picker (MIT).
+  file_picker: ^13.6.3
+  # image_picker: gallery and camera; it also downscales the photo (BSD-3).
+  # Its manifest's Play services hint is removed in our AndroidManifest.xml.
+  image_picker: ^1.2.4
+  # image: downscales shared and picked image files in Dart (MIT).
+  image: ^4.13.1
+  # speech_to_text: the platform's own speech recogniser; the mic is hidden
+  # when the phone has none (BSD-3).
+  speech_to_text: ^7.5.0
+  # crop_your_image: the square crop of a bot's avatar, pure Dart (Apache-2.0).
+  crop_your_image: ^2.0.1
+  # clock: "now" that widget tests can move (the status line's timer).
+  clock: ^1.1.2
+  # mime: the content type of an upload from its name and first bytes (BSD-3).
+  mime: ^2.1.0
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  # fake_async: the reconnect backoff and heartbeat on a fake clock.
+  fake_async: ^1.3.3
+
+flutter:
+  uses-material-design: true

@@ -1,0 +1,105 @@
+package cli
+
+import (
+	"encoding/json"
+	"io"
+	"strings"
+
+	"github.com/snonux/assistants/internal/tui"
+)
+
+// answerWriter prints the assistant's text. On a pipe it streams the
+// raw Markdown as it arrives. On a terminal it also streams, but shows
+// each Markdown block rendered once the block is finished (glamour is
+// too slow per token and cannot render half a block well); the last
+// block comes out when the message ends.
+type answerWriter struct {
+	w      io.Writer
+	render *tui.Renderer // nil: print raw text
+	all    strings.Builder
+	cur    strings.Builder // the message being streamed
+	done   int             // blocks of cur already printed (rendered mode)
+	endsNL bool
+}
+
+func newAnswerWriter(w io.Writer, render *tui.Renderer) *answerWriter {
+	return &answerWriter{w: w, render: render, endsNL: true}
+}
+
+// newMessage starts the next assistant message of the run. Messages are
+// separated by a blank line, so two answers around a tool call do not
+// run together.
+func (a *answerWriter) newMessage() {
+	a.endMessage()
+	if a.all.Len() > 0 {
+		a.emit("\n\n")
+		a.all.WriteString("\n\n")
+	}
+}
+
+func (a *answerWriter) delta(text string) {
+	a.all.WriteString(text)
+	if a.render == nil {
+		a.emit(text)
+		return
+	}
+	a.cur.WriteString(text)
+	blocks, _ := tui.SplitBlocks(a.cur.String())
+	for ; a.done < len(blocks); a.done++ {
+		a.emit(a.render.Render(blocks[a.done]) + "\n\n")
+	}
+}
+
+// endMessage prints what is left of the current message.
+func (a *answerWriter) endMessage() {
+	if a.render != nil && a.cur.Len() > 0 {
+		blocks, tail := tui.SplitBlocks(a.cur.String())
+		rest := append([]string(nil), blocks[min(a.done, len(blocks)):]...)
+		if strings.TrimSpace(tail) != "" {
+			rest = append(rest, tail)
+		}
+		if len(rest) > 0 {
+			a.emit(a.render.Render(strings.Join(rest, "\n\n")))
+		}
+	}
+	a.cur.Reset()
+	a.done = 0
+}
+
+// finish ends the output with a newline, as a Unix tool should.
+func (a *answerWriter) finish() {
+	a.endMessage()
+	if !a.endsNL {
+		a.emit("\n")
+	}
+}
+
+func (a *answerWriter) emit(s string) {
+	if s == "" {
+		return
+	}
+	_, _ = io.WriteString(a.w, s)
+	a.endsNL = strings.HasSuffix(s, "\n")
+}
+
+func (a *answerWriter) text() string { return a.all.String() }
+
+// toolInfo is one tool call in the --json result.
+type toolInfo struct {
+	ID      string          `json:"id,omitempty"`
+	Name    string          `json:"name"`
+	Label   string          `json:"label"`
+	Args    json.RawMessage `json:"args,omitempty"`
+	IsError bool            `json:"is_error,omitempty"`
+}
+
+// askResult is what `ask --json` prints once.
+type askResult struct {
+	Bot        string     `json:"bot"`
+	ChatID     string     `json:"chat_id"`
+	Text       string     `json:"text"`
+	Tools      []toolInfo `json:"tools"`
+	DurationMS int64      `json:"duration_ms"`
+	Aborted    bool       `json:"aborted"`
+	Error      string     `json:"error"`
+}
