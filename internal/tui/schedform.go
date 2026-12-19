@@ -75,7 +75,7 @@ func (m *Model) openSchedForm(f *schedForm) {
 
 // textNoTaskModel is the Model row on a server before level 5, which
 // would take a model and drop it without a word.
-const textNoTaskModel = "the bot's model: this server is too old to choose one for a task (it needs assistants 0.4.4 or newer)"
+const textNoTaskModel = "the bot's model: this server is too old to choose one for a task (it needs assistants 0.5.0 or newer)"
 
 // schedBotModel is the model the task's bot has now.
 func (m *Model) schedBotModel(f *schedForm) string {

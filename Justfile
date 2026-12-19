@@ -47,7 +47,10 @@ image:
 # The scratch of the temporary chats is a tmpfs volume, as it is a
 # memory-medium emptyDir in the chart: the server makes no temporary
 # chats on a disk. ASSISTANTS_TEMP_TTL_MINUTES is passed on when it is
-# set here (a fraction for a test: 0.5).
+# set here (a fraction for a test: 0.5). So is ASSISTANTS_DAILY_REQUESTS, the
+# day's cap on model requests (3000 on a real server): a day of
+# end-to-end runs asks for more (ASSISTANTS_DAILY_REQUESTS=20000 just run).
+# ASSISTANTS_MAX_IMAGES (20 pictures a day) is passed on the same way.
 # The server is told where the browser pod is and given its token; the
 # agent container gets neither.
 # The agent container starts as the chart starts it: uid 0 with the
@@ -70,7 +73,7 @@ run: image
         -v assistants-dev-home:/home/agent:ro -v assistants-dev-config:/config \
         -v assistants-dev-run:/run/assistants -v assistants-dev-temp:/run/assistants-temp:ro \
         -e ASSISTANTS_PASSWORD={{DEV_TOKEN}} -e OLLAMA_API_KEY -e OPENROUTER_API_KEY \
-        -e ASSISTANTS_TEMP_TTL_MINUTES \
+        -e ASSISTANTS_TEMP_TTL_MINUTES -e ASSISTANTS_DAILY_REQUESTS -e ASSISTANTS_MAX_IMAGES \
         -e ASSISTANTS_BROWSER_URL=http://assistants-browser-dev:8090 -e ASSISTANTS_BROWSER_TOKEN={{BROWSER_DEV_TOKEN}} \
         {{IMAGE}} assistantsd
     @echo "open http://127.0.0.1:{{PORT}}/  (password: {{DEV_TOKEN}})"

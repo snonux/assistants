@@ -167,7 +167,7 @@ export interface Model {
 	reasoning: boolean;
 	simulated: boolean;
 	provider: string;
-	// Where the model is hosted, in the server's words (0.4.4 on; see
+	// Where the model is hosted, in the server's words (0.5.0 on; see
 	// hostedAt in texts.ts, which also serves an older server).
 	host?: { id: string; label: string; short: string; kind: string };
 	hosted?: string;

@@ -297,7 +297,7 @@ void main() {
           findTheme('paper')!.colors.background);
     });
 
-    testWidgets('a server before 0.4.4 knows no named theme: the phone\'s choice stays', (tester) async {
+    testWidgets('a server before 0.5.0 knows no named theme: the phone\'s choice stays', (tester) async {
       final fake = FakeServer()..settings = {'editor_keys': 'standard', 'theme': 'dark'};
       final app = await pumpApp(tester, fake: fake, prefs: {'theme': 'cyber', 'theme_light': 'light', 'theme_dark': 'dark'});
       expect(app.container.read(themeProvider).theme, 'cyber');

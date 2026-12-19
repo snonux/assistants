@@ -23,7 +23,7 @@ type Settings struct {
 	// folded away on a wide screen, so the conversation has the width.
 	SidebarHidden bool `json:"sidebar_hidden"`
 	// Theme: system (follow the device) or the name of a theme
-	// (internal/themes; before 0.4.4 only light and dark).
+	// (internal/themes; before 0.5.0 only light and dark).
 	Theme string `json:"theme"`
 	// ThemeLight and ThemeDark: the themes "system" uses while the
 	// device is light and while it is dark.

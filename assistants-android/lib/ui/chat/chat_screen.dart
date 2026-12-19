@@ -890,6 +890,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   @override
   Widget build(BuildContext context) {
     ref.watch(botsProvider);
+    // The bot of this chat was deleted while the chat was open (in its
+    // editor, or on another device): there is nothing left to chat with,
+    // and what is on screen belongs to a bot that no longer exists. The
+    // screen leaves, as it does when the chat itself is deleted.
+    ref.listen(botsProvider, (previous, next) {
+      if (botById(previous?.value, widget.botId) != null && botById(next.value, widget.botId) == null) {
+        Navigator.of(context).popUntil((route) => route.isFirst);
+      }
+    });
     final bot = _bot;
     final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
     final ended = session.ended;

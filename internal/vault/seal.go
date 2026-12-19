@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -138,9 +139,18 @@ func localKey(file string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := f.WriteString(key + "\n"); err != nil {
-		f.Close()
+	if _, err := f.WriteString(key + "\n"); err == nil {
+		// On the disk before anybody is told the key exists: a short or
+		// empty key file after a power loss would be read as damaged.
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(file)
 		return "", err
 	}
-	return key, f.Close()
+	syncDir(filepath.Dir(file))
+	return key, nil
 }

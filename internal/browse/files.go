@@ -269,11 +269,11 @@ func (s *Service) shareFiles(c *call, args map[string]any) {
 // shareFile copies one file to the chat's browser, once, and returns
 // its name there; "" when the value is not a file the bot may send.
 func (s *Service) shareFile(c *call, value any) string {
-	rel := s.homePath(c.caller.BotID, value)
+	rel, root := s.filePath(c, value)
 	if rel == "" {
 		return ""
 	}
-	f, st, err := safefile.Open(s.HomeRoot, rel)
+	f, st, err := safefile.Open(root, rel)
 	if err != nil {
 		return ""
 	}
@@ -302,9 +302,38 @@ func (s *Service) shareFile(c *call, value any) string {
 	return name
 }
 
+// filePath is the file a fill may send, and the root it is read
+// through. In the home that is a file of the bot's own directory
+// (homePath). A temporary chat has none there: its files lie in its own
+// directory of the memory-only scratch, which the path the model is
+// told names by the chat's id (known to this chat only); the rest of
+// the path has to stay inside that directory.
+func (s *Service) filePath(c *call, value any) (string, *os.Root) {
+	if !c.caller.Temp {
+		return s.homePath(c.caller.BotID, value), s.HomeRoot
+	}
+	v, _ := value.(string)
+	v = strings.TrimSpace(v)
+	mark := "/" + c.caller.ChatID + "/"
+	at := strings.LastIndex(v, mark)
+	if at < 0 || len(v) > 300 || strings.ContainsAny(v, "\n\r\x00") || c.place.Root == nil {
+		return "", nil
+	}
+	rel := strings.TrimPrefix(v[at:], "/")
+	if path.Clean(rel) != rel {
+		return "", nil
+	}
+	return rel, c.place.Root
+}
+
 // homePath turns what a model wrote for a file into a path in the home
-// that this bot may send: inside its own directory, or among the
-// attachments. "" for anything else, and for what is plainly no path.
+// that this bot may send: inside its own directory, where its
+// attachments are copied when they are attached. "" for anything else,
+// and for what is plainly no path. The old shared tree of attachments
+// (uploads/ below the home) is closed too: a bot's shell cannot read it
+// since every bot has a user of its own, and the browser must not read
+// it for the bot (it holds the attachments of every bot, also of the
+// chats from before the upgrade).
 func (s *Service) homePath(botID string, value any) string {
 	v, _ := value.(string)
 	if v = strings.TrimSpace(v); v == "" || len(v) > 300 || strings.ContainsAny(v, "\n\r\x00") {
@@ -319,7 +348,7 @@ func (s *Service) homePath(botID string, value any) string {
 		}
 		rel = strings.TrimPrefix(path.Clean(v), home+"/")
 	}
-	if strings.HasPrefix(rel, own+"/") || strings.HasPrefix(rel, "uploads/") {
+	if strings.HasPrefix(rel, own+"/") {
 		return rel
 	}
 	return ""

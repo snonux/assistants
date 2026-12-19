@@ -300,6 +300,16 @@ func TestVaultRoutes(t *testing.T) {
 	if code := b.do("POST", "/api/vault", map[string]any{"label": "x", "origins": []string{"ftp://x.test"}, "password": "p"}, nil); code != http.StatusBadRequest {
 		t.Errorf("a bad site: %d", code)
 	}
+	// A password under four characters is not kept: it could not be blotted
+	// out of what the model sees. The reason is the server's sentence.
+	for _, body := range []map[string]any{
+		{"label": "x", "origins": []string{"https://a.test"}, "password": "abc"},
+	} {
+		var refused map[string]string
+		if code := b.do("POST", "/api/vault", body, &refused); code != http.StatusBadRequest || !strings.Contains(refused["error"], "at least 4 characters") {
+			t.Errorf("a short password: %d %q", code, refused)
+		}
+	}
 	// Deleting a login takes it off the bots that had it.
 	bot := b.bot("Ada")
 	b.do("PATCH", "/api/bots/"+bot.ID, map[string]any{"vault": []string{entry.ID}}, nil)

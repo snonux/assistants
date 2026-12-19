@@ -2,6 +2,7 @@ package vault
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -176,8 +177,8 @@ func TestOriginsAreNotLookAlikes(t *testing.T) {
 func TestPick(t *testing.T) {
 	s := open(t, t.TempDir(), "k")
 	a, _ := s.Create(gazette())
-	b, _ := s.Create(Change{Label: ptr("Bank"), Origins: ptr([]string{"https://bank.test"}), Password: ptr("p")})
-	c, _ := s.Create(Change{Label: ptr("Other"), Origins: ptr([]string{"https://other.test"}), Password: ptr("p")})
+	b, _ := s.Create(Change{Label: ptr("Bank"), Origins: ptr([]string{"https://bank.test"}), Password: ptr("not-a-real-password")})
+	c, _ := s.Create(Change{Label: ptr("Other"), Origins: ptr([]string{"https://other.test"}), Password: ptr("not-a-real-password")})
 	allowed := []string{a.ID, b.ID}
 	for name, want := range map[string]string{"gazette": a.ID, "Bank": b.ID, "example.org": a.ID, "https://bank.test/x": b.ID, a.ID: a.ID} {
 		if got, err := s.Pick(allowed, name, ""); err != nil || got.ID != want {
@@ -199,5 +200,36 @@ func TestPick(t *testing.T) {
 	}
 	if _, err := s.Pick(allowed, "", "https://nowhere.test"); err == nil || !strings.Contains(err.Error(), `"Bank"`) {
 		t.Errorf("no login for the page: %v", err)
+	}
+}
+
+// The vault keeps no password under MinPassword characters: so short a
+// string cannot be blotted out of what the browser shows (see MinPassword),
+// and a password that reaches the model is what the vault exists to prevent.
+func TestShortPasswordsAreNotKept(t *testing.T) {
+	s := open(t, t.TempDir(), "k")
+	for _, pw := range []string{"a", "ab", "abc", "xyz"} {
+		if _, err := s.Create(Change{Label: ptr("x"), Origins: ptr([]string{"https://a.test"}), Password: ptr(pw)}); !errors.Is(err, ErrShortPassword) {
+			t.Errorf("a password of %d characters was kept (%v)", len(pw), err)
+		}
+	}
+	if len(s.List()) != 0 {
+		t.Errorf("a refused entry was stored: %+v", s.List())
+	}
+	// Four characters are kept, and are kept when a replacement is too short.
+	const good = "abcd"
+	e, err := s.Create(Change{Label: ptr("x"), Origins: ptr([]string{"https://a.test"}), Password: ptr(good)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Update(e.ID, Change{Password: ptr("abc")}); !errors.Is(err, ErrShortPassword) {
+		t.Errorf("a replacement of three characters was taken (%v)", err)
+	}
+	if pw, _ := s.Secret(e.ID); pw != good {
+		t.Errorf("the refused replacement changed the password: %q", pw)
+	}
+	// An edit that leaves the password alone needs none: the stored one counts.
+	if _, err := s.Update(e.ID, Change{Label: ptr("y")}); err != nil {
+		t.Errorf("an edit without a password: %v", err)
 	}
 }

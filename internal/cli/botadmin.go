@@ -257,7 +257,7 @@ func (p *profileFlags) persona(old string, stdin io.Reader) (text string, ok boo
 }
 
 // canRole refuses --role on a server that keeps no roles (before
-// 0.4.4): it would take the request, drop the role and say nothing.
+// 0.5.0): it would take the request, drop the role and say nothing.
 func canRole(c *client.Client, fields map[string]any) error {
 	if _, asked := fields["role"]; !asked {
 		return nil

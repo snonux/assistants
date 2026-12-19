@@ -72,7 +72,7 @@ func (m *Model) needLevel4() tea.Cmd {
 	return nil
 }
 
-// needLevel5 refuses what came with assistants 0.4.4: a picture from a
+// needLevel5 refuses what came with assistants 0.5.0: a picture from a
 // prompt before the bot exists.
 func (m *Model) needLevel5() tea.Cmd {
 	if m.info != nil && !m.info.Supports(5) {

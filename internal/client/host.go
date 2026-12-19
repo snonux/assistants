@@ -4,7 +4,7 @@ import "strings"
 
 // Where a model is hosted. The server names it (GET /api/models:
 // host, hosted, hosted_short) so that a new host needs no change here;
-// the table below is only for a server before 0.4.4, which sends
+// the table below is only for a server before 0.5.0, which sends
 // none of it.
 
 // Host is where a model runs: Kind is "cloud" or "local".
@@ -42,7 +42,7 @@ func (m Model) WhereShort() string {
 }
 
 // oldWhere makes the line from provider and simulated, as a server
-// before 0.4.4 sends them: sim is added to a host, alone stands for a
+// before 0.5.0 sends them: sim is added to a host, alone stands for a
 // simulated model whose host is not known.
 func (m Model) oldWhere(form int, sim, alone string) string {
 	host := Printable(m.Provider) // a provider this client has no words for: its name

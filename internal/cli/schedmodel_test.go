@@ -68,7 +68,7 @@ func TestSchedulesModelNeedsLevel5(t *testing.T) {
 		{"schedules", "edit", "Ada", "s1", "--model", "p/kimi"},
 		{"schedules", "runs", "Ada", "s1"},
 	} {
-		if _, errOut, code := run(args...); code != exitError || !strings.Contains(errOut, "0.4.4 or newer") {
+		if _, errOut, code := run(args...); code != exitError || !strings.Contains(errOut, "0.5.0 or newer") {
 			t.Errorf("%v: %q (%d)", args, errOut, code)
 		}
 	}

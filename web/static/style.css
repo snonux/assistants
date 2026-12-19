@@ -168,6 +168,7 @@ kbd { font: .78rem ui-monospace, Menlo, Consolas, monospace; border: 1px solid v
 @container (max-width: 48.99rem) { .chat-head .head-avatar { display: none; } }
 @container (max-width: 44.99rem) { .chat-head .context-size, .chat-head select.thinking-select { display: none; } }
 @container (max-width: 31.99rem) { .chat-head select { max-width: 7.5rem; } }
+@container (max-width: 21.99rem) { .chat-head select { max-width: 5.5rem; } }
 .banner { padding: .4rem .9rem; font-size: .85rem; background: var(--warn-bg); color: var(--warn); text-align: center; }
 /* A temporary chat: the head's line is dashed (not kept), and a quiet
    line under it says what that means and when the chat ends. Colours

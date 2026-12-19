@@ -1,6 +1,6 @@
 # Changelog
 
-## 0.5.0 (in progress)
+## 0.5.0
 
 - **Every bot is a Linux user of its own** in the agent container
   (`docs/design.md`, "One user per bot"). A bot's shell can no longer
@@ -123,9 +123,43 @@
   gets the keys `browser-token` and, optionally, `vault-key`.
 - `just run` starts the browser pod and its fixture site beside the
   server; `just browser-accept` runs the acceptance tasks of the
-  browser tool through a real bot.
+  browser tool through a real bot. One run of every task needs about 75
+  model requests per model; its budget is 120 per model (60 did not
+  reach the last tasks). `just test` also runs the Node tests of the
+  bots' extensions.
+- Also in this release, from what was prepared as a separate one:
+- Fixed, the browser and the vault:
+  - A "yes" given in the last moment before a question ran out was
+    sometimes taken by the API (`{"ok":true}`) and still ended as
+    expired, so the form was not sent. An answer the server accepts is
+    kept now; one that comes after the question closed is refused.
+  - The browser no longer attaches a file of the old shared tree of
+    attachments (`uploads/` below the home, the files from before the
+    upgrade) to a page: a bot's shell cannot read them since every bot
+    has a user of its own, and the server did not read them for the
+    bot. A file a temporary chat uploaded can be attached now (it lies
+    in the chat's own directory of the scratch).
+  - The vault keeps no password under 4 characters: so short a string
+    could not be blotted out of what the model sees when a page echoed
+    it (`POST`/`PUT /api/vault` answer 400).
+  - The vault's file and its local key are written to the disk before
+    they are relied on: a power loss leaves the whole old vault or the
+    whole new one.
+  - A browser that fails to start no longer leaves two pipes and a
+    profile directory behind.
+- Fixed, the web UI: the top bar of a chat did not fit a phone or a
+  narrow window: the chat's name was squeezed to nothing and the chat
+  menu stood beyond the screen. The bar now leaves out in tiers what
+  has another way in (the memory and the editor are in the chat menu
+  then, the thinking level is `/effort`), and keeps the name.
+- Fixed, the terminal client: `--help` on any command exits 0 (it was
+  the usage error, 2) and names exit code 5; `bots list` ends a bot's
+  line with its switches (`browser`, `vault:<n>`), which could be set
+  from the command line but not read back.
+- Fixed, the Android app: deleting the bot whose chat is open (or
+  deleting it on another device) leaves that chat; the screen used to
+  keep showing it under a placeholder bot.
 
-## 0.4.4
 
 - **Muse Glimmer 1.5 on the simulated Mac**:
   `mac-studio-sim/muse-glimmer-1.5-30b` paces answers with Meta's own
@@ -206,7 +240,7 @@
   run, `GET /api/bots/{bot}/schedules/{id}/runs`. Against an older
   server the clients show the model control disabled or replaced by the
   reason and offer no past runs; the terminal commands refuse `--model`
-  and `runs` with "it needs assistants 0.4.4 or newer" rather than
+  and `runs` with "it needs assistants 0.5.0 or newer" rather than
   sending what would be ignored.
 
 - **The web sidebar is tidied up.** It keeps the bots, the open bot's

@@ -233,10 +233,10 @@ export function earlierConversation(model: string): string {
 // --- where a model is hosted ---
 
 // Hosted is what of a model says where it runs: the server's words
-// (0.4.4 on), and what an older server sends instead.
+// (0.5.0 on), and what an older server sends instead.
 export interface Hosted { name?: string; id?: string; provider?: string; simulated?: boolean; hosted?: string; hosted_short?: string; host?: { label: string } }
 
-// OLD_HOSTS are the two providers a server before 0.4.4 names, long
+// OLD_HOSTS are the two providers a server before 0.5.0 names, long
 // and short. A newer server sends the words itself, so that a further
 // host (a Mac in the room) needs no change here.
 const OLD_HOSTS: Record<string, [string, string]> = { ollama: ["Ollama API", "Ollama"], openrouter: ["OpenRouter API", "OpenRouter"] };

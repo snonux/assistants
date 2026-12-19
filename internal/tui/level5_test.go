@@ -197,7 +197,7 @@ func TestNewBotKeepsItsDraftAndSaysWhatAnOldServerCannot(t *testing.T) {
 	d.key("enter")
 	d.key("esc") // closed, not thrown away
 	d.command("/bot new")
-	d.wantView("New bot", "Lin", "Generate picture", "unavailable: the server is older than 0.4.4")
+	d.wantView("New bot", "Lin", "Generate picture", "unavailable: the server is older than 0.5.0")
 	d.formRow("avatar")
 	if d.be.called("draft prompt") {
 		t.Error("an old server is not asked for a picture before the bot exists")

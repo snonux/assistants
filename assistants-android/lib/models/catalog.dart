@@ -44,7 +44,7 @@ class ModelInfo {
   /// Searches the web on its own (OpenRouter ":online").
   final bool webBuiltin;
 
-  /// Where the model is hosted, in the server's words (0.4.4 on):
+  /// Where the model is hosted, in the server's words (0.5.0 on):
   /// "OpenRouter API, paced like a Mac Studio M5 Max 64GB", and for a
   /// place with little room "OpenRouter · simulated Mac". [hostKind] is
   /// "cloud" or "local". Empty from an older server: see [where].
@@ -54,7 +54,7 @@ class ModelInfo {
 
   String get label => name.isEmpty ? id : name;
 
-  /// The two providers a server before 0.4.4 names, long and short. A
+  /// The two providers a server before 0.5.0 names, long and short. A
   /// newer one sends the words itself, so that a further host (a Mac in
   /// the room) needs no change here.
   static const _oldHosts = {

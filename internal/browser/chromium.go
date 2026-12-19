@@ -67,26 +67,32 @@ func acceptLang(locale string) string {
 	return strings.Join(parts, ",")
 }
 
-// launch starts Chromium with a fresh profile and waits for its first
-// answer.
-func launch(cfg Config, proxy, ua string, onEvent func(cdp.Event)) (*proc, error) {
-	// A profile is never reused: it may hold what a page left behind.
-	// Each launch gets its own directory, because the browser before
-	// may still be going down in its old one.
-	profile := filepath.Join(cfg.Scratch, "profile-"+randomHex(6))
-	if err := os.MkdirAll(profile, 0o700); err != nil {
-		return nil, err
-	}
-	cmdR, cmdW, err := os.Pipe() // we write, the browser reads on fd 3
+// start makes the two pipes the browser talks through (it reads commands
+// on fd 3 and writes events on fd 4) and starts it in a fresh profile.
+// It gives the ends the daemon keeps: the browser's output and the
+// daemon's input. A start that fails leaves nothing behind: without
+// this every failed start kept two pipes and a profile directory, and a
+// daemon that keeps failing to start browsers ran out of descriptors.
+func start(cfg Config, profile, proxy, ua string) (cmd *exec.Cmd, weRead, weWrite *os.File, err error) {
+	var browserWrites *os.File // the browser's end of its output
+	browserReads, weWrite, err := os.Pipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, err
 	}
-	outR, outW, err := os.Pipe() // the browser writes on fd 4, we read
+	discard := func(cause error) error {
+		for _, f := range []*os.File{browserReads, weWrite, weRead, browserWrites} {
+			f.Close()
+		}
+		_ = os.RemoveAll(profile)
+		return cause
+	}
+	weRead, browserWrites, err = os.Pipe()
 	if err != nil {
-		return nil, err
+		return nil, nil, nil, discard(err)
 	}
-	cmd := exec.Command(cfg.Bin, flags(cfg, profile, proxy, ua)...)
-	cmd.ExtraFiles = []*os.File{cmdR, outW}
+	cmd = exec.Command(cfg.Bin, flags(cfg, profile, proxy, ua)...)
+	// The browser reads commands on fd 3 and writes events on fd 4.
+	cmd.ExtraFiles = []*os.File{browserReads, browserWrites}
 	// Chromium's stderr is chatty and can name page addresses; it is
 	// not passed into the daemon's log.
 	cmd.Stderr = nil
@@ -97,14 +103,32 @@ func launch(cfg Config, proxy, ua string, onEvent func(cdp.Event)) (*proc, error
 	}
 	// Its own process group: stop can signal the whole tree.
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	if err := cmd.Start(); err != nil {
-		return nil, fmt.Errorf("cannot start the browser: %w", err)
+	if err = cmd.Start(); err != nil {
+		return nil, nil, nil, discard(fmt.Errorf("cannot start the browser: %w", err))
 	}
-	cmdR.Close()
-	outW.Close()
+	// The browser holds its own copies of these two now.
+	browserReads.Close()
+	browserWrites.Close()
+	return cmd, weRead, weWrite, nil
+}
+
+// launch starts Chromium with a fresh profile and waits for its first
+// answer.
+func launch(cfg Config, proxy, ua string, onEvent func(cdp.Event)) (*proc, error) {
+	// A profile is never reused: it may hold what a page left behind.
+	// Each launch gets its own directory, because the browser before
+	// may still be going down in its old one.
+	profile := filepath.Join(cfg.Scratch, "profile-"+randomHex(6))
+	if err := os.MkdirAll(profile, 0o700); err != nil {
+		return nil, err
+	}
+	cmd, weRead, weWrite, err := start(cfg, profile, proxy, ua)
+	if err != nil {
+		return nil, err
+	}
 	p := &proc{cmd: cmd, profile: profile, waited: make(chan struct{})}
 	go func() { cmd.Wait(); close(p.waited) }()
-	p.conn = cdp.NewConn(outR, cmdW, onEvent)
+	p.conn = cdp.NewConn(weRead, weWrite, onEvent)
 	var v struct{ Product, UserAgent string }
 	if err := p.conn.CallTimeout(20*time.Second, "", "Browser.getVersion", nil, &v); err != nil {
 		p.stop()

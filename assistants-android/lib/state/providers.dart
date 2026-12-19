@@ -377,7 +377,7 @@ final editorKeysProvider = NotifierProvider<EditorKeysNotifier, EditorKeys>(Edit
 /// keys do: the server keeps it (/api/settings: theme, theme_light,
 /// theme_dark), so that the web UI and the phone wear the same; the
 /// phone's copy is what is worn until the server has answered, and all
-/// there is with a server before 0.4.4 (which refuses a named theme:
+/// there is with a server before 0.5.0 (which refuses a named theme:
 /// the choice then stays on this phone).
 class ThemeNotifier extends Notifier<ThemeChoice> {
   int _changes = 0;
@@ -415,7 +415,7 @@ class ThemeNotifier extends Notifier<ThemeChoice> {
     try {
       await api.putSettings(choice.toJson());
     } on ApiException catch (e) {
-      // No route, or a server that does not know the theme (before 0.4.4): this phone's alone.
+      // No route, or a server that does not know the theme (before 0.5.0): this phone's alone.
       return e.kind == ApiFailure.notFound || e.status == 400 ? null : e.message;
     }
     return null;

@@ -144,7 +144,7 @@ func TestLoginRefusals(t *testing.T) {
 	// A login the bot was not given, and one that does not exist.
 	r.bot.Vault = nil
 	wantIn(t, "no logins", r.act(`{"action":"login","login":"Gazette"}`).Text, "this bot has no saved logins")
-	other, pw, origins := "Bank", "x", []string{"https://bank.test"}
+	other, pw, origins := "Bank", "not-a-real-password", []string{"https://bank.test"}
 	bank, _ := r.vault.Create(vault.Change{Label: &other, Password: &pw, Origins: &origins})
 	r.bot.Vault = []string{bank.ID}
 	reply = r.act(`{"action":"login","login":"Gazette"}`)

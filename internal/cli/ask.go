@@ -155,7 +155,7 @@ func runAsk(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	o, err := parseAsk(args, stdin, stderr)
 	if err != nil {
 		if errors.Is(err, flag.ErrHelp) {
-			return exitUsage
+			return exitOK // a question about the command, answered
 		}
 		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
 		return exitCode(err)

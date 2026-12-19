@@ -69,7 +69,7 @@ export const NO_BROWSER = "This server has no browser.";
 export const NO_VAULT = "This server keeps no saved logins.";
 
 // RELEASES names the release an API level came with, for "needs …".
-const RELEASES: Record<number, string> = { 2: "0.4.0", 3: "0.4.1", 4: "0.4.2", 5: "0.4.4", 6: "0.5.0" };
+const RELEASES: Record<number, string> = { 2: "0.4.0", 3: "0.4.1", 4: "0.4.2", 5: "0.5.0", 6: "0.5.0" };
 
 // unavailable says why the server cannot serve a command, "" when it
 // can. Such a command is still listed, with this sentence: a command

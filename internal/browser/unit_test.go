@@ -10,6 +10,8 @@ import (
 	"net/http/httptest"
 	"net/netip"
 	"net/url"
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -569,5 +571,39 @@ func TestAPIRefusesBrokenCalls(t *testing.T) {
 	code, body := do(t, "POST", srv.URL+"/v1/bots/b1/chats/c1/act", auth, `{"action":"open","url":"https://example.org"}`)
 	if code != 200 || !strings.Contains(body, "the browser could not be started") || strings.Contains(body, "nonexistent") {
 		t.Errorf("open without a browser: %d %s", code, body)
+	}
+}
+
+// openFDs counts the descriptors this process has open (Linux's own list).
+func openFDs(t *testing.T) int {
+	t.Helper()
+	names, err := os.ReadDir("/proc/self/fd")
+	if err != nil {
+		t.Skip("needs /proc/self/fd:", err)
+	}
+	return len(names)
+}
+
+// A browser that cannot be started leaves nothing behind: neither of the
+// two pipes it would have talked through, nor its profile directory. A
+// daemon that keeps failing to start browsers (no binary, a full disk,
+// a refused sandbox) must not run out of descriptors.
+func TestFailedStartLeavesNothingBehind(t *testing.T) {
+	scratch := t.TempDir()
+	cfg := Config{Bin: filepath.Join(scratch, "no-such-browser")}
+	before := openFDs(t)
+	const tries = 20
+	for n := 0; n < tries; n++ {
+		profile := filepath.Join(scratch, "profile-"+randomHex(6))
+		if _, _, _, err := start(cfg, profile, "", ""); err == nil {
+			t.Fatal("a browser that does not exist was started")
+		}
+		if _, err := os.Stat(profile); !os.IsNotExist(err) {
+			t.Fatalf("the profile directory of a failed start is still there: %v", err)
+		}
+	}
+	// The directory listing itself is one descriptor, open while it is read.
+	if leaked := openFDs(t) - before; leaked > 2 {
+		t.Errorf("%d failed starts leaked %d descriptors", tries, leaked)
 	}
 }

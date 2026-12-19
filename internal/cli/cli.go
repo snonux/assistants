@@ -34,7 +34,7 @@ const usage = `assistants: talk to your bots from the terminal
                     also on an error or Ctrl-C; not together with -c
       Piped text alone is the prompt; next to a prompt it is attached as
       stdin.txt:  git diff | assistants ask "explain this"
-      Exit codes: 0 ok, 1 failed, 2 usage, 3 auth, 4 server unreachable,
+      Exit codes: 0 ok, 1 failed, 2 usage, 3 auth, 4 server unreachable, 5 a confirmation nobody answered,
       124 timeout, 130 interrupted.
   assistants login                   set up the server URL and password
   assistants logout                  forget the stored password
@@ -131,7 +131,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitUsage
 	}
 	if errors.Is(err, flag.ErrHelp) {
-		return exitUsage
+		// --help is a question, not a wrong command line: the answer ends well.
+		return exitOK
 	}
 	if err != nil {
 		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))

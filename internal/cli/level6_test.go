@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"github.com/snonux/assistants/internal/bots"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -309,5 +310,28 @@ func TestAskOnATerminalAsksAndEnterAloneIsNoAnswer(t *testing.T) {
 	errOut, err = askOnTerminal(t, "n\n", "send the form")
 	if err != nil || !strings.Contains(errOut, "not confirmed: Not sent: you declined.") {
 		t.Errorf("declined: %v\n%s", err, errOut)
+	}
+}
+
+// What `bots edit --browser …` and `--vault-entries …` set, `bots list`
+// says at the end of a bot's line: the switches are not write-only.
+func TestBotsListShowsBrowserAndVault(t *testing.T) {
+	list := []bots.Bot{
+		{ID: "b1", Name: "Ada", Model: "p/m", Browser: true, Vault: []string{"v1", "v2"}},
+		{ID: "b2", Name: "Lin", Model: "p/m", Vault: []string{"v1"}},
+		{ID: "b3", Name: "No", Model: "p/m"},
+	}
+	var out bytes.Buffer
+	if err := botsCommand(fakeSource{}, list, []string{"list"}, &out); err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+	if len(lines) != 3 {
+		t.Fatalf("one line per bot: %q", out.String())
+	}
+	for n, want := range []string{"p/m  browser  vault:2", "p/m  vault:1", "p/m"} {
+		if !strings.HasSuffix(lines[n], want) {
+			t.Errorf("bot %d: %q, want it to end with %q", n+1, lines[n], want)
+		}
 	}
 }

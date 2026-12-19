@@ -18,7 +18,7 @@ import (
 const (
 	textRunsHint  = "Enter opens the chat of the run · Esc back to the tasks"
 	textRunsEmpty = "This task has not run yet. · Esc back to the tasks"
-	textRunsOld   = "This server keeps only the last run of a task, shown in the list (past runs need assistants 0.4.4 or newer)."
+	textRunsOld   = "This server keeps only the last run of a task, shown in the list (past runs need assistants 0.5.0 or newer)."
 )
 
 // openScheduleRuns fetches the runs of a task and lists them.

@@ -136,6 +136,18 @@ func (c *Confirms) Ask(ctx context.Context, caller *Caller, p *Pending, wait tim
 	select {
 	case answer = <-p.answer:
 	case <-timer.C:
+		// The question is closed here, under the registry's lock, the moment
+		// its time is up. An answer that comes in this very moment is then
+		// either the one the API already said yes to (it is kept), or it is
+		// refused there as too late. Before, the API could accept a yes and
+		// answer ok, and the form was still not sent: "expired" won.
+		c.mu.Lock()
+		delete(c.pending, p.ID)
+		select {
+		case answer = <-p.answer:
+		default:
+		}
+		c.mu.Unlock()
 	case <-ctx.Done():
 		answer = AnswerAborted
 	}

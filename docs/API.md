@@ -6,7 +6,7 @@ everywhere.
 `GET /api/info` says what the client talks to and whether it can work:
 
 ```json
-{"name":"assistants","api":6,"version":"0.4.2",
+{"name":"assistants","api":6,"version":"0.5.0",
  "ready":true,
  "providers":{"ollama":true,"openrouter":true},
  "usage":{"day":"2026-12-18","requests":212,"tokens":4100000,"cost_usd":0.41,"images":3},
@@ -914,7 +914,7 @@ An entry: `{"id","label","origins":["https://example.org"],"username","notes","c
 | Route | |
 |---|---|
 | `GET /api/vault` | `{"entries":[…]}`, by label |
-| `POST /api/vault` | `{"label","origins":[…],"username","password","notes"}` → 201 and the entry. `label` (at most 60 characters), one to five `origins` and `password` are required |
+| `POST /api/vault` | `{"label","origins":[…],"username","password","notes"}` → 201 and the entry. `label` (at most 60 characters), one to five `origins` and `password` (at least 4 characters: a shorter one could not be kept out of what the model sees, so it is refused with 400) are required |
 | `PUT /api/vault/{id}` | change the fields sent; a `password` that is absent or `""` keeps the stored one |
 | `DELETE /api/vault/{id}` | delete it; it is taken off every bot's `vault` list |
 
@@ -1047,7 +1047,7 @@ link answers 404).
 |---|---|
 | `POST /api/uploads` | multipart field `file`, up to 25 MB (more: 413 `too_large`) → 201 `{"id","name","kind","mime","size"}`. With `?chat=<id>` the file is for that [temporary chat](#temporary-chats) and kept with it (404 when the id is not a live temporary chat: `temporary_ended` or `not_found`); `kind` is `image`, `text`, `document` (PDF, docx, …: converted to text for the bot; `"extracted":false` when no text was found, usually a scan) or `file` |
 | `GET /api/uploads/{id}` | the file: an image with its type, anything else as a download; immutable (a temporary chat's: `no-store`, and 404 once the chat has ended) |
-| `GET /api/models` | `{"models":[{"id","name","provider","vision","reasoning","simulated","available","reason","context_window","web_builtin"}]}`. A model without `vision` gets no image: the bot is told it cannot see it, so warn before sending. `available: false`: the server has no key for the provider. `simulated`: paced like a Mac Studio, slow on purpose. From 0.4.4 on also where the model is hosted (see below): `"host":{"id","label","short","kind"}`, `"hosted"`, `"hosted_short"` |
+| `GET /api/models` | `{"models":[{"id","name","provider","vision","reasoning","simulated","available","reason","context_window","web_builtin"}]}`. A model without `vision` gets no image: the bot is told it cannot see it, so warn before sending. `available: false`: the server has no key for the provider. `simulated`: paced like a Mac Studio, slow on purpose. From 0.5.0 on also where the model is hosted (see below): `"host":{"id","label","short","kind"}`, `"hosted"`, `"hosted_short"` |
 | `GET /api/settings` | `{"editor_keys":"standard","sidebar_hidden":false,"theme":"system","theme_light":"light","theme_dark":"dark"}`: the person's preferences, kept on the server so that they follow to every client, browser and address |
 | `PUT /api/settings` | the fields to change, for example `{"editor_keys":"vi"}` → the settings as they are now; a field that is not sent stays. 400 for an `editor_keys` that is not `standard`, `vi` or `helix`, and for a theme the server does not know |
 | `GET /api/files?path=` | the agent's home: a directory as `{"path","entries":[{"name","dir","size","modified"}]}`, a file as a download. With `&inline=image` a file that is a PNG, JPEG, GIF or WebP by its content (up to 20 MB) is served with its type for display; anything else is 415 `not_image`. An SVG is never served inline: clients fetch its text and draw it themselves |
@@ -1066,7 +1066,7 @@ know like any other. `hosted` is the line to show ("Ollama API"; for a
 simulated model both facts: "OpenRouter API, paced like a Mac Studio
 M5 Max 64GB"), `hosted_short` the same where room is tight
 ("OpenRouter"; "OpenRouter · simulated Mac"). The fields are additive
-and need no API level: a server before 0.4.4 sends none, and a client
+and need no API level: a server before 0.5.0 sends none, and a client
 then makes the line from `provider` and `simulated` itself ("Ollama
 API" for `ollama`, "OpenRouter API" for `openrouter`, the provider's
 name for another).

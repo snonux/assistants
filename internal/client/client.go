@@ -359,7 +359,7 @@ type Model struct {
 	Reasoning bool   `json:"reasoning"`
 	Simulated bool   `json:"simulated"`
 	Provider  string `json:"provider"`
-	// Where it is hosted, in the server's words (0.4.4 on; see host.go
+	// Where it is hosted, in the server's words (0.5.0 on; see host.go
 	// for Where and WhereShort, which every list shows).
 	Host        Host   `json:"host"`
 	Hosted      string `json:"hosted"`

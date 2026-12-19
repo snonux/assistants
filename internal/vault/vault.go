@@ -29,6 +29,12 @@ const (
 	MaxLabel    = 60
 	MaxUsername = 200
 	MaxPassword = 1000
+	// MinPassword is the shortest password the vault keeps. A password is
+	// blotted out of every text the browser returns, and a string under
+	// four characters would have to be blotted out of half the words of a
+	// page; so it is not blotted out, and such a password would reach the
+	// model whenever a page echoed it. The vault does not keep one.
+	MinPassword = 4
 	MaxNotes    = 2000
 	MaxOrigins  = 5
 	MaxEntries  = 200
@@ -36,6 +42,10 @@ const (
 
 // ErrNotFound is returned for an unknown entry id.
 var ErrNotFound = errors.New("vault: not found")
+
+// ErrShortPassword is returned for a new password, or a replacement,
+// under MinPassword characters.
+var ErrShortPassword = errors.New("a password needs at least 4 characters: a shorter one could not be kept out of what the model sees")
 
 // Info is an entry without its password: what the owner's clients list
 // and what a bot may be told.
@@ -124,10 +134,39 @@ func (s *Store) saveLocked() error {
 		return err
 	}
 	tmp := s.file + ".tmp"
-	if err := os.WriteFile(tmp, data, 0o600); err != nil {
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, s.file)
+	_, err = f.Write(data)
+	if err == nil {
+		err = f.Sync() // the new vault is on the disk before it replaces the old one
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		_ = os.Remove(tmp)
+		return err
+	}
+	if err := os.Rename(tmp, s.file); err != nil {
+		return err
+	}
+	syncDir(filepath.Dir(s.file))
+	return nil
+}
+
+// syncDir makes the renaming itself reach the disk, so that a power
+// loss leaves either the whole old vault or the whole new one. A file
+// system that cannot sync a directory is not treated as a failure: the
+// vault is written and renamed by then.
+func syncDir(dir string) {
+	d, err := os.Open(dir)
+	if err != nil {
+		return
+	}
+	defer d.Close()
+	_ = d.Sync()
 }
 
 // List returns every entry without its password, by label.
@@ -190,6 +229,9 @@ func (s *Store) Create(c Change) (Info, error) {
 	if e.Password == "" {
 		return Info{}, errors.New("a login needs a password")
 	}
+	if utf8.RuneCountInString(e.Password) < MinPassword {
+		return Info{}, ErrShortPassword
+	}
 	s.entries = append(s.entries, e)
 	if err := s.saveLocked(); err != nil {
 		s.entries = s.entries[:len(s.entries)-1]
@@ -212,6 +254,9 @@ func (s *Store) Update(id string, c Change) (Info, error) {
 	e.Origins = slices.Clone(old.Origins)
 	if err := e.apply(c); err != nil {
 		return Info{}, err
+	}
+	if c.Password != nil && *c.Password != "" && utf8.RuneCountInString(e.Password) < MinPassword {
+		return Info{}, ErrShortPassword
 	}
 	e.Updated = s.now().UTC()
 	s.entries[i] = e

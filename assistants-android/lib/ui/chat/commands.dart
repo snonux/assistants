@@ -27,7 +27,7 @@ AppCommand? findAppCommand(String name) {
 }
 
 /// The release an API level came with, for "it needs …".
-const _releases = {2: '0.4.0', 3: '0.4.1', 4: '0.4.2', 5: '0.4.4', 6: '0.5.0'};
+const _releases = {2: '0.4.0', 3: '0.4.1', 4: '0.4.2', 5: '0.5.0', 6: '0.5.0'};
 
 /// Why the server cannot serve [c], empty when it can. Such a command
 /// is still listed, with this sentence: one that silently is not there

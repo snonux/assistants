@@ -1,4 +1,4 @@
-// What 0.4.4 brought to scheduled tasks in the web UI, as far as it is
+// What 0.5.0 brought to scheduled tasks in the web UI, as far as it is
 // logic: the model of a task and its picker, the /tasks command and
 // the address it opens, and the words of the past runs.
 import assert from "node:assert/strict";

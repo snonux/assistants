@@ -92,8 +92,13 @@ func (l *local) Messages(botID, chatID string) (*sessions.Session, error) {
 const botsUsage = "usage: assistants bots list | memory <bot> | search <bot> <words> | show <bot> [chat-id] | create | edit | duplicate | delete | avatar"
 
 func runBots(args []string, stdin io.Reader, out, stderr io.Writer) error {
-	if len(args) == 0 {
+	switch {
+	case len(args) == 0:
 		return usagef(botsUsage)
+	case args[0] == "--help" || args[0] == "-h":
+		// A question about the command is answered, not refused as a wrong line.
+		fmt.Fprintln(out, botsUsage)
+		return nil
 	}
 	if isBotAdmin(args[0]) {
 		return runBotAdmin(args, stdin, out, stderr)
@@ -141,7 +146,17 @@ func botsCommand(src source, list []bots.Bot, args []string, out io.Writer) erro
 			}
 			// The role has a column of its own, "-" for a bot without one,
 			// so that the model stays the fourth field for a script.
-			fmt.Fprintf(out, "%s  %-20s %-16s %s%s\n", b.ID, b.Name, first(b.Role, "-"), b.Model, mark)
+			// The switches that change what a bot may do, at the end of the
+			// line (what a script reads stays where it was): they can be set
+			// from here (`bots edit --browser …`) and so are shown here too.
+			switches := ""
+			if b.Browser {
+				switches += "  browser"
+			}
+			if len(b.Vault) > 0 {
+				switches += fmt.Sprintf("  vault:%d", len(b.Vault))
+			}
+			fmt.Fprintf(out, "%s  %-20s %-16s %s%s%s\n", b.ID, b.Name, first(b.Role, "-"), b.Model, switches, mark)
 		}
 		return nil
 	}

@@ -328,14 +328,14 @@ func TestBotRoleIsShownWithTheName(t *testing.T) {
 	}
 }
 
-// A server before 0.4.4 would drop the role: the row says so and
+// A server before 0.5.0 would drop the role: the row says so and
 // nothing is sent.
 func TestBotRoleNeedsLevel5(t *testing.T) {
 	d := newDriver(t, 130)
 	d.open()
 	d.level3()
 	d.command("/settings")
-	d.wantView("Role", "unavailable: the server is older than 0.4.4: it keeps no roles")
+	d.wantView("Role", "unavailable: the server is older than 0.5.0: it keeps no roles")
 	d.key("down")
 	d.key("enter")
 	if len(d.be.patches) != 0 {

@@ -2,7 +2,7 @@ package client
 
 import "testing"
 
-// The server's words win; without them (a server before 0.4.4) the
+// The server's words win; without them (a server before 0.5.0) the
 // line is made from provider and simulated.
 func TestModelWhere(t *testing.T) {
 	cases := []struct {

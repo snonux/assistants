@@ -132,7 +132,7 @@ Where the choice is kept:
   (`/api/settings`: `theme`, `theme_light`, `theme_dark`), the way the
   editor keys are. Choose Cyber in the browser and the phone wears it
   too. Each keeps a local copy for the first paint and for a server
-  that is older than 0.4.4, which knows only light, dark and system: a
+  that is older than 0.5.0, which knows only light, dark and system: a
   named theme then stays on that device.
 - **Terminal client**: on the machine, in `config.toml` (`theme`,
   `theme_light`, `theme_dark`), not with the account: what suits a

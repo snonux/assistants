@@ -13,7 +13,7 @@ import (
 // the bot is created.
 
 // ErrTooOld5 is ErrTooOld for what came with level 5.
-var ErrTooOld5 = errors.New("the server is too old for this (it needs assistants 0.4.4 or newer)")
+var ErrTooOld5 = errors.New("the server is too old for this (it needs assistants 0.5.0 or newer)")
 
 // DraftAvatarPrompt is the server's suggestion for the picture of a
 // bot to be, made from the name, role and persona it has so far.

@@ -351,10 +351,10 @@ func (m *Model) roleRow(b bots.Bot) pickItem {
 }
 
 // noRoles says why a bot cannot be given a role on this server, ""
-// when it can: one before 0.4.4 would drop it without a word.
+// when it can: one before 0.5.0 would drop it without a word.
 func (m *Model) noRoles() string {
 	if m.info != nil && !m.info.Supports(5) {
-		return "the server is older than 0.4.4: it keeps no roles"
+		return "the server is older than 0.5.0: it keeps no roles"
 	}
 	return ""
 }
@@ -366,7 +366,7 @@ func (m *Model) noRoles() string {
 func (m *Model) pictureRows(id string) []pickItem {
 	off := m.noPictures()
 	if off == "" && id == "" && m.info != nil && !m.info.Supports(5) {
-		off = "the server is older than 0.4.4: create the bot, then /bot"
+		off = "the server is older than 0.5.0: create the bot, then /bot"
 	}
 	generate, file := "a profile picture from a prompt", "PNG, JPEG, GIF or WebP, up to 8 MB"
 	if off != "" {

@@ -7,7 +7,7 @@ import (
 	"github.com/snonux/assistants/internal/client"
 )
 
-// Tests of what 0.4.4 added to the scheduled tasks in the terminal:
+// Tests of what 0.5.0 added to the scheduled tasks in the terminal:
 // /tasks and its other names, the switch between this bot's tasks and
 // all, the model of a task, and its past runs.
 

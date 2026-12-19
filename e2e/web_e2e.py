@@ -1552,7 +1552,42 @@ def phone(cdp, bot):
     cdp.js('[...document.querySelectorAll(".bot-row")].find(r => r.innerText.includes(%s)).click()' % json.dumps(bot['name']))
     cdp.wait('!!document.querySelector(".composer textarea")', 'the chat on a phone')
     check(cdp.js(shown % '.main') and not cdp.js(shown % '.sidebar'), 'tapping a bot opens its chat alone')
-    check(cdp.js('document.documentElement.scrollWidth <= innerWidth'), 'nothing is wider than the phone screen')
+    # The screen's own width, not the window's inner width: a page wider than the
+    # screen stretches the layout, and innerWidth then is that stretched width.
+    check(cdp.js('document.documentElement.scrollWidth <= document.documentElement.clientWidth'), 'nothing is wider than the phone screen')
+
+
+def head_fits(cdp, bot):
+    """The head of a chat keeps to the width it has at every size, with the side panel shown and hidden: the chat's name is visible, the chat menu is on the screen, and what the head leaves out on a narrow screen is in its menu."""
+    wide = cdp.js('innerWidth'), cdp.js('innerHeight')
+    app = 'document.getElementById("app")'
+    for width in (360, 390, 760, 800, 900, 1000, 1100, 1280):
+        for side in (('shown', 'hidden') if width > 760 else ('hidden',)):
+            cdp.viewport(width, 800, width < 500)
+            cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
+            cdp.wait('!!document.querySelector(".chat-head .title") && !!document.querySelector(".chat-menu-button")', 'the chat')
+            cdp.js('%s.classList.toggle("side-hidden", %s); %s.classList.toggle("show-main", %s)' % (app, 'true' if side == 'hidden' else 'false', app, 'true' if side == 'hidden' and width <= 760 else 'false'))
+            time.sleep(0.4)
+            state = cdp.js('''({ head: Math.round(document.querySelector(".chat-head").getBoundingClientRect().width), name: Math.round(document.querySelector(".chat-head .title").getBoundingClientRect().width),
+                menu: Math.round(document.querySelector(".chat-menu-button").getBoundingClientRect().right), screen: document.documentElement.clientWidth, page: document.documentElement.scrollWidth })''')
+            fits = state['page'] <= state['screen'] and state['menu'] <= state['screen'] and state['name'] >= 40
+            check(fits, 'the head fits at a width of %d with the side panel %s (head %d, name %d, menu ends at %d of %d)' % (width, side, state['head'], state['name'], state['menu'], state['screen']))
+    cdp.viewport(1280, 800)
+    cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
+    cdp.wait('!!document.querySelector(".chat-head .head-wide")', 'the chat')
+    check(cdp.js('document.querySelector(".chat-head .head-wide").getClientRects().length > 0'), 'a wide head shows the buttons for the memory and the editor')
+    cdp.click('.chat-menu-button')
+    cdp.wait('!!document.querySelector(".chat-head [role=menu]")', 'the chat menu', 10)
+    check(cdp.js('[...document.querySelectorAll(".chat-head [role=menuitem]")].every(b => !["head-memory", "head-edit"].includes(b.className))'), 'and its menu needs no entry for them')
+    cdp.key('Escape', vk=27)
+    cdp.viewport(760, 800)
+    cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
+    cdp.wait('!!document.querySelector(".chat-head .title") && !document.querySelector(".chat-head .head-wide").getClientRects().length', 'the narrow chat')
+    cdp.click('.chat-menu-button')
+    cdp.wait('!!document.querySelector(".chat-head [role=menuitem].head-memory") && !!document.querySelector(".chat-head [role=menuitem].head-edit")', 'the chat menu with both entries', 10)
+    check(True, 'a narrow head leaves the memory and the editor to its menu')
+    cdp.key('Escape', vk=27)
+    cdp.viewport(wide[0], wide[1])
 
 
 def main():
@@ -1596,6 +1631,7 @@ def main():
             if info.get('api', 1) >= 6 and info.get('browser') and info.get('vault'):
                 browser_and_vault(cdp, bot)
             phone(cdp, bot)
+            head_fits(cdp, bot)
             # Taken before the bot is deleted: the page's next refresh of
             # that bot's chats answers 404, which the browser logs.
             errors = list(cdp.errors)
