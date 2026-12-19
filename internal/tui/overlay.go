@@ -54,10 +54,15 @@ func newInput(placeholder string) textinput.Model {
 func (m *Model) switchEntries() []switchEntry {
 	var out []switchEntry
 	for _, b := range m.bots {
-		out = append(out, switchEntry{label: b.Name, bot: b.ID, chat: m.continueChat(b), isBot: true, running: b.Running > 0, unread: b.Unread > 0})
+		// With its role, which the filter then matches too.
+		out = append(out, switchEntry{label: botLabel(b.Name, b.Role), bot: b.ID, chat: m.continueChat(b), isBot: true, running: b.Running > 0, unread: b.Unread > 0})
 		out = append(out, switchEntry{label: b.Name + " / New chat", bot: b.ID, newChat: true})
 		for _, c := range m.chats[b.ID] {
-			out = append(out, switchEntry{label: b.Name + " / " + clockMark(c) + chatTitle(c), bot: b.ID, chat: c.ID, running: c.Running, unread: c.Unread && c.ID != m.chatID})
+			label := b.Name + " / " + clockMark(c) + chatTitle(c)
+			if m.waiting[c.ID] && c.ID != m.chatID {
+				label += " (" + client.WaitingForYou + ")"
+			}
+			out = append(out, switchEntry{label: label, bot: b.ID, chat: c.ID, running: c.Running, unread: c.Unread && c.ID != m.chatID})
 		}
 	}
 	return out
@@ -439,7 +444,7 @@ var helpLines = []string{
 	"/speak reads the last answer aloud · /speak on|off: every new answer · Esc stops the reading (speak_command in config.toml, else spd-say or espeak-ng)",
 	"▣ pictures (a bot with Pictures on makes them when asked): /open [n] shows one (an SVG needs rsvg-convert) · /save [n] [path] writes it; n counts from the top, default the last · Ctrl-O shows an SVG's source",
 	"▤ files an answer wrote (a /deepresearch report): /view [n] reads one here, Markdown rendered (there: s saves, e $EDITOR, Esc closes) · /save file [n] [path] writes it",
-	"/schedules [all]: tasks a bot gets at set times (Enter edit, n new, Space on/off, r run now, d delete, o open the last result); each run is a new chat, ◷ in the lists",
+	"/tasks [all] (or /schedules, /cron): tasks a bot gets at set times (Enter edit, n new, Space on/off, r run now, h past runs, d delete, o last result, a all bots); each run is a new chat, ◷ in the lists",
 	"  when: daily 07:30 · weekdays mon,wed 07:30 · every 6 hours · once 2026-12-24 18:00, in the server's time zone",
 	"/export [--tools] [path]: the chat as Markdown · /share [chat] [--days N] [--photos]: a public link to the last answer and its question, or the whole chat · /shares lists and revokes",
 	"• in the lists: an answer you have not seen",
@@ -447,15 +452,17 @@ var helpLines = []string{
 	"  /temp list: the temporary chats that are open on the server, also those of another device or of a client that died (Enter opens, d ends one, D all) · /temp end-all ends them all",
 	"  in it: /export works, /clear ends it and opens another (no undo); no /share, no editing in a branch (↑, /edit, e); files are attached for it alone",
 	"Alt-M or /model: pick a model · /model <id> · /thinking <off|minimal|low|medium|high> (or /effort)",
-	"/bot edit this bot (there: Pictures on/off, Generate picture: a profile picture from a prompt) · /bot new <name> | duplicate | delete | avatar <picture>",
-	"/skills · /prompts · /files [path] · /usage (requests, tokens, cost, pictures)",
+	"/bot [name] switches bots (by name or role; none: the list) · /settings (or /bot edit): this bot's role, Pictures, Generate picture · /bot new [name] | duplicate | delete | avatar <picture>",
+	"/skills · /prompts · /files [path] · /usage (requests, tokens, cost, pictures) · /theme [name]",
 	"/mem [topic]: the bot's memory files (n new topic, d delete); Enter edits one here with the same keys",
 	"  as the message box: Enter is a line break, Ctrl-S saves, Ctrl-E $EDITOR, Esc closes (in normal mode)",
 	"/keys vi|helix|standard: modal editing of the message (Esc leaves insert mode;",
 	"  in normal mode Enter sends, Esc stops the run, U redoes in vi, ? and r as usual when empty);",
 	"  the choice is saved on the server for all your clients (editor_keys in config.toml wins here)",
 	"/ commands (Tab completes) · /new · /clear deletes this chat and starts fresh · /undo or Ctrl-Z",
-	"Ctrl-C twice quits · ? shows this (with an empty composer)",
+	// The rest (/rename, /search, /about, /logout, …) is in /help: this
+	// list must fit a screen of 50 rows without scrolling.
+	"Ctrl-C twice quits · ? shows this (with an empty composer) · /help: every command",
 }
 
 func (m *Model) helpOverlay() []string {

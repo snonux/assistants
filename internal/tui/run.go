@@ -29,6 +29,9 @@ func Run(opts Options) error {
 	if err != nil {
 		return fmt.Errorf("terminal: %w", err)
 	}
+	if m, ok := final.(*Model); ok && m.quitNote != "" {
+		fmt.Fprint(opts.Out, m.quitNote) // /logout: what was forgotten, and what still signs in
+	}
 	if m, ok := final.(*Model); ok && m.quitErr != nil {
 		// Said after the screen is gone: the promise of the quit question
 		// was not kept, and the user should know what is left.

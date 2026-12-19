@@ -9,6 +9,7 @@ import '../models/chat.dart';
 import '../models/json.dart';
 import '../models/schedule.dart';
 import '../models/server_info.dart';
+import '../models/vault.dart';
 import 'endpoint.dart';
 import 'multipart.dart';
 import 'transport.dart';
@@ -49,6 +50,10 @@ class ApiException implements Exception {
 
   /// 429 `temporary_limit`: too many temporary chats are open.
   bool get temporaryLimit => code == 'temporary_limit';
+
+  /// 404 `confirmation_gone`: the browser's question is not waiting
+  /// any more (another client answered, or it expired).
+  bool get confirmationGone => code == 'confirmation_gone';
 
   @override
   String toString() => message;
@@ -214,6 +219,21 @@ class ApiClient {
   Future<Bot> useAvatar(String id, String preview) async =>
       Bot.fromJson(_object(await send('POST', '${_bot(id)}/avatar/use', json: {'preview': preview})));
 
+  // The same before the bot exists (level 5): the form of a new bot.
+  // There is no "use" for such a preview: the app keeps the PNG and
+  // sends it with [putAvatar] once the bot is created.
+
+  /// The suggestion, made from the name, role and persona as the form has them.
+  Future<String> draftAvatarPrompt(String name, String persona, {String role = ''}) async => str(
+      _object(await send('POST', '/api/avatar/prompt', json: {'name': name, 'role': role, 'persona': persona})), 'prompt');
+
+  /// Makes one picture that belongs to no bot; answers its preview's id.
+  Future<String> generateDraftAvatar(String prompt) async =>
+      str(_object(await send('POST', '/api/avatar/generate', json: {'prompt': prompt})), 'preview');
+
+  /// That preview (a 256×256 PNG); GET with [bytes].
+  String draftAvatarPreviewPath(String preview) => '/api/avatar/preview/${Uri.encodeComponent(preview)}';
+
   // Schedules (docs/API.md, "Schedules"); level 3.
 
   /// The schedules of [bot], or of all bots without one, oldest first.
@@ -238,6 +258,11 @@ class ApiClient {
   /// already runs or waits.
   Future<Schedule> runSchedule(String bot, String id) async =>
       Schedule.fromJson(_object(await send('POST', '${_schedule(bot, id)}/run')));
+
+  /// The past runs of a schedule, newest first (level 5; an older
+  /// server has no such route).
+  Future<ScheduleRuns> scheduleRuns(String bot, String id) async =>
+      ScheduleRuns.fromJson(await getJson('${_schedule(bot, id)}/runs'));
 
   Future<List<CommandInfo>> commands(String bot) async =>
       objects(await getJson('${_bot(bot)}/commands'), 'commands').map(CommandInfo.fromJson).toList();
@@ -323,6 +348,38 @@ class ApiClient {
 
   /// The unread chats of all bots, newest first (GET /api/unread). Level 2.
   Future<List<Json>> unread() async => objects(await getJson('/api/unread'), 'chats');
+
+  // The browser's questions and the saved logins (docs/API.md,
+  // "Browser and vault"); level 6.
+
+  /// What the browser asks in this chat right now, as the stream's
+  /// `browser_confirm` events have it: for a chat opened by another
+  /// way than its stream (a notification, the chat list's mark).
+  Future<List<Json>> confirmations(String bot, String chat) async =>
+      objects(await getJson('${_chat(bot, chat)}/confirmations'), 'confirmations');
+
+  /// The person's yes or no. 404 `confirmation_gone`
+  /// ([ApiException.confirmationGone]) when it no longer waits.
+  Future<void> answerConfirmation(String bot, String chat, String id, {required bool yes}) => send(
+      'POST', '${_chat(bot, chat)}/confirmations/${Uri.encodeComponent(id)}',
+      json: {'answer': yes ? 'yes' : 'no'});
+
+  /// The saved logins, by label. Never a password: no route has one.
+  Future<List<VaultEntry>> vault() async =>
+      objects(await getJson('/api/vault'), 'entries').map(VaultEntry.fromJson).toList();
+
+  /// Saves a login. [fields] is label, origins, username, password and
+  /// notes; the password travels in this one request and is kept
+  /// nowhere in the app (not in the offline queue: this is no message).
+  Future<VaultEntry> createVaultEntry(Json fields) async =>
+      VaultEntry.fromJson(_object(await send('POST', '/api/vault', json: fields)));
+
+  /// Changes the fields sent; without a `password` the stored one stays.
+  Future<VaultEntry> updateVaultEntry(String id, Json fields) async =>
+      VaultEntry.fromJson(_object(await send('PUT', '/api/vault/${Uri.encodeComponent(id)}', json: fields)));
+
+  /// Deletes it; the server takes it off every bot's list.
+  Future<void> deleteVaultEntry(String id) => send('DELETE', '/api/vault/${Uri.encodeComponent(id)}');
 
   // Shares (docs/API.md, "Shares"); only on a server with `shares: true`.
 

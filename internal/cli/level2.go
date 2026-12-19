@@ -8,6 +8,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/snonux/assistants/internal/bots"
 	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/speech"
 )
@@ -143,7 +144,7 @@ func runUnread(c *client.Client, args []string, stdout, stderr io.Writer) error 
 		return nil
 	}
 	for _, ch := range chats {
-		fmt.Fprintf(stdout, "%s\t%s\t%s/%s\n", oneLine(ch.BotName), oneLine(first(ch.Name, ch.LastPreview)), oneLine(ch.Bot), oneLine(ch.Chat))
+		fmt.Fprintf(stdout, "%s\t%s\t%s/%s\n", oneLine(bots.Label(ch.BotName, ch.BotRole)), oneLine(first(ch.Name, ch.LastPreview)), oneLine(ch.Bot), oneLine(ch.Chat))
 	}
 	return nil
 }
@@ -317,7 +318,7 @@ func runShares(c *client.Client, args []string, stdout io.Writer) error {
 		// none): the columns scripts read stay where they were.
 		title := oneLine(sh.Title)
 		if sh.BotName != "" {
-			title += "  (" + oneLine(sh.BotName) + ")"
+			title += "  (" + oneLine(bots.Label(sh.BotName, sh.BotRole)) + ")"
 		}
 		fmt.Fprintf(stdout, "%s  %s  %-16s  %3d messages  %s  %s\n", oneLine(sh.ID), sh.Created.Local().Format("2006-01-02"),
 			until, sh.Messages, sh.Link(c.URL), title)

@@ -90,7 +90,8 @@ func runLogin(stdin io.Reader, stdout io.Writer) error {
 	if url = normalizeURL(url); url == "" {
 		return usagef("a server URL is required")
 	}
-	cfg := Config{URL: url, TokenCmd: cur.TokenCmd, BasicPassCmd: cur.BasicPassCmd, EditorKeys: cur.EditorKeys}
+	cfg := Config{URL: url, TokenCmd: cur.TokenCmd, BasicPassCmd: cur.BasicPassCmd, EditorKeys: cur.EditorKeys,
+		Theme: cur.Theme, ThemeLight: cur.ThemeLight, ThemeDark: cur.ThemeDark} // the theme is this machine's: it stays
 	if err := askCredentials(p, cur, &cfg); err != nil {
 		return err
 	}

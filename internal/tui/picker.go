@@ -41,6 +41,9 @@ type picker struct {
 	// what is too long for a row and must be read whole (a share's
 	// link). It is wrapped, never cut.
 	detail func(it pickItem) string
+	// onMove, when set, hears of the row the cursor moved to: a theme
+	// is tried on while moving through the list of them.
+	onMove func(it pickItem)
 	// rows, when set, is how many rows show at once instead of
 	// maxPickRows: a form is seen whole, its last rows are actions.
 	rows int
@@ -97,9 +100,11 @@ func (m *Model) pickerKey(msg tea.KeyMsg) tea.Cmd {
 		return nil
 	case "up", "ctrl+p":
 		p.sel = max(0, p.sel-1)
+		p.moved(list)
 		return nil
 	case "down", "ctrl+n":
 		p.sel = min(max(0, len(list)-1), p.sel+1)
+		p.moved(list)
 		return nil
 	case "enter":
 		if len(list) == 0 || p.onPick == nil {
@@ -122,6 +127,13 @@ func (m *Model) pickerKey(msg tea.KeyMsg) tea.Cmd {
 	p.input, cmd = p.input.Update(msg)
 	p.sel = 0
 	return cmd
+}
+
+// moved tells onMove which row the cursor is on now.
+func (p *picker) moved(list []pickItem) {
+	if p.onMove != nil && p.sel < len(list) {
+		p.onMove(list[p.sel])
+	}
 }
 
 func (m *Model) pickerLines() []string {

@@ -139,6 +139,18 @@ class SettingsStore {
 
   Future<void> setEditorKeys(EditorKeys keys) => _prefs.setString(_editorKeysKey, keys.name);
 
+  /// The theme, as three names (see ThemeChoice): the phone's copy of
+  /// the server's setting, worn until the server has answered. Null
+  /// names when nothing was chosen yet.
+  List<String?> themeNames() =>
+      [_prefs.getString('theme'), _prefs.getString('theme_light'), _prefs.getString('theme_dark')];
+
+  Future<void> setThemeNames(Map<String, String> names) async {
+    for (final e in names.entries) {
+      await _prefs.setString(e.key, e.value);
+    }
+  }
+
   /// "Read answers aloud", the voice and the speech rate: this device's
   /// (its engine and its voices), so they are not kept on the server.
   ReadSettings readSettings() => ReadSettings(

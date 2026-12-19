@@ -84,6 +84,15 @@ type Chat struct {
 	// caller without a client (a scheduled task) need not subscribe.
 	over chan struct{}
 	died string // why the last run ended without settling; "" when it settled
+	// unattended marks a run the server started by itself (RunOnce):
+	// set before its prompt, cleared when the run is over.
+	unattended bool
+	// ticket names the chat's pi to the server's tool routes; made at
+	// the first start that needs one. Guarded by the manager's lock.
+	ticket string
+	// uid is the Linux user the chat's pi runs as, as the runner said
+	// at its last start; 0 unknown. Guarded by the manager's lock.
+	uid int
 	// A chat branched at another chat's first message has nothing to
 	// copy, so no file: it starts as a draft that remembers the name it
 	// gets with its first message and the model its origin was using.
@@ -446,6 +455,7 @@ func (c *Chat) start(done chan struct{}) (*pirpc.Client, error) {
 		c.onRecord(rpc, rec)
 	})
 	c.proc, c.rpc = proc, rpc
+	c.m.noteUID(c, proc)
 	close(ready)
 	return rpc, nil
 }

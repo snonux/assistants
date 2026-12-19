@@ -63,6 +63,8 @@ func (m *Model) layout() {
 	chrome += m.overlayRows
 	m.bannerRows = len(m.bannerLines()) // a temporary chat's line at the top
 	chrome += m.bannerRows
+	m.cardRows = len(m.confirmCardLines()) // the browser's question, pinned above the composer
+	chrome += m.cardRows
 	if len(m.atts) > 0 {
 		chrome++
 	}
@@ -152,7 +154,14 @@ func (m *Model) revealEntry() bool {
 }
 
 // View draws the screen.
+// View is the screen: its content, painted with the theme's background
+// and text colour where a theme is chosen (theme.go).
 func (m *Model) View() string {
+	return paint(m.content(), m.paintFg, m.paintBg, m.width, m.height)
+}
+
+// content is the screen without the theme's paint.
+func (m *Model) content() string {
 	if m.mode == modeAsk && m.signingIn && (m.err != "" || m.noBots || len(m.bots) == 0) {
 		return strings.Join(m.askLines(), "\n") // signing in before there is a chat to show
 	}
@@ -167,6 +176,9 @@ func (m *Model) View() string {
 	}
 	parts := append(m.bannerLines(), m.vp.View())
 	parts = append(parts, m.overlayLines()...)
+	// Under every overlay and right above the message box: nothing
+	// that opens can cover the browser's question.
+	parts = append(parts, m.confirmCardLines()...)
 	if len(m.atts) > 0 {
 		parts = append(parts, m.chipsLine())
 	}
@@ -232,7 +244,7 @@ func (m *Model) statusLine() string {
 	if m.notify != "" {
 		return m.statusWithNotice(lead, rest)
 	}
-	return m.statusRender(lead, m.botName(), rest)
+	return m.statusRender(lead, m.botTitle(), rest)
 }
 
 // statusLead is what stands before the bot's name: the modal editing
@@ -260,7 +272,9 @@ func (m *Model) statusLead() string {
 func (m *Model) statusWithNotice(lead, rest string) string {
 	fits := func(name, rest string) bool { return lipgloss.Width(lead+name+rest) <= m.mainWidth()-2 }
 	switch {
-	case fits(m.botName(), rest+" · "+m.notify):
+	case fits(m.botTitle(), rest+" · "+m.notify):
+		return m.statusRender(lead, m.botTitle(), rest+" · "+m.notify)
+	case fits(m.botName(), rest+" · "+m.notify): // without the role: the notice matters more
 		return m.statusRender(lead, m.botName(), rest+" · "+m.notify)
 	case fits(m.botName(), " · "+m.notify):
 		return m.statusRender(lead, m.botName(), " · "+m.notify)

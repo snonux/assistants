@@ -43,7 +43,7 @@ func (m *Model) modelCommand(id string) (tea.Cmd, bool) {
 func (m *Model) switchWithoutAsking(id string) (tea.Cmd, bool) {
 	if m.chatID == "" {
 		m.freshModel, m.chatModel = id, id
-		return m.setNotify("Model: "+m.nameOf(id), 4*time.Second), true
+		return m.setNotify("Model: "+m.nameAndHost(id), 4*time.Second), true
 	}
 	return nil, false // an empty existing chat: the server's /model command
 }
@@ -74,5 +74,5 @@ func (m *Model) startFresh(id string) tea.Cmd {
 	cmd := m.openChat(m.botID, "")
 	m.earlier, m.freshModel, m.chatModel = kept, id, id
 	m.refreshView(true)
-	return tea.Batch(cmd, m.setNotify("New chat with "+m.nameOf(id), 4*time.Second))
+	return tea.Batch(cmd, m.setNotify("New chat with "+m.nameAndHost(id), 4*time.Second))
 }

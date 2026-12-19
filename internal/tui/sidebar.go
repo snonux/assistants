@@ -7,6 +7,7 @@ import (
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 
+	"github.com/snonux/assistants/internal/bots"
 	"github.com/snonux/assistants/internal/client"
 )
 
@@ -49,6 +50,14 @@ func botPreview(b client.BotSummary) string {
 	return oneLine(b.LastPreview)
 }
 
+// botLabel is how a bot is named in one line, everywhere in this
+// client: the name, and its role after it when it has one
+// ("Dr. Lagos · Nutritionist"). Both come from the server and are
+// made printable here.
+func botLabel(name, role string) string {
+	return bots.Label(client.Printable(name), oneLine(client.Printable(role)))
+}
+
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
 
 // sidebarView lists the bots by activity, each in its colour with a
@@ -65,11 +74,17 @@ func (m *Model) sidebarView() string {
 		if b.Unread > 0 {
 			name += " •" + itoa(b.Unread) // chats with an answer nobody has seen
 		}
+		name = botLabel(name, b.Role) // the name first: a row that is cut keeps it
 		preview := m.st.dim.Render(truncate("   "+botPreview(b), sidebarWidth-1))
 		if b.ID == m.botID {
 			lines = append(lines, m.st.sel.Render(truncate(" "+name+" ", sidebarWidth-1)))
 			lines = append(lines, m.chatRows(b.ID)...)
 			continue
+		}
+		if m.botWaiting(b.ID) {
+			// Its browser asks something in one of its chats: that
+			// matters more than the last thing it said.
+			preview = m.waitingRow()
 		}
 		lines = append(lines, accentStyle(b.Accent).Render(truncate(" "+name, sidebarWidth-1)), preview)
 	}
@@ -113,8 +128,17 @@ func (m *Model) chatRows(botID string) []string {
 			break
 		}
 		rows = append(rows, chatRow(m, c))
+		if m.waiting[c.ID] && c.ID != m.chatID {
+			rows = append(rows, m.waitingRow())
+		}
 	}
 	return rows
+}
+
+// waitingRow is the line under a bot or a chat whose browser has asked
+// something nobody answered yet.
+func (m *Model) waitingRow() string {
+	return m.st.errText.Render(truncate("   ! "+client.WaitingForYou, sidebarWidth-1))
 }
 
 func chatRow(m *Model, c client.ChatInfo) string {

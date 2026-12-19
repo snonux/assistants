@@ -3,18 +3,56 @@
 // choice to use it or try again. Offered only where the server's info
 // says images.enabled. Every "Generate" is one picture of the day's
 // cap, so nothing is generated before the person asks.
+//
+// The dialog is the same for a bot that exists and for one that is
+// still the "New bot" form; what differs is where the prompt and the
+// preview come from and what "Use" does (an AvatarSource).
 
-import { api, type Bot } from "./api.js";
+import { api, fetchFile, type Bot } from "./api.js";
 import { add, h } from "./dom.js";
 
 export const GENERATE_PICTURE = "Generate picture…";
 const GENERATE = "Generate";
 const TRY_AGAIN = "Try again";
 
-// avatarDialog opens the dialog for a bot; used is called with the bot
-// as the server answers it once a preview became its picture.
-export function avatarDialog(bot: Bot, used: (updated: Bot) => void): void {
-	new AvatarDialog(bot, used).open();
+// AvatarSource is what the dialog asks the server, for one bot or for
+// a bot to be.
+export interface AvatarSource {
+	prompt(): Promise<string>;
+	generate(prompt: string): Promise<{ preview: string }>;
+	previewURL(preview: string): string;
+	// use takes the preview on show: stored at once, or kept for later.
+	use(preview: string): Promise<void>;
+}
+
+// botSource is a bot that exists: "Use" stores the preview as its
+// picture, and used gets the bot as the server answers it.
+export function botSource(bot: Bot, used: (updated: Bot) => void): AvatarSource {
+	return {
+		prompt: () => api.avatarPrompt(bot.id),
+		generate: (prompt) => api.generateAvatar(bot.id, prompt),
+		previewURL: (preview) => api.avatarPreviewURL(bot.id, preview),
+		use: async (preview) => used(await api.useAvatar(bot.id, preview)),
+	};
+}
+
+// draftSource is the form of a new bot (API level 5): the suggestion
+// is made from the name, role and persona as they are typed, and "Use" hands
+// the picture itself to the form, which sends it once the bot is
+// created. The server forgets a preview after 15 minutes; the form may
+// stay open longer, so the bytes are taken now.
+export function draftSource(form: () => { name: string; role?: string; persona: string }, used: (picture: Blob) => void): AvatarSource {
+	return {
+		prompt: () => { const f = form(); return api.draftAvatarPrompt(f.name, f.persona, f.role ?? ""); },
+		generate: (prompt) => api.generateDraftAvatar(prompt),
+		previewURL: (preview) => api.draftAvatarPreviewURL(preview),
+		use: async (preview) => used((await fetchFile(api.draftAvatarPreviewURL(preview))).blob),
+	};
+}
+
+// avatarDialog opens the dialog on a source.
+export function avatarDialog(source: AvatarSource): void {
+	new AvatarDialog(source).open();
 }
 
 class AvatarDialog {
@@ -26,7 +64,7 @@ class AvatarDialog {
 	private use = h("button", { type: "button", class: "primary avatar-use hidden", onclick: () => void this.take() }, "Use");
 	private preview = ""; // the id of the picture on show
 
-	constructor(private bot: Bot, private used: (updated: Bot) => void) {}
+	constructor(private source: AvatarSource) {}
 
 	open(): void {
 		const d = this.dialog;
@@ -37,9 +75,9 @@ class AvatarDialog {
 		d.addEventListener("close", () => d.remove()); // Esc
 		document.body.appendChild(d);
 		d.showModal();
-		// The suggestion is made from the stored name and persona; without
-		// it the box stays empty and the person writes their own.
-		api.avatarPrompt(this.bot.id).then((text) => { if (!this.prompt.value) this.prompt.value = text; }, () => {});
+		// The suggestion is made from the name and persona; without it the
+		// box stays empty and the person writes their own.
+		this.source.prompt().then((text) => { if (!this.prompt.value) this.prompt.value = text; }, () => {});
 	}
 
 	// say shows the server's sentence as it is: it tells when to try again.
@@ -58,8 +96,8 @@ class AvatarDialog {
 		this.busy(true);
 		this.stage.replaceChildren(h("span", { class: "spinner" }), "Making the picture… this takes a few seconds.");
 		try {
-			this.preview = (await api.generateAvatar(this.bot.id, this.prompt.value.trim())).preview;
-			this.stage.replaceChildren(h("img", { class: "avatar-preview", src: api.avatarPreviewURL(this.bot.id, this.preview), alt: "The generated picture", width: 256, height: 256 }));
+			this.preview = (await this.source.generate(this.prompt.value.trim())).preview;
+			this.stage.replaceChildren(h("img", { class: "avatar-preview", src: this.source.previewURL(this.preview), alt: "The generated picture", width: 256, height: 256 }));
 			// From here the main button is "Use"; this one makes another.
 			this.generate.textContent = TRY_AGAIN;
 			this.generate.classList.remove("primary");
@@ -72,12 +110,13 @@ class AvatarDialog {
 		this.busy(false);
 	}
 
-	// take makes the preview the bot's picture.
+	// take makes the preview the bot's picture (or the form's, for a
+	// bot that is being created).
 	private async take(): Promise<void> {
 		this.say("");
 		this.busy(true);
 		try {
-			this.used(await api.useAvatar(this.bot.id, this.preview));
+			await this.source.use(this.preview);
 			this.dialog.remove();
 		} catch (err) {
 			// A preview the server no longer has (15 minutes, a restart):

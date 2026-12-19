@@ -9,11 +9,13 @@ import (
 	"github.com/snonux/assistants/internal/client"
 )
 
-// /schedules: the scheduled tasks (docs/API.md, "Schedules"). A task
-// sends a bot a prompt at set times; each run is a new chat, which
-// turns up in the lists as unread, with a clock in front. The list
-// shows a bot's tasks (all bots' with "all"); schedform.go edits one.
-// `assistants schedules` does the same from a shell.
+// /tasks (also /schedules, /scheduled, /cron): the scheduled tasks
+// (docs/API.md, "Schedules"). A task sends a bot a prompt at set times;
+// each run is a new chat, which turns up in the lists as unread, with a
+// clock in front. The list shows the open bot's tasks, or all bots'
+// with "all" (a switches between the two); schedform.go edits one and
+// schedruns.go lists its past runs. `assistants schedules` does the
+// same from a shell.
 
 // schedView is the list while it is open, and what this client is
 // waiting for after "run now" (that goes on when the list is closed:
@@ -33,30 +35,34 @@ type schedView struct {
 const schedPollEvery = 2 * time.Second
 
 const (
-	textSchedHint  = "Enter edit · n new · Space on/off · r run now · d delete · o open the last result · Esc"
+	textSchedHint  = "Enter edit · n new · Space on/off · r run now · h past runs · d delete · o open the last result · a all bots/this bot · Esc"
 	textSchedEmpty = "Nothing is scheduled. n makes a task: a prompt the bot gets at set times. · Esc"
 	scheduledKey   = "scheduled" // the transcript line of a chat a task made
 	schedulesWork  = "schedules"
 )
 
-// schedulesCommand is /schedules [all].
-func (m *Model) schedulesCommand(arg string) tea.Cmd {
+// schedulesCommand is /tasks [all], under the name it was typed with
+// (the usage line answers in the same word). Without an open bot there
+// is no "this bot": the tasks of all are shown.
+func (m *Model) schedulesCommand(name, arg string) tea.Cmd {
 	if cmd := m.needLevel3(); cmd != nil {
 		return cmd
 	}
 	if arg != "" && arg != "all" {
-		return m.setNotify("usage: /schedules [all]", noticeTime)
+		return m.setNotify("usage: "+name+" [all]", noticeTime)
 	}
-	if m.botID == "" && arg == "" {
-		return m.setNotify("no bot is open", noticeTime)
-	}
+	return m.openSchedules(arg == "all" || m.botID == "")
+}
+
+// openSchedules shows the tasks of the open bot, or of all bots.
+func (m *Model) openSchedules(all bool) tea.Cmd {
 	watching := map[string]bool{}
 	if m.sched != nil {
 		watching = m.sched.watching // a run started before is still waited for
 	}
 	// A new view: the poll of the old one ends by itself (pollSchedules)
 	// and the first list of this one starts its own.
-	m.sched = &schedView{all: arg == "all", bot: m.botID, watching: watching}
+	m.sched = &schedView{all: all, bot: m.botID, watching: watching}
 	return m.loadSchedules("")
 }
 
@@ -110,7 +116,7 @@ func (m *Model) showSchedules(v *schedView, list *client.ScheduleList, sel strin
 	for i, s := range list.Schedules {
 		label := truncate(first(oneLine(client.Printable(s.Title)), TitleFrom(s.Prompt, 40), "(no prompt)"), 40)
 		if v.all {
-			label = truncate(oneLine(client.Printable(s.BotName)), 16) + " / " + label
+			label = truncate(botLabel(s.BotName, s.BotRole), 28) + " / " + label
 		}
 		p.items = append(p.items, pickItem{label: label, desc: scheduleDesc(s, zone), value: s.ID, mark: s.Enabled})
 		if s.ID == sel {
@@ -145,9 +151,13 @@ func schedTime(t time.Time, zone *time.Location) string {
 }
 
 // scheduleDesc is a row's second half: the rule in the server's words,
-// the next run, and how the last one went.
+// the model when the task has its own, the next run, and how the last
+// one went.
 func scheduleDesc(s client.Schedule, zone *time.Location) string {
 	parts := []string{oneLine(client.Printable(s.Summary))}
+	if s.Model != "" {
+		parts = append(parts, "model "+oneLine(client.Printable(s.Model)))
+	}
 	switch {
 	case s.Running:
 		parts = append(parts, "running…")
@@ -193,11 +203,19 @@ func (m *Model) schedKey(v *schedView, key string, id string) (tea.Cmd, bool) {
 		m.openSchedForm(&schedForm{bot: bot, enabled: true, keep: defaultKeep})
 		return nil, true
 	}
+	if key == "a" {
+		if v.bot == "" && v.all {
+			return m.setNotify("No bot is open: these are the tasks of all bots.", noticeTime), true
+		}
+		return m.openSchedules(!v.all), true
+	}
 	s, ok := v.schedule(id)
 	if !ok {
 		return nil, false
 	}
 	switch key {
+	case "h":
+		return m.openScheduleRuns(s), true
 	case " ":
 		return m.schedAction(s, "switch", func(be Backend) error {
 			_, err := be.UpdateSchedule(s.Bot, s.ID, map[string]any{"enabled": !s.Enabled})

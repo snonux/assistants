@@ -58,6 +58,16 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   Future<void> _refresh() async {
     ref.invalidate(infoProvider);
     await ref.read(botsProvider.notifier).refresh();
+    await _checkWaiting();
+  }
+
+  /// "Waiting for you" on a bot whose browser asks something: the bots
+  /// that are answering are asked (level 6), the others cannot be.
+  Future<void> _checkWaiting() async {
+    final api = ref.read(apiProvider);
+    final bots = ref.read(botsProvider).value;
+    if (api == null || bots == null || !ref.read(level6Provider)) return;
+    await ref.read(confirmNotesProvider).checkBots(api, bots);
   }
 
   @override
@@ -113,9 +123,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       ]);
     }
     final queue = ref.watch(queueProvider);
-    // The clocks follow the queue.
+    final asks = ref.watch(confirmNotesProvider);
+    // The clocks follow the queue, the marks the browser's questions.
     return ListenableBuilder(
-      listenable: queue,
+      listenable: Listenable.merge([queue, asks]),
       builder: (context, _) => ListView.builder(
         itemCount: header.length + bots.length,
         itemBuilder: (context, i) {
@@ -124,6 +135,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
           return BotTile(
             bot: bot,
             waiting: queue.hasBot(bot.id),
+            asking: asks.botWaits(bot.id),
             onTap: () => openBot(context, bot),
             onNewChat: () => openChat(context, bot.id),
             onEdit: () => openBotEditor(context, bot: bot),

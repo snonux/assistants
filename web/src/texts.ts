@@ -53,6 +53,9 @@ export function toolPhase(name: string): string {
 			return "Reading a page…";
 		case "bash":
 			return "Running a command…";
+		case "browser":
+			// Until the tool says what exactly ("Browser: opening …").
+			return "Using the browser…";
 		case "write":
 		case "edit":
 			return "Writing…";
@@ -141,10 +144,29 @@ export const TEMP_LIST_END = "End";
 export const TEMP_LIST_END_ALL = "End all";
 export const TEMP_LIST_CLOSE = "Close";
 
-// tempRowTitle is a row of that list: the bot, and the chat's name
-// where the person gave it one ("Temporary chat" says nothing).
-export function tempRowTitle(chat: { bot_name: string; name: string }): string {
-	return chat.name && chat.name !== TEMP_CHAT ? `${chat.bot_name} · ${chat.name}` : chat.bot_name;
+// botLabel is how a bot is named in one line, everywhere: the name,
+// and its role after it when it has one ("Dr. Lagos · Nutritionist").
+// The name comes first so that a line that is cut short keeps it.
+export function botLabel(name: string | undefined, role?: string): string {
+	return role ? `${name ?? ""} · ${role}` : name ?? "";
+}
+
+// ROLE_LABEL, ROLE_EXAMPLE and ROLE_HELP are the role's field in the
+// bot's form.
+export const ROLE_LABEL = "Role (optional)";
+export const ROLE_EXAMPLE = "e.g. Nutritionist";
+export const ROLE_HELP = "What the bot is to you. It is shown beside the name, and the bot is told it.";
+
+// greeting is the first line of an empty chat.
+export function greeting(name: string, role?: string): string {
+	return role ? `Hi, I'm ${name}, your ${role}.` : `Hi, I'm ${name}.`;
+}
+
+// tempRowTitle is a row of that list: the bot (with its role), and the
+// chat's name where the person gave it one ("Temporary chat" says nothing).
+export function tempRowTitle(chat: { bot_name: string; bot_role?: string; name: string }): string {
+	const bot = botLabel(chat.bot_name, chat.bot_role);
+	return chat.name && chat.name !== TEMP_CHAT ? `${bot} · ${chat.name}` : bot;
 }
 
 // tempRowEnds is when a row's chat ends. While the bot answers it does
@@ -206,4 +228,49 @@ export function switchChoices(model: string): Choice[] {
 // "Start fresh"; model is the one that had answered until then.
 export function earlierConversation(model: string): string {
 	return `Earlier conversation with ${model}, not in the context`;
+}
+
+// --- where a model is hosted ---
+
+// Hosted is what of a model says where it runs: the server's words
+// (0.4.4 on), and what an older server sends instead.
+export interface Hosted { name?: string; id?: string; provider?: string; simulated?: boolean; hosted?: string; hosted_short?: string; host?: { label: string } }
+
+// OLD_HOSTS are the two providers a server before 0.4.4 names, long
+// and short. A newer server sends the words itself, so that a further
+// host (a Mac in the room) needs no change here.
+const OLD_HOSTS: Record<string, [string, string]> = { ollama: ["Ollama API", "Ollama"], openrouter: ["OpenRouter API", "OpenRouter"] };
+
+function oldHosted(m: Hosted, form: 0 | 1, sim: string, alone: string): string {
+	const host = OLD_HOSTS[m.provider ?? ""]?.[form] ?? m.provider ?? "";
+	if (!m.simulated) return host;
+	return host ? host + sim : alone;
+}
+
+// hostedAt is the line every model list shows beside the model's name:
+// "Ollama API", for a simulated model both facts ("OpenRouter API,
+// paced like a Mac Studio M5 Max 64GB"). "" when nothing is known.
+export function hostedAt(m: Hosted): string {
+	return m.hosted || oldHosted(m, 0, ", paced like a Mac Studio", "paced like a Mac Studio");
+}
+
+// hostedShort is hostedAt where room is tight: "OpenRouter",
+// "OpenRouter · simulated Mac".
+export function hostedShort(m: Hosted): string {
+	return m.hosted_short || oldHosted(m, 1, " · simulated Mac", "simulated Mac");
+}
+
+// modelAndHost is a model as a list names it: the name first (a line
+// that is cut keeps it), then where it is hosted.
+export function modelAndHost(m: Hosted, short = false): string {
+	const where = short ? hostedShort(m) : hostedAt(m);
+	const name = m.name || m.id || "";
+	return where ? `${name} · ${where}` : name;
+}
+
+// hostGroup is the heading a model stands under in a grouped list:
+// its host; the simulated ones apart, since they are slow on purpose.
+export function hostGroup(m: Hosted): string {
+	if (m.simulated) return "Simulated Mac Studio (slow)";
+	return m.host?.label || oldHosted(m, 0, "", "") || "Other";
 }

@@ -166,6 +166,9 @@ func runAsk(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitCode(err) // not signed in is 3; a failing password_cmd is 1
 	}
 	r := newAskRun(o, c, stdout, stderr)
+	if isTTY(stdin) && isTTY(stderr) {
+		r.confirmIn = stdin // somebody is there to answer the browser's questions
+	}
 	r.sig = notifyInterrupt()
 	defer r.stopSignals()
 	err = r.run()

@@ -1,5 +1,6 @@
 import 'catalog.dart';
 import 'json.dart';
+import 'label.dart';
 
 /// A chat (a pi session) as the chat list and the stream's opening show it.
 class ChatInfo {
@@ -132,6 +133,7 @@ class ShareInfo {
     this.url = '',
     this.title = '',
     this.botName = '',
+    this.botRole = '',
     this.created,
     this.expires,
     this.messages = 0,
@@ -150,6 +152,10 @@ class ShareInfo {
   /// Whose chat it is: the bot's name as it is now (level 3; empty
   /// from an older server).
   final String botName;
+
+  /// The bot's role (level 5), and both as a list names the bot.
+  final String botRole;
+  String get botLabelText => botName.isEmpty ? '' : botLabel(botName, botRole);
   final DateTime? created;
 
   /// Null for a share that stays until it is revoked.
@@ -163,6 +169,7 @@ class ShareInfo {
         url: str(j, 'url'),
         title: str(j, 'title'),
         botName: str(j, 'bot_name'),
+        botRole: str(j, 'bot_role'),
         created: time(j, 'created'),
         expires: time(j, 'expires'),
         // The count; a server that lists the messages instead is counted.
@@ -205,6 +212,7 @@ class TempOpen {
   const TempOpen({
     required this.bot,
     required this.botName,
+    this.botRole = '',
     required this.id,
     required this.name,
     this.expires,
@@ -213,6 +221,10 @@ class TempOpen {
 
   final String bot;
   final String botName;
+
+  /// The bot's role (level 5), and both as a list names the bot.
+  final String botRole;
+  String get botLabelText => botLabel(botName, botRole);
   final String id;
 
   /// "Temporary chat" unless the person renamed it: the server makes
@@ -226,6 +238,7 @@ class TempOpen {
   factory TempOpen.fromJson(Json j) => TempOpen(
         bot: str(j, 'bot'),
         botName: str(j, 'bot_name'),
+        botRole: str(j, 'bot_role'),
         id: str(j, 'id'),
         name: str(j, 'name', 'Temporary chat'),
         expires: time(j, 'expires'),

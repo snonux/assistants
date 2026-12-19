@@ -16,6 +16,7 @@ class UnreadChat {
     required this.bot,
     required this.chat,
     this.botName = '',
+    this.botRole = '',
     this.name = '',
     this.lastAnswer,
     this.lastPreview = '',
@@ -24,6 +25,7 @@ class UnreadChat {
   final String bot;
   final String chat;
   final String botName;
+  final String botRole; // level 5; empty without one
   final String name;
   final DateTime? lastAnswer;
   final String lastPreview;
@@ -32,6 +34,7 @@ class UnreadChat {
         bot: str(j, 'bot'),
         chat: str(j, 'chat'),
         botName: str(j, 'bot_name'),
+        botRole: str(j, 'bot_role'),
         name: str(j, 'name'),
         lastAnswer: time(j, 'last_answer'),
         lastPreview: str(j, 'last_preview'),

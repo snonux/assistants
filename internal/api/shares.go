@@ -31,6 +31,7 @@ type shareInfo struct {
 	Expires  *time.Time `json:"expires,omitempty"`
 	Bot      string     `json:"bot"`
 	BotName  string     `json:"bot_name"` // for a list over all bots
+	BotRole  string     `json:"bot_role"` // the bot's role, "" without one
 	Chat     string     `json:"chat"`
 	Messages int        `json:"messages"` // how many
 	Photos   bool       `json:"photos"`   // pictures were copied into it
@@ -38,11 +39,11 @@ type shareInfo struct {
 
 func (s *Server) shareInfo(sh *shares.Share) shareInfo {
 	info := shareInfo{ID: sh.ID, Path: "/s/" + sh.ID, Title: sh.Title, Created: sh.Created, Expires: sh.Expires,
-		Bot: sh.Bot, BotName: sh.BotName, Chat: sh.Chat, Messages: len(sh.Messages), Photos: sh.Photos > 0}
-	// The bot's name as it is now; the snapshot's (which the public
-	// page shows) for a bot that is gone.
+		Bot: sh.Bot, BotName: sh.BotName, BotRole: sh.BotRole, Chat: sh.Chat, Messages: len(sh.Messages), Photos: sh.Photos > 0}
+	// The bot's name and role as they are now; the snapshot's (which
+	// the public page shows) for a bot that is gone.
 	if b, err := s.Bots.Get(sh.Bot); err == nil {
-		info.BotName = b.Name
+		info.BotName, info.BotRole = b.Name, b.Role
 	}
 	if s.PublicURL != "" {
 		info.URL = strings.TrimRight(s.PublicURL, "/") + info.Path
@@ -187,7 +188,7 @@ func (s *Server) snapshot(sess *sessions.Session, bot *bots.Bot, entries []strin
 	if err != nil {
 		return nil, nil, err
 	}
-	return &shares.Share{Bot: bot.ID, Chat: sess.ID, BotName: bot.Name, Messages: msgs}, pics, nil
+	return &shares.Share{Bot: bot.ID, Chat: sess.ID, BotName: bot.Name, BotRole: bot.Role, Messages: msgs}, pics, nil
 }
 
 func (s *Server) listShares(w http.ResponseWriter, _ *http.Request) {
@@ -257,7 +258,7 @@ func (s *Server) sharePage(w http.ResponseWriter, _ *http.Request, _ *shares.Sha
 // shareData is what the public sees of a share: the stored messages,
 // and nothing that says which chat or bot they are from.
 func (s *Server) shareData(w http.ResponseWriter, _ *http.Request, sh *shares.Share) {
-	writeJSON(w, map[string]any{"title": sh.Title, "created": sh.Created, "bot_name": sh.BotName, "messages": sh.Messages})
+	writeJSON(w, map[string]any{"title": sh.Title, "created": sh.Created, "bot_name": sh.BotName, "bot_role": sh.BotRole, "messages": sh.Messages})
 }
 
 func (s *Server) sharePhoto(w http.ResponseWriter, r *http.Request, sh *shares.Share) {

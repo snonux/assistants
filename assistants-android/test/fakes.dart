@@ -267,7 +267,9 @@ class FakeServer implements Transport {
     if (p.length >= 2 && p[1] == 'shares') return _shares(method, p.length > 2 ? p[2] : null, body);
     if (key == 'GET api/schedules') return _scheduleList(null);
     if (key == 'POST api/bots') return _createBot(_decode(body));
+    if (p.length >= 3 && p[1] == 'avatar') return _draftAvatarRoute(method, p.sublist(2), body);
     if (key == 'GET api/models') return _json({'models': models});
+    if (p.length >= 2 && p[1] == 'vault') return _vault(method, p.length > 2 ? p[2] : null, body);
     if (key == 'GET api/settings' || key == 'PUT api/settings') return _settings(method, body);
     if (p.length >= 2 && library.containsKey(p[1])) return _library(method, p[1], p.length > 2 ? p[2] : null, body);
     if (key == 'GET api/files') return _files(url.queryParameters['path'] ?? '', inline: url.queryParameters['inline']);
@@ -276,6 +278,70 @@ class FakeServer implements Transport {
     if (p.length == 3 && p[1] == 'uploads') return HttpReply(200, uploads[p[2]] ?? const []);
     if (p.length >= 3 && p[1] == 'bots') return _botRoute(method, p.sublist(2), url, body);
     return _notFound;
+  }
+
+  // ---- Level 6: the saved logins and the browser's questions ------------
+
+  /// The saved logins as the server lists them (never a password), and
+  /// the bodies of every POST and PUT, passwords included: what a test
+  /// looks at to see what was sent.
+  final vault = <Json>[];
+  final vaultWrites = <Json>[];
+
+  /// A sentence POST and PUT /api/vault refuse with (400) instead of saving.
+  String? vaultRefuses;
+
+  HttpReply _vault(String method, String? id, Uint8List? body) {
+    if (info['vault'] != true) return _json({'error': 'this server has no vault', 'code': 'not_found'}, 404);
+    if (method == 'GET' && id == null) return _json({'entries': vault});
+    final at = vault.indexWhere((e) => e['id'] == id);
+    if (id != null && at < 0) return _notFound;
+    if (method == 'DELETE') {
+      vault.removeAt(at);
+      for (final b in bots) {
+        b['vault'] = [for (final v in (b['vault'] as List? ?? const [])) if (v != id) v];
+      }
+      return _json({'ok': true});
+    }
+    final fields = _decode(body);
+    vaultWrites.add(fields);
+    if (vaultRefuses != null) return _json({'error': vaultRefuses, 'code': 'bad_request'}, 400);
+    final entry = {...fields, 'updated': '2026-12-19T09:00:00Z'}..remove('password');
+    if (id == null) {
+      vault.add({'id': 'v${vault.length + 1}aaaaaaa', 'created': '2026-12-19T09:00:00Z', ...entry});
+      return _json(vault.last, 201);
+    }
+    vault[at].addAll(entry);
+    return _json(vault[at]);
+  }
+
+  /// What the browser asks, by chat id, and the answers that came in
+  /// as (id, answer).
+  final confirms = <String, List<Json>>{};
+  final confirmAnswers = <(String, String)>[];
+
+  /// The browser of [c] asks: the event on its stream, and the entry
+  /// of the list route.
+  void ask(FakeChat c, Json question) {
+    confirms.putIfAbsent(c.id, () => []).add(question);
+    emit(c, {'type': 'browser_confirm', ...question, 'expires_in_seconds': 110});
+  }
+
+  /// The question is over ([answer]: yes, no, expired, aborted).
+  void closeConfirm(FakeChat c, String id, String answer) {
+    confirms[c.id]?.removeWhere((q) => q['id'] == id);
+    emit(c, {'type': 'browser_confirm_closed', 'id': id, 'answer': answer});
+  }
+
+  HttpReply _answerConfirm(FakeChat c, String id, Uint8List? body) {
+    final answer = _decode(body)['answer'];
+    if (answer != 'yes' && answer != 'no') return _json({'error': 'the answer is "yes" or "no"', 'code': 'bad_request'}, 400);
+    if (!(confirms[c.id] ?? const <Json>[]).any((q) => q['id'] == id)) {
+      return _json({'error': 'This question is not waiting any more: it was answered or has expired.', 'code': 'confirmation_gone'}, 404);
+    }
+    confirmAnswers.add((id, answer as String));
+    closeConfirm(c, id, answer);
+    return _json({'ok': true});
   }
 
   /// GET and PUT /api/settings: a PUT changes the fields it names and
@@ -493,6 +559,8 @@ class FakeServer implements Transport {
     if (p.length >= 3 && p[1] == 'chats') return _chatRoute(method, bot, p[2], p.sublist(3).join('/'), body, url);
     if (p.length >= 2 && p[1] == 'schedules') return _scheduleRoute(method, b, p.sublist(2), body);
     if (p.length >= 3 && p[1] == 'avatar') return _avatarRoute(method, b, p.sublist(2), body);
+    if (method == 'PUT' && rest == 'avatar') return _putAvatar(b, body);
+    if (method == 'GET' && rest == 'avatar') return HttpReply(200, tinyPng);
     return _notFound;
   }
 
@@ -502,6 +570,9 @@ class FakeServer implements Transport {
   /// and PUT, in order.
   final schedules = <Json>[];
   final scheduleWrites = <Json>[];
+
+  /// Level 5: the past runs of a schedule, by its id, newest first.
+  final scheduleRuns = <String, List<Json>>{};
   String timezone = 'Europe/Sofia';
   String now = '2026-12-19T08:12:00+02:00';
 
@@ -565,6 +636,10 @@ class FakeServer implements Transport {
       case 'DELETE ':
         schedules.remove(s);
         return _json({'ok': true});
+      case 'GET runs':
+        // Level 5; an older server has no such route.
+        if ((info['api'] as int) < 5) return _notFound;
+        return _json({'runs': scheduleRuns[s['id']] ?? const <Json>[], 'max': 50});
       case 'POST run':
         if (s['running'] == true) return _json({'error': 'already running', 'code': 'busy'}, 409);
         s['running'] = true;
@@ -578,6 +653,44 @@ class FakeServer implements Transport {
   final avatarPrompts = <String>[];
   (int, String, String)? avatarError;
   final avatarUsed = <String>[];
+
+  /// The pictures stored with PUT …/avatar, as (bot id, bytes); a
+  /// status and sentence to refuse the next one with instead.
+  final avatarPuts = <(String, List<int>)>[];
+  (int, String)? avatarPutError;
+
+  /// PUT …/avatar: a picture from a file, or the kept preview of a bot
+  /// that was just created.
+  HttpReply _putAvatar(Json bot, Uint8List? body) {
+    if (avatarPutError case (final status, final text)?) {
+      avatarPutError = null;
+      return _json({'error': text, 'code': 'bad_request'}, status);
+    }
+    avatarPuts.add((bot['id'] as String, body ?? const []));
+    bot['avatar_version'] = (bot['avatar_version'] as int) + 1;
+    return _json(bot);
+  }
+
+  /// The bodies of POST /api/avatar/prompt (level 5): the name and
+  /// persona of a bot that is still a form.
+  final draftPromptAsks = <Json>[];
+
+  /// Level 5: a picture before the bot exists. The previews are "d1",
+  /// "d2", …; nothing is stored, and there is no "use".
+  HttpReply _draftAvatarRoute(String method, List<String> rest, Uint8List? body) {
+    if ((info['api'] as int) < 5) return _notFound;
+    switch ('$method ${rest.join('/')}') {
+      case 'POST prompt':
+        draftPromptAsks.add(_decode(body));
+        return _json({'prompt': 'A profile picture for a personal assistant called "${_decode(body)['name']}".'});
+      case 'POST generate':
+        if (avatarError case (final status, final code, final text)?) return _json({'error': text, 'code': code}, status);
+        avatarPrompts.add(_decode(body)['prompt'] as String);
+        return _json({'preview': 'd${avatarPrompts.length}', 'mime': 'image/png'});
+    }
+    if (method == 'GET' && rest.length == 2 && rest.first == 'preview') return HttpReply(200, tinyPng);
+    return _notFound;
+  }
 
   HttpReply _avatarRoute(String method, Json bot, List<String> rest, Uint8List? body) {
     switch ('$method ${rest.join('/')}') {
@@ -643,6 +756,7 @@ class FakeServer implements Transport {
     }
     final c = given ?? chat(bot, id);
     if (c == null) return _notFound;
+    if (method == 'POST' && rest.startsWith('confirmations/')) return _answerConfirm(c, rest.split('/').last, body);
     switch ('$method $rest') {
       case 'GET ':
         return _json(_chatInfo(c));
@@ -662,6 +776,9 @@ class FakeServer implements Transport {
         return _json({'ok': true});
       case 'GET messages':
         return _json({..._chatInfo(c), 'entries': c.entries});
+      case 'GET confirmations':
+        if ((info['api'] as int) < 6) return _notFound;
+        return _json({'confirmations': confirms[c.id] ?? const <Json>[]});
       case 'POST fork':
         return _fork(bot, c, _decode(body)['entry'] as String? ?? '');
       case 'POST read':
@@ -1162,7 +1279,7 @@ class FakeNotes implements NotePlatform {
 
   @override
   Future<void> show(AnswerNote note) async {
-    shown[note.bot] = note;
+    shown[note.tag] = note;
     shows.add(note);
   }
 

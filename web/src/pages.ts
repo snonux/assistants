@@ -2,7 +2,8 @@
 // prompts) and a bot's files.
 
 import { api, type Bot, type MemoryFile, type Model, type Resource } from "./api.js";
-import { avatarDialog, GENERATE_PICTURE } from "./avatargen.js";
+import { browserSection } from "./botbrowser.js";
+import { createBot, pictureField } from "./botpicture.js";
 import { add, clear, confirmDialog, download, h, icon, iconButton, saveBlob, toast } from "./dom.js";
 import { zoomable } from "./lightbox.js";
 import { renderMarkdown } from "./md.js";
@@ -10,8 +11,7 @@ import { current, INDEX, indexLine, isConflict, precondition, updateIndex, withI
 import { attachModal } from "./modalbind.js";
 import { sharesList } from "./sharing.js";
 import { sidebarToggle } from "./settings.js";
-import { avatar } from "./render.js";
-import { SCHEDULED_TASKS, THINKING_LEVELS, thinkingLabel } from "./texts.js";
+import { modelAndHost, ROLE_EXAMPLE, ROLE_HELP, ROLE_LABEL, SCHEDULED_TASKS, THINKING_LEVELS, thinkingLabel } from "./texts.js";
 
 export interface PageHost {
 	models: Model[];
@@ -22,6 +22,13 @@ export interface PageHost {
 	// file chips came with 3) and whether it can make pictures.
 	api: number;
 	images: boolean;
+	// Level 6: whether the server has a headless browser (browserOff is
+	// its sentence while it has none) and a vault of saved logins; and
+	// the bots, for the page that says which of them use a login.
+	browser: boolean;
+	browserOff: string;
+	vault: boolean;
+	bots: Bot[];
 }
 
 export function page(title: string, host: PageHost, back?: string): { el: HTMLElement; body: HTMLElement } {
@@ -49,26 +56,48 @@ const PRESETS: { id: string; label: string; help: string; disabled: string[] }[]
 	{ id: "chat", label: "Chat only", help: "No tools: it cannot remember anything new or open attached files. Images still work.", disabled: ["bash", ...FILE_TOOLS] },
 ];
 
+// IMPLIED_SKILLS are switched with "May use a browser" and the saved
+// logins a bot is given, not with a box in the list of skills.
+const IMPLIED_SKILLS = ["browse", "vault"];
+
 function presetOf(disabled: string[]): string {
 	const key = [...disabled].sort().join(",");
 	return PRESETS.find((p) => [...p.disabled].sort().join(",") === key)?.id ?? "custom";
 }
 
-export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
-	const draft: Partial<Bot> = bot ? { ...bot } : { name: "", persona: "", model: host.models.find((m) => m.available && !m.simulated)?.id ?? "", thinking: "off", web: true, skills: ["bots"], disabled_tools: [], accent: ACCENTS[0] };
+// botEditor is the form of a bot, the same for a new one and for one
+// that exists, so that "New bot" offers every setting the editor has
+// (the picture included). What needs the bot itself (its files, its
+// scheduled tasks, duplicate and delete) is only there for an edit.
+// named: the name a new bot starts with (/newbot Ada). show: the part
+// to bring into view ("browser", for /browser).
+export function botEditor(bot: Bot | null, host: PageHost, named = "", show = ""): HTMLElement {
+	const draft: Partial<Bot> = bot ? { ...bot } : { name: named, persona: "", model: host.models.find((m) => m.available && !m.simulated)?.id ?? "", thinking: "off", web: true, skills: ["bots"], disabled_tools: [], accent: ACCENTS[0] };
 	const { el, body } = page(bot ? `Edit ${bot.name}` : "New bot", host, bot ? `#/b/${bot.id}` : "#/");
-	const name = h("input", { type: "text", maxlength: 60, placeholder: "Ada" });
+	const name = h("input", { type: "text", class: "bot-name", maxlength: 60, placeholder: "Ada" });
 	name.value = draft.name ?? "";
-	const persona = h("textarea", { rows: 8, maxlength: 8000, placeholder: "You are a patient cooking teacher. You explain why, not only how…" });
+	// The role, beside the name everywhere the bot is shown. Only where
+	// the server keeps it (API level 5): an older one would drop it
+	// without a word, so there the field is not offered.
+	const role = h("input", { type: "text", class: "bot-role-input", maxlength: 40, placeholder: ROLE_EXAMPLE });
+	role.value = draft.role ?? "";
+	const roles = host.api >= 5;
+	let accent = draft.accent || ACCENTS[0]!;
+	const persona = h("textarea", { class: "bot-persona", rows: 8, maxlength: 8000, placeholder: "You are a patient cooking teacher. You explain why, not only how…" });
 	persona.value = draft.persona ?? "";
 	attachModal(persona);
 	const counter = h("div", { class: "help" });
 	const count = () => (counter.textContent = `${persona.value.length} of 8000 characters. Who the bot is and how it talks.`);
 	persona.addEventListener("input", count);
 	count();
+	// The face of a new bot is its initial on its colour until a picture
+	// is chosen: it follows the name and the colour as they change.
+	const picture = pictureField(bot, host, () => ({ name: name.value, role: role.value.trim(), persona: persona.value, accent }));
+	if (!bot) name.addEventListener("input", picture.redraw);
 
 	const model = modelSelect(host.models, draft.model ?? "");
-	const thinking = h("select", {});
+	model.classList.add("bot-model");
+	const thinking = h("select", { class: "bot-thinking" });
 	for (const level of THINKING_LEVELS) thinking.appendChild(h("option", { value: level }, thinkingLabel(level)));
 	thinking.value = draft.thinking || "off";
 	const thinkingField = field("Thinking", thinking, "More thinking gives better answers to hard questions and longer waits.");
@@ -82,10 +111,11 @@ export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
 	model.addEventListener("change", modelChanged);
 	modelChanged();
 
-	const web = h("input", { type: "checkbox" });
+	const web = h("input", { type: "checkbox", class: "bot-web" });
 	web.checked = draft.web !== false;
 	const images = imagesSwitch(draft, host);
-	const preset = h("select", {});
+	const browser = browserSection(draft, host);
+	const preset = h("select", { class: "bot-tools" });
 	for (const p of PRESETS) preset.appendChild(h("option", { value: p.id }, p.label));
 	if (presetOf(draft.disabled_tools ?? []) === "custom") preset.appendChild(h("option", { value: "custom" }, "Custom"));
 	preset.value = presetOf(draft.disabled_tools ?? []);
@@ -99,6 +129,9 @@ export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
 	const chosen = new Set(draft.skills ?? []);
 	api.resources("skills").then((list) => {
 		for (const s of list) {
+			// The skills of the browser and of the saved logins come with
+			// their switches (the server gives them): no box of their own.
+			if (IMPLIED_SKILLS.includes(s.name)) continue;
 			const box = h("input", { type: "checkbox", value: s.name });
 			box.checked = chosen.has(s.name);
 			box.addEventListener("change", () => (box.checked ? chosen.add(s.name) : chosen.delete(s.name)));
@@ -106,12 +139,11 @@ export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
 		}
 	}, () => {});
 
-	let accent = draft.accent || ACCENTS[0]!;
 	const swatches = h("div", { class: "swatches" });
 	const drawSwatches = () => {
 		clear(swatches);
 		for (const c of ACCENTS) {
-			const b = h("button", { type: "button", class: c === accent ? "on" : "", "aria-label": `Colour ${c}`, onclick: () => { accent = c; drawSwatches(); } });
+			const b = h("button", { type: "button", class: c === accent ? "on" : "", "aria-label": `Colour ${c}`, onclick: () => { accent = c; drawSwatches(); picture.redraw(); } });
 			b.style.background = c;
 			swatches.appendChild(b);
 		}
@@ -119,31 +151,52 @@ export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
 	drawSwatches();
 
 	const collect = (): Partial<Bot> => ({
-		name: name.value.trim(), persona: persona.value, model: model.value, thinking: thinking.value, web: web.checked, accent,
+		name: name.value.trim(), ...(roles ? { role: role.value.trim() } : {}), persona: persona.value, model: model.value, thinking: thinking.value, web: web.checked, accent,
 		skills: [...chosen], disabled_tools: preset.value === "custom" ? draft.disabled_tools ?? [] : PRESETS.find((p) => p.id === preset.value)!.disabled,
-		...images.value(),
+		...images.value(), ...browser.value(),
 	});
-	const save = h("button", { class: "primary", type: "button", onclick: async () => {
+	const save = h("button", { class: "primary bot-save", type: "button", onclick: async () => {
 		if (!name.value.trim()) { toast("The bot needs a name."); name.focus(); return; }
-		try {
-			const saved = bot ? await api.patchBot(bot.id, collect()) : await api.createBot(collect());
-			host.refreshLists();
-			toast(bot ? "Saved. It applies from your next message." : `${saved.name} is ready.`);
-			host.navigate(`#/b/${saved.id}`);
-		} catch (err) { toast((err as Error).message); }
+		save.disabled = true; // a second click must not make a second bot
+		await saveBot(bot, collect(), picture.pending(), host);
+		save.disabled = false;
 	} }, bot ? "Save" : "Create bot");
 
-	if (bot) body.appendChild(avatarField(bot, host));
-	add(body, field("Name", name), h("div", { class: "field" }, h("label", {}, "Persona"), persona, counter),
+	add(body, picture.el, field("Name", name),
+		roles ? h("div", { class: "field" }, h("label", {}, ROLE_LABEL), role, h("div", { class: "help" }, ROLE_HELP)) : null,
+		h("div", { class: "field" }, h("label", {}, "Persona"), persona, counter),
 		h("div", { class: "field" }, h("label", {}, "Model"), model, modelHelp), thinkingField,
 		h("div", { class: "field" }, h("div", { class: "checks" }, h("label", {}, web, h("span", {}, h("b", {}, "Web access"), " It can search the web and read pages.")), images.el)),
+		browser.el,
 		h("div", { class: "field" }, h("label", {}, "Tools"), preset, presetHelp),
 		h("div", { class: "field" }, h("div", { class: "label" }, "Skills"), skills),
 		h("div", { class: "field" }, h("div", { class: "label" }, "Colour"), swatches),
 		h("div", { class: "row" }, save, bot ? h("button", { type: "button", onclick: () => host.navigate(`#/b/${bot.id}/files`) }, "Files") : null,
 			bot && host.api >= 3 ? h("button", { type: "button", class: "schedules-link", onclick: () => host.navigate(`#/b/${bot.id}/schedules`) }, SCHEDULED_TASKS) : null));
 	if (bot) body.appendChild(dangerZone(bot, host));
+	// Once the form is in the page: the part that was asked for.
+	if (show === "browser") queueMicrotask(() => { browser.el.scrollIntoView({ block: "start" }); browser.el.querySelector<HTMLElement>("input:not([disabled])")?.focus({ preventScroll: true }); });
 	return el;
+}
+
+// saveBot stores the form: a change of the bot, or a new bot with its
+// picture. A new bot whose picture could not be stored exists all the
+// same: that is said, and its editor opens, where the picture can be
+// set again.
+async function saveBot(bot: Bot | null, profile: Partial<Bot>, picture: Blob | null, host: PageHost): Promise<void> {
+	try {
+		if (bot) {
+			await api.patchBot(bot.id, profile);
+			host.refreshLists();
+			toast("Saved. It applies from your next message.");
+			host.navigate(`#/b/${bot.id}`);
+			return;
+		}
+		const made = await createBot(profile, picture);
+		host.refreshLists();
+		toast(made.pictureError ? `${made.bot.name} was created, but its picture was not saved: ${made.pictureError} Choose it again here.` : `${made.bot.name} is ready.`);
+		host.navigate(made.pictureError ? `#/b/${made.bot.id}/edit` : `#/b/${made.bot.id}`);
+	} catch (err) { toast((err as Error).message); }
 }
 
 // imagesSwitch is "May generate pictures": the bot gets the tool that
@@ -169,45 +222,14 @@ function describe(r: Resource): string {
 export function modelSelect(models: Model[], value: string): HTMLSelectElement {
 	const select = h("select", {});
 	for (const m of models) {
-		const flags = [m.simulated ? "simulated Mac, slow" : "", m.vision ? "images" : "text only", m.reasoning ? "thinking" : "", m.web_builtin ? "web built in" : ""].filter(Boolean).join(", ");
-		select.appendChild(h("option", { value: m.id, disabled: !m.available }, `${m.name} (${flags})${m.available ? "" : ": no API key"}`));
+		// Where it is hosted stands in the row itself, and so in the
+		// chosen state too (a select shows its option's text).
+		const flags = [m.vision ? "images" : "text only", m.reasoning ? "thinking" : "", m.web_builtin ? "web built in" : ""].filter(Boolean).join(", ");
+		select.appendChild(h("option", { value: m.id, disabled: !m.available }, `${modelAndHost(m)} (${flags})${m.available ? "" : ": no API key"}`));
 	}
 	if (value && !models.some((m) => m.id === value)) select.appendChild(h("option", { value }, value));
 	select.value = value;
 	return select;
-}
-
-function avatarField(bot: Bot, host: PageHost): HTMLElement {
-	const holder = h("div", {}, avatar(bot, "big"));
-	const picker = h("input", { type: "file", accept: "image/*", class: "hidden" });
-	picker.addEventListener("change", async () => {
-		const file = picker.files?.[0];
-		if (!file) return;
-		try {
-			show(await api.putAvatar(bot.id, await squareCrop(file)));
-		} catch (err) { toast((err as Error).message); }
-	});
-	const show = (updated: Bot) => {
-		bot.avatar_version = updated.avatar_version;
-		clear(holder);
-		holder.appendChild(avatar(bot, "big"));
-		host.refreshLists();
-	};
-	// A picture from a prompt, where the server can make pictures.
-	const generate = host.api >= 3 && host.images
-		? h("button", { type: "button", class: "avatar-gen-open", onclick: () => avatarDialog(bot, show) }, GENERATE_PICTURE) : null;
-	return h("div", { class: "field row" }, holder, h("button", { type: "button", onclick: () => picker.click() }, "Change picture"), generate, picker);
-}
-
-// squareCrop cuts the middle square out of a picture and scales it to
-// 512 px, so the upload is small and the face stays in the circle.
-async function squareCrop(file: File): Promise<Blob> {
-	const bitmap = await createImageBitmap(file);
-	const side = Math.min(bitmap.width, bitmap.height);
-	const canvas = document.createElement("canvas");
-	canvas.width = canvas.height = Math.min(512, side);
-	canvas.getContext("2d")!.drawImage(bitmap, (bitmap.width - side) / 2, (bitmap.height - side) / 2, side, side, 0, 0, canvas.width, canvas.height);
-	return new Promise((ok, fail) => canvas.toBlob((b) => (b ? ok(b) : fail(new Error("The picture could not be read."))), "image/png"));
 }
 
 function dangerZone(bot: Bot, host: PageHost): HTMLElement {

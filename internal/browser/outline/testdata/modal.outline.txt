@@ -1,0 +1,5 @@
+A dialog is open ("Cookie consent"). Only the dialog is listed; close or answer it first.
+Dialog text: We use cookies to count our readers. Do you agree?
+[1] button "Accept all"
+[2] button "Reject"
+[3] link "Privacy policy"

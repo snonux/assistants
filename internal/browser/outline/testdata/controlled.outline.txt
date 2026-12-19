@@ -1,0 +1,7 @@
+navigation: [1] Home | [2] News | [3] Article | [4] About us | [5] Reports | [6] Write to us
+# Controlled form
+[7] textbox "City" (empty)
+[8] select "Size" = "Small" options: Small, Medium, Large
+[9] checkbox "Gift wrap" (not checked)
+[10] button "Save order"
+footer: [11] Imprint | [12] Privacy | [13] Terms | [14] Jobs

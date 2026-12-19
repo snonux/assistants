@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/snonux/assistants/internal/client"
+	"github.com/snonux/assistants/internal/themes"
 )
 
 // Config is the connection to a server. The file is flat TOML:
@@ -39,6 +40,15 @@ type Config struct {
 	// web UI or /keys chose); a value here wins on this machine. Not a secret, but it lives here so
 	// one file holds the client's settings.
 	EditorKeys string `json:"-"`
+	// Theme is the theme of the chat screen on this machine: "system"
+	// (or nothing: the terminal's own colours) or a theme's name
+	// (internal/themes). ThemeLight and ThemeDark are the themes
+	// "system" uses on a light and on a dark terminal. /theme writes
+	// them. They are this machine's and not the account's: what suits
+	// a browser says nothing about a terminal.
+	Theme      string `json:"-"`
+	ThemeLight string `json:"-"`
+	ThemeDark  string `json:"-"`
 	// SpeakCommand is the program that reads answers aloud (/speak,
 	// ask --speak), as an argument list:
 	//
@@ -246,7 +256,8 @@ func readConfigFile() (Config, error) {
 	}
 	cfg = Config{URL: kv["url"], Token: first(kv["password"], kv["token"]), TokenCmd: first(kv["password_cmd"], kv["token_cmd"]),
 		BasicUser: kv["basic_user"], BasicPass: kv["basic_pass"], BasicPassCmd: kv["basic_pass_cmd"],
-		EditorKeys: kv["editor_keys"], SpeakCommand: lists["speak_command"]}
+		EditorKeys: kv["editor_keys"], SpeakCommand: lists["speak_command"],
+		Theme: kv["theme"], ThemeLight: kv["theme_light"], ThemeDark: kv["theme_dark"]}
 	if _, isString := kv["speak_command"]; isString {
 		return cfg, fmt.Errorf("%s: speak_command must be a list, e.g. [\"espeak-ng\", \"--stdin\"] (it is not run by a shell)", configFile())
 	}
@@ -255,7 +266,33 @@ func readConfigFile() (Config, error) {
 	default:
 		return cfg, fmt.Errorf("%s: editor_keys must be standard, vi or helix, not %q", configFile(), cfg.EditorKeys)
 	}
-	return cfg, nil
+	return cfg, checkThemes(cfg)
+}
+
+// checkThemes refuses a theme the client does not have, with the list
+// of those it has: a typo would otherwise be the default look, silently.
+func checkThemes(cfg Config) error {
+	names := strings.Join(themes.Names(), ", ")
+	switch {
+	case cfg.Theme != "" && !themes.Valid(cfg.Theme):
+		return fmt.Errorf("%s: theme must be system or one of %s, not %q", configFile(), names, cfg.Theme)
+	case cfg.ThemeLight != "" && !themes.ValidFor(cfg.ThemeLight, "light"):
+		return fmt.Errorf("%s: theme_light must be a light theme (of %s), not %q", configFile(), names, cfg.ThemeLight)
+	case cfg.ThemeDark != "" && !themes.ValidFor(cfg.ThemeDark, "dark"):
+		return fmt.Errorf("%s: theme_dark must be a dark theme (of %s), not %q", configFile(), names, cfg.ThemeDark)
+	}
+	return nil
+}
+
+// saveTheme keeps the chat screen's theme in the config file (/theme).
+// The file is read again first, so that nothing else in it is lost.
+func saveTheme(theme, light, dark string) error {
+	cfg, err := readConfigFile()
+	if err != nil {
+		return err
+	}
+	cfg.Theme, cfg.ThemeLight, cfg.ThemeDark = theme, light, dark
+	return writeConfigFile(cfg)
 }
 
 // runSecretCmd runs a *_cmd value with the shell and returns its
@@ -317,6 +354,7 @@ func writeConfigFile(cfg Config) error {
 		{"url", cfg.URL}, {"password", cfg.Token}, {"password_cmd", cfg.TokenCmd},
 		{"basic_user", cfg.BasicUser}, {"basic_pass", cfg.BasicPass}, {"basic_pass_cmd", cfg.BasicPassCmd},
 		{"editor_keys", cfg.EditorKeys},
+		{"theme", cfg.Theme}, {"theme_light", cfg.ThemeLight}, {"theme_dark", cfg.ThemeDark},
 	} {
 		if kv.v != "" {
 			fmt.Fprintf(&b, "%s = %s\n", kv.k, quoteTOML(kv.v))

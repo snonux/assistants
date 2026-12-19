@@ -1,6 +1,8 @@
 // Pure timing, prompt-cache and pacing logic for the mac-studio-sim extension.
 // No runtime imports from pi, so `node --test` can run it directly.
 import { createHash } from "node:crypto";
+import { mkdirSync, readdirSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import path from "node:path";
 import type {
 	AssistantMessage,
 	AssistantMessageEvent,
@@ -441,6 +443,81 @@ export function linkedAbort(callerSignal: AbortSignal | undefined): { signal: Ab
 		close: () => {
 			callerSignal?.removeEventListener("abort", forward);
 			controller.abort();
+		},
+	};
+}
+
+// --- Requests in flight ---
+
+// Shared by the pi processes of one bot (subagents run as children), and by
+// both sim models: they would run on the same Mac and share its GPU. The
+// directory is the bot's own runtime directory, so bots do not see each
+// other's requests: one bot cannot write into another's directory.
+const LEASE_REFRESH_MS = 5_000;
+// A held lease is touched every few seconds; one not touched for this long
+// belongs to a process that died mid-request, even if its PID was reused since.
+export const LEASE_MAX_AGE_MS = 30_000;
+
+export interface Leases {
+	// Counts this bot's requests in flight, including the caller's own.
+	active(): number;
+	// Notes one request in flight until the returned function is called.
+	acquire(): () => void;
+}
+
+// leases keeps one empty file per request in flight in dir, named <pid>-<seq>.
+// The directory can vanish under a running pi (tmp cleanup), so it is (re)created
+// per request and every failure degrades to "this request runs alone"
+// (one in flight) instead of failing it: an unknown count must not stop a chat.
+export function leases(dir: string): Leases {
+	let seq = 0;
+	const leaseAlive = (name: string): boolean => {
+		try {
+			process.kill(Number(name.split("-")[0]), 0);
+			return Date.now() - statSync(path.join(dir, name)).mtimeMs < LEASE_MAX_AGE_MS;
+		} catch {
+			return false;
+		}
+	};
+	return {
+		acquire() {
+			const file = path.join(dir, `${process.pid}-${seq++}`);
+			try {
+				mkdirSync(dir, { recursive: true });
+				writeFileSync(file, "");
+			} catch {
+				return () => {};
+			}
+			const heartbeat = setInterval(() => {
+				try {
+					const now = new Date();
+					utimesSync(file, now, now);
+				} catch {}
+			}, LEASE_REFRESH_MS);
+			heartbeat.unref?.();
+			return () => {
+				clearInterval(heartbeat);
+				try {
+					unlinkSync(file);
+				} catch {}
+			};
+		},
+		active() {
+			let names: string[];
+			try {
+				names = readdirSync(dir);
+			} catch {
+				return 1;
+			}
+			let n = 0;
+			for (const name of names) {
+				if (leaseAlive(name)) n++;
+				else
+					try {
+						unlinkSync(path.join(dir, name)); // left behind by a dead process
+					} catch {}
+			}
+			return n;
 		},
 	};
 }

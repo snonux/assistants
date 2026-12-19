@@ -17,6 +17,10 @@ import (
 // cannot), and becomes the bot's picture only with "Use". Every
 // picture made is one of the day's cap and costs a few cents, so one
 // is only ever made by Enter on a row that says so.
+//
+// For a bot that is being made (bot "", API level 5) the preview
+// belongs to no bot: its PNG is loaded at once and "Use" keeps it in
+// the draft, which sends it when the bot is created.
 
 // textNoPictures is why the picture rows of the bot form do nothing.
 const textNoPictures = "this server makes no pictures"
@@ -26,6 +30,7 @@ type avatarDraft struct {
 	bot     string
 	prompt  string
 	preview string // the server's id of it
+	png     []byte // the picture itself, for a bot that is being made
 }
 
 // avatarPrompt asks the server for its suggestion and shows it for
@@ -35,8 +40,21 @@ func (m *Model) avatarPrompt(botID string) tea.Cmd {
 		return cmd
 	}
 	be := m.be
+	draft, isDraft := m.formBot("")
+	if botID == "" {
+		// Before the bot exists the picture needs the routes of level 5.
+		if cmd := m.needLevel5(); cmd != nil || !isDraft {
+			return cmd
+		}
+	}
 	return m.do("picture", func() (func() tea.Cmd, error) {
-		prompt, err := be.AvatarPrompt(botID)
+		var prompt string
+		var err error
+		if botID == "" {
+			prompt, err = be.DraftAvatarPrompt(draft.Name, draft.Role, draft.Persona)
+		} else {
+			prompt, err = be.AvatarPrompt(botID)
+		}
 		return func() tea.Cmd { m.askAvatarPrompt(botID, prompt); return nil }, err
 	})
 }
@@ -50,7 +68,7 @@ func (m *Model) askAvatarPrompt(botID, prompt string) {
 		}
 		return m.generateAvatar(avatarDraft{bot: botID, prompt: text})
 	}
-	m.openAsk("Describe "+m.nameOfBot(botID)+"'s picture · Enter makes it (one of today's pictures)", "Ctrl-E writes it in $EDITOR", oneLine(prompt), false, generate)
+	m.openAsk("Describe "+m.formName(botID)+"'s picture · Enter makes it (one of today's pictures)", "Ctrl-E writes it in $EDITOR", oneLine(prompt), false, generate)
 	// From the editor the text comes back into the box: saving a file
 	// must not be what spends a picture.
 	m.ask.onEditor = func(text string) tea.Cmd {
@@ -63,8 +81,12 @@ func (m *Model) askAvatarPrompt(botID, prompt string) {
 func (m *Model) generateAvatar(d avatarDraft) tea.Cmd {
 	be := m.be
 	work := m.do("picture", func() (func() tea.Cmd, error) {
-		preview, err := be.GenerateAvatar(d.bot, d.prompt)
-		d.preview = preview
+		var err error
+		if d.bot != "" {
+			d.preview, err = be.GenerateAvatar(d.bot, d.prompt)
+		} else if d.preview, err = be.GenerateDraftAvatar(d.prompt); err == nil {
+			d.png, err = be.DraftAvatarPreview(d.preview)
+		}
 		return func() tea.Cmd {
 			m.showAvatarPreview(d, 0)
 			return tea.Batch(m.setNotify("The picture is ready.", noticeTime/2), m.loadInfo()) // the day's count moved
@@ -75,7 +97,7 @@ func (m *Model) generateAvatar(d avatarDraft) tea.Cmd {
 
 // showAvatarPreview is the choice after a picture was made.
 func (m *Model) showAvatarPreview(d avatarDraft, row int) {
-	p := &picker{title: "A picture for " + m.nameOfBot(d.bot) + " is ready", sel: row, hint: "Enter picks · Esc drops the picture", items: []pickItem{
+	p := &picker{title: "A picture for " + m.formName(d.bot) + " is ready", sel: row, hint: "Enter picks · Esc drops the picture", items: []pickItem{
 		{label: "Open preview", desc: "in the desktop's picture viewer", value: "open"},
 		{label: "Use", desc: "make it the bot's picture", value: "use"},
 		{label: "Try again", desc: "another picture from the same prompt (one more of today's)", value: "again"},
@@ -110,7 +132,10 @@ func (m *Model) openAvatarPreview(d avatarDraft) tea.Cmd {
 	}
 	be := m.be
 	return m.do("preview", func() (func() tea.Cmd, error) {
-		data, err := be.AvatarPreview(d.bot, d.preview)
+		data, err := d.png, error(nil)
+		if data == nil {
+			data, err = be.AvatarPreview(d.bot, d.preview)
+		}
 		if client.IsNotFound(err) {
 			return func() tea.Cmd { return m.setNotify(textPreviewGone, 2*noticeTime) }, nil
 		}
@@ -128,8 +153,16 @@ func (m *Model) openAvatarPreview(d avatarDraft) tea.Cmd {
 const textPreviewGone = "The preview is gone (the server keeps one for 15 minutes). Try again makes a new picture."
 
 // useAvatar makes the preview the bot's picture and goes back to the
-// bot form.
+// bot form. A bot that is being made keeps it until it is created.
 func (m *Model) useAvatar(d avatarDraft) tea.Cmd {
+	if d.bot == "" {
+		if m.draft == nil {
+			return nil
+		}
+		m.draft.picture, m.draft.from = d.png, fromPrompt
+		m.openBotForm("", slices.Index(formRows, "avatar"))
+		return m.setNotify(textDraftPicture, noticeTime)
+	}
 	be := m.be
 	return m.do("picture", func() (func() tea.Cmd, error) {
 		saved, err := be.UseAvatar(d.bot, d.preview)

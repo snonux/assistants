@@ -1,0 +1,146 @@
+{{- if .Values.browser.enabled }}
+{{- $modes := list "localhost" "unconfined" "runtimeDefault-nosandbox" }}
+{{- if not (has .Values.browser.seccomp $modes) }}
+{{- fail "browser.seccomp must be localhost, unconfined or runtimeDefault-nosandbox" }}
+{{- end }}
+# The headless browser: its own pod, so that a web page that breaks out
+# of Chromium finds neither the bots' home nor the server's loopback
+# (the model proxy), and no secret but the daemon's own token. Only the
+# server talks to it; the bots reach it through the server.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "assistants.browser.name" . }}
+  labels:
+    {{- include "assistants.browser.labels" . | nindent 4 }}
+spec:
+  # One: the chats' browser contexts live in this process.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      {{- include "assistants.browser.labels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "assistants.browser.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        # Chromium's own sandbox needs unshare, clone with namespace
+        # flags and chroot, which RuntimeDefault refuses: see
+        # docs/browser-seccomp.md for the three choices.
+        seccompProfile:
+          {{- if eq .Values.browser.seccomp "localhost" }}
+          type: Localhost
+          localhostProfile: {{ .Values.browser.seccompProfile | quote }}
+          {{- else if eq .Values.browser.seccomp "unconfined" }}
+          type: Unconfined
+          {{- else }}
+          type: RuntimeDefault
+          {{- end }}
+      containers:
+        - name: browserd
+          image: {{ include "assistants.browser.image" . }}
+          imagePullPolicy: {{ .Values.browser.image.pullPolicy }}
+          securityContext:
+            runAsUser: 1002
+            runAsGroup: 1002
+            runAsNonRoot: true
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          ports:
+            - name: api
+              containerPort: 8090
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: api
+          env:
+            # The one secret of this pod. The server container has the
+            # same key; the agent container has neither.
+            - name: ASSISTANTS_BROWSER_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ .Values.secret.existingSecret }}, key: browser-token}
+            {{- if eq .Values.browser.seccomp "runtimeDefault-nosandbox" }}
+            # The last resort: Chromium without its own sandbox.
+            - name: ASSISTANTS_BROWSER_NO_SANDBOX
+              value: "1"
+            {{- end }}
+            {{- with .Values.timezone }}
+            - name: ASSISTANTS_BROWSER_TZ
+              value: {{ . | quote }}
+            {{- end }}
+            {{- range .Values.browser.env }}
+            {{- if eq .name "ASSISTANTS_BROWSER_ALLOW_HOSTS" }}
+            {{- fail "ASSISTANTS_BROWSER_ALLOW_HOSTS is for development only: it lifts the browser's address rules and must not be set in a deployment" }}
+            {{- end }}
+            {{- end }}
+            {{- with .Values.browser.env }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          resources:
+            {{- toYaml .Values.browser.resources | nindent 12 }}
+          volumeMounts:
+            # Profiles, downloads and uploads of the live chats: on the
+            # node's disk, emptied at every start, gone with the pod
+            # (the pod's memory limit is for Chromium).
+            - {name: scratch, mountPath: /tmp}
+            - {name: shm, mountPath: /dev/shm}
+      volumes:
+        - name: scratch
+          emptyDir:
+            sizeLimit: {{ .Values.browser.scratchSize | quote }}
+        - name: shm
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.browser.shmSize | quote }}
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ include "assistants.browser.name" . }}
+  labels:
+    {{- include "assistants.browser.labels" . | nindent 4 }}
+spec:
+  ports:
+    - name: api
+      port: 8090
+      protocol: TCP
+      targetPort: api
+  selector:
+    {{- include "assistants.browser.labels" . | nindent 4 }}
+{{- if .Values.networkPolicy.enabled }}
+---
+# The browser pod's fence. In: only from the pod of the server, on the
+# daemon's port (the daemon's token is the second lock: the bots' bash
+# runs in that pod too, without the token). Out: DNS and the internet,
+# never the private ranges. The daemon checks every address itself as
+# well; this is the wall behind that check.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ include "assistants.browser.name" . }}
+  labels:
+    {{- include "assistants.browser.labels" . | nindent 4 }}
+spec:
+  podSelector:
+    matchLabels:
+      {{- include "assistants.browser.labels" . | nindent 6 }}
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - podSelector:
+            matchLabels:
+              {{- include "assistants.labels" . | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 8090}
+  egress:
+    {{- include "assistants.egress" . | nindent 4 }}
+{{- end }}
+{{- end }}

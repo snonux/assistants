@@ -17,6 +17,7 @@ const (
 	exitUsage       = 2   // the command line is wrong
 	exitAuth        = 3   // not signed in, or the server refused the credentials (401, 403)
 	exitUnreachable = 4   // no connection to the server
+	exitUnconfirmed = 5   // the bot asked to send a form or sign in and nobody answered in time
 	exitTimeout     = 124 // --timeout ran out (the same code as timeout(1))
 	exitInterrupted = 130 // Ctrl-C (128 + SIGINT)
 )
@@ -31,6 +32,10 @@ func usagef(msg string) error { return &usageError{msg: msg} }
 var (
 	errInterrupted = errors.New("interrupted")
 	errTimeout     = errors.New("timed out")
+	// errUnconfirmed ends an ask whose answer came, but without something
+	// the prompt asked for: a confirmation ran out with nobody there. A
+	// script must be able to tell that from a run that did everything.
+	errUnconfirmed = errors.New("not confirmed: a confirmation waited and nobody answered in time")
 )
 
 // exitCode maps an error to the process exit code.
@@ -49,6 +54,8 @@ func exitCode(err error) int {
 		return exitInterrupted
 	case errors.Is(err, errTimeout), errors.Is(err, context.DeadlineExceeded):
 		return exitTimeout
+	case errors.Is(err, errUnconfirmed):
+		return exitUnconfirmed
 	case errors.Is(err, errNotSignedIn):
 		return exitAuth
 	case errors.As(err, &apiErr):

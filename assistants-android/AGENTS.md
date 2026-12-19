@@ -4,7 +4,7 @@ Flutter client for the assistants server in the repository root; same
 stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
 
 - `../docs/API.md` is the contract. Change the app and the server
-  together, and keep the doc in step. The app speaks API level 4
+  together, and keep the doc in step. The app speaks API level 6
   (`appApiLevel` in `lib/net/endpoint.dart`); what an older server
   lacks is hidden behind `level2Provider`, `level3Provider`,
   `level4Provider` and the

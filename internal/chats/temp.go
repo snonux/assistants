@@ -36,6 +36,10 @@ type Temp struct {
 	// Remove deletes everything stored for a chat that has ended.
 	Begin  func(chatID string)
 	Remove func(chatID string) error
+	// BeginFor, when set, is told the chat's bot as well: the runner
+	// makes the chat's scratch directory as that bot's Linux user, so
+	// that no other bot can read the chat while it lives.
+	BeginFor func(botID, chatID string)
 	// TTL is how long a chat lives after the last thing said in it.
 	TTL time.Duration
 	// Max is how many may live at once: each holds its files in memory.
@@ -100,6 +104,9 @@ func (m *Manager) CreateTemp(botID string) (*Chat, error) {
 	// would carry the conversation there. It is TempName until renamed.
 	c.named = true
 	m.Temp.Begin(c.ID)
+	if m.Temp.BeginFor != nil {
+		m.Temp.BeginFor(botID, c.ID)
+	}
 	return c, nil
 }
 

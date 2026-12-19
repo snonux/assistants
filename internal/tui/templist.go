@@ -94,7 +94,7 @@ func (m *Model) showTempList(list *client.TemporaryList, note string) tea.Cmd {
 // "Temporary chat" unless it was renamed: the server makes no title
 // from what was said), and whether it is the one on screen.
 func (m *Model) tempRowLabel(c client.TemporaryChat) string {
-	label := first(c.BotName, c.Bot) + " / " + client.Printable(first(c.Name, "Temporary chat"))
+	label := first(botLabel(c.BotName, c.BotRole), c.Bot) + " / " + client.Printable(first(c.Name, "Temporary chat"))
 	if m.tempLive() && m.temp.chat == c.ID {
 		label += " (open here)"
 	}

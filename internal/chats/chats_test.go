@@ -326,8 +326,15 @@ func TestEviction(t *testing.T) {
 		_, _ = c.Prompt(context.Background(), "hi", nil, false)
 		next(t, sub, "agent_settled")
 	}
-	if n := sp.alive(); n != 2 {
-		t.Errorf("alive processes: %d, want 2", n)
+	// A stopped process ends on its own time (the manager does not wait for
+	// it), so on a busy machine one may still be listed here for a moment.
+	// It has to reach the limit, and stay there.
+	for until := time.Now().Add(5 * time.Second); sp.alive() != 2; {
+		if time.Now().After(until) {
+			t.Errorf("alive processes: %d, want 2", sp.alive())
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
 	if running, _ := busy.Running(); !running {
 		t.Error("the running chat was touched")

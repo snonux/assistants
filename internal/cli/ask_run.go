@@ -55,6 +55,13 @@ type askRun struct {
 	timedOut        bool
 	lastErr         string
 	notes           []string // notify texts: the answer of a command that starts no run
+
+	// What the bot's browser asks before it sends (ask_confirm.go):
+	// the questions that wait, the terminal they are answered on (nil:
+	// there is none) and its lines.
+	asks      []client.Confirmation
+	confirmIn io.Reader
+	lines     chan string
 }
 
 // notifyInterrupt delivers Ctrl-C as a channel. Ctrl-C is the user
@@ -120,7 +127,22 @@ func (r *askRun) run() (err error) {
 		// older server has no such route; nothing depends on it.
 		_, _ = r.c.MarkRead(r.botID, r.res.ChatID, time.Time{})
 	}
+	if err == nil && r.expiredQuestion() {
+		// The answer is printed all the same: it says what the bot did
+		// instead. A "no" given by a person is their decision, not a failure.
+		err = errUnconfirmed
+	}
 	return err
+}
+
+// expiredQuestion reports a confirmation that ran out unanswered.
+func (r *askRun) expiredQuestion() bool {
+	for _, q := range r.res.Confirmations {
+		if q.Answer == "expired" {
+			return true
+		}
+	}
+	return false
 }
 
 // endTemp deletes the temporary chat of `ask --temp`. A chat that is
@@ -345,6 +367,8 @@ func (r *askRun) converse() error {
 			if r.noRun && grace == nil {
 				grace = time.After(handledGrace)
 			}
+		case line, ok := <-r.lines:
+			r.onAnswerLine(line, ok)
 		case <-r.sig:
 			if r.interrupted {
 				return errInterrupted // the second Ctrl-C: out at once
@@ -418,7 +442,11 @@ func (r *askRun) onRecord(s *client.Stream, it recItem, opened *bool) (bool, err
 			return false, errors.New(rec.Message)
 		}
 	case "":
-		return r.onEvent(s, tui.DecodeEvent(rec.Event))
+		ev := tui.DecodeEvent(rec.Event)
+		if r.onConfirmEvent(ev.Type, rec.Event) {
+			return false, nil // the browser's question: asked here, or said how to answer
+		}
+		return r.onEvent(s, ev)
 	}
 	return false, nil
 }

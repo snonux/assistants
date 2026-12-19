@@ -50,7 +50,7 @@ func TestInfoLevel3(t *testing.T) {
 		Limits   map[string]float64
 	}
 	e.do("GET", "/api/info", nil, &info)
-	if info.API != 4 || info.Timezone != "UTC" || !info.Images.Enabled || info.Images.Model != "maker/pictures" || info.Images.Limit != 20 {
+	if info.API != 6 || info.Timezone != "UTC" || !info.Images.Enabled || info.Images.Model != "maker/pictures" || info.Images.Limit != 20 {
 		t.Errorf("info: %+v", info)
 	}
 	if _, ok := info.Usage["images"]; !ok {
@@ -315,5 +315,113 @@ func TestShareInfoNamesTheBot(t *testing.T) {
 	e.do("GET", "/api/shares", nil, &list)
 	if len(list.Shares) != 1 || list.Shares[0]["bot_name"] != b.Name {
 		t.Errorf("list: %v", list.Shares)
+	}
+}
+
+// A picture for a bot that is still a form (level 5): the prompt is
+// suggested from what the form holds, the preview belongs to no bot,
+// and the client stores it with PUT …/avatar once the bot exists.
+func TestAvatarBeforeTheBotExists(t *testing.T) {
+	e := newEnv(t)
+	pics := &fakePictures{}
+	e.server.Pictures = pics
+	var suggested struct{ Prompt string }
+	draft := map[string]string{"name": "Ada", "persona": "You are a patient maths tutor."}
+	if code := e.do("POST", "/api/avatar/prompt", draft, &suggested); code != 200 || !strings.Contains(suggested.Prompt, `"Ada"`) ||
+		!strings.Contains(suggested.Prompt, "patient maths tutor") {
+		t.Fatalf("suggested prompt: %d %q", code, suggested.Prompt)
+	}
+	if code := e.do("POST", "/api/avatar/prompt", map[string]string{}, &suggested); code != 200 || !strings.Contains(suggested.Prompt, `"Assistant"`) {
+		t.Errorf("the prompt of a form without a name: %d %q", code, suggested.Prompt)
+	}
+	var gen struct{ Preview, Mime string }
+	if code := e.do("POST", "/api/avatar/generate", map[string]string{"prompt": "a fox"}, &gen); code != 200 || gen.Preview == "" || gen.Mime != "image/png" {
+		t.Fatalf("generate: %d %+v", code, gen)
+	}
+	if len(pics.prompts) != 1 || pics.prompts[0] != "a fox" || pics.aspects[0] != "square" {
+		t.Errorf("asked for %v, %v", pics.prompts, pics.aspects)
+	}
+	resp, body := e.get("/api/avatar/preview/"+gen.Preview, true)
+	cfg, perr := png.DecodeConfig(strings.NewReader(body))
+	if resp.StatusCode != 200 || perr != nil || cfg.Width != 256 || cfg.Height != 256 {
+		t.Fatalf("preview: %d %v %+v", resp.StatusCode, perr, cfg)
+	}
+	if resp, _ := e.get("/api/avatar/preview/"+gen.Preview, false); resp.StatusCode != 401 {
+		t.Errorf("preview without the password: %d", resp.StatusCode)
+	}
+	// It is no bot's preview, and a bot's is not served without the bot.
+	b := e.bot("Ada")
+	if resp, _ := e.get("/api/bots/"+b.ID+"/avatar/preview/"+gen.Preview, true); resp.StatusCode != 404 {
+		t.Errorf("the draft preview under a bot: %d", resp.StatusCode)
+	}
+	var own struct{ Preview string }
+	e.do("POST", "/api/bots/"+b.ID+"/avatar/generate", map[string]string{"prompt": "x"}, &own)
+	if resp, _ := e.get("/api/avatar/preview/"+own.Preview, true); resp.StatusCode != 404 {
+		t.Errorf("a bot's preview without the bot: %d", resp.StatusCode)
+	}
+	// The same refusals as for a bot: the cap, a server without pictures.
+	var fault struct{ Error, Code string }
+	e.server.Pictures = &fakePictures{off: true}
+	if code := e.do("POST", "/api/avatar/generate", map[string]string{"prompt": "x"}, &fault); code != 403 || fault.Code != "images_off" {
+		t.Errorf("without pictures: %d %+v", code, fault)
+	}
+}
+
+// Everything PATCH takes, POST takes too: a client creates a bot with
+// all its settings in one request.
+func TestCreateBotWithEverything(t *testing.T) {
+	e := newEnv(t)
+	profile := map[string]any{"name": "Ada", "persona": "Short answers.", "model": "p/m", "thinking": "high", "web": true, "images": true,
+		"skills": []string{"bots"}, "disabled_tools": []string{"bash"}, "accent": "#0e9f8e"}
+	var made bots.Bot
+	if code := e.do("POST", "/api/bots", profile, &made); code != 201 {
+		t.Fatalf("create: %d", code)
+	}
+	if made.Persona != "Short answers." || made.Model != "p/m" || made.Thinking != "high" || !made.Web || !made.Images ||
+		len(made.Skills) != 1 || len(made.DisabledTools) != 1 || made.Accent != "#0e9f8e" {
+		t.Errorf("created: %+v", made)
+	}
+}
+
+// TestBotRole: a bot may have a role beside its name. It is one short
+// line, it can be cleared, a bot without one keeps working, and it
+// travels wherever the name does.
+func TestBotRole(t *testing.T) {
+	e := newEnv(t)
+	var made bots.Bot
+	if code := e.do("POST", "/api/bots", map[string]any{"name": "Dr. Lagos", "role": "  Nutritionist "}, &made); code != 201 || made.Role != "Nutritionist" {
+		t.Fatalf("create: %d %+v", code, made)
+	}
+	var plain bots.Bot
+	if code := e.do("POST", "/api/bots", map[string]any{"name": "Ada"}, &plain); code != 201 || plain.Role != "" {
+		t.Fatalf("a bot without a role: %d %+v", code, plain)
+	}
+	for _, bad := range []string{strings.Repeat("x", 41), "two\nlines", "bell\a"} {
+		if code := e.do("PATCH", "/api/bots/"+made.ID, map[string]any{"role": bad}, nil); code != 400 {
+			t.Errorf("role %q: %d", bad, code)
+		}
+	}
+	// Another field leaves the role alone; "" clears it.
+	if e.do("PATCH", "/api/bots/"+made.ID, map[string]any{"thinking": "low"}, &made); made.Role != "Nutritionist" {
+		t.Errorf("a change of another field lost the role: %+v", made)
+	}
+	var list struct{ Bots []bots.Bot }
+	e.do("GET", "/api/bots", nil, &list)
+	found := false
+	for _, b := range list.Bots {
+		found = found || (b.ID == made.ID && b.Role == "Nutritionist")
+	}
+	if !found {
+		t.Errorf("the list has no role: %+v", list.Bots)
+	}
+	var prompt struct{ Prompt string }
+	if e.do("POST", "/api/avatar/prompt", map[string]string{"name": "Dr. Lagos", "role": "Nutritionist"}, &prompt); !strings.Contains(prompt.Prompt, "Nutritionist") {
+		t.Errorf("the picture's prompt does not know the role: %q", prompt.Prompt)
+	}
+	if e.do("PATCH", "/api/bots/"+made.ID, map[string]any{"role": ""}, &made); made.Role != "" {
+		t.Errorf("the role was not cleared: %+v", made)
+	}
+	if bots.Label("Dr. Lagos", "Nutritionist") != "Dr. Lagos · Nutritionist" || bots.Label("Ada", "") != "Ada" {
+		t.Error("Label")
 	}
 }

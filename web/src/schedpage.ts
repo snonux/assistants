@@ -1,15 +1,16 @@
-// The "Scheduled tasks" page: the tasks of one bot, or of all bots, with
-// their switches and "Run now", and the editor of one task with its
-// rule builder. The logic and the words are in schedules.ts; the
+// The "Scheduled tasks" page, which /tasks in a chat opens: the tasks of
+// one bot, or of all bots (and the switch between the two), with their
+// switches and "Run now", the editor of one task with its rule builder
+// and its model, and the past runs of a task. The logic and the words are in schedules.ts; the
 // contract is "Schedules" in docs/API.md. What the server refuses it
 // says in a whole sentence, which is shown as it is.
 
-import { api, type Bot, type Schedule, type ScheduleList } from "./api.js";
+import { api, type Bot, type Model, type Schedule, type ScheduleList, type ScheduleRun } from "./api.js";
 import { add, clear, confirmDialog, h, toast } from "./dom.js";
 import { attachModal } from "./modalbind.js";
 import { field, page, type PageHost } from "./pages.js";
-import { changedFields, DAYS, DEFAULT_KEEP, disabledReason, formOf, KINDS, lastRunText, nextRunText, ruleOf, ruleProblem, scheduleName, type RuleForm } from "./schedules.js";
-import { SCHEDULED_TASKS } from "./texts.js";
+import { changedFields, DAYS, DEFAULT_KEEP, disabledReason, formOf, KINDS, lastRunText, modelName, modelOptions, nextRunText, NO_TASK_MODEL, ruleOf, ruleProblem, runLine, scheduleName, tasksHash, type RuleForm } from "./schedules.js";
+import { botLabel, SCHEDULED_TASKS } from "./texts.js";
 
 export interface ScheduleHost extends PageHost {
 	bots: Bot[]; // to choose from, when a task is made on the page of all bots
@@ -19,19 +20,21 @@ export interface ScheduleHost extends PageHost {
 const POLL = 2000;
 
 // schedulesPage shows the tasks of a bot, or of all of them (bot null).
-export function schedulesPage(bot: Bot | null, host: ScheduleHost): HTMLElement {
-	const { el, body } = page(bot ? `${SCHEDULED_TASKS} of ${bot.name}` : SCHEDULED_TASKS, host, bot ? `#/b/${bot.id}` : "#/");
+// from is the bot the overview of all was opened from (/tasks all in a
+// chat, or the switch on a bot's page): the way back to its own tasks.
+export function schedulesPage(bot: Bot | null, host: ScheduleHost, from: Bot | null = null): HTMLElement {
+	const { el, body } = page(bot ? `${SCHEDULED_TASKS} of ${bot.name}` : SCHEDULED_TASKS, host, bot || from ? `#/b/${(bot ?? from)!.id}` : "#/");
 	body.classList.add("schedules-page");
-	void new SchedulePage(body, bot, host).load();
+	void new SchedulePage(body, bot, host, from).load();
 	return el;
 }
 
 class SchedulePage {
 	private data: ScheduleList = { schedules: [], timezone: "" };
-	private editing = false; // the editor is open: the list is not drawn over it
+	private editing = false; // the editor or the past runs are open: the list is not drawn over them
 	private polling = 0;
 
-	constructor(private body: HTMLElement, private bot: Bot | null, private host: ScheduleHost) {}
+	constructor(private body: HTMLElement, private bot: Bot | null, private host: ScheduleHost, private from: Bot | null) {}
 
 	async load(): Promise<void> {
 		try {
@@ -54,7 +57,7 @@ class SchedulePage {
 		if (this.editing) return;
 		const { schedules, timezone } = this.data;
 		clear(this.body);
-		add(this.body, h("p", { class: "muted schedule-zone" },
+		add(this.body, this.scope(), h("p", { class: "muted schedule-zone" },
 			`A task sends ${this.bot?.name ?? "a bot"} a message at set times. Every run is a new chat, which shows up as unread.${timezone ? ` Clock times are in ${timezone}.` : ""}`));
 		if (!schedules.length) this.body.appendChild(h("div", { class: "muted schedules-empty" }, "No scheduled tasks yet."));
 		for (const s of schedules) this.body.appendChild(this.card(s));
@@ -63,8 +66,19 @@ class SchedulePage {
 		}
 	}
 
-	// card is one task: what it is, when it runs, how the last run went,
-	// and what can be done with it.
+	// scope is the switch between the tasks of one bot and those of all.
+	// Without a bot to come back to (the sidebar's link) there is nothing
+	// to switch: the page shows all.
+	private scope(): HTMLElement | null {
+		const one = this.bot ?? this.from;
+		if (!one) return null;
+		const tab = (label: string, all: boolean) => h("button", { type: "button", class: `chip schedule-scope-${all ? "all" : "bot"}`, "aria-pressed": String(all === !this.bot),
+			onclick: () => { if (all !== !this.bot) this.host.navigate(tasksHash(one.id, all)); } }, label);
+		return h("div", { class: "chips schedule-scope", role: "group", "aria-label": "Whose tasks" }, tab(one.name, false), tab("All bots", true));
+	}
+
+	// card is one task: what it is, when it runs, with which model when
+	// it has its own, how the last run went, and what can be done with it.
 	private card(s: Schedule): HTMLElement {
 		const on = h("input", { type: "checkbox", class: "schedule-enabled", "aria-label": `${scheduleName(s)} is on` });
 		on.checked = s.enabled;
@@ -72,12 +86,15 @@ class SchedulePage {
 		const off = disabledReason(s.enabled ? undefined : s.disabled_by);
 		return h("div", { class: `card schedule-card ${s.enabled ? "" : "off"}`.trim(), "data-id": s.id },
 			h("div", { class: "row" }, h("b", { class: "schedule-title grow" }, scheduleName(s)), h("label", { class: "row schedule-switch" }, on, s.enabled ? "On" : "Off")),
-			this.bot ? null : h("div", { class: "small muted schedule-bot" }, s.bot_name ?? ""),
+			this.bot ? null : h("div", { class: "small muted schedule-bot" }, botLabel(s.bot_name, s.bot_role)),
 			h("div", { class: "schedule-summary" }, s.summary),
+			s.model ? h("div", { class: "small muted schedule-model" }, `Model: ${modelName(this.host.models, s.model)}`) : null,
 			off ? h("div", { class: "small schedule-off" }, off) : null,
 			s.next_run ? h("div", { class: "small muted schedule-next" }, nextRunText(s.next_run, this.data.timezone)) : null,
 			this.lastRun(s),
 			h("div", { class: "row end" }, this.runButton(s),
+				// Before level 5 the server keeps the last run only, which the card shows.
+				this.host.api >= 5 ? h("button", { type: "button", class: "schedule-history", onclick: () => void this.history(s) }, "Past runs") : null,
 				h("button", { type: "button", class: "schedule-edit", onclick: () => this.edit(s) }, "Edit"),
 				h("button", { type: "button", class: "danger schedule-delete", onclick: () => void this.remove(s) }, "Delete")));
 	}
@@ -149,14 +166,48 @@ class SchedulePage {
 		this.editing = true;
 		clear(this.body);
 		const done = () => { this.editing = false; void this.reload(); };
-		this.body.appendChild(scheduleEditor({ schedule: s, bot: this.bot, bots: this.host.bots, timezone: this.data.timezone, done }));
+		this.body.appendChild(scheduleEditor({ schedule: s, bot: this.bot, bots: this.host.bots, models: this.host.models, api: this.host.api, timezone: this.data.timezone, done }));
 	}
+
+	// history shows the past runs of a task in the list's place.
+	private async history(s: Schedule): Promise<void> {
+		let runs: ScheduleRun[];
+		try {
+			runs = await api.scheduleRuns(s.bot, s.id);
+		} catch (err) {
+			toast((err as Error).message);
+			return;
+		}
+		this.editing = true;
+		clear(this.body);
+		const back = () => { this.editing = false; void this.reload(); };
+		this.body.appendChild(runHistory(s, runs, this.host.models, this.data.timezone, back));
+	}
+}
+
+// runHistory lists the runs the server remembers of a task, newest
+// first: when, how it went, with which model, how long it took, and
+// the chat it made, unless that is gone.
+function runHistory(s: Schedule, runs: ScheduleRun[], models: Model[], timezone: string, back: () => void): HTMLElement {
+	const list = h("div", { class: "schedule-runs" });
+	if (!runs.length) list.appendChild(h("div", { class: "muted schedule-runs-empty" }, "This task has not run yet."));
+	for (const run of runs) {
+		const line = h("div", { class: `schedule-run-line ${run.status}` }, runLine(run, models, timezone));
+		if (run.chat) add(line, " · ", h("a", { class: "schedule-chat", href: `#/b/${s.bot}/c/${run.chat}` }, "Open its chat"));
+		else if (run.chat_deleted) add(line, " · ", h("span", { class: "muted schedule-chat-gone" }, "chat deleted"));
+		list.appendChild(h("div", { class: "card schedule-run-row" }, line, run.error ? h("div", { class: "small schedule-run-error" }, run.error) : null));
+	}
+	return h("div", { class: "schedule-history-view" }, h("h2", {}, `Past runs of ${scheduleName(s)}`),
+		h("p", { class: "muted" }, `The server keeps the last 50 runs of a task.${timezone ? ` Times are in ${timezone}.` : ""}`), list,
+		h("div", { class: "row" }, h("button", { type: "button", class: "schedule-history-back", onclick: back }, "Back to the tasks")));
 }
 
 interface EditorOptions {
 	schedule: Schedule | null; // null: a new task
 	bot: Bot | null; // null: the page of all bots, where a new task chooses one
 	bots: Bot[];
+	models: Model[];
+	api: number; // the server's level: a task has a model from 5 on
 	timezone: string;
 	done(): void; // saved or cancelled: back to the list
 }
@@ -171,6 +222,7 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 	attachModal(prompt);
 	const owner = botSelect(o);
 	const rule = ruleBuilder(formOf(s?.rule, o.timezone), o.timezone);
+	const model = o.api >= 5 ? modelPicker(o, owner) : null;
 	const keep = h("input", { type: "number", class: "schedule-keep", min: 1, max: 500, step: 1 });
 	keep.value = String(s?.keep ?? DEFAULT_KEEP);
 	const enabled = h("input", { type: "checkbox", class: "schedule-on" });
@@ -178,7 +230,7 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 	const error = h("div", { class: "errbox schedule-error hidden", role: "alert" });
 	const save = h("button", { type: "button", class: "primary schedule-save" }, s ? "Save" : "Create task");
 	save.addEventListener("click", async () => {
-		const now = { title: title.value.trim(), prompt: prompt.value, form: rule.form(), keep: Number(keep.value) || DEFAULT_KEEP, enabled: enabled.checked };
+		const now = { title: title.value.trim(), prompt: prompt.value, form: rule.form(), keep: Number(keep.value) || DEFAULT_KEEP, enabled: enabled.checked, model: model?.value };
 		const problem = now.prompt.trim() ? ruleProblem(now.form) : "Write what the bot is asked each time.";
 		error.textContent = problem;
 		error.classList.toggle("hidden", !problem);
@@ -186,7 +238,7 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 		save.disabled = true;
 		try {
 			if (s) await api.putSchedule(s.bot, s.id, changedFields(s, now, o.timezone));
-			else await api.createSchedule(owner?.value || o.bot!.id, { title: now.title, prompt: now.prompt, rule: ruleOf(now.form), keep: now.keep, enabled: now.enabled });
+			else await api.createSchedule(owner?.value || o.bot!.id, { title: now.title, prompt: now.prompt, rule: ruleOf(now.form), keep: now.keep, enabled: now.enabled, ...(now.model ? { model: now.model } : {}) });
 			o.done();
 		} catch (err) {
 			save.disabled = false;
@@ -199,6 +251,8 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 		field("Title", title, "Names the chats of the runs. Optional."),
 		h("div", { class: "field" }, h("label", {}, "Message"), prompt, h("div", { class: "help" }, "Sent like a message you type, so it may be a command: /deepresearch …")),
 		h("div", { class: "field" }, h("div", { class: "label" }, "When"), rule.el),
+		model ? field("Model", model, "The bot's default is whatever model the bot has when the task runs.")
+			: h("div", { class: "field schedule-no-model" }, h("div", { class: "label" }, "Model"), h("div", { class: "help" }, NO_TASK_MODEL)),
 		field("Chats to keep", keep, "Older result chats of this task go to the trash. One you wrote in stays."),
 		h("div", { class: "field" }, h("div", { class: "checks" }, h("label", {}, enabled, h("span", {}, h("b", {}, "On"), " It runs at its times.")))),
 		error, h("div", { class: "row" }, save, h("button", { type: "button", class: "schedule-cancel", onclick: () => o.done() }, "Cancel")));
@@ -209,7 +263,26 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 function botSelect(o: EditorOptions): HTMLSelectElement | null {
 	if (o.schedule || o.bot) return null;
 	const select = h("select", { class: "schedule-bot-select" });
-	for (const b of o.bots) select.appendChild(h("option", { value: b.id }, b.name));
+	for (const b of o.bots) select.appendChild(h("option", { value: b.id }, botLabel(b.name, b.role)));
+	return select;
+}
+
+// modelPicker: the model the task's runs use. Its first entry is the
+// bot's default, named with the model that bot has now; on the page of
+// all bots it follows the bot chosen for a new task.
+function modelPicker(o: EditorOptions, owner: HTMLSelectElement | null): HTMLSelectElement {
+	const select = h("select", { class: "schedule-model", "aria-label": "Model" });
+	const current = o.schedule?.model ?? "";
+	const fill = () => {
+		const chosen = select.options.length ? select.value : current;
+		const botID = o.schedule?.bot ?? owner?.value ?? o.bot?.id;
+		const botModel = o.bots.find((b) => b.id === botID)?.model ?? o.bot?.model ?? "";
+		clear(select);
+		for (const opt of modelOptions(o.models, botModel, current)) select.appendChild(h("option", { value: opt.value, disabled: opt.disabled }, opt.label));
+		select.value = chosen;
+	};
+	fill();
+	owner?.addEventListener("change", fill);
 	return select;
 }
 

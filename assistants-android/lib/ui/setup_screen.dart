@@ -15,6 +15,8 @@ import 'notify_setting.dart';
 import 'queue_banner.dart';
 import 'schedules_screen.dart';
 import 'shares_screen.dart';
+import 'vault_screen.dart';
+import 'theme_picker.dart';
 
 /// The server's address and password; a reverse proxy's login only when
 /// the server sits behind one (collapsed unless one is saved).
@@ -172,6 +174,8 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             if (!widget.firstRun) const BackgroundRetrySetting(),
             if (!widget.firstRun) const ScheduledTasksEntry(),
             if (!widget.firstRun) const SharedLinksEntry(),
+            if (!widget.firstRun) const SavedLoginsEntry(),
+            if (!widget.firstRun) const ThemeSetting(),
             if (!widget.firstRun) const SignOut(),
           ],
         ),
@@ -363,30 +367,37 @@ class SharedLinksEntry extends ConsumerWidget {
   }
 }
 
+/// "Saved logins": the sites the bots' browser may sign in to. Shown
+/// on every server; where it keeps none (an older one, or one without
+/// a vault) the entry is disabled and says why.
+class SavedLoginsEntry extends ConsumerWidget {
+  const SavedLoginsEntry({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final info = ref.watch(infoProvider).value;
+    if (info == null) return const SizedBox.shrink();
+    final why = info.noVault;
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        enabled: why.isEmpty,
+        leading: const Icon(Icons.key_outlined),
+        title: const Text('Saved logins'),
+        subtitle: Text(why.isEmpty ? 'The sites your bots may sign in to. No password is ever shown.' : why),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => openVault(context, ref),
+      ),
+    );
+  }
+}
+
 /// "Sign out": the app forgets the server and its password and shows
 /// the setup screen again. Asked first: the password is not kept
 /// anywhere else on the phone.
 class SignOut extends ConsumerWidget {
   const SignOut({super.key});
-
-  Future<void> _signOut(BuildContext context, WidgetRef ref) async {
-    final nav = Navigator.of(context);
-    final ok = await showDialog<bool>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Sign out?'),
-        content: const Text('The app forgets this server and its password. Your bots and chats stay on the server.'),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sign out')),
-        ],
-      ),
-    );
-    if (ok != true) return;
-    // Every screen above the home goes first: they belong to the server.
-    nav.popUntil((r) => r.isFirst);
-    await ref.read(serverProvider.notifier).forget();
-  }
 
   @override
   Widget build(BuildContext context, WidgetRef ref) => Padding(
@@ -394,12 +405,32 @@ class SignOut extends ConsumerWidget {
         child: Align(
           alignment: Alignment.centerLeft,
           child: TextButton.icon(
-            onPressed: () => unawaited(_signOut(context, ref)),
+            onPressed: () => unawaited(askSignOut(context, ref)),
             icon: const Icon(Icons.logout),
             label: const Text('Sign out'),
           ),
         ),
       );
+}
+
+/// Asks, then signs out (the settings' button and /logout).
+Future<void> askSignOut(BuildContext context, WidgetRef ref) async {
+  final nav = Navigator.of(context);
+  final ok = await showDialog<bool>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Sign out?'),
+      content: const Text('The app forgets this server and its password. Your bots and chats stay on the server.'),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sign out')),
+      ],
+    ),
+  );
+  if (ok != true) return;
+  // Every screen above the home goes first: they belong to the server.
+  nav.popUntil((r) => r.isFirst);
+  await ref.read(serverProvider.notifier).forget();
 }
 
 /// Opens the setup screen from the home screen's menu.

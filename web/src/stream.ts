@@ -41,6 +41,7 @@ interface PiEvent {
 	model?: string;
 	thinking?: string; // thinking_changed: the chat's new level
 	expires?: string; // expires: the new moment a temporary chat ends
+	answer?: string; // browser_confirm_closed: yes, no, expired, aborted
 	steering?: string[];
 	followUp?: string[];
 	name?: string;
@@ -91,6 +92,11 @@ export interface StreamEvents {
 	// without ended is told gone instead.
 	expires?(when: string): void;
 	ended?(message: string): void;
+	// The bot's browser (API level 6) asks before it sends something:
+	// the question as the event carries it (confirm.ts reads it), and
+	// its end, whoever answered.
+	confirm?(raw: unknown): void;
+	confirmClosed?(id: string, answer: string): void;
 	settled(): void;
 }
 
@@ -487,6 +493,12 @@ export class ChatStream {
 				return;
 			case "expires":
 				if (ev.expires) this.on.expires?.(ev.expires);
+				return;
+			case "browser_confirm":
+				this.on.confirm?.(ev);
+				return;
+			case "browser_confirm_closed":
+				this.on.confirmClosed?.(ev.id ?? "", ev.answer ?? "");
 				return;
 		}
 	}

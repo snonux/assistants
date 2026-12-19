@@ -1,0 +1,611 @@
+{
+ "about": "The slash commands the clients run themselves (the bot never sees them). One list for the web UI, the terminal client and the Android app: each client's own table is tested against this file, and docs/commands.md lists it. group: chat, bot, bots, app, or terminal (the terminal client's own). level: the API level of the server the command needs. feature: what must be on at the server (temporary, shares, browser, vault), or empty.",
+ "groups": {
+  "chat": "This chat",
+  "bot": "This bot",
+  "bots": "All bots",
+  "app": "App",
+  "terminal": "Terminal client"
+ },
+ "commands": [
+  {
+   "name": "new",
+   "aliases": [],
+   "args": "",
+   "group": "chat",
+   "does": "Start a new chat",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "temp",
+   "aliases": [],
+   "args": "",
+   "group": "chat",
+   "does": "Start a temporary chat: nothing of it is kept on the server",
+   "level": 4,
+   "feature": "temporary",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "clear",
+   "aliases": [
+    "delete"
+   ],
+   "args": "",
+   "group": "chat",
+   "does": "Delete this chat and start a fresh one (it can be brought back)",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "rename",
+   "aliases": [],
+   "args": "[name]",
+   "group": "chat",
+   "does": "Give this chat another name",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "model",
+   "aliases": [],
+   "args": "[provider/id]",
+   "group": "chat",
+   "does": "The model of this chat; without one, the list to pick from",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "effort",
+   "aliases": [
+    "thinking"
+   ],
+   "args": "[off|minimal|low|medium|high]",
+   "group": "chat",
+   "does": "How much the model reasons in this chat",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "search",
+   "aliases": [],
+   "args": "[words]",
+   "group": "chat",
+   "does": "Search the chats of this bot",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "export",
+   "aliases": [],
+   "args": "",
+   "group": "chat",
+   "does": "Save this chat as Markdown",
+   "level": 2,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "share",
+   "aliases": [],
+   "args": "",
+   "group": "chat",
+   "does": "A public link to this chat",
+   "level": 2,
+   "feature": "shares",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "settings",
+   "aliases": [],
+   "args": "",
+   "group": "bot",
+   "does": "The settings of this bot: name, persona, model, picture, skills",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "mem",
+   "aliases": [],
+   "args": "",
+   "group": "bot",
+   "does": "What this bot remembers: read and edit its memory",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "tasks",
+   "aliases": [
+    "schedules",
+    "scheduled",
+    "cron"
+   ],
+   "args": "[all]",
+   "group": "bot",
+   "does": "Scheduled tasks of this bot (all: of every bot)",
+   "level": 3,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "browser",
+   "aliases": [],
+   "args": "[on|off]",
+   "group": "bot",
+   "does": "The browser of this bot: on or off, what it may send without asking, its saved logins",
+   "level": 6,
+   "feature": "browser",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "files",
+   "aliases": [],
+   "args": "",
+   "group": "bot",
+   "does": "The files the bots have written",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "bot",
+   "aliases": [],
+   "args": "[name]",
+   "group": "bots",
+   "does": "Switch to another bot; without a name, the list",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "newbot",
+   "aliases": [],
+   "args": "[name]",
+   "group": "bots",
+   "does": "Create a bot",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "skills",
+   "aliases": [],
+   "args": "",
+   "group": "bots",
+   "does": "The skills: what the bots know how to do",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "prompts",
+   "aliases": [],
+   "args": "",
+   "group": "bots",
+   "does": "The prompts: the bots' own slash commands",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "shares",
+   "aliases": [],
+   "args": "",
+   "group": "bots",
+   "does": "The public links, to open or revoke them",
+   "level": 2,
+   "feature": "shares",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "vault",
+   "aliases": [
+    "logins"
+   ],
+   "args": "",
+   "group": "bots",
+   "does": "Saved logins: the sites the bots may sign in to",
+   "level": 6,
+   "feature": "vault",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "temps",
+   "aliases": [],
+   "args": "",
+   "group": "bots",
+   "does": "The temporary chats that are open: go back to one, or end it",
+   "level": 4,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "usage",
+   "aliases": [],
+   "args": "",
+   "group": "bots",
+   "does": "Today's requests, tokens, cost and pictures against the limits",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "keys",
+   "aliases": [],
+   "args": "[standard|vi|helix]",
+   "group": "app",
+   "does": "The editor keys of the message box",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "theme",
+   "aliases": [],
+   "args": "[name]",
+   "group": "app",
+   "does": "The colours of this app; without a name, the list with a preview",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "speak",
+   "aliases": [],
+   "args": "[on|off]",
+   "group": "app",
+   "does": "Read answers aloud",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "sidebar",
+   "aliases": [],
+   "args": "",
+   "group": "app",
+   "does": "Hide or show the list of bots and chats",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "shortcuts",
+   "aliases": [],
+   "args": "",
+   "group": "app",
+   "does": "The keyboard shortcuts",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui"
+   ]
+  },
+  {
+   "name": "server",
+   "aliases": [],
+   "args": "",
+   "group": "app",
+   "does": "The server this app talks to",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "android"
+   ]
+  },
+  {
+   "name": "logout",
+   "aliases": [],
+   "args": "",
+   "group": "app",
+   "does": "Sign out on this device",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "about",
+   "aliases": [],
+   "args": "",
+   "group": "app",
+   "does": "The version of this app and of the server",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "help",
+   "aliases": [],
+   "args": "[word]",
+   "group": "app",
+   "does": "All commands, with one line each",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "end",
+   "aliases": [],
+   "args": "",
+   "group": "terminal",
+   "does": "End this temporary chat now",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "undo",
+   "aliases": [],
+   "args": "",
+   "group": "terminal",
+   "does": "Bring back the chat that was cleared",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "edit",
+   "aliases": [],
+   "args": "",
+   "group": "terminal",
+   "does": "Edit your last message in a branch",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "editor",
+   "aliases": [],
+   "args": "",
+   "group": "terminal",
+   "does": "Write the message in $EDITOR",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "attach",
+   "aliases": [],
+   "args": "<path>",
+   "group": "terminal",
+   "does": "Attach a file",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "later",
+   "aliases": [],
+   "args": "<text>",
+   "group": "terminal",
+   "does": "Send after the answer in flight",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "retry",
+   "aliases": [],
+   "args": "",
+   "group": "terminal",
+   "does": "Send again what failed or got no answer",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "discard",
+   "aliases": [],
+   "args": "",
+   "group": "terminal",
+   "does": "Drop the message that was not sent",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "copy",
+   "aliases": [],
+   "args": "",
+   "group": "terminal",
+   "does": "Choose a message, code block or link to copy",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "open",
+   "aliases": [],
+   "args": "[n]",
+   "group": "terminal",
+   "does": "Show a picture of this chat in the viewer",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "save",
+   "aliases": [],
+   "args": "[file] [n] [path]",
+   "group": "terminal",
+   "does": "Write a picture or a file of this chat to disk",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "view",
+   "aliases": [],
+   "args": "[n]",
+   "group": "terminal",
+   "does": "Read a file an answer wrote",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
+   "name": "quit",
+   "aliases": [
+    "exit"
+   ],
+   "args": "",
+   "group": "terminal",
+   "does": "Leave the terminal client",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  }
+ ]
+}

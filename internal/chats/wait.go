@@ -11,6 +11,7 @@ import (
 
 // runOverLocked wakes whoever waits for the run in flight to end.
 func (c *Chat) runOverLocked() {
+	c.unattended = false // whoever writes next in this chat is a person
 	if c.over != nil {
 		close(c.over)
 		c.over = nil
@@ -54,7 +55,11 @@ const abortWait = 15 * time.Second
 // in an error, or ctx ended first, in which case the run is stopped.
 // made, when given, hears the chat's id as soon as there is one, so the
 // caller can say whose chat it is while the run is still in flight.
-func (m *Manager) RunOnce(ctx context.Context, botID, name, prompt string, made func(chatID string)) (string, error) {
+// model ("provider/id") is what the chat's process is started with; ""
+// leaves it to the bot's profile as it is at this moment (spawnFor
+// reads the profile when the process starts, and nothing is copied
+// before).
+func (m *Manager) RunOnce(ctx context.Context, botID, name, prompt, model string, made func(chatID string)) (string, error) {
 	c, err := m.Create(botID)
 	if err != nil {
 		return "", err
@@ -63,7 +68,11 @@ func (m *Manager) RunOnce(ctx context.Context, botID, name, prompt string, made 
 		made(c.ID)
 	}
 	c.mu.Lock()
+	c.unattended = true // nobody watches: the browser asks no one (see Unattended)
 	c.presetName = name // taken with the first message, as a branch's name is
+	if validModel(model) {
+		c.presetModel = model // the process starts with it, as a branch's does
+	}
 	c.mu.Unlock()
 	if _, err := c.Prompt(ctx, prompt, nil, false); err != nil {
 		return c.ID, err

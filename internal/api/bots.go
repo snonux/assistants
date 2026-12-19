@@ -107,6 +107,7 @@ func (s *Server) getBot(w http.ResponseWriter, r *http.Request) {
 // botPatch has a pointer per field: only what the client sent changes.
 type botPatch struct {
 	Name          *string   `json:"name"`
+	Role          *string   `json:"role"`
 	Persona       *string   `json:"persona"`
 	Model         *string   `json:"model"`
 	Thinking      *string   `json:"thinking"`
@@ -115,6 +116,31 @@ type botPatch struct {
 	Skills        *[]string `json:"skills"`
 	DisabledTools *[]string `json:"disabled_tools"`
 	Accent        *string   `json:"accent"`
+	browsingPatch
+}
+
+// browsingPatch is the patch of bots.Browsing: the browser switch, the
+// submit policy and the vault entries a bot may use.
+type browsingPatch struct {
+	Browser        *bool     `json:"browser"`
+	BrowserSubmit  *string   `json:"browser_submit"`
+	BrowserDomains *[]string `json:"browser_domains"`
+	Vault          *[]string `json:"vault"`
+}
+
+func (p *browsingPatch) apply(b *bots.Browsing) {
+	if p.Browser != nil {
+		b.Browser = *p.Browser
+	}
+	if p.BrowserSubmit != nil {
+		b.BrowserSubmit = *p.BrowserSubmit
+	}
+	if p.BrowserDomains != nil {
+		b.BrowserDomains = *p.BrowserDomains
+	}
+	if p.Vault != nil {
+		b.Vault = *p.Vault
+	}
 }
 
 func (p *botPatch) apply(b *bots.Bot) {
@@ -124,6 +150,7 @@ func (p *botPatch) apply(b *bots.Bot) {
 		}
 	}
 	set(&b.Name, p.Name)
+	set(&b.Role, p.Role)
 	set(&b.Persona, p.Persona)
 	set(&b.Model, p.Model)
 	set(&b.Thinking, p.Thinking)
@@ -140,6 +167,7 @@ func (p *botPatch) apply(b *bots.Bot) {
 	if p.DisabledTools != nil {
 		b.DisabledTools = *p.DisabledTools
 	}
+	p.browsingPatch.apply(&b.Browsing)
 }
 
 func (s *Server) patchBot(w http.ResponseWriter, r *http.Request) {
@@ -161,6 +189,10 @@ func (s *Server) patchBot(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("bot")
 	s.Chats.CloseBot(id)
+	if s.Browser != nil {
+		// Also the browser contexts of chats that are not live any more.
+		s.Browser.CloseBot(id)
+	}
 	// Listed before the delete: afterwards nothing says which chats the
 	// bot had, and their read marks would stay for good.
 	chats, _ := s.Sessions.List(id)

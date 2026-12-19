@@ -1,0 +1,8 @@
+navigation: [1] Home | [2] News | [3] Article | [4] About us | [5] Reports | [6] Write to us
+# Latest news
+## Storks return early to the Danube plain
+## Night trains to Varna resume in June
+## Old tram depot becomes a public library
+## Beekeepers report a record linden harvest
+## Mountain hut on Vihren reopens after repairs
+footer: [7] Imprint | [8] Privacy | [9] Terms | [10] Jobs

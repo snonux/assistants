@@ -95,6 +95,7 @@ type fakeBackend struct {
 	hits              []sessions.Hit
 	opens             []openCall
 	created           int
+	madeBots          []bots.Bot // what CreateBot was given
 	deleted, restored []string
 	models_set        []string
 	uploads           []string
@@ -113,6 +114,7 @@ type fakeBackend struct {
 	tempList      []client.TemporaryChat // GET /api/temporary
 	tempEndAlls   int                    // DELETE /api/temporary
 	fakeLevel3                           // schedules, the profile picture from a prompt (parity_helpers_test.go)
+	fakeLevel6                           // the browser's questions and the saved logins (level6_test.go)
 }
 
 func (b *fakeBackend) Settings() (client.Settings, error) { return b.settings, nil }

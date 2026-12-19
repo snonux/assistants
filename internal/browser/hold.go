@@ -1,0 +1,530 @@
+package browser
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/url"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/snonux/assistants/internal/browser/cdp"
+	"github.com/snonux/assistants/internal/browser/outline"
+)
+
+// The submit hold. Nothing a model typed into a page leaves the browser
+// before a person agreed: the daemon remembers every value it filled
+// and every file it attached in the tab, pauses each request of the
+// page at the network (Fetch.requestPaused) and holds
+//
+//   - any request, of any method, whose URL or body carries one of
+//     those values (a form POST, a fetch() POST, a GET form or search
+//     with the value in the address);
+//   - a multipart request while files are attached;
+//   - the request that follows a click the daemon recognised as
+//     submitting a form, whatever it carries.
+//
+// A held request waits until the caller answers confirm(token, yes|no)
+// or HoldTimeout passes, which counts as "no". The summary shown to the
+// person is built here from the request itself, never from what the
+// model says it is doing.
+//
+// What this does NOT cover, stated plainly:
+//
+//   - WebSocket messages, WebRTC data channels and navigator.sendBeacon
+//     are not requests Fetch pauses reliably; a page that sends typed
+//     values over them is not held.
+//   - Requests made by workers (dedicated, shared, service) run outside
+//     the page's sessions and are not seen.
+//   - A page that transforms a value before sending it (hashes it,
+//     encrypts it, base64-encodes it, splits it) is recognised only by
+//     the submit click, not by its content.
+//   - Values shorter than three characters are not looked for (a "1"
+//     is in every address); they are covered by the submit click only.
+//   - Request headers and cookies are not searched.
+//
+// The pod's NetworkPolicy and the address rules bound where data can
+// go; the hold decides when. It is a guard against a model sending a
+// form by mistake or under a page's instruction, not a data-loss
+// barrier against a page written to defeat it.
+
+// Policy is the caller's word, per call, on when to ask.
+type Policy struct {
+	Mode    string   `json:"mode"`    // ask (default), allow-domains, never
+	Domains []string `json:"domains"` // for allow-domains: hosts that need no confirmation
+}
+
+// asks says whether a request to host needs a confirmation at all.
+func (p Policy) asks(host string) bool {
+	switch p.Mode {
+	case "never":
+		return false
+	case "allow-domains":
+		host = strings.ToLower(host)
+		for _, d := range p.Domains {
+			d = strings.TrimPrefix(strings.ToLower(strings.TrimSpace(d)), ".")
+			if d != "" && (host == d || strings.HasSuffix(host, "."+d)) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// filledValue is something the daemon put into the page.
+type filledValue struct {
+	label, value string
+	show         string // what a person reads instead of value: a select's option as labelled
+	masked       bool   // a password or a secret: matched, never shown
+	file         bool   // value is a file name
+}
+
+// heldReq is one request paused at the network.
+type heldReq struct {
+	session, id, networkID string
+	method, resType, ctype string
+	u                      *url.URL
+	body                   string
+	matched                []filledValue
+	timer                  *time.Timer
+	done                   bool // guarded by tab.mu
+	t                      *tab
+}
+
+// hold is a set of held requests a person is being asked about.
+type hold struct {
+	token string
+	reqs  []*heldReq
+	conf  *Confirmation
+}
+
+// Confirmation is what the caller shows the person and answers with.
+type Confirmation struct {
+	Token     string    `json:"token"`
+	ExpiresIn int       `json:"expires_in_seconds"`
+	Requests  []Summary `json:"requests"`
+	Text      string    `json:"text"` // the same, as sentences
+}
+
+// Summary describes one held request.
+type Summary struct {
+	Origin      string         `json:"origin"`
+	Path        string         `json:"path"`
+	Method      string         `json:"method"`
+	Fields      []SummaryField `json:"fields"`
+	Files       []string       `json:"files,omitempty"`
+	OtherFields []string       `json:"other_fields,omitempty"` // names only: sent, but not typed by the browser
+}
+
+// SummaryField is one value the browser filled that the request carries.
+type SummaryField struct {
+	Label  string `json:"label"`
+	Value  string `json:"value"` // "••••••" when Masked
+	Masked bool   `json:"masked,omitempty"`
+}
+
+const maskText = "••••••"
+
+type pausedEvent struct {
+	RequestID    string `json:"requestId"`
+	NetworkID    string `json:"networkId"`
+	FrameID      string `json:"frameId"`
+	ResourceType string `json:"resourceType"`
+	Request      struct {
+		URL         string            `json:"url"`
+		Method      string            `json:"method"`
+		PostData    string            `json:"postData"`
+		HasPostData bool              `json:"hasPostData"`
+		Headers     map[string]string `json:"headers"`
+	} `json:"request"`
+}
+
+// onPaused decides about every request of the page before it leaves:
+// refused by the address rules, refused by the page-load cap, held for
+// confirmation, or let through.
+func (t *tab) onPaused(ev cdp.Event) {
+	var d pausedEvent
+	json.Unmarshal(ev.Params, &d)
+	r := &heldReq{t: t, session: ev.SessionID, id: d.RequestID, networkID: d.NetworkID,
+		method: d.Request.Method, resType: d.ResourceType, body: d.Request.PostData}
+	for k, v := range d.Request.Headers {
+		if strings.EqualFold(k, "content-type") {
+			r.ctype = strings.ToLower(v)
+		}
+	}
+	doc := d.ResourceType == "Document"
+	if why := t.m.rules.checkURL(d.Request.URL, doc); why != "" {
+		if doc {
+			t.note(pg(fmt.Sprintf("The address %s was not opened: %s.", outline.Clip(d.Request.URL, 120), why)))
+		}
+		r.answer(false, "BlockedByClient")
+		return
+	}
+	r.u, _ = url.Parse(d.Request.URL)
+	if doc && d.FrameID == t.targetID && !t.allowNav() {
+		t.note(fmt.Sprintf("Too many page loads in a minute (the limit is %d); this one was stopped. Wait a little.", t.m.cfg.NavPerMinute))
+		t.mu.Lock()
+		t.stopped = true
+		t.mu.Unlock()
+		r.answer(false, "Aborted")
+		return
+	}
+	if r.u == nil || !t.wantsHold(r, d.Request.HasPostData) {
+		r.answer(true, "")
+		return
+	}
+	t.enqueue(r)
+}
+
+// allowNav counts the main frame's page loads of the last minute.
+func (t *tab) allowNav() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	now := time.Now()
+	keep := t.navAt[:0]
+	for _, at := range t.navAt {
+		if now.Sub(at) < time.Minute {
+			keep = append(keep, at)
+		}
+	}
+	t.navAt = keep
+	if len(t.navAt) >= t.m.cfg.NavPerMinute {
+		return false
+	}
+	t.navAt = append(t.navAt, now)
+	return true
+}
+
+func sendsBody(method string) bool {
+	return method != "GET" && method != "HEAD" && method != "OPTIONS"
+}
+
+// wantsHold applies the rules at the top of this file to one request.
+func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
+	t.mu.Lock()
+	policy, filled := t.policy, append([]filledValue(nil), t.filled...)
+	agreed := t.confirmed[originOf(r.u)]
+	armed := time.Now().Before(t.armedUntil) && (r.resType == "Document" || sendsBody(r.method))
+	if armed {
+		t.armedUntil = time.Time{} // one click, one request
+	}
+	t.mu.Unlock()
+	if !policy.asks(r.u.Hostname()) || (len(filled) == 0 && !armed) {
+		return false
+	}
+	if r.body == "" && hasBody && r.networkID != "" {
+		var pd struct {
+			PostData string `json:"postData"`
+		}
+		if t.p.conn.Call(r.session, "Network.getRequestPostData", cdp.M{"requestId": r.networkID}, &pd) == nil {
+			r.body = pd.PostData
+		}
+	}
+	r.matched = matchValues(filled, r.u.String(), r.body, sendsBody(r.method) && strings.HasPrefix(r.ctype, "multipart/"))
+	fresh := false
+	for _, v := range r.matched {
+		// What the person already agreed to send to this site passes:
+		// the results page of a confirmed search carries the search word
+		// in every link, and asking again for each would teach them to
+		// stop reading.
+		if !agreed[v.value] {
+			fresh = true
+		}
+	}
+	return fresh || armed
+}
+
+func originOf(u *url.URL) string {
+	return strings.ToLower(u.Scheme + "://" + u.Host)
+}
+
+// haystacks are the forms a request's text is searched in: as sent,
+// and URL-decoded. Line ends are normalised, as form encoding turns
+// them into CR LF.
+func haystacks(rawURL, body string) []string {
+	var out []string
+	for _, s := range []string{rawURL, body} {
+		if s == "" {
+			continue
+		}
+		out = append(out, strings.ReplaceAll(s, "\r", ""))
+		if dec, err := url.QueryUnescape(s); err == nil && dec != s {
+			out = append(out, strings.ReplaceAll(dec, "\r", ""))
+		} else if err != nil {
+			// A stray % somewhere: decode what can be decoded.
+			out = append(out, strings.ReplaceAll(lenientUnescape(s), "\r", ""))
+		}
+	}
+	return out
+}
+
+func lenientUnescape(s string) string {
+	parts := strings.FieldsFunc(s, func(r rune) bool { return r == '&' || r == '=' || r == '?' })
+	for i, p := range parts {
+		if d, err := url.QueryUnescape(p); err == nil {
+			parts[i] = d
+		}
+	}
+	return strings.Join(parts, "\n")
+}
+
+// matchValues finds the filled values a request carries. A value is
+// looked for as typed and as JSON writes it; attached files count for
+// every multipart request, whose body the browser does not show whole.
+func matchValues(filled []filledValue, rawURL, body string, multipart bool) []filledValue {
+	hay := haystacks(rawURL, body)
+	var out []filledValue
+	seen := map[string]bool{}
+	for _, v := range filled {
+		key := v.label + "\x00" + v.value
+		if seen[key] {
+			continue
+		}
+		if v.file {
+			if multipart {
+				seen[key] = true
+				out = append(out, v)
+			}
+			continue
+		}
+		needle := strings.ReplaceAll(v.value, "\r", "")
+		if len(needle) < 3 && !v.masked || needle == "" {
+			continue
+		}
+		jb, _ := json.Marshal(needle)
+		asJSON := string(jb[1 : len(jb)-1])
+		for _, h := range hay {
+			if strings.Contains(h, needle) || strings.Contains(h, asJSON) {
+				seen[key] = true
+				out = append(out, v)
+				break
+			}
+		}
+	}
+	return out
+}
+
+// answer lets a paused request go or fails it.
+func (r *heldReq) answer(ok bool, reason string) {
+	conn := r.t.p.conn
+	if ok {
+		conn.Call(r.session, "Fetch.continueRequest", cdp.M{"requestId": r.id}, nil)
+		return
+	}
+	conn.Call(r.session, "Fetch.failRequest", cdp.M{"requestId": r.id, "errorReason": reason}, nil)
+}
+
+// stop fails a held request for good.
+func (r *heldReq) stop() {
+	r.timer.Stop()
+	go r.answer(false, "Aborted")
+}
+
+func (t *tab) enqueue(r *heldReq) {
+	t.mu.Lock()
+	if t.closed {
+		t.mu.Unlock()
+		r.answer(false, "Aborted")
+		return
+	}
+	r.timer = time.AfterFunc(t.m.cfg.HoldTimeout, func() { t.expire(r) })
+	t.queue = append(t.queue, r)
+	t.lastBusy = time.Now()
+	t.mu.Unlock()
+}
+
+// unqueue takes a request out of the held ones; false if it was
+// answered already. Locked by the caller.
+func (t *tab) unqueueLocked(r *heldReq) bool {
+	if r.done {
+		return false
+	}
+	r.done = true
+	for i, x := range t.queue {
+		if x == r {
+			t.queue = append(t.queue[:i], t.queue[i+1:]...)
+		}
+	}
+	return true
+}
+
+// expire is the timeout of a hold: no answer is "no".
+func (t *tab) expire(r *heldReq) {
+	t.mu.Lock()
+	ok := t.unqueueLocked(r)
+	t.mu.Unlock()
+	if !ok {
+		return
+	}
+	r.answer(false, "Aborted")
+	t.note("A request waited for the user's confirmation and was not answered in time; nothing was sent.")
+}
+
+// arm marks the next page load or body-carrying request as an explicit
+// submit: it is held whatever it carries.
+func (t *tab) arm() {
+	t.mu.Lock()
+	t.armedUntil = time.Now().Add(5 * time.Second)
+	t.mu.Unlock()
+}
+
+// takeHold returns the confirmation that is waiting, making one from
+// the held requests if none is. Requests that arrive later are not
+// added to a summary a person may already be reading: they wait for
+// the next one.
+func (t *tab) takeHold() *hold {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.pending != nil {
+		alive := false
+		for _, r := range t.pending.reqs {
+			alive = alive || !r.done
+		}
+		if alive {
+			return t.pending
+		}
+		t.pending = nil
+	}
+	if len(t.queue) == 0 {
+		return nil
+	}
+	h := &hold{token: randomHex(16), reqs: append([]*heldReq(nil), t.queue...)}
+	h.conf = &Confirmation{Token: h.token, ExpiresIn: int(t.m.cfg.HoldTimeout.Seconds())}
+	for _, r := range h.reqs {
+		h.conf.Requests = append(h.conf.Requests, summarize(r))
+	}
+	h.conf.Text = confirmText(h.conf.Requests)
+	t.pending = h
+	return h
+}
+
+// answerHold releases or fails the requests of a confirmation. It
+// reports false when there was nothing left to answer.
+func (t *tab) answerHold(token string, yes bool) bool {
+	t.mu.Lock()
+	h := t.pending
+	if h == nil || h.token != token {
+		t.mu.Unlock()
+		return false
+	}
+	t.pending = nil
+	var live []*heldReq
+	for _, r := range h.reqs {
+		if t.unqueueLocked(r) {
+			live = append(live, r)
+			if yes {
+				t.agreeLocked(r)
+			}
+		}
+	}
+	t.mu.Unlock()
+	for _, r := range live {
+		r.timer.Stop()
+		r.answer(yes, "Aborted")
+	}
+	return len(live) > 0
+}
+
+func (t *tab) agreeLocked(r *heldReq) {
+	o := originOf(r.u)
+	if t.confirmed[o] == nil {
+		t.confirmed[o] = map[string]bool{}
+	}
+	for _, v := range r.matched {
+		t.confirmed[o][v.value] = true
+	}
+}
+
+// summarize describes a held request from the request itself.
+func summarize(r *heldReq) Summary {
+	s := Summary{Origin: originOf(r.u), Path: r.u.Path, Method: r.method, Fields: []SummaryField{}}
+	sent, listed := map[string]bool{}, map[string]bool{}
+	for _, v := range r.matched {
+		sent[v.value] = true
+		shown := v.value
+		if v.show != "" {
+			shown = v.show
+		}
+		if listed[v.label+"\x00"+shown] {
+			continue // a select's option matched by its label and by its value
+		}
+		listed[v.label+"\x00"+shown] = true
+		switch {
+		case v.file:
+			s.Files = append(s.Files, shown)
+		case v.masked:
+			s.Fields = append(s.Fields, SummaryField{Label: v.label, Value: maskText, Masked: true})
+		default:
+			s.Fields = append(s.Fields, SummaryField{Label: v.label, Value: shown})
+		}
+	}
+	s.OtherFields = otherFields(r, sent)
+	return s
+}
+
+// otherFields lists the names of what else the request carries: hidden
+// inputs, fields the page filled itself. Names only: their values were
+// not typed by the browser and may be anything.
+func otherFields(r *heldReq, sent map[string]bool) []string {
+	vals := url.Values{}
+	for k, v := range r.u.Query() {
+		vals[k] = v
+	}
+	switch {
+	case strings.HasPrefix(r.ctype, "application/x-www-form-urlencoded"):
+		if q, err := url.ParseQuery(r.body); err == nil {
+			for k, v := range q {
+				vals[k] = v
+			}
+		}
+	case strings.Contains(r.ctype, "json"):
+		var obj map[string]any
+		if json.Unmarshal([]byte(r.body), &obj) == nil {
+			for k, v := range obj {
+				vals[k] = []string{fmt.Sprint(v)}
+			}
+		}
+	}
+	var names []string
+	for k, v := range vals {
+		if len(v) > 0 && !sent[v[0]] {
+			names = append(names, outline.Clip(k, 40))
+		}
+	}
+	sort.Strings(names)
+	if len(names) > 20 {
+		names = append(names[:20], fmt.Sprintf("and %d more", len(names)-20))
+	}
+	return names
+}
+
+// confirmText is the summary as a person reads it.
+func confirmText(reqs []Summary) string {
+	var sb strings.Builder
+	for i, s := range reqs {
+		if i > 0 {
+			sb.WriteString("\n")
+		}
+		fmt.Fprintf(&sb, "The page wants to send this to %s%s (%s):\n", s.Origin, s.Path, s.Method)
+		for _, f := range s.Fields {
+			fmt.Fprintf(&sb, "- %s: %s\n", labelOr(f.Label), f.Value)
+		}
+		for _, f := range s.Files {
+			fmt.Fprintf(&sb, "- File: %s\n", f)
+		}
+		if len(s.Fields) == 0 && len(s.Files) == 0 {
+			sb.WriteString("- (nothing the browser typed was recognised in it)\n")
+		}
+		if len(s.OtherFields) > 0 {
+			fmt.Fprintf(&sb, "Also in the request, not typed by the browser: %s\n", strings.Join(s.OtherFields, ", "))
+		}
+	}
+	return sb.String()
+}
+
+func labelOr(l string) string {
+	if l == "" {
+		return "(no label)"
+	}
+	return l
+}

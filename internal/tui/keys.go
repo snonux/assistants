@@ -40,6 +40,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if cmd, open := m.overlayKey(msg); open {
 		return m, cmd
 	}
+	if cmd, handled := m.confirmCardKey(msg); handled {
+		return m, cmd // the browser's question has the keyboard until it is answered
+	}
 	if cmd, handled := m.modalKey(typed); handled {
 		return m, cmd
 	}
@@ -325,8 +328,15 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 
 // localCommand handles the slash commands that never reach the server.
 func (m *Model) localCommand(text string) (tea.Cmd, bool) {
-	name, arg, _ := strings.Cut(text, " ")
+	typed, arg, _ := strings.Cut(text, " ")
 	arg = strings.TrimSpace(arg)
+	spec, ok := findCommand(strings.TrimPrefix(typed, "/"))
+	if !ok || !strings.HasPrefix(typed, "/") {
+		return nil, false
+	}
+	// The command's own name from here on: "/delete" is "/clear". Only
+	// the tasks keep the word that was typed, for their usage line.
+	name := "/" + spec.name
 	switch name {
 	case "/new":
 		return m.openChat(m.botID, ""), true
@@ -355,11 +365,11 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 		return m.editComposer(), true
 	case "/save", "/open", "/view", "/speak", "/export", "/share", "/shares":
 		return m.outputCommand(name, arg), true
-	case "/schedules":
-		return m.schedulesCommand(arg), true
+	case "/tasks":
+		return m.schedulesCommand(typed, arg), true
 	case "/temp", "/end", "/clear", "/undo":
 		return m.lifeCommand(name, arg), true
-	case "/quit", "/exit":
+	case "/quit":
 		return m.quit(), true
 	case "/attach":
 		if arg == "" {
@@ -367,7 +377,7 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 		}
 		return m.attach(expandHome(arg)), true
 	}
-	return nil, false
+	return m.appCommand(spec.name, arg)
 }
 
 // lifeCommand is the commands that begin or end a chat: a temporary

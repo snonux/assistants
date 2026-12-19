@@ -185,12 +185,64 @@ func (s *Store) Open(id string) (*Upload, []byte, error) {
 	return up, data, nil
 }
 
+// AttachFor is Attach for a chat of one bot. Every bot runs as a Linux
+// user of its own and cannot read the uploads as they were sent (they
+// are the runner's, and stay as they were sent whatever a bot does).
+// So what is attached to a bot's chat is first copied into that bot's
+// directory, to bots/<bot>/uploads/<id>/, written by the runner as the
+// bot; the note in the prompt names the copy. Attaching the same file
+// to another bot's chat gives that bot a copy of its own.
+func (s *Store) AttachFor(botID string) func(text string, ids []string, vision bool) (string, []pirpc.Image, error) {
+	return func(text string, ids []string, vision bool) (string, []pirpc.Image, error) {
+		own := path.Join("bots", botID)
+		for _, id := range ids {
+			if err := s.give(own, id); err != nil {
+				return "", nil, err
+			}
+		}
+		return s.attach(path.Join(s.agentHome, own), text, ids, vision)
+	}
+}
+
+// give copies an upload, and the text extracted from it, into the
+// directory own. A copy that is there is not made again.
+func (s *Store) give(own, id string) error {
+	name, hasText, err := s.find(id)
+	if err != nil {
+		return err
+	}
+	names := []string{name}
+	if hasText {
+		names = append(names, name+textSuffix)
+	}
+	for _, n := range names {
+		rel := path.Join("uploads", id, n)
+		data, err := s.read(rel)
+		if err != nil {
+			return err
+		}
+		if st, err := s.root.Stat(path.Join(own, rel)); err == nil && st.Size() == int64(len(data)) {
+			continue
+		}
+		if err := s.home.Write(path.Join(own, rel), data); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // Attach turns attachment ids into the prompt pi gets: the user's text
 // with a note that names each file, plus the images inline. A model
 // without vision gets no image and is told so: it would otherwise
 // describe a picture it never saw. The note's format is parsed again by
 // sessions.Lean, which gives it to the clients as data.
 func (s *Store) Attach(text string, ids []string, vision bool) (string, []pirpc.Image, error) {
+	return s.attach(s.agentHome, text, ids, vision)
+}
+
+// attach is Attach with the directory the bot finds the files in: the
+// one that holds "uploads".
+func (s *Store) attach(dir, text string, ids []string, vision bool) (string, []pirpc.Image, error) {
 	var notes []string
 	var images []pirpc.Image
 	inline := 0
@@ -200,7 +252,7 @@ func (s *Store) Attach(text string, ids []string, vision bool) (string, []pirpc.
 			return "", nil, err
 		}
 		rel := path.Join("uploads", id, name)
-		full := path.Join(s.agentHome, rel)
+		full := path.Join(dir, rel)
 		data, err := s.read(rel)
 		if err != nil {
 			return "", nil, err

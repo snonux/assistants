@@ -16,6 +16,7 @@ import '../models/server_info.dart';
 import '../net/api.dart';
 import '../net/transport.dart';
 import '../notify/answers.dart';
+import '../notify/confirm.dart';
 import '../offline/background.dart';
 import '../offline/queue.dart';
 import '../offline/runner.dart';
@@ -28,6 +29,7 @@ import '../platform/share_intake.dart';
 import '../platform/speech.dart';
 import '../platform/tts.dart';
 import '../storage/store.dart';
+import '../ui/themes.dart';
 
 /// Overridden in main() with the loaded store.
 final storeProvider = Provider<SettingsStore>((ref) => throw UnimplementedError());
@@ -87,6 +89,13 @@ final level3Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.le
 
 /// The server has what API level 4 added: temporary chats.
 final level4Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level4 ?? false);
+
+/// The server has what API level 5 added: a model for a scheduled task
+/// and the history of its runs.
+final level5Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level5 ?? false);
+
+/// The server has what API level 6 added: the browser's questions.
+final level6Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level6 ?? false);
 
 /// A temporary chat can be made right now (`temporary` of /api/info).
 /// While it is false the entry is shown as unavailable; a create then
@@ -159,6 +168,15 @@ final notificationGateProvider = Provider<NotificationGate>((ref) => const NoNot
 /// What was notified and what is on screen of it (lib/notify).
 final answerNotifierProvider = Provider<AnswerNotifier>(
     (ref) => AnswerNotifier(ref.watch(storeProvider).prefs, ref.watch(notePlatformProvider)));
+
+/// Which chats wait for an answer to the browser's question, and the
+/// notification for one that arrives behind another app (a
+/// [ChangeNotifier]: the lists listen to it).
+final confirmNotesProvider = Provider<ConfirmNotes>((ref) {
+  final notes = ConfirmNotes(ref.watch(notePlatformProvider));
+  ref.onDispose(notes.dispose);
+  return notes;
+});
 
 /// "Check for new answers in the background" and "Show message text in
 /// notifications", with whether the app may notify at all.
@@ -281,6 +299,7 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     await ref.read(queueProvider).clear();
     // The temporary chats too: they are out of reach from here on.
     ref.read(tempChatsProvider).clear();
+    ref.read(confirmNotesProvider).clear();
     // And so were the notifications and what was remembered of them.
     await ref.read(answerNotifierProvider).reset();
     await ref.read(storeProvider).forget();
@@ -289,6 +308,20 @@ class ServerNotifier extends Notifier<ServerSettings?> {
 }
 
 final serverProvider = NotifierProvider<ServerNotifier, ServerSettings?>(ServerNotifier.new);
+
+/// The person's settings as the server keeps them (GET /api/settings),
+/// read once for every server the app connects to: the editor keys and
+/// the theme both come from this one answer. Null when it cannot be
+/// read (no network, a server without the route).
+final serverSettingsProvider = FutureProvider<Json?>((ref) async {
+  final api = ref.watch(apiProvider);
+  if (api == null) return null;
+  try {
+    return await api.settings();
+  } on ApiException {
+    return null;
+  }
+});
 
 /// The "Editor keys" setting; a change applies to open fields at once.
 ///
@@ -314,12 +347,7 @@ class EditorKeysNotifier extends Notifier<EditorKeys> {
   /// server without the route, a value this app does not know) leaves
   /// the local one.
   Future<void> _load(ApiClient api, int changes) async {
-    final EditorKeys? keys;
-    try {
-      keys = editorKeysNamed((await api.settings())['editor_keys']);
-    } on ApiException {
-      return;
-    }
+    final keys = editorKeysNamed((await ref.read(serverSettingsProvider.future))?['editor_keys']);
     if (keys == null || !ref.mounted || changes != _changes || ref.read(apiProvider) != api) return;
     state = keys;
     await ref.read(storeProvider).setEditorKeys(keys);
@@ -344,6 +372,57 @@ class EditorKeysNotifier extends Notifier<EditorKeys> {
 }
 
 final editorKeysProvider = NotifierProvider<EditorKeysNotifier, EditorKeys>(EditorKeysNotifier.new);
+
+/// The theme the app wears. It follows the person the way the editor
+/// keys do: the server keeps it (/api/settings: theme, theme_light,
+/// theme_dark), so that the web UI and the phone wear the same; the
+/// phone's copy is what is worn until the server has answered, and all
+/// there is with a server before 0.4.4 (which refuses a named theme:
+/// the choice then stays on this phone).
+class ThemeNotifier extends Notifier<ThemeChoice> {
+  int _changes = 0;
+
+  @override
+  ThemeChoice build() {
+    final api = ref.watch(apiProvider);
+    if (api != null) unawaited(_load(api, _changes));
+    final n = ref.read(storeProvider).themeNames();
+    return ThemeChoice.from(n[0], n[1], n[2]);
+  }
+
+  Future<void> _load(ApiClient api, int changes) async {
+    final s = await ref.read(serverSettingsProvider.future);
+    // An older server has no theme_light: its "light" or "dark" is all it knows, and a named theme chosen here stays.
+    if (s == null || s['theme_light'] == null) return;
+    if (!ref.mounted || changes != _changes || ref.read(apiProvider) != api) return;
+    final choice = ThemeChoice.from(s['theme'], s['theme_light'], s['theme_dark']);
+    state = choice;
+    await ref.read(storeProvider).setThemeNames(choice.toJson());
+  }
+
+  /// Wears [choice] without keeping it: the picker's preview.
+  void preview(ThemeChoice choice) => state = choice;
+
+  /// Wears [choice] and keeps it, on the phone and on the server.
+  /// Returns what went wrong on the server, or null; the phone keeps
+  /// the choice either way.
+  Future<String?> set(ThemeChoice choice) async {
+    _changes++;
+    state = choice;
+    await ref.read(storeProvider).setThemeNames(choice.toJson());
+    final api = ref.read(apiProvider);
+    if (api == null) return null;
+    try {
+      await api.putSettings(choice.toJson());
+    } on ApiException catch (e) {
+      // No route, or a server that does not know the theme (before 0.4.4): this phone's alone.
+      return e.kind == ApiFailure.notFound || e.status == 400 ? null : e.message;
+    }
+    return null;
+  }
+}
+
+final themeProvider = NotifierProvider<ThemeNotifier, ThemeChoice>(ThemeNotifier.new);
 
 /// The API of the configured server; null before setup.
 final apiProvider = Provider<ApiClient?>((ref) {

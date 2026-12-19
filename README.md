@@ -98,6 +98,11 @@ front of it is possible and works with all clients, but not needed.
 
 ## Clients
 
+All three clients have the same slash commands, the same themes and
+the same way of naming a bot ("Dr. Lagos · Nutritionist": its name,
+and its optional role). The commands and the themes are listed in
+[docs/commands.md](docs/commands.md).
+
 **Web.** Open the server's address and sign in with the password. Bots on
 the left, their chats below, the conversation on the right; on a phone
 one pane at a time. Attach files by button, paste or drag and drop; type
@@ -128,16 +133,22 @@ picture…" makes a profile picture from a prompt, suggested from the
 bot's name and persona: Generate, look at the preview, try again or
 use it. The usage line counts the day's pictures ("3 of 20 pictures").
 
-*Scheduled tasks.* "Scheduled tasks" in a chat's menu (and in the bot
-editor) lists the bot's tasks; the same in the side panel's foot lists
-those of all bots. A task is a message the bot is sent daily at a
+*Scheduled tasks.* `/tasks` in a chat (also `/scheduled`, `/cron`), or
+"Scheduled tasks" in a chat's menu and in the bot editor, lists the
+bot's tasks, with a switch to those of all bots (`/tasks all`, or the
+link in the side panel's foot). A task is a message the bot is sent daily at a
 time, on chosen days of the week, every N hours or once; clock times
 are in the server's time zone, which the page names. Each task shows
 its rule, the next run, how the last run went with a link to its chat,
 a switch, "Run now", Edit and Delete; one the server switched off says
 why ("Switched off after three failures", "Done"). Every run is a new
 chat: it has a small clock in the chat list and "From the scheduled
-task …" under its head.
+task …" under its head. A task runs with the model its bot has at that
+time, unless its editor names one ("Bot's default (currently …)" is the
+first entry); when that model is gone from the server the run fails
+and says so, rather than answering with another. "Past runs" lists the
+last 50 runs of a task: when, how it went, the model, how long it
+took, and the chat.
 
 *Files and deep research.* A file the bot wrote for you (a report, a
 list) is a chip under its answer; it opens in the bot's files page,
@@ -215,13 +226,23 @@ does the same and completes its levels. A change leaves a quiet line in
 the conversation ("Thinking: low"). The bot's own level, which new chats
 start with, is in its profile.
 
-*Budget and theme.* The sidebar's foot shows today's requests and
-tokens against the day's caps, in amber from 80 % of either, and has a
-choice of theme: System, Light or Dark, kept on the server like the
-editor keys (the browser keeps a copy to start with, so the page does
-not flash in the other theme).
+*Menu and commands.* The sidebar holds the bots, the open bot's chats
+with their search, and "New chat". Everything else is in the menu at
+its top (☰), in three groups (This bot, All bots, App), each entry with
+its slash command and its shortcut; the arrow keys, Home, End and a
+letter move in it, Escape closes it. Every entry is also a command of
+the message box: `/settings`, `/newbot`, `/theme`, `/keys vi`, `/help`
+for all of them ([docs/commands.md](docs/commands.md)).
 
-*Editor keys.* The sidebar's foot has a choice of Standard, Vi or Helix
+*Budget and theme.* The sidebar's foot shows today's requests and
+tokens against the day's caps, in amber from 80 % of either. `/theme`
+(or "Theme…" in the menu) chooses the colours: System, Light, Dark, or
+one of the named themes (Solarized, Cyber, Retro Future, Paper, …),
+with a preview while you move through the list. The choice is kept on
+the server like the editor keys (the browser keeps a copy to start
+with, so the page does not flash in the other theme).
+
+*Editor keys.* `/keys` (or "Editor keys…" in the menu) has a choice of Standard, Vi or Helix
 keys for the message box and the persona, memory, skill and prompt
 editors. The choice is kept on the server, so it is the same in every
 browser and device after signing in (the browser keeps a copy to start
@@ -249,11 +270,17 @@ assistants memory Ada                 # --edit opens $EDITOR
 assistants memory Ada --new family --about "who is who"   # file + index line; --rm removes both
 assistants bots list
 assistants bots create Chef --model provider/id --thinking low --tools noshell
+assistants bots create "Dr. Lagos" --role Nutritionist   # the role is shown beside the name; bots edit … --role "" clears it
+assistants models                     # the models, with where each is hosted
+assistants bots create Chef --avatar chef.png      # or --avatar-prompt "a friendly cook" (--yes: without asking)
 assistants bots edit Chef --persona   # in $EDITOR; also duplicate, delete, avatar
 assistants bots edit Chef --images    # the bot may make pictures (--no-images: not)
 assistants bots avatar Chef --generate "a friendly cook, flat colours"   # preview, then "Use this picture?"; --yes
 assistants schedules                  # the scheduled tasks of all bots (schedules Ada: one bot's; --json)
 assistants schedules add Ada --title "Morning news" --rule "daily 07:30" What happened overnight?
+assistants schedules add Ada --rule "every 6 hours" --model ollama-cloud/kimi-k3:cloud Check the feeds   # its own model
+assistants schedules edit Ada "Morning news" --model ""   # back to the bot's model; also --title, --rule, --keep, --prompt
+assistants schedules runs Ada "Morning news"   # its past runs: when, result, model, duration, chat (--json)
 assistants schedules run Ada "Morning news"   # run it now and wait; also on, off, rm (by id or title)
 assistants skills list                # and prompts: list, show, edit, rm
 assistants files bots                 # what the bots wrote; -o saves a file
@@ -269,10 +296,14 @@ assistants logout                     # forget the stored password
 ```
 
 The chat does what the web UI does, with keys and commands (`?` lists
-them): `/bot` edits the open bot field by field (`/bot new <name>`,
-`duplicate`, `delete`, `avatar <picture>`), Alt-M or `/model` picks a
-model from a list that says what each can do and why one is
-unavailable, `/thinking <level>` sets how much the model reasons,
+them, `/help` lists every command): `/settings` (or `/bot edit`) edits
+the open bot field by field, `/bot [name]` switches to another bot by
+its name or role (`/bot new [name]`
+opens the same rows for a bot to be, picture included, and makes it
+with "Create bot"; `duplicate`, `delete`, `avatar <picture>`), Alt-M or `/model` picks a
+model from a list that says where each is hosted, what it can do and
+why one is unavailable, `/theme` chooses the colours (kept in
+`config.toml`; the default is the terminal's own), `/thinking <level>` sets how much the model reasons,
 `/skills`, `/prompts`, `/mem` and `/files` open the lists the web UI
 has pages for. `/mem` lists the bot's memory files (`n` adds a topic
 with its line in the index, `d` deletes one and its line) and Enter
@@ -326,16 +357,20 @@ chat, or watching the answer arrive, marks it read for all clients.
 providers report it. All of this needs a server of 0.4.0; an older one
 is said to be too old.
 
-`/schedules` lists the open bot's scheduled tasks (`/schedules all`:
-every bot's): a prompt the bot gets at set times, each run a new chat
+`/tasks` (also `/schedules`, `/scheduled`, `/cron`) lists the open
+bot's scheduled tasks (`/tasks all`: every bot's; `a` in the list
+switches between the two): a prompt the bot gets at set times, each run a new chat
 that turns up unread, with a clock (`◷`) in the sidebar and in Ctrl-K
 and "From the scheduled task …" at its top. A row has the rule in the
 server's words, the next run in the server's time zone and how the
 last run went; Enter edits the task, `n` makes one, Space switches it
 on or off, `r` runs it now (the list is asked until the run is over),
-`d` deletes it and `o` opens the chat of the last run. The editor is a
+`d` deletes it, `o` opens the chat of the last run and `h` lists its
+past runs (Enter there opens a run's chat). The editor is a
 form like the bot's: title, prompt (a line, or Ctrl-E for `$EDITOR` and
-several lines), when, and how many result chats to keep. When is typed
+several lines), when, the model ("Bot's default (currently …)" first:
+whatever the bot has when the task runs), and how many result chats to
+keep. When is typed
 in words, `daily 07:30`, `weekdays mon,wed 07:30` (without days: Monday
 to Friday), `every 6 hours`, `once 2026-12-24 18:00`; what cannot be
 read is asked for again with the reason. `assistants schedules` takes
@@ -404,8 +439,9 @@ or a web page sends is stripped of terminal control sequences before it
 is printed.
 
 `ask` writes only the answer to stdout, so it pipes. Exit codes: 0 ok,
-1 failed, 2 usage, 3 not signed in, 4 unreachable, 124 timeout,
-130 interrupted.
+1 failed, 2 usage, 3 not signed in, 4 unreachable, 5 a confirmation
+(send a form, sign in) waited and nobody answered in time (the answer
+is still printed), 124 timeout, 130 interrupted.
 
 **Android.** `assistants-android/` is a Flutter app: bots, chats, photos
 from the camera, sharing into a bot from other apps, voice input. See
@@ -428,8 +464,13 @@ updated with the image.
 
 ## Models
 
-`agent/pi/models.json` lists the models; the picker shows which see
-images, which think, and which have no API key on this server. A model
+`agent/pi/models.json` lists the models; every model selector says
+where a model is hosted, in the row and for the chosen one ("gemma4
+31B · Ollama API", "… · OpenRouter API, paced like a Mac Studio M5 Max
+64GB" for a simulated one), and shows which see
+images, which think, and which have no API key on this server. The
+server makes those words (`host` in `GET /api/models`), so a further
+host needs no change in a client. A model
 without vision is told that it cannot see an attached picture, instead
 of guessing.
 
@@ -453,6 +494,9 @@ Environment of the server container:
 | `ASSISTANTS_SHARES` | on | `off`: no public share links (`/s/…` answers 404) |
 | `ASSISTANTS_PUBLIC_URL` | (none) | the address other people reach the server at; share links are made with it. Without it a link uses the address of the client that made it |
 | `ASSISTANTS_DEBUG_REQUESTS` | (off) | a directory the proxy writes every model request to (whole conversations): for debugging what is sent, e.g. whether prompt caches can hit |
+| `ASSISTANTS_BROWSER_URL` | (none) | where the browser daemon is (`http://host:8090`; it runs in a pod of its own with one Chromium per bot; its caps are measured for the chart's 2Gi memory limit, see [docs/browserd.md](docs/browserd.md)). Without it the server has no browser and says so in `/api/info` |
+| `ASSISTANTS_BROWSER_TOKEN` | (none) | the token the browser daemon was started with, 32 characters or more. Server container only: never in the agent container |
+| `ASSISTANTS_VAULT_KEY` | (generated) | the key the saved logins are encrypted with. Unset: the server makes one and keeps it in `<config>/state/vault.key`, on the same volume as the vault. That keeps the passwords from the bots (they cannot read either file) but not from whoever holds a copy of the volume; set the variable from a Secret to keep the key off the volume. A changed or lost key means the saved logins cannot be read any more |
 | `ASSISTANTS_TEMP_TTL_MINUTES` | 60 | how long a temporary chat lives after the last thing said in it |
 | `ASSISTANTS_TEMP_MAX_CHATS` | 5 | temporary chats open at a time (1 to 50); one more is refused with 429 |
 | `ASSISTANTS_TEMP` | `/run/assistants-temp` | the memory-only scratch volume of the temporary chats, mounted in both containers (set it in both). Without it, or when it is not memory, the server makes no temporary chats and says why |
@@ -467,10 +511,18 @@ Environment of the server container:
 
 ```sh
 just test          # Go, web and chart tests, lint
-just run           # the local pod
-just e2e-local     # chats, memory, stop, resume, and the security checks, with a real model
+just run           # the local pod: the server, the agent container and the browser pod
+just e2e-local     # chats, memory, stop and resume, with a real model
+just e2e-security  # what a bot cannot reach of another bot, the server or the browser pod
 just e2e-web       # the web UI in headless Chrome
+just browser-accept # the browser tool through a real bot, with small models
 just android-test
+```
+
+Three more run tests where they need real privileges or the shipped
+software: `just runner-test` (one Linux user per bot, in the agent image),
+`just browser-test` (the browser daemon with its Chromium and sandbox) and
+`just android-e2e` (the Android app against the local pod).
 ```
 
 The API all three clients use is in [docs/API.md](docs/API.md).

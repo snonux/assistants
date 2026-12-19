@@ -13,6 +13,13 @@
   `internal/safefile` every server read of the home; `internal/daemon` the
   server's wiring; `internal/shares` public share links; `internal/speech`
   the read-aloud text rules (shared fixture in `testdata/`).
+- `cmd/assistants-browserd`, `internal/browser`: the browser daemon of
+  the browser pod (`docs/browserd.md`, `image/browser.Dockerfile`);
+  `internal/browser/fixture` is its test site, `e2e/browsertasks` the
+  small-model check. `internal/browse` is the server's side of it (the
+  forwarder, the confirmations, the files, the vault login);
+  `internal/vault` the saved logins; `e2e/botrun` drives a bot for the
+  browser checks.
 - `internal/client`, `internal/cli`, `internal/tui`: the terminal client.
 - `web/src` TypeScript (no framework, no bundler; `tsc` to `web/dist`),
   `web/static` page and styles, `web/test` node tests.
@@ -23,6 +30,10 @@
 - `e2e/`: Go tests behind the `e2e` build tag, and the browser check.
 - `docs/`: `API.md` (the clients' contract) and `design.md` (why it is
   built this way). New documents go there, not into the root.
+- `testdata/`: what the three clients share and are tested against:
+  `commands.json` (the slash commands, see `docs/commands.md`),
+  `themes.json` (the themes; `internal/themes` is the Go side),
+  `speech_cases.json`. Change a file and the three tables together.
 
 ## Rules
 
@@ -45,3 +56,10 @@
 `just test` before every commit. `just run && just e2e-local && just
 e2e-web` for anything that touches chats, the stream or the web UI
 (needs an API key in the environment and talks to a real model).
+
+`just test` runs nothing privileged. After a change to `internal/runner`
+run `just runner-test` (bots under real uids, in the agent image); after
+one to `internal/browser` run `just browser-test` (the image's Chromium
+under the pod's restrictions) and `just browser-accept` (the tool
+through a real bot). They need the images, so they are not part of
+`just test`.

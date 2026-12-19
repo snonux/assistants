@@ -221,7 +221,7 @@ function fillVoices(select: HTMLSelectElement): void {
 	if (select.value !== speechPrefs.voice) select.value = ""; // the chosen voice is not on this device
 }
 
-// speechToggle is the checkbox "Read answers aloud" for the sidebar's foot.
+// speechToggle is the checkbox "Read answers aloud" of the dialog below.
 export function speechToggle(): HTMLInputElement {
 	const box = h("input", { type: "checkbox", class: "speak-toggle", "aria-label": "Read answers aloud" });
 	box.checked = speechPrefs.on;
@@ -232,7 +232,8 @@ export function speechToggle(): HTMLInputElement {
 	return box;
 }
 
-// speechDialog: the voice and the speed, with a sentence to try them.
+// speechDialog: the switch, the voice and the speed, with a sentence
+// to try them (the menu's "Read answers aloud…" and /speak).
 export function speechDialog(): void {
 	const voice = h("select", { class: "speak-voice", "aria-label": "Voice" });
 	fillVoices(voice);
@@ -247,6 +248,7 @@ export function speechDialog(): void {
 	const dialog = h("dialog", { class: "speech-settings", "aria-label": "Voice for reading aloud" });
 	const close = () => { speechSynthesis.removeEventListener("voiceschanged", filled); speaker.stop(); dialog.remove(); };
 	dialog.append(h("h2", {}, "Reading aloud"),
+		h("label", { class: "speak-row" }, speechToggle(), " Read answers aloud as they arrive"),
 		h("div", { class: "field" }, h("label", {}, "Voice"), voice, h("div", { class: "help" }, "The voices are this device's. Automatic picks one for the language of each answer.")),
 		h("div", { class: "field" }, h("label", {}, "Speed ", shown), rate),
 		h("div", { class: "row end" },

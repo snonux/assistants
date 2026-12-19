@@ -110,5 +110,8 @@ type askResult struct {
 	Tools      []toolInfo `json:"tools"`
 	DurationMS int64      `json:"duration_ms"`
 	Aborted    bool       `json:"aborted"`
-	Error      string     `json:"error"`
+	// Confirmations: what the bot's browser asked before sending, and
+	// how each question ended (yes, no, expired, aborted).
+	Confirmations []confirmInfo `json:"confirmations,omitempty"`
+	Error         string        `json:"error"`
 }

@@ -3,9 +3,13 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"image"
+	"image/png"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -16,17 +20,20 @@ import (
 // answering as docs/API.md says.
 type level3Server struct {
 	*fakeServer
-	api       int
-	imagesOn  bool
-	bodies    map[string]map[string]any // route → the last JSON body
-	deleted   []string
-	running   int    // how many more list answers show s1 as running
-	runStatus string // how the run ends
-	generated []string
-	used      []string
-	patches   []map[string]any
-	goneOnUse bool
-	sharesOut string
+	api           int
+	imagesOn      bool
+	bodies        map[string]map[string]any // route → the last JSON body
+	deleted       []string
+	running       int    // how many more list answers show s1 as running
+	runStatus     string // how the run ends
+	generated     []string
+	used          []string
+	patches       []map[string]any
+	goneOnUse     bool
+	made          int      // bots created
+	avatars       []string // "bot size" of every picture stored with PUT
+	refusePicture bool
+	sharesOut     string
 }
 
 const scheduleS1 = `{"id":"s1","bot":"bot-1","bot_name":"Ada","title":"Morning news","prompt":"What happened overnight?",
@@ -62,7 +69,19 @@ func newLevel3Server(t *testing.T) *level3Server {
 		io.WriteString(w, `{"bots":[{"id":"bot-1","name":"Ada","model":"p/m"}]}`)
 	})
 	mux.HandleFunc("POST /api/bots", func(w http.ResponseWriter, r *http.Request) {
+		body("create bot", r)
+		s.made++
 		io.WriteString(w, `{"id":"bot-2","name":"New"}`)
+	})
+	mux.HandleFunc("PUT /api/bots/{bot}/avatar", func(w http.ResponseWriter, r *http.Request) {
+		data, _ := io.ReadAll(r.Body)
+		if s.refusePicture {
+			w.WriteHeader(400)
+			io.WriteString(w, `{"error":"The avatar is not a picture.","code":"bad_request"}`)
+			return
+		}
+		s.avatars = append(s.avatars, r.PathValue("bot")+" "+strconv.Itoa(len(data)))
+		io.WriteString(w, `{"id":"bot-2","name":"New","avatar_version":1}`)
 	})
 	mux.HandleFunc("PATCH /api/bots/{bot}", func(w http.ResponseWriter, r *http.Request) {
 		s.patches = append(s.patches, body("patch", r))
@@ -324,11 +343,11 @@ func TestBotsImagesFlags(t *testing.T) {
 	if _, _, code := run("bots", "edit", "Ada", "--no-images"); code != 0 || s.patches[1]["images"] != false {
 		t.Errorf("--no-images: (%d) %v", code, s.patches)
 	}
-	if _, _, code := run("bots", "create", "New", "--images"); code != 0 || s.patches[2]["images"] != true {
-		t.Errorf("create --images: (%d) %v", code, s.patches)
+	if _, _, code := run("bots", "create", "New", "--images"); code != 0 || s.bodies["create bot"]["images"] != true {
+		t.Errorf("create --images: (%d) %v", code, s.bodies["create bot"])
 	}
 	s.imagesOn = false // saved all the same, with a word about it
-	if _, errOut, code := run("bots", "edit", "Ada", "--images"); code != 0 || !strings.Contains(errOut, "this server makes no pictures") || s.patches[3]["images"] != true {
+	if _, errOut, code := run("bots", "edit", "Ada", "--images"); code != 0 || !strings.Contains(errOut, "this server makes no pictures") || s.patches[2]["images"] != true {
 		t.Errorf("--images without an image model: %q (%d)", errOut, code)
 	}
 }
@@ -340,5 +359,72 @@ func TestSharesNameTheBot(t *testing.T) {
 	out, _, code := run("shares")
 	if code != 0 || !strings.Contains(out, "/s/s1  Newest  (Ada)\n") || !strings.Contains(out, "/s/s2  Old\n") {
 		t.Errorf("shares: %q (%d)", out, code)
+	}
+}
+
+// pngFile writes a small picture and returns its path.
+func pngFile(t *testing.T) string {
+	t.Helper()
+	var buf bytes.Buffer
+	_ = png.Encode(&buf, image.NewRGBA(image.Rect(0, 0, 8, 8)))
+	file := filepath.Join(t.TempDir(), "face.png")
+	if err := os.WriteFile(file, buf.Bytes(), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+// `bots create` takes the picture too: from a file or from a prompt,
+// set right after the bot is made.
+func TestBotsCreateWithAPicture(t *testing.T) {
+	s := newLevel3Server(t)
+	out, errOut, code := run("bots", "create", "New", "--avatar", pngFile(t), "--thinking", "low")
+	if code != 0 || !strings.Contains(out, "bot-2  New is ready.") || !strings.Contains(out, "New has a new picture.") {
+		t.Fatalf("create --avatar: %q %q (%d)", out, errOut, code)
+	}
+	if len(s.avatars) != 1 || !strings.HasPrefix(s.avatars[0], "bot-2 ") || s.bodies["create bot"]["thinking"] != "low" {
+		t.Errorf("stored %v, created with %v", s.avatars, s.bodies["create bot"])
+	}
+	// From a prompt: the new bot's own routes, the preview used at once with --yes.
+	out, _, code = run("bots", "create", "New", "--avatar-prompt", "a red fox", "--yes")
+	if code != 0 || len(s.generated) != 1 || s.generated[0] != "a red fox" || len(s.used) != 1 || !strings.Contains(out, "has a new picture") {
+		t.Errorf("create --avatar-prompt: %q (%d) generated %q used %q", out, code, s.generated, s.used)
+	}
+	// Without --yes it asks, as `bots avatar --generate` does; a no keeps the bot.
+	out, _, code = runIn("n\n", "bots", "create", "New", "--avatar-prompt", "")
+	if code != 0 || !strings.Contains(out, "Use this picture?") || !strings.Contains(out, "not changed") || len(s.used) != 1 {
+		t.Errorf("asked: %q (%d)", out, code)
+	}
+	// edit has the same two flags, and needs no other change.
+	out, _, code = run("bots", "edit", "Ada", "--avatar", pngFile(t))
+	if code != 0 || len(s.avatars) != 2 || !strings.HasPrefix(s.avatars[1], "bot-1 ") || strings.Contains(out, "no changes") || len(s.patches) != 0 {
+		t.Errorf("edit --avatar: %q (%d) %v", out, code, s.avatars)
+	}
+}
+
+// What cannot become a picture is refused before the bot is made; a
+// picture the server refuses afterwards leaves the bot, and says so.
+func TestBotsCreatePictureFailures(t *testing.T) {
+	s := newLevel3Server(t)
+	notAPicture := filepath.Join(t.TempDir(), "notes.txt")
+	_ = os.WriteFile(notAPicture, []byte("hello"), 0o600)
+	for _, args := range [][]string{
+		{"bots", "create", "New", "--avatar", notAPicture},
+		{"bots", "create", "New", "--avatar", filepath.Join(t.TempDir(), "missing.png")},
+		{"bots", "create", "New", "--avatar", pngFile(t), "--avatar-prompt", "x"},
+	} {
+		if _, errOut, code := run(args...); code == 0 || s.made != 0 {
+			t.Errorf("%v: exit %d, %d bots made, %q", args[3:], code, s.made, errOut)
+		}
+	}
+	s.imagesOn = false
+	if _, errOut, code := run("bots", "create", "New", "--avatar-prompt", "x", "--yes"); code != exitError || s.made != 0 || !strings.Contains(errOut, "this server makes no pictures") {
+		t.Errorf("a prompt on a server without pictures: %q (%d), %d made", errOut, code, s.made)
+	}
+	s.refusePicture = true
+	out, errOut, code := run("bots", "create", "New", "--avatar", pngFile(t))
+	if code != exitError || s.made != 1 || !strings.Contains(out, "bot-2  New is ready.") ||
+		!strings.Contains(errOut, "the bot bot-2 was created, but its picture was not set") || !strings.Contains(errOut, "The avatar is not a picture.") {
+		t.Errorf("a refused picture: %q %q (%d), %d made", out, errOut, code, s.made)
 	}
 }

@@ -45,7 +45,15 @@ class SkillsList extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final skills = ref.watch(skillsProvider);
     return skills.when(
-      data: (list) => Column(children: [
+      // The browser's two skills come with its switch and with a saved
+      // login: they are not offered a second time here.
+      data: (all) => _list([for (final s in all) if (!impliedSkills.contains(s.name)) s]),
+      loading: () => const LinearProgressIndicator(),
+      error: (e, _) => ListTile(title: Text('Skills could not be loaded ($e)')),
+    );
+  }
+
+  Widget _list(List<NamedText> list) => Column(children: [
         if (list.isEmpty) const ListTile(title: Text('The server has no skills.')),
         for (final s in list)
           CheckboxListTile(
@@ -55,11 +63,7 @@ class SkillsList extends ConsumerWidget {
             onChanged: (on) => onChanged(
                 on == true ? [...selected, s.name] : [for (final n in selected) if (n != s.name) n]),
           ),
-      ]),
-      loading: () => const LinearProgressIndicator(),
-      error: (e, _) => ListTile(title: Text('Skills could not be loaded ($e)')),
-    );
-  }
+      ]);
 }
 
 /// A skill's description from its front matter, else its first line.

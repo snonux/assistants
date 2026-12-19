@@ -81,6 +81,11 @@ func Run() error {
 		return err
 	}
 	newTemp(srv, manager, rc)
+	if err := newBrowser(srv, manager, proxy, rc, config, home); err != nil {
+		return err
+	}
+	// After the browser: its routes are served behind these checks.
+	newTools(srv, manager, proxy, proxyListen)
 	if srv.Schedules, err = newScheduler(config, srv, proxy); err != nil {
 		return err
 	}
@@ -252,6 +257,9 @@ func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.L
 	// unless a local run says otherwise.
 	uploadStore := uploads.NewStore(root, rc, env("ASSISTANTS_AGENT_HOME", home))
 	manager := chats.NewManager(chats.RunnerSpawner{Client: rc}, botStore, sessionStore, uploadStore.Attach)
+	// Each bot gets its own copy of what is attached to its chats: it
+	// runs as a Linux user of its own and reads no other's files.
+	manager.AttachFor = func(botID string) chats.Attach { return uploadStore.AttachFor(botID) }
 	manager.Acks = chats.OpenAckLog(filepath.Join(config, "state", "acks.json"))
 	manager.MaxProcs = int(envInt("ASSISTANTS_MAX_PROCS", 5))
 	// What the bots are offered, decided here and passed to the
@@ -268,6 +276,7 @@ func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.L
 		Providers: map[string]bool{"ollama": os.Getenv("OLLAMA_API_KEY") != "", "openrouter": os.Getenv("OPENROUTER_API_KEY") != ""},
 	}
 	manager.Vision = srv.HasVision
+	srv.BotUsers = botUsers(rc)
 	if srv.Shares, err = shareStore(config); err != nil {
 		return nil, nil, err
 	}

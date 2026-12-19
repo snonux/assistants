@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -167,9 +168,9 @@ func TestScheduleFormMakesANewTask(t *testing.T) {
 	if d.be.called("schedule create") {
 		t.Fatalf("nothing is sent before the last row: %v", d.be.calls)
 	}
-	d.key("down")
-	d.key("down")
-	d.key("down") // Create the task
+	for range 4 {
+		d.key("down") // past Model, Keep and Enabled to: Create the task
+	}
 	d.key("enter")
 	if len(d.be.schedMade) != 1 {
 		t.Fatalf("created: %v", d.be.calls)
@@ -188,7 +189,7 @@ func TestScheduleFormNeedsPromptAndRule(t *testing.T) {
 	d.level3()
 	d.command("/schedules")
 	d.key("n")
-	for range 5 {
+	for range 6 {
 		d.key("down")
 	}
 	d.key("enter")
@@ -226,6 +227,7 @@ func TestScheduleFormEditsSaveAtOnce(t *testing.T) {
 		t.Errorf("rule saved: %+v", d.be.schedUpdates)
 	}
 	d.wantView("The server's words for every 6 hours")
+	d.key("down") // Model
 	d.key("down")
 	d.key("enter") // Keep
 	d.key("backspace")
@@ -420,9 +422,9 @@ func TestBotFormPicturesSwitch(t *testing.T) {
 	d := newDriver(t, 130)
 	d.open()
 	d.level2() // no image model
-	d.command("/bot")
+	d.command("/settings")
 	d.wantView("Pictures", "Generate picture", "unavailable: this server makes no pictures")
-	for range 5 {
+	for range 6 {
 		d.key("down")
 	}
 	d.key("enter")
@@ -432,9 +434,9 @@ func TestBotFormPicturesSwitch(t *testing.T) {
 	}
 	d.key("esc")
 	d.level3()
-	d.command("/bot")
-	d.wantNotView("unavailable")
-	for range 5 {
+	d.command("/settings")
+	d.wantNotView("unavailable: this server makes no pictures") // (the role is: this server is at level 3)
+	for range 6 {
 		d.key("down")
 	}
 	d.key("enter")
@@ -451,8 +453,8 @@ func TestBotFormGeneratePicture(t *testing.T) {
 	defer func() { startViewer = old }()
 	var viewed string
 	startViewer = func(file string) error { viewed = file; return nil }
-	d.command("/bot")
-	for range 9 {
+	d.command("/settings")
+	for range slices.Index(formRows, "avatar") {
 		d.key("down")
 	}
 	d.key("enter") // Generate picture: the server's suggestion, to change

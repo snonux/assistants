@@ -23,6 +23,7 @@ export interface SharedData {
 	title: string;
 	created: string;
 	bot_name: string;
+	bot_role?: string; // the bot's role when the share was made, if it had one
 	messages: SharedMessage[];
 }
 
@@ -72,7 +73,7 @@ export function renderShare(data: SharedData, id: string): HTMLElement {
 	for (const m of data.messages) list.appendChild(message(id, m));
 	return h("article", { class: "share" },
 		h("header", { class: "share-head" }, h("h1", {}, data.title || "Shared conversation"),
-			h("div", { class: "share-meta muted" }, [data.bot_name, date].filter(Boolean).join(" · "))),
+			h("div", { class: "share-meta muted" }, [data.bot_name, data.bot_role, date].filter(Boolean).join(" · "))),
 		list, shareFoot());
 }
 

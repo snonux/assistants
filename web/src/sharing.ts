@@ -5,7 +5,7 @@
 
 import { api, type Share, type ShareRequest } from "./api.js";
 import { add, clear, h, toast } from "./dom.js";
-import { COPIED, COPY_REFUSED } from "./texts.js";
+import { botLabel, COPIED, COPY_REFUSED } from "./texts.js";
 
 export const SHARE = "Share";
 export const SHARE_TEXT = "Share text";
@@ -157,7 +157,7 @@ function shareCard(s: Share, reload: () => void): HTMLElement {
 	return h("div", { class: "card share-card" },
 		h("b", { class: "share-card-title" }, s.title || "Untitled"),
 		// Whose chat it is, where the server says (API level 3): the list is over all bots.
-		h("div", { class: "small muted" }, s.bot_name ? h("span", { class: "share-card-bot" }, `${s.bot_name} · `) : null, `Created ${made} · ${expiryText(s.expires)}`),
+		h("div", { class: "small muted" }, s.bot_name ? h("span", { class: "share-card-bot" }, `${botLabel(s.bot_name, s.bot_role)} · `) : null, `Created ${made} · ${expiryText(s.expires)}`),
 		h("a", { class: "share-card-link small", href: link, target: "_blank", rel: "noopener noreferrer" }, link),
 		h("div", { class: "row end" },
 			h("button", { type: "button", class: "share-copy", onclick: () => copyText(link) }, "Copy link"),

@@ -11,39 +11,70 @@ import '../state/providers.dart';
 import 'auth_image.dart';
 import 'avatar_crop.dart';
 import 'avatar_generate.dart';
+import 'bot_browser_fields.dart';
 import 'bot_editor_fields.dart';
 import 'files_screen.dart';
 import 'model_picker.dart';
 import 'persona_editor.dart';
 
 /// Opens the editor; without [bot] it creates one.
-void openBotEditor(BuildContext context, {Bot? bot}) => unawaited(
-    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => BotEditorScreen(bot: bot))));
+/// Opens the form: of [bot], or of a new one, which may come with a
+/// name already ([named], from `/newbot <name>`).
+/// [browser] opens it at the browser's settings (`/browser`).
+void openBotEditor(BuildContext context, {Bot? bot, String named = '', bool browser = false}) =>
+    unawaited(Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => BotEditorScreen(bot: bot, named: named, atBrowser: browser))));
 
-/// Create, edit, duplicate or delete a bot.
+/// Create, edit, duplicate or delete a bot. One form for both, so a
+/// new bot can be given everything an existing one can be changed to,
+/// its picture included. What needs the bot itself (its files,
+/// duplicate, delete) is only there for an edit.
 class BotEditorScreen extends ConsumerStatefulWidget {
-  const BotEditorScreen({super.key, this.bot});
+  const BotEditorScreen({super.key, this.bot, this.named = '', this.atBrowser = false});
   final Bot? bot;
+
+  /// The form opens scrolled to the browser's settings.
+  final bool atBrowser;
+
+  /// The name a new bot's form starts with.
+  final String named;
 
   @override
   ConsumerState<BotEditorScreen> createState() => _BotEditorScreenState();
 }
 
 class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
-  late Bot _draft = widget.bot ?? newBot;
+  late Bot _draft = widget.bot ?? newBot.copyWith(name: widget.named);
   late final _name = TextEditingController(text: _draft.name);
+  late final _role = TextEditingController(text: _draft.role);
   Uint8List? _avatar;
 
-  /// [_avatar] is on the server already: it was generated there.
+  /// [_avatar] is on the server already: it was generated for a bot
+  /// that exists. A new bot's picture (picked or generated) is only
+  /// here until the bot is created.
   bool _avatarStored = false;
   bool _busy = false;
 
   bool get _isNew => widget.bot == null;
   ApiClient get _api => ref.read(apiProvider)!;
 
+  /// Where `/browser` scrolls to.
+  final _browserKey = GlobalKey();
+
+  @override
+  void initState() {
+    super.initState();
+    if (!widget.atBrowser) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      final at = _browserKey.currentContext;
+      if (at != null) unawaited(Scrollable.ensureVisible(at));
+    });
+  }
+
   @override
   void dispose() {
     _name.dispose();
+    _role.dispose();
     super.dispose();
   }
 
@@ -61,16 +92,53 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   Future<void> _save() async {
     final name = _name.text.trim();
     if (name.isEmpty) return _snack('Give the bot a name');
-    final profile = _draft.copyWith(name: name, model: _model).toProfile();
+    // The role goes only to a server that keeps one (level 5): the
+    // field is off on an older one, which would drop it without a word.
+    final roles = ref.read(level5Provider);
+    // Nor the browser's fields to one before level 6.
+    final profile = _draft
+        .copyWith(name: name, role: _role.text.trim(), model: _model)
+        .toProfile(withRole: roles, withBrowser: ref.read(level6Provider));
     // A server before level 3 does not know the field.
     if (!ref.read(level3Provider)) profile.remove('images');
     if (_model.isEmpty) profile.remove('model'); // the models did not load: the server picks its default
+    if (_isNew) return _create(profile);
     await _run(() async {
-      final saved = _isNew ? await _api.createBot(profile) : await _api.updateBot(_draft.id, profile);
+      final saved = await _api.updateBot(_draft.id, profile);
       // A generated picture is stored already ("Use"); a picked one goes now.
       final avatar = _avatar;
       if (avatar != null && !_avatarStored) await _api.putAvatar(saved.id, avatar, 'image/png');
     });
+  }
+
+  /// Creates the bot, then gives it its picture: two requests. When the
+  /// second fails the bot exists all the same, so the editor closes and
+  /// says that the picture is missing; staying open would make a second
+  /// bot with the next tap on Create.
+  Future<void> _create(Map<String, dynamic> profile) async {
+    setState(() => _busy = true);
+    final Bot made;
+    try {
+      made = await _api.createBot(profile);
+    } on ApiException catch (e) {
+      if (mounted) setState(() => _busy = false);
+      return _snack(e.message);
+    }
+    String? failed;
+    final avatar = _avatar;
+    if (avatar != null) {
+      try {
+        await _api.putAvatar(made.id, avatar, 'image/png');
+      } on ApiException catch (e) {
+        failed = e.message;
+      }
+    }
+    await ref.read(botsProvider.notifier).refresh();
+    if (!mounted) return;
+    if (failed != null) {
+      _snack('${made.name} was created, but its picture was not saved: $failed Set it under "Edit bot".');
+    }
+    Navigator.of(context).pop();
   }
 
   Future<void> _duplicate() => _run(() => _api.duplicateBot(_draft.id));
@@ -108,17 +176,22 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
     }
   }
 
-  /// "Generate picture…": the sheet stores the picture itself, so it is
-  /// the bot's avatar at once, whether or not the editor is saved.
+  /// "Generate picture…". For a bot that exists the sheet stores the
+  /// picture itself, so it is the bot's avatar at once, whether or not
+  /// the editor is saved. For a new bot the sheet works from the name
+  /// and persona typed so far and only hands the picture back: it is
+  /// sent when the bot is created.
   Future<void> _generateAvatar() async {
-    final made = await generateAvatar(context, widget.bot!);
+    final made = await generateAvatar(context, _draft.copyWith(name: _name.text.trim(), role: _role.text.trim()),
+        exists: !_isNew);
     if (made == null || !mounted) return;
+    final stored = made.bot;
     setState(() {
       _avatar = made.png;
-      _avatarStored = true;
-      _draft = _draft.copyWith(avatarVersion: made.bot.avatarVersion);
+      _avatarStored = stored != null;
+      if (stored != null) _draft = _draft.copyWith(avatarVersion: stored.avatarVersion);
     });
-    unawaited(ref.read(botsProvider.notifier).refresh());
+    if (stored != null) unawaited(ref.read(botsProvider.notifier).refresh());
   }
 
   Future<void> _pickModel() async {
@@ -142,7 +215,7 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
               tooltip: 'Files', icon: const Icon(Icons.folder_outlined), onPressed: () => openFiles(context, widget.bot!)),
         if (!_isNew) IconButton(tooltip: 'Duplicate', icon: const Icon(Icons.copy_all_outlined), onPressed: _busy ? null : _duplicate),
         if (!_isNew) IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline), onPressed: _busy ? null : _delete),
-        TextButton(onPressed: _busy ? null : _save, child: const Text('Save')),
+        TextButton(onPressed: _busy ? null : _save, child: Text(_isNew ? 'Create' : 'Save')),
       ]),
       // A column, not a lazy list: the form is short, and all of it is
       // there for a screen reader and for a jump to any field.
@@ -165,6 +238,9 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
               value: _draft.images,
               available: ref.watch(picturesProvider),
               onChanged: (v) => _set(_draft.copyWith(images: v))),
+        // Shown on every server: where there is no browser the switch
+        // is off and says why, instead of not being there.
+        BrowserSection(key: _browserKey, bot: _draft, onChanged: _set),
         ToolsPicker(disabled: _draft.disabledTools, onChanged: (d) => _set(_draft.copyWith(disabledTools: d))),
         _section('Skills'),
         SkillsList(selected: _draft.skills, onChanged: (s) => _set(_draft.copyWith(skills: s))),
@@ -191,7 +267,7 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
       ),
       _section('Model'),
       ListTile(
-        title: Text(model?.label ?? (_model.isEmpty ? 'Server default' : _model)),
+        title: Text(model?.labelWithHost ?? (_model.isEmpty ? 'Server default' : _model)),
         subtitle: help.isEmpty ? null : Text(help),
         trailing: const Icon(Icons.chevron_right),
         onTap: _pickModel,
@@ -219,30 +295,55 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
         ),
         const SizedBox(width: 16),
         Expanded(
-          child: TextField(
-            controller: _name,
-            onChanged: (_) => setState(() {}),
-            decoration: const InputDecoration(labelText: 'Name'),
-          ),
+          child: Column(children: [
+            TextField(
+              controller: _name,
+              onChanged: (_) => setState(() {}),
+              decoration: const InputDecoration(labelText: 'Name'),
+            ),
+            _roleField(),
+          ]),
         ),
       ]),
     );
   }
 
+  /// "Role (optional)": what the bot is to its person, shown beside
+  /// the name everywhere. Off, with the reason, on a server before
+  /// level 5: it would take the bot and drop the role.
+  Widget _roleField() {
+    final can = ref.watch(level5Provider);
+    return TextField(
+      controller: _role,
+      enabled: can,
+      maxLength: roleLimit,
+      textCapitalization: TextCapitalization.sentences,
+      decoration: InputDecoration(
+        labelText: 'Role (optional)',
+        hintText: roleExample,
+        counterText: '',
+        helperText: can ? 'Shown beside the name, and told to the bot.' : 'This server is too old for roles: update it.',
+      ),
+    );
+  }
+
   /// Under the avatar: a profile picture from a prompt, where the
-  /// server makes pictures. Only for a bot that exists (the server
-  /// stores the picture on the bot).
+  /// server makes pictures. Before the bot exists that needs API level
+  /// 5; an older server stores a generated picture on a bot only, and
+  /// the row says so.
   Widget _generateRow() {
     if (!ref.watch(picturesProvider)) return const SizedBox.shrink();
+    final tooOld = _isNew && !ref.watch(level5Provider);
     return Padding(
       padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
       child: Row(children: [
         TextButton.icon(
-          onPressed: _isNew || _busy ? null : _generateAvatar,
+          onPressed: tooOld || _busy ? null : _generateAvatar,
           icon: const Icon(Icons.auto_awesome_outlined),
           label: const Text('Generate picture…'),
         ),
-        if (_isNew) Expanded(child: Text('Save the bot first.', style: Theme.of(context).textTheme.bodySmall)),
+        if (tooOld)
+          Expanded(child: Text('Create the bot first: this server is older.', style: Theme.of(context).textTheme.bodySmall)),
       ]),
     );
   }

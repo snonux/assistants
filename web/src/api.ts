@@ -7,10 +7,21 @@ export interface Bot {
 	persona: string;
 	model: string;
 	thinking: string;
+	// What the bot is to the person ("Nutritionist"); "" or absent for
+	// none (API level 5: an older server neither keeps nor sends it).
+	role?: string;
 	web: boolean;
 	// May make pictures with generate_image (API level 3); it has an
 	// effect only where the server's info says images.enabled.
 	images?: boolean;
+	// The headless browser (API level 6; an older server ignores all
+	// four): the tool itself, what it may send without asking (ask,
+	// allow-domains, allow-all), the hosts allow-domains trusts, and the
+	// ids of the saved logins the bot may use.
+	browser?: boolean;
+	browser_submit?: string;
+	browser_domains?: string[];
+	vault?: string[];
 	skills: string[];
 	disabled_tools: string[];
 	accent: string;
@@ -62,21 +73,36 @@ export interface Rule {
 	at?: string; // once: RFC 3339, or a clock time of the server's zone
 }
 
+// How a run of a schedule went. finished and model came with API level
+// 5; chat_deleted only in the history (GET …/runs): the run made a chat
+// that is gone, and chat is then absent.
+export interface ScheduleRun {
+	at: string;
+	status: string; // ok, failed, timeout, skipped
+	chat?: string;
+	error?: string; // the server's sentence, for every status but ok
+	finished?: string;
+	model?: string; // the model its chat was started with
+	chat_deleted?: boolean;
+}
+
 // A prompt a bot is sent at set times; every run is a new chat.
 export interface Schedule {
 	id: string;
 	bot: string;
 	bot_name?: string;
+	bot_role?: string; // the bot's role, "" or absent without one (level 5)
 	title?: string;
 	prompt: string;
 	rule: Rule;
 	summary: string; // the rule in the server's words
+	model?: string; // API level 5. Absent: the bot's model, as it is when a run starts
 	enabled: boolean;
 	disabled_by?: string; // why the server switched it off: failures, done
 	keep: number;
 	created?: string;
 	next_run?: string; // absent while it is off
-	last_run?: { at: string; status: string; chat?: string; error?: string };
+	last_run?: ScheduleRun;
 	failures?: number;
 	running?: boolean; // a run is in flight or waits for its turn
 }
@@ -97,6 +123,7 @@ export interface ScheduleFields {
 	rule?: Rule;
 	enabled?: boolean;
 	keep?: number;
+	model?: string; // API level 5; "" goes back to the bot's default
 }
 
 // What a fork answers: the new chat, and the message it was forked at,
@@ -117,6 +144,7 @@ export interface Share {
 	expires?: string; // absent: it stays until revoked
 	bot?: string;
 	bot_name?: string; // whose chat it is (API level 3)
+	bot_role?: string; // and that bot's role (level 5)
 	chat?: string;
 	messages?: number;
 	photos?: boolean | number;
@@ -139,6 +167,11 @@ export interface Model {
 	reasoning: boolean;
 	simulated: boolean;
 	provider: string;
+	// Where the model is hosted, in the server's words (0.4.4 on; see
+	// hostedAt in texts.ts, which also serves an older server).
+	host?: { id: string; label: string; short: string; kind: string };
+	hosted?: string;
+	hosted_short?: string;
 	available: boolean;
 	reason?: string;
 	context_window?: number;
@@ -270,6 +303,33 @@ export interface Info {
 	// while not, the sentence a create would be refused with.
 	temporary?: boolean;
 	temporary_reason?: string;
+	// API level 6: whether the server has a headless browser (while not,
+	// the sentence to show beside the disabled switch) and a vault.
+	browser?: boolean;
+	browser_reason?: string;
+	vault?: boolean;
+}
+
+// A saved login as the vault lists it (API level 6). There is no
+// password in it, ever: no route returns one.
+export interface VaultEntry {
+	id: string;
+	label: string;
+	origins: string[];
+	username: string;
+	notes?: string;
+	created: string;
+	updated: string;
+}
+
+// What a create or a change of a saved login sends. password absent or
+// "": the stored one is kept (a change), refused (a create).
+export interface VaultFields {
+	label?: string;
+	origins?: string[];
+	username?: string;
+	password?: string;
+	notes?: string;
 }
 
 // An open temporary chat as GET /api/temporary lists it: nothing of
@@ -277,6 +337,7 @@ export interface Info {
 export interface TempChat {
 	bot: string;
 	bot_name: string;
+	bot_role?: string; // level 5
 	id: string;
 	name: string;
 	created: string;
@@ -289,7 +350,10 @@ export interface TempChat {
 export interface Settings {
 	editor_keys: string; // standard, vi, helix
 	sidebar_hidden: boolean;
-	theme: string; // system, light, dark
+	theme: string; // system, or the name of a theme (themetable.ts)
+	// The themes "system" uses (level 5; absent on an older server).
+	theme_light?: string;
+	theme_dark?: string;
 }
 
 export class ApiError extends Error {
@@ -426,12 +490,37 @@ export const api = {
 	deleteSchedule: (bot: string, id: string) => request<void>("DELETE", `/api/bots/${bot}/schedules/${enc(id)}`),
 	// Answers at once, with running: true; the list says when it is over.
 	runSchedule: (bot: string, id: string) => request<Schedule>("POST", `/api/bots/${bot}/schedules/${enc(id)}/run`),
+	// API level 5 (callers check info.api first): the last runs of a
+	// schedule, newest first.
+	scheduleRuns: async (bot: string, id: string) => (await request<{ runs: ScheduleRun[] }>("GET", `/api/bots/${bot}/schedules/${enc(id)}/runs`)).runs ?? [],
 	// A profile picture from a prompt: a suggestion for the prompt, a
 	// preview (one picture of the day's cap each), and the preview stored.
 	avatarPrompt: async (bot: string) => (await request<{ prompt: string }>("GET", `/api/bots/${bot}/avatar/prompt`)).prompt ?? "",
 	generateAvatar: (bot: string, prompt: string) => request<{ preview: string; mime?: string }>("POST", `/api/bots/${bot}/avatar/generate`, { prompt }),
 	avatarPreviewURL: (bot: string, preview: string) => `/api/bots/${bot}/avatar/preview/${enc(preview)}`,
 	useAvatar: (bot: string, preview: string) => request<Bot>("POST", `/api/bots/${bot}/avatar/use`, { preview }),
+	// --- API level 5 (callers check info.api first) ---
+	// The same for a bot that is still a form: the suggestion from what
+	// the form holds, and a preview that belongs to no bot. There is no
+	// "use": the page loads the PNG and sends it with putAvatar once the
+	// bot exists.
+	draftAvatarPrompt: async (name: string, persona: string, role = "") => (await request<{ prompt: string }>("POST", "/api/avatar/prompt", { name, role, persona })).prompt ?? "",
+	generateDraftAvatar: (prompt: string) => request<{ preview: string; mime?: string }>("POST", "/api/avatar/generate", { prompt }),
+	draftAvatarPreviewURL: (preview: string) => `/api/avatar/preview/${enc(preview)}`,
+
+	// --- API level 6 (callers check info.api first) ---
+	// What the browser asks the person right now in this chat, as the
+	// stream's browser_confirm events carry it (confirm.ts reads them),
+	// and the answer: "yes" or "no". 404 confirmation_gone: answered
+	// elsewhere, or expired.
+	confirmations: async (bot: string, chat: string) => (await request<{ confirmations: unknown[] }>("GET", `/api/bots/${bot}/chats/${chat}/confirmations`)).confirmations ?? [],
+	answerConfirmation: (bot: string, chat: string, id: string, answer: "yes" | "no") => request<void>("POST", `/api/bots/${bot}/chats/${chat}/confirmations/${enc(id)}`, { answer }),
+	// The saved logins. A password goes in with create and change and
+	// never comes back.
+	vault: async () => (await request<{ entries: VaultEntry[] }>("GET", "/api/vault")).entries ?? [],
+	createVaultEntry: (fields: VaultFields) => request<VaultEntry>("POST", "/api/vault", fields),
+	putVaultEntry: (id: string, fields: VaultFields) => request<VaultEntry>("PUT", `/api/vault/${enc(id)}`, fields),
+	deleteVaultEntry: (id: string) => request<void>("DELETE", `/api/vault/${enc(id)}`),
 
 	commands: async (bot: string) => (await request<{ commands: Command[] }>("GET", `/api/bots/${bot}/commands`)).commands,
 

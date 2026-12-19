@@ -3,6 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +26,7 @@ type adminServer struct {
 	skills  map[string]string
 	prompts map[string]string
 	bots    string // the answer of GET /api/bots, when a test wants its own
+	api     int    // the level /api/info reports; 0: a server that names none
 }
 
 func (a *adminServer) called(prefix string) string {
@@ -59,6 +61,14 @@ func newAdminServer(t *testing.T) *adminServer {
 func (a *adminServer) serve(w http.ResponseWriter, r *http.Request, body []byte) {
 	kind := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/"), "/")[0]
 	switch {
+	case r.URL.Path == "/api/models":
+		io.WriteString(w, `{"models":[
+			{"id":"ollama-cloud/g","name":"Gemma","provider":"ollama","vision":true,"available":true,
+			 "host":{"id":"ollama","label":"Ollama API","short":"Ollama","kind":"cloud"},"hosted":"Ollama API","hosted_short":"Ollama"},
+			{"id":"openrouter/q","name":"Q","provider":"openrouter","available":false,"reason":"The server has no API key for openrouter."},
+			{"id":"mac/x","name":"X","provider":"mac","available":true,"hosted":"Local Mac","hosted_short":"Mac"}]}`)
+	case r.URL.Path == "/api/info":
+		fmt.Fprintf(w, `{"version":"t","api":%d}`, a.api)
 	case r.URL.Path == "/api/bots" && r.Method == "GET" && a.bots != "":
 		io.WriteString(w, a.bots)
 	case r.URL.Path == "/api/bots" && r.Method == "GET":
@@ -179,14 +189,18 @@ func TestBotsCreateEditDuplicateDeleteAvatar(t *testing.T) {
 	if code != 0 || !strings.Contains(out, "b9  Lin is ready.") {
 		t.Fatalf("create: %d %s %s", code, out, errb)
 	}
-	if a.called(`POST /api/bots {`) == "" {
-		t.Error("no POST")
+	// One request with everything: nothing is left to a second one that
+	// could fail and leave a bot with half its settings.
+	var sent map[string]any
+	_ = json.Unmarshal([]byte(strings.TrimPrefix(a.called("POST /api/bots {"), "POST /api/bots ")), &sent)
+	for k, want := range map[string]string{"name": `"Lin"`, "accent": `"#0e9f8e"`, "disabled_tools": `["bash"]`, "model": `"x/y"`,
+		"persona": `"You teach cooking."`, "skills": `["cook","bake"]`, "thinking": `"high"`, "web": `false`} {
+		if got, _ := json.Marshal(sent[k]); string(got) != want {
+			t.Errorf("created with %s = %s, want %s", k, got, want)
+		}
 	}
-	var patch map[string]any
-	_ = json.Unmarshal([]byte(strings.TrimPrefix(a.called("PATCH /api/bots/b9 "), "PATCH /api/bots/b9 ")), &patch)
-	want := `{"accent":"#0e9f8e","disabled_tools":["bash"],"model":"x/y","persona":"You teach cooking.","skills":["cook","bake"],"thinking":"high","web":false}`
-	if got, _ := json.Marshal(patch); string(got) != want {
-		t.Errorf("patch = %s", got)
+	if a.called("PATCH") != "" {
+		t.Errorf("create needs no PATCH: %s", a.called("PATCH"))
 	}
 
 	// edit without flags: the persona in $EDITOR, and only it is sent
@@ -401,5 +415,47 @@ func TestDraftsSurviveInTheStateFile(t *testing.T) {
 	}
 	if n := len(loadState().Drafts); n > maxDrafts {
 		t.Errorf("%d drafts kept", n)
+	}
+}
+
+// The role is a flag of create and edit, a column of the list, and
+// nothing that is sent to a server that would drop it.
+func TestBotsRole(t *testing.T) {
+	a := newAdminServer(t)
+	_, errb, code := cli(t, "", "bots", "create", "Dr. Lagos", "--role", "Nutritionist")
+	if code == 0 || !strings.Contains(errb, "--role") || a.called("POST /api/bots") != "" {
+		t.Errorf("an older server: %d %q %s", code, errb, a.called("POST /api/bots"))
+	}
+	a.api = 5
+	if _, errb, code = cli(t, "", "bots", "create", "Dr. Lagos", "--role", " Nutritionist "); code != 0 {
+		t.Fatalf("create: %s", errb)
+	}
+	if got := a.called("POST /api/bots {"); !strings.Contains(got, `"role":"Nutritionist"`) || !strings.Contains(got, `"name":"Dr. Lagos"`) {
+		t.Errorf("created with %s", got)
+	}
+	if _, _, code = cli(t, "", "bots", "edit", "Ada", "--role", ""); code != 0 || a.called("PATCH") != `PATCH /api/bots/b1 {"role":""}` {
+		t.Errorf("clearing the role sent %s", a.called("PATCH"))
+	}
+	a.bots = `{"bots":[{"id":"b1","name":"Dr. Lagos","role":"Nutritionist","model":"p/m"},{"id":"b2","name":"Ada","model":"p/n"}]}`
+	out, _, _ := cli(t, "", "bots", "list")
+	if !strings.Contains(out, "Dr. Lagos") || !strings.Contains(out, "Nutritionist     p/m") || !strings.Contains(out, "-                p/n") {
+		t.Errorf("list: %s", out)
+	}
+}
+
+// `assistants models` says where each model is hosted: in the server's
+// words (a host this client never heard of included), and from the
+// provider for a server that sends none.
+func TestModelsListSaysWhereEachIsHosted(t *testing.T) {
+	newAdminServer(t)
+	out, errb, code := cli(t, "", "models")
+	if code != 0 {
+		t.Fatalf("models: %s", errb)
+	}
+	for _, want := range []string{"ID", "HOSTED", "ollama-cloud/g  Gemma  Ollama API      sees images",
+		"OpenRouter API  text only; unavailable: The server has no API key for openrouter.", "Local Mac"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the list lacks %q:\n%s", want, out)
+		}
 	}
 }

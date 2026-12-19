@@ -15,6 +15,7 @@ import '../models/json.dart';
 import '../net/api.dart';
 import '../net/transport.dart';
 import '../offline/queue.dart' show Failure, classify;
+import 'confirmations.dart';
 import 'outbox.dart';
 import 'phase.dart';
 import 'transcript.dart';
@@ -61,6 +62,13 @@ class ShowEffect extends SessionSignal {
 class RestoreText extends SessionSignal {
   const RestoreText(this.text);
   final String text;
+}
+
+/// The bot's browser asks something ([ChatSession.confirmations]): the
+/// screen raises a notification when nobody is looking at the chat.
+class ConfirmArrived extends SessionSignal {
+  const ConfirmArrived(this.confirmation);
+  final Confirmation confirmation;
 }
 
 class ChatGone extends SessionSignal {
@@ -142,6 +150,32 @@ class ChatSession extends ChangeNotifier {
   /// kept with the chat); empty when the server sent none.
   String scheduledTitle = '';
 
+  /// The server has the browser's questions (API level 6): they are
+  /// asked for when the chat opens. Off, an older server is never
+  /// asked a route it does not have.
+  bool confirms = false;
+
+  /// What the bot's browser asks right now, oldest first: one tool
+  /// call may ask several times in a row (the server lets four wait),
+  /// and the screen shows the first until it is answered.
+  final confirmations = <Confirmation>[];
+
+  /// One line about the question that closed last ("Not sent: you
+  /// declined."); null when there is none to show.
+  String? confirmNote;
+
+  /// Why the last answer did not reach the server; the question still
+  /// waits. Null otherwise.
+  String? confirmError;
+
+  /// An answer is on its way: the buttons wait, so that two taps are
+  /// not two answers.
+  bool confirmBusy = false;
+
+  /// Ids that have closed: a list answer that was on its way when the
+  /// closing event came must not bring the question back.
+  final _closedConfirms = <String>{};
+
   final _signals = StreamController<SessionSignal>.broadcast();
   Stream<SessionSignal> get signals => _signals.stream;
 
@@ -183,6 +217,7 @@ class ChatSession extends ChangeNotifier {
   /// of that answer instead of steering it.
   Future<void> send(String text, {List<Attachment> attachments = const [], bool followUp = false}) async {
     final o = Outgoing(text, attachments: attachments, followUp: followUp, at: _now());
+    confirmNote = null; // the next message: the last question's outcome has been read
     outbox.add(o);
     _changed();
     if (chatId == null) return _createChat();
@@ -495,6 +530,77 @@ class ChatSession extends ChangeNotifier {
     seq = running ? 0 : integer(rec, 'seq');
     _opening(rec);
     _forgetDelivered();
+    // The replay brings the questions of the run in flight again; the
+    // list route says what waits right now, whatever the replay holds.
+    confirmations.clear();
+    unawaited(loadConfirmations());
+  }
+
+  /// Asks the server what the browser is waiting for in this chat. A
+  /// failure changes nothing: the stream's events are the main road.
+  Future<void> loadConfirmations() async {
+    final chat = chatId;
+    if (!confirms || chat == null) return;
+    final List<Json> list;
+    try {
+      list = await api.confirmations(botId, chat);
+    } on ApiException {
+      return;
+    }
+    if (_disposed) return;
+    for (final j in list) {
+      final c = Confirmation.fromJson(j);
+      if (c != null) _confirmArrived(c);
+    }
+    _changed();
+  }
+
+  void _confirmArrived(Confirmation c) {
+    if (_closedConfirms.contains(c.id) || confirmations.any((x) => x.id == c.id)) return;
+    confirmations.add(c);
+    _signals.add(ConfirmArrived(c));
+  }
+
+  /// The question [id] is over, with [answer] (yes, no, expired,
+  /// aborted, or gone): it leaves the screen and its outcome stays as
+  /// one line.
+  void _confirmClosed(String id, String answer) {
+    _closedConfirms.add(id);
+    final at = confirmations.indexWhere((c) => c.id == id);
+    if (at < 0) return;
+    confirmNote = confirmations.removeAt(at).outcome(answer);
+    confirmError = null;
+  }
+
+  /// The person's answer to [c]. The closing event takes the card
+  /// away, whoever answered; a 404 (`confirmation_gone`) does the same
+  /// here. Any other failure leaves the question standing, with why.
+  Future<void> answerConfirmation(Confirmation c, {required bool yes}) async {
+    final chat = chatId;
+    if (chat == null || confirmBusy) return;
+    confirmBusy = true;
+    confirmError = null;
+    _changed();
+    try {
+      await api.answerConfirmation(botId, chat, c.id, yes: yes);
+      _confirmClosed(c.id, yes ? 'yes' : 'no');
+    } on ApiException catch (e) {
+      if (e.confirmationGone || e.kind == ApiFailure.notFound) {
+        _confirmClosed(c.id, 'gone');
+      } else {
+        confirmError = 'The answer did not reach the server (${e.message}). Try again.';
+      }
+    } finally {
+      confirmBusy = false;
+      _changed();
+    }
+  }
+
+  /// The outcome line was read (or the next message is on its way).
+  void dismissConfirmNote() {
+    if (confirmNote == null) return;
+    confirmNote = null;
+    _changed();
   }
 
   /// The client keeps what it has; the replay continues right after its
@@ -540,6 +646,17 @@ class ChatSession extends ChangeNotifier {
     // line for it.
     if (str(event, 'type') == 'expires') {
       expires = time(event, 'expires') ?? expires;
+      return _changed();
+    }
+    // The browser's questions are the session's too: they are no part
+    // of the conversation and are gone when answered.
+    if (str(event, 'type') == 'browser_confirm') {
+      final c = Confirmation.fromJson(event, now: _now);
+      if (c != null) _confirmArrived(c);
+      return _changed();
+    }
+    if (str(event, 'type') == 'browser_confirm_closed') {
+      _confirmClosed(str(event, 'id'), str(event, 'answer', 'aborted'));
       return _changed();
     }
     for (final effect in transcript.apply(event)) {

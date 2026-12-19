@@ -50,6 +50,8 @@ func ToolLabel(name string, rawArgs json.RawMessage) string {
 		label = "Made a picture"
 	case "research_note":
 		label = "Took a note: " + firstLine(str("text"))
+	case "browser":
+		label = "Browser: " + browserLabel(args)
 	case "read":
 		label = "Read " + filePath
 	case "grep", "find", "ls":
@@ -58,6 +60,62 @@ func ToolLabel(name string, rawArgs json.RawMessage) string {
 		label = strings.TrimSpace(name + " " + firstArg(args))
 	}
 	return clip(client.Printable(strings.TrimSpace(label)), maxLabel)
+}
+
+// browserLabel says what one call of the browser tool does: the action
+// and its target, "open example.org/news", "fill 3 fields", "click
+// 'Sign in'". The words are the same in every client.
+func browserLabel(args map[string]any) string {
+	text := func(key string) string { s, _ := args[key].(string); return oneLine(s) }
+	target := func() string { // an element: its number, or its label in quotes
+		switch ref := args["ref"].(type) {
+		case float64:
+			return itoa(int(ref))
+		case string:
+			if ref = oneLine(ref); ref != "" {
+				return "'" + ref + "'"
+			}
+		}
+		return ""
+	}
+	switch action := strings.ToLower(text("action")); action {
+	case "open":
+		return "open " + first(hostPath(text("url")), "a page")
+	case "read":
+		return "read the page"
+	case "outline":
+		return "list the elements"
+	case "find":
+		return "find '" + text("text") + "'"
+	case "click":
+		return "click " + first(target(), "an element")
+	case "fill":
+		return browserFill(args, target())
+	case "back":
+		return "go back"
+	case "screenshot":
+		return "take a screenshot"
+	case "login":
+		return "sign in with the saved login '" + text("login") + "'"
+	default:
+		return strings.TrimSpace("browser " + action)
+	}
+}
+
+// browserFill words a fill: how many fields, or the one that was
+// named. Never the values: a line of the transcript is not the place
+// for what was typed into a form.
+func browserFill(args map[string]any, target string) string {
+	fields, _ := args["fields"].(map[string]any)
+	switch {
+	case len(fields) == 1:
+		return "fill 1 field"
+	case len(fields) > 1:
+		return "fill " + itoa(len(fields)) + " fields"
+	case target != "":
+		return "fill " + target
+	}
+	return "fill the form"
 }
 
 // The words are the web UI's (toolLabel in web/src/transcript.ts).

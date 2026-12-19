@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/snonux/assistants/internal/bots"
 	"github.com/snonux/assistants/internal/client"
 )
 
@@ -19,15 +20,19 @@ import (
 
 const schedulesUsage = `usage:
   assistants schedules [bot] [--json]      list (all bots without a name)
-  assistants schedules add <bot> --rule "daily 07:30" [--title T] [--keep N] [--disabled] <prompt…>
+  assistants schedules add <bot> --rule "daily 07:30" [--title T] [--keep N] [--model M] [--disabled] <prompt…>
+  assistants schedules edit <bot> <id> [--title T] [--rule R] [--keep N] [--model M] [--prompt P]
   assistants schedules run <bot> <id> [--no-wait]   run it now and wait for the result
+  assistants schedules runs <bot> <id> [--json]     its past runs, newest first
   assistants schedules on|off <bot> <id>
   assistants schedules rm <bot> <id>
 rules: ` + client.RuleExamples + `
-(clock times are in the server's time zone, which the list names; <id> may be the title)`
+(clock times are in the server's time zone, which the list names; <id> may be the title)
+--model is an id of ` + "`assistants models`" + `; without it a task runs with the model its bot has
+at that time. --model "" (or --model default) on edit goes back to that.`
 
 // scheduleVerbs are the subcommands; any other first word is a bot.
-var scheduleVerbs = []string{"add", "rm", "run", "on", "off"}
+var scheduleVerbs = []string{"add", "edit", "rm", "run", "runs", "on", "off"}
 
 // The pace and patience of `schedules run`; tests shorten them.
 var (
@@ -53,41 +58,39 @@ func level3() (*client.Client, *client.Info, error) {
 
 // runSchedules is `assistants schedules …`.
 func runSchedules(args []string, stdout, stderr io.Writer) error {
-	c, _, err := level3()
+	c, info, err := level3()
 	if err != nil {
 		return err
 	}
 	if len(args) == 0 || !slices.Contains(scheduleVerbs, args[0]) {
 		return listSchedules(c, args, stdout, stderr)
 	}
-	if args[0] == "add" {
-		return addSchedule(c, args[1:], stdout, stderr)
+	switch args[0] {
+	case "add":
+		return addSchedule(c, info, args[1:], stdout, stderr)
+	case "edit":
+		return editSchedule(c, info, args[1:], stdout, stderr)
 	}
 	fs := flag.NewFlagSet("schedules "+args[0], flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	noWait := fs.Bool("no-wait", false, "run: do not wait for the result")
+	asJSON := fs.Bool("json", false, "runs: print the server's answer as JSON")
 	words, err := parseInterleaved(fs, args[1:])
 	if err != nil {
 		return err
 	}
-	if len(words) != 2 {
-		return usagef(schedulesUsage)
-	}
-	bot, err := oneBot(c, words[0])
-	if err != nil {
-		return err
-	}
-	list, err := c.Schedules(bot.ID)
-	if err != nil {
-		return err
-	}
-	s, err := client.FindSchedule(list.Schedules, words[1])
+	s, list, err := oneSchedule(c, words)
 	if err != nil {
 		return err
 	}
 	switch args[0] {
+	case "runs":
+		if !info.Supports(5) {
+			return client.ErrTooOld5 // it keeps the last run only, which the list shows
+		}
+		return scheduleRuns(c, s, list.Zone(), *asJSON, stdout)
 	case "rm":
-		if err := c.DeleteSchedule(bot.ID, s.ID); err != nil {
+		if err := c.DeleteSchedule(s.Bot, s.ID); err != nil {
 			return err
 		}
 		fmt.Fprintln(stdout, "deleted", oneLine(s.ID)+".", "The chats its runs made stay.")
@@ -96,6 +99,137 @@ func runSchedules(args []string, stdout, stderr io.Writer) error {
 		return runScheduleNow(c, s, !*noWait, stdout)
 	}
 	return switchSchedule(c, s, args[0] == "on", list.Zone(), stdout)
+}
+
+// oneSchedule finds the schedule the words "<bot> <id>" name, and the
+// list it is in (for the zone its times are said in).
+func oneSchedule(c *client.Client, words []string) (*client.Schedule, *client.ScheduleList, error) {
+	if len(words) != 2 {
+		return nil, nil, usagef(schedulesUsage)
+	}
+	bot, err := oneBot(c, words[0])
+	if err != nil {
+		return nil, nil, err
+	}
+	list, err := c.Schedules(bot.ID)
+	if err != nil {
+		return nil, nil, err
+	}
+	s, err := client.FindSchedule(list.Schedules, words[1])
+	return s, list, err
+}
+
+// taskModel reads --model for a server that may be too old to have
+// one: given is whether the flag was set at all. A model that would be
+// dropped without a word is an error; going back to the default on a
+// server that knows nothing else is not.
+func taskModel(info *client.Info, typed string, given bool) (model string, send bool, err error) {
+	if !given {
+		return "", false, nil
+	}
+	model = client.TaskModel(typed)
+	if !info.Supports(5) {
+		if model != "" {
+			return "", false, client.ErrNoTaskModel
+		}
+		return "", false, nil
+	}
+	return model, true, nil
+}
+
+// flagGiven reports whether a flag was set on the command line: for
+// --model, "" is a value (the bot's default) and not "no flag".
+func flagGiven(fs *flag.FlagSet, name string) bool {
+	given := false
+	fs.Visit(func(f *flag.Flag) { given = given || f.Name == name })
+	return given
+}
+
+// editSchedule is `schedules edit <bot> <id> [--title T] [--rule R]
+// [--keep N] [--model M] [--prompt P]`: only what is named changes.
+func editSchedule(c *client.Client, info *client.Info, args []string, stdout, stderr io.Writer) error {
+	fs := flag.NewFlagSet("schedules edit", flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	title := fs.String("title", "", "names the chats of the runs")
+	ruleText := fs.String("rule", "", "when it runs: "+client.RuleExamples)
+	keep := fs.Int("keep", 0, "how many result chats are kept (1 to 500)")
+	model := fs.String("model", "", `the model the runs use; "" or "default": the bot's`)
+	prompt := fs.String("prompt", "", "what the bot is asked each time")
+	words, err := parseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	fields := map[string]any{}
+	for name, value := range map[string]any{"title": *title, "keep": *keep, "prompt": *prompt} {
+		if flagGiven(fs, name) {
+			fields[name] = value
+		}
+	}
+	if flagGiven(fs, "rule") {
+		rule, rerr := client.ParseRule(*ruleText)
+		if rerr != nil {
+			return usagef("--rule: " + rerr.Error())
+		}
+		fields["rule"] = rule
+	}
+	m, send, err := taskModel(info, *model, flagGiven(fs, "model"))
+	if err != nil {
+		return err
+	}
+	if send {
+		fields["model"] = m
+	}
+	if len(fields) == 0 && !flagGiven(fs, "model") {
+		return usagef("nothing to change: name --title, --rule, --keep, --model or --prompt")
+	}
+	s, list, err := oneSchedule(c, words)
+	if err != nil {
+		return err
+	}
+	got, err := c.UpdateSchedule(s.Bot, s.ID, fields)
+	if err != nil {
+		return err
+	}
+	got.BotName = first(got.BotName, s.BotName)
+	got.BotRole = first(got.BotRole, s.BotRole)
+	fmt.Fprintln(stdout, scheduleRow(*got, list.Zone()))
+	return nil
+}
+
+// scheduleRuns is `schedules runs <bot> <id>`: one line per run the
+// server remembers, newest first.
+func scheduleRuns(c *client.Client, s *client.Schedule, zone *time.Location, asJSON bool, stdout io.Writer) error {
+	runs, err := c.ScheduleRuns(s.Bot, s.ID)
+	if err != nil {
+		return err
+	}
+	if asJSON {
+		if runs == nil {
+			runs = []client.ScheduleRun{}
+		}
+		enc := json.NewEncoder(stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"runs": runs})
+	}
+	for _, r := range runs {
+		fmt.Fprintln(stdout, runRow(r, zone))
+	}
+	return nil
+}
+
+// runRow is one past run: when, how it went, the model, how long it
+// took, its chat (or that it is gone), and why when it did not work.
+func runRow(r client.ScheduleRun, zone *time.Location) string {
+	chat := first(oneLine(r.Chat), "-")
+	if r.ChatDeleted {
+		chat = "(chat deleted)"
+	}
+	row := fmt.Sprintf("%s  %-7s  %s  %s  %s", r.At.In(zone).Format(scheduleTime), oneLine(r.Status),
+		first(oneLine(r.Model), "-"), first(r.Took(), "-"), chat)
+	if r.Error != "" {
+		row += "  " + oneLine(r.Error)
+	}
+	return row
 }
 
 // switchSchedule is `schedules on|off`.
@@ -156,7 +290,9 @@ func listSchedules(c *client.Client, args []string, stdout, stderr io.Writer) er
 }
 
 // scheduleRow is one line of the list: id, bot, state, the rule in the
-// server's words, the next and the last run, and what it is.
+// server's words, the next and the last run, what it is, and its model
+// when it has one of its own (none: the bot's, which is not repeated
+// on every line).
 func scheduleRow(s client.Schedule, zone *time.Location) string {
 	state := "on "
 	switch {
@@ -169,8 +305,12 @@ func scheduleRow(s client.Schedule, zone *time.Location) string {
 	if s.NextRun != nil {
 		next = s.NextRun.In(zone).Format(scheduleTime)
 	}
-	return fmt.Sprintf("%s  %s  %s  %s  next %s  last %s  %s", oneLine(s.ID), oneLine(s.BotName), state, oneLine(s.Summary),
+	row := fmt.Sprintf("%s  %s  %s  %s  next %s  last %s  %s", oneLine(s.ID), oneLine(bots.Label(s.BotName, s.BotRole)), state, oneLine(s.Summary),
 		next, lastRunText(s, zone), oneLine(first(s.Title, clipWords(s.Prompt, 60))))
+	if s.Model != "" {
+		row += "  model " + oneLine(s.Model)
+	}
+	return row
 }
 
 // lastRunText says how the last run went, and why when it did not.
@@ -198,16 +338,21 @@ func clipWords(s string, n int) string {
 }
 
 // addSchedule is `schedules add <bot> --rule "…" [--title T] [--keep N]
-// [--disabled] <prompt…>`. The rule is typed as words and converted
+// [--model M] [--disabled] <prompt…>`. The rule is typed as words and converted
 // here; the server checks it again and its error names the fix.
-func addSchedule(c *client.Client, args []string, stdout, stderr io.Writer) error {
+func addSchedule(c *client.Client, info *client.Info, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("schedules add", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	title := fs.String("title", "", "names the chats of the runs")
 	ruleText := fs.String("rule", "", "when it runs: "+client.RuleExamples)
 	keep := fs.Int("keep", 0, "how many result chats are kept (1 to 500; default 30)")
 	disabled := fs.Bool("disabled", false, "make it switched off")
+	model := fs.String("model", "", "the model the runs use (default: the bot's, as it is at that time)")
 	words, err := parseInterleaved(fs, args)
+	if err != nil {
+		return err
+	}
+	taskModel, _, err := taskModel(info, *model, flagGiven(fs, "model"))
 	if err != nil {
 		return err
 	}
@@ -228,7 +373,7 @@ func addSchedule(c *client.Client, args []string, stdout, stderr io.Writer) erro
 	if err != nil {
 		return err
 	}
-	req := client.NewSchedule{Title: *title, Prompt: strings.Join(words[1:], " "), Rule: rule, Keep: *keep}
+	req := client.NewSchedule{Title: *title, Prompt: strings.Join(words[1:], " "), Rule: rule, Keep: *keep, Model: taskModel}
 	if *disabled {
 		off := false
 		req.Enabled = &off
@@ -238,12 +383,21 @@ func addSchedule(c *client.Client, args []string, stdout, stderr io.Writer) erro
 		return err
 	}
 	list, _ := c.Schedules(bot.ID) // only for the zone the next run is said in
+	fmt.Fprintln(stdout, addedText(s, list))
+	return nil
+}
+
+// addedText says what was made: its id, the rule in the server's
+// words, the next run, and the model when it has one of its own.
+func addedText(s *client.Schedule, list *client.ScheduleList) string {
 	next := "switched off"
 	if s.NextRun != nil && list != nil {
 		next = "next run " + s.NextRun.In(list.Zone()).Format(scheduleTime)
 	}
-	fmt.Fprintf(stdout, "%s  %s, %s\n", oneLine(s.ID), oneLine(s.Summary), next)
-	return nil
+	if s.Model != "" {
+		next += ", model " + oneLine(s.Model)
+	}
+	return fmt.Sprintf("%s  %s, %s", oneLine(s.ID), oneLine(s.Summary), next)
 }
 
 // runScheduleNow starts a run outside the plan and, unless told not

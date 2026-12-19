@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 
 	"github.com/snonux/assistants/internal/client"
@@ -167,5 +168,31 @@ func TestParseAskFlagsAnywhere(t *testing.T) {
 	o, err = parseAsk([]string{"--", "-b is not a flag"}, stringsReader(""), os.Stderr)
 	if err != nil || o.prompt != "-b is not a flag" {
 		t.Errorf("after --: %+v %v", o, err)
+	}
+}
+
+// The chat screen's theme lives in the config file: /theme writes it,
+// nothing else in the file is lost, and a name that is no theme is
+// refused with the list of those there are.
+func TestThemeIsKeptInTheConfigFile(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	if err := writeConfigFile(Config{URL: "http://x", Token: "secret", EditorKeys: "vi"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := saveTheme("system", "paper", "midnight"); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := readConfigFile()
+	if err != nil || cfg.Theme != "system" || cfg.ThemeLight != "paper" || cfg.ThemeDark != "midnight" {
+		t.Fatalf("read back: %+v %v", cfg, err)
+	}
+	if cfg.URL != "http://x" || cfg.Token != "secret" || cfg.EditorKeys != "vi" {
+		t.Errorf("saving the theme lost something: %+v", cfg)
+	}
+	for _, bad := range []string{"theme = \"neon\"", "theme_light = \"midnight\"", "theme_dark = \"paper\""} {
+		_ = os.WriteFile(configFile(), []byte("url = \"http://x\"\n"+bad+"\n"), 0o600)
+		if _, err := readConfigFile(); err == nil || !strings.Contains(err.Error(), "cyber") {
+			t.Errorf("%s: %v", bad, err)
+		}
 	}
 }

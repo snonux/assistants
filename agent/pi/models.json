@@ -158,6 +158,54 @@
             "supportsMidConvoSystemMessages": true,
             "sendSessionAffinityHeaders": true
           }
+        },
+        {
+          "id": "mistralai/mistral-5-nano",
+          "name": "Mistral 5 Nano 95B-A7B (MoE)",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0.042,
+            "output": 0.12,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 1048576,
+          "maxTokens": 65536,
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "supportsDeveloperRole": false,
+            "maxTokensField": "max_tokens",
+            "supportsMidConvoSystemMessages": true,
+            "sendSessionAffinityHeaders": true
+          }
+        },
+        {
+          "id": "meta/muse-glimmer-30b",
+          "name": "Muse Glimmer 30B",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0.3,
+            "output": 1.2,
+            "cacheRead": 0,
+            "cacheWrite": 0
+          },
+          "contextWindow": 131072,
+          "maxTokens": 16384,
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "supportsDeveloperRole": false,
+            "maxTokensField": "max_tokens",
+            "supportsMidConvoSystemMessages": true,
+            "sendSessionAffinityHeaders": true
+          }
         }
       ]
     }

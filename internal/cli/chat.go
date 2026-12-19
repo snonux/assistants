@@ -5,6 +5,7 @@ import (
 	"flag"
 	"io"
 	"os"
+	"strings"
 
 	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/tui"
@@ -40,7 +41,8 @@ func runChat(args []string, stderr io.Writer) error {
 		return errors.New("unexpected argument: " + fs.Arg(0))
 	}
 	return tui.Run(tui.Options{
-		Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, SpeakCommand: cfg.SpeakCommand, Bot: bot, Chat: chat, URL: c.URL,
+		Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, Theme: cfg.Theme, ThemeLight: cfg.ThemeLight, ThemeDark: cfg.ThemeDark,
+		SaveTheme: saveTheme, SignOut: signOut, SpeakCommand: cfg.SpeakCommand, Bot: bot, Chat: chat, URL: c.URL,
 		LoadLast: func() (string, string) { st := loadState(); return st.TUI.Bot, st.TUI.Chat },
 		SaveLast: func(bot, chat string) {
 			updateState(func(s *lastState) { s.TUI.Bot, s.TUI.Chat = bot, chat })
@@ -52,6 +54,14 @@ func runChat(args []string, stderr io.Writer) error {
 		// link sequences as text.
 		Links: os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb",
 	})
+}
+
+// signOut is /logout in the chat screen: `assistants logout`, with its
+// words kept for after the screen is gone.
+func signOut() (string, error) {
+	var said strings.Builder
+	err := runLogout(&said)
+	return said.String(), err
 }
 
 // signInAgain checks a password typed in the chat screen after the

@@ -17,7 +17,11 @@ the chat, that "?" lists the keyboard shortcuts and they work, and that
 made with the rule builder and run, the picture switch and the profile
 picture dialog, the picture viewer, the offer of deep research and the
 chip of a file the bot wrote, and what level 4 brought: a temporary chat
-that is marked, stored nowhere in the browser, cleared and ended. Needs google-chrome (or $CHROME). Talks to a
+that is marked, stored nowhere in the browser, cleared and ended, and
+what level 6 brought: a saved login made, changed and deleted, a bot
+with the browser, a form declined and then sent through the question
+above the message box, and a sign-in with the saved login (these need
+the test site of `just run`). Needs google-chrome (or $CHROME). Talks to a
 real model. With E2E_PICTURES=1 it also generates two pictures (a few
 cents, and two of the day's pictures).
 """
@@ -82,8 +86,8 @@ def sign_in(cdp, base, password):
 
 def chat(cdp, bot):
     cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
-    cdp.wait('!!document.querySelector(".welcome")', 'the empty chat')
-    check(bot['name'] in cdp.js('document.querySelector(".welcome").innerText'), 'an empty chat greets with the bot name')
+    cdp.wait('!!document.querySelector(".messages .welcome")', 'the empty chat')
+    check(bot['name'] in cdp.js('document.querySelector(".messages .welcome").innerText'), 'an empty chat greets with the bot name')
     cdp.js('document.querySelector(".composer textarea").focus()')
     cdp.type('/rem')
     cdp.wait('!!document.querySelector(".suggest:not(.hidden) button")', 'slash command suggestions')
@@ -101,6 +105,9 @@ def chat(cdp, bot):
 
     # Markup in a message, mine or the model's, must stay text.
     send(cdp, 'Repeat this line exactly, as is, outside a code block: <img src=x onerror="window.pwned=1"> <b>bold</b>')
+    # Wait for the second answer itself: with the first one on the page
+    # "settled" is true before this run has begun.
+    cdp.wait('document.querySelectorAll(".msg.assistant .md").length >= 2', 'the second answer', 120)
     settled(cdp)
     check(cdp.js('!window.pwned && !document.querySelector(".messages img[src=x]") && !document.querySelector(".messages b:not(.name)")'),
           'HTML in messages is not interpreted')
@@ -111,6 +118,30 @@ def chat(cdp, bot):
     cdp.wait('document.querySelectorAll(".msg").length >= %d' % before, 'the conversation after a reload')
     check('walnut' in answers(cdp), 'a reload shows the same conversation')
     answer_meta(cdp, bot, live=False)
+    reload_into_run(cdp, bot)
+
+
+def reload_into_run(cdp, bot):
+    """A reload while the bot answers: the answer arrives in the reloaded page, and reading it there marks it read.
+
+    The person stays until the answer is complete, as one who waits for
+    it does. (Leaving the chat before that makes the answer unread, by
+    the rule of docs/API.md: nobody was shown it. An earlier version of
+    this check left too early and then met that chat as "(1)" in the
+    title at the very end.)
+    """
+    chat = chat_id(cdp)
+    count = cdp.js('document.querySelectorAll(".msg.assistant").length')
+    send(cdp, 'Reply with exactly: almond')
+    cdp.wait('!!document.querySelector(".msg.user:last-of-type .bubble") && !document.querySelector(".msg.user.pending")', 'my message taken', 20)
+    cdp.call('Page.reload')
+    cdp.wait('document.querySelectorAll(".msg.assistant").length > %d' % count, 'the answer in the reloaded page', 120)
+    settled(cdp)
+    check('almond' in answers(cdp), 'an answer that was on its way during a reload is shown')
+    cdp.wait('fetch("/api/unread").then(r => r.json()).then(d => !d.chats.some(c => c.chat === %s))' % json.dumps(chat),
+             'the chat to be read', 15)
+    cdp.wait('!!document.querySelector(".chat-row.current") && !document.querySelector(".chat-row.current.unread")', 'the chat\'s row without the unread mark', 20)
+    check(True, 'an answer that ended after a reload is read')
 
 
 FOOT = '[...document.querySelectorAll(".msg.assistant")][0].querySelector(".msg-foot %s")'
@@ -143,7 +174,7 @@ def chat_id(cdp):
 def new_chat(cdp, bot):
     """Opens an empty draft with an empty composer."""
     cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
-    cdp.wait('!!document.querySelector(".welcome") && location.hash.endsWith("/new")', 'a new chat')
+    cdp.wait('!!document.querySelector(".messages .welcome") && location.hash.endsWith("/new")', 'a new chat')
     cdp.js('{ const t = document.querySelector(".composer textarea"); t.value = ""; t.dispatchEvent(new Event("input")) }')
 
 
@@ -173,7 +204,7 @@ def clear_command(cdp, bot):
     check('/clear' in cdp.js('document.querySelector(".suggest").innerText'), '/ suggests /clear')
     cdp.type('ar ')  # with the space the popup is gone and Enter sends
     cdp.enter()
-    cdp.wait('!document.querySelector(".msg.user .bubble") && !!document.querySelector(".welcome")', 'the cleared screen', 20)
+    cdp.wait('!document.querySelector(".msg.user .bubble") && !!document.querySelector(".messages .welcome")', 'the cleared screen', 20)
     check(cdp.js('location.hash.endsWith("/new")') and cdp.js('document.querySelector(".composer textarea").value.trim()') == '',
           '/clear removes the messages and opens a new draft')
     undo = '[...document.querySelectorAll(".toast button")].find(b => b.textContent === "Undo")'
@@ -190,7 +221,7 @@ def clear_command(cdp, bot):
     # Cleared again and left so: the draft is usable, a message sent
     # now makes a chat of its own.
     send(cdp, '/clear ')
-    cdp.wait('location.hash.endsWith("/new") && !!document.querySelector(".welcome")', 'the cleared screen again', 20)
+    cdp.wait('location.hash.endsWith("/new") && !!document.querySelector(".messages .welcome")', 'the cleared screen again', 20)
     say(cdp, 'pecan')
     check(chat_id(cdp) not in ('', old), 'after /clear the next message starts a new chat')
 
@@ -241,8 +272,8 @@ def shortcuts(cdp, bot):
           '"?" lists the shortcuts: sidebar, new chat, search, stop, message box')
     press(cdp, listing, key='?', shiftKey=True)
     check(not cdp.js('!!document.querySelector("dialog.shortcuts")'), '"?" again closes the list')
-    cdp.click('.shortcuts-link')
-    check(cdp.js('!!' + listing), 'the sidebar has a link to the list')
+    menu_pick(cdp, '.shortcuts-link')
+    check(cdp.js('!!' + listing), 'the menu has an entry for the list')
     cdp.js('{ %s.close() }' % listing)
 
     cdp.js('{ document.activeElement.blur() }')
@@ -252,7 +283,7 @@ def shortcuts(cdp, bot):
     check(cdp.js('document.activeElement === document.querySelector(".sidebar input[type=search]")'), 'Ctrl+K goes to the search of the chats')
     cdp.js('{ document.activeElement.blur() }')
     press(cdp, box, key='O', ctrlKey=True, shiftKey=True)
-    cdp.wait('location.hash.endsWith("/new") && !!document.querySelector(".welcome")', 'the new chat of Ctrl+Shift+O', 10)
+    cdp.wait('location.hash.endsWith("/new") && !!document.querySelector(".messages .welcome")', 'the new chat of Ctrl+Shift+O', 10)
     check(chat_id(cdp) != old, 'Ctrl+Shift+O starts a new chat')
 
 
@@ -280,30 +311,98 @@ def thinking_level(cdp, bot):
     check(True, 'the thinking select is right after a reload')
 
 
+def menu_pick(cdp, selector):
+    """Opens the main menu of the sidebar and chooses the entry the selector names."""
+    cdp.click('.main-menu-button')
+    cdp.wait('!!document.querySelector(".main-menu %s")' % selector, 'the menu entry %s' % selector, 10)
+    cdp.click('.main-menu ' + selector)
+
+
+def command(cdp, line):
+    """Types a slash command into the message box and sends it."""
+    cdp.js('{ const t = document.querySelector(".composer textarea"); t.value = ""; t.dispatchEvent(new Event("input")); t.focus() }')
+    cdp.type(line)
+    cdp.enter()
+
+
 def theme_choice(cdp, bot):
-    """Light or dark by choice, kept on the server like the other settings."""
+    """/theme: light, dark or a named theme, kept on the server; the list previews."""
     new_chat(cdp, bot)
     bg = 'getComputedStyle(document.body).backgroundColor'
-    pick = '{ const s = document.querySelector(".theme-select"); s.value = %s; s.dispatchEvent(new Event("change")) }'
+    palette = 'document.documentElement.dataset.palette'
     try:
-        cdp.js(pick % '"dark"')
-        check(cdp.js(bg) == 'rgb(20, 22, 28)' and cdp.js('document.documentElement.dataset.theme') == 'dark', 'the theme "Dark" is dark')
+        command(cdp, '/theme dark')
+        cdp.wait('document.documentElement.dataset.theme === "dark"', 'the dark theme', 10)
+        check(cdp.js(bg) == 'rgb(20, 22, 28)', 'the theme "Dark" is dark')
         server_setting(cdp, 'theme', 'dark')
         cdp.js('localStorage.clear()')
         cdp.call('Page.reload')
-        cdp.wait('!!document.querySelector(".theme-select") && document.querySelector(".theme-select").value === "dark"', 'the theme after the reload', 30)
-        check(cdp.js(bg) == 'rgb(20, 22, 28)' and cdp.js('localStorage.getItem("assistants.theme")') == 'dark',
-              'the theme survives a cleared localStorage and a reload')
-        cdp.js(pick % '"light"')
+        cdp.wait('!!document.querySelector(".composer textarea") && localStorage.getItem("assistants.theme") === "dark"', 'the theme after the reload', 30)
+        check(cdp.js(bg) == 'rgb(20, 22, 28)', 'the theme survives a cleared localStorage and a reload')
+        command(cdp, '/theme light')
+        cdp.wait('document.documentElement.dataset.theme === "light"', 'the light theme', 10)
         check(cdp.js(bg) == 'rgb(246, 247, 251)', 'the theme "Light" is light')
+        command(cdp, '/theme cyber')
+        cdp.wait(palette + ' === "cyber"', 'the theme Cyber', 10)
+        check(cdp.js(bg) == 'rgb(8, 6, 15)' and cdp.js('document.documentElement.dataset.theme') == 'dark', 'a named theme paints the page: Cyber')
+        server_setting(cdp, 'theme', 'cyber')
+        theme_picker(cdp, bg)
+        command(cdp, '/theme system paper midnight')
+        server_setting(cdp, 'theme_light', 'paper')
+        server_setting(cdp, 'theme_dark', 'midnight')
+        check(cdp.js(palette) in ('paper', 'midnight'), '"system" uses the two themes chosen for it: %s' % cdp.js(palette))
     finally:
-        cdp.js(pick % '"system"')
-        api(cdp, 'PUT', '/api/settings', {'theme': 'system'})
-    check(not cdp.js('document.documentElement.hasAttribute("data-theme")'), '"System" leaves the choice to the system')
+        api(cdp, 'PUT', '/api/settings', {'theme': 'system', 'theme_light': 'light', 'theme_dark': 'dark'})
+        cdp.js('{ for (const k of ["assistants.theme", "assistants.themeLight", "assistants.themeDark"]) localStorage.removeItem(k) }')
+        cdp.call('Page.reload')
+        cdp.wait('!!document.querySelector(".composer textarea")', 'the page with the theme of the system again', 30)
+
+
+def theme_picker(cdp, bg):
+    """The list of themes tries one on while the keys move, and Escape puts the old one back."""
+    command(cdp, '/theme')
+    cdp.wait('!!document.querySelector("dialog.pick-theme[open]")', 'the list of themes', 10)
+    names = cdp.js('[...document.querySelectorAll("dialog.pick-theme .pick-row")].map(r => r.dataset.id)')
+    check(len(names) >= 15 and 'solarized-dark' in names and names[0] == 'system', 'the list has "System" and %d themes' % (len(names) - 3))
+    check(cdp.js('document.querySelector("dialog.pick-theme .pick-row.active").dataset.id') == 'cyber', 'it starts at the theme in use')
+    cdp.key('ArrowDown', vk=40)
+    cdp.wait('document.documentElement.dataset.palette === "retro-future"', 'the preview of the next theme', 10)
+    check(cdp.js(bg) == 'rgb(29, 26, 22)', 'moving through the list tries a theme on: Retro Future')
+    cdp.key('Escape', vk=27)
+    cdp.wait('!document.querySelector("dialog.pick-theme")', 'the list to close', 10)
+    check(cdp.js('document.documentElement.dataset.palette') == 'cyber' and cdp.js(bg) == 'rgb(8, 6, 15)', 'Escape puts back the theme that was there')
+    check(cdp.js('fetch("/api/settings").then(r => r.json()).then(s => s.theme)') == 'cyber', 'a preview is not saved')
 
 
 def pick_model(cdp, model):
     cdp.js('{ const s = document.querySelector(".chat-head select"); s.value = %s; s.dispatchEvent(new Event("change")) }' % json.dumps(model))
+
+
+def model_hosts(cdp, bot):
+    """Every model selector says where each model is hosted, in the row itself."""
+    models = api(cdp, 'GET', '/api/models')['models']
+    check(all(m.get('host', {}).get('label') and m.get('hosted') and m.get('hosted_short') for m in models),
+          'the server says where every model is hosted')
+    by_id = {m['id']: m for m in models}
+    options = 'JSON.stringify([...document.querySelectorAll(%s)].filter((o) => o.value).map((o) => [o.value, o.textContent]))'
+
+    def rows_carry(selector, field, what):
+        rows = [r for r in json.loads(cdp.js(options % json.dumps(selector))) if r[0] in by_id]
+        check(len(rows) == len(models) and all(by_id[v][field] in text for v, text in rows), what)
+
+    new_chat(cdp, bot)
+    rows_carry('.chat-head select[aria-label=Model] option', 'hosted_short', "the chat's model list names the host in every row")
+    chosen = cdp.js('{ const s = document.querySelector(".chat-head select[aria-label=Model]"); s.selectedOptions[0].textContent }')
+    check(by_id[bot['model']]['hosted_short'] in chosen, 'the chosen model shows its host too: %s' % chosen)
+    command(cdp, '/model')
+    cdp.wait('!!document.querySelector("dialog.pick-model[open]")', 'the list of /model')
+    listed = cdp.js('document.querySelector("dialog.pick-model").textContent')
+    check(all(m['hosted'] in listed for m in models if m['available']), 'the list of /model names the host of every model')
+    cdp.key('Escape', vk=27)
+    cdp.wait('!document.querySelector("dialog.pick-model[open]")', 'the list to close')
+    cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/edit' % bot['id'])
+    cdp.wait('!!document.querySelector(".page select option")', "the bot's settings")
+    rows_carry('.page select option', 'hosted', "the bot's settings name the host in every row of the model list")
 
 
 def model_switch(cdp, bot):
@@ -391,7 +490,7 @@ def vi_keys(cdp, bot):
         cdp.wait('%s === "normal"' % mode, 'normal mode before Enter')
         cdp.enter()
         cdp.wait('%s.trim() === "" && %s === "insert"' % (value, mode), 'the command taken in normal mode')
-        check(cdp.js('location.hash.endsWith("/new") && !!document.querySelector(".welcome")'), 'Vi keys: /clear sent from normal mode leaves a clean draft')
+        check(cdp.js('location.hash.endsWith("/new") && !!document.querySelector(".messages .welcome")'), 'Vi keys: /clear sent from normal mode leaves a clean draft')
     finally:
         standard_keys(cdp)
 
@@ -409,20 +508,102 @@ def server_setting(cdp, name, value):
 
 
 def keys_setting(cdp, bot):
-    """The choice in the sidebar is kept on the server: it survives an emptied browser."""
+    """The choice of /keys is kept on the server: it survives an emptied browser."""
     new_chat(cdp, bot)
     try:
-        cdp.js('{ const s = document.querySelector(".editor-keys-select"); s.value = "helix"; s.dispatchEvent(new Event("change")) }')
+        command(cdp, '/keys helix')
         server_setting(cdp, 'editor_keys', 'helix')
         check(True, 'choosing editor keys saves them on the server')
         cdp.js('localStorage.clear()')
         cdp.call('Page.reload')
         cdp.wait('!!document.querySelector(".composer .modal-mode:not(.hidden)")', 'the mode indicator after the reload', 30)
-        check(cdp.js('document.querySelector(".editor-keys-select").value') == 'helix'
-              and cdp.js('localStorage.getItem("assistants.editorKeys")') == 'helix',
+        check(cdp.js('localStorage.getItem("assistants.editorKeys")') == 'helix',
               'the editor keys survive a cleared localStorage and a reload')
     finally:
         standard_keys(cdp)
+
+
+def main_menu(cdp, bot):
+    """The sidebar keeps bots and chats; the rest is one menu, and every entry is a command too."""
+    new_chat(cdp, bot)
+    side = 'document.querySelector(".sidebar")'
+    check(cdp.js(side + '.querySelectorAll("select, input[type=checkbox], .side-foot button").length') == 0,
+          'the sidebar has no settings of its own any more')
+    check(cdp.js(side + """.querySelector('.side-title .icon-button[aria-label="New chat"]') !== null""")
+          and cdp.js(side + '.querySelector("input[type=search]") !== null'), 'it keeps "New chat" and the search of the chats')
+    button = 'document.querySelector(".main-menu-button")'
+    check(cdp.js(button + '.getAttribute("aria-haspopup")') == 'menu' and cdp.js(button + '.getAttribute("aria-expanded")') == 'false',
+          'the menu button says what it is to a screen reader')
+    cdp.click('.main-menu-button')
+    cdp.wait('!!document.querySelector(".main-menu[role=menu]")', 'the menu', 10)
+    check(cdp.js('[...document.querySelectorAll(".main-menu .menu-heading")].map(h => h.textContent)') == ['This bot', 'All bots', 'App'],
+          'the menu has three groups: This bot, All bots, App')
+    check(cdp.js('[...document.querySelectorAll(".main-menu [role=group]")].every(g => !!document.getElementById(g.getAttribute("aria-labelledby")))')
+          and cdp.js(button + '.getAttribute("aria-expanded")') == 'true', 'each group is named by its heading, and the button says the menu is open')
+    # The sidebar is drawn again on a timer (every ten seconds), also while
+    # the menu is open: a round must leave the menu and the focus in it.
+    time.sleep(11)
+    check(cdp.js('!!document.querySelector(".main-menu[role=menu]")') and cdp.js('document.activeElement?.closest(".main-menu") !== null')
+          and cdp.js(button + '.getAttribute("aria-expanded")') == 'true',
+          'a refresh of the sidebar while the menu is open leaves it open')
+    entries = cdp.js('[...document.querySelectorAll(".main-menu [role=menuitem]")].map(b => b.dataset.command)')
+    check(all(e in entries for e in ('temp', 'settings', 'mem', 'tasks', 'files', 'newbot', 'skills', 'shares', 'theme', 'keys', 'sidebar', 'shortcuts', 'help', 'logout')),
+          'every group can be reached: %d entries' % len(entries))
+    check(cdp.js('[...document.querySelectorAll(".main-menu [role=menuitem]")].every(b => b.querySelector("code").textContent === "/" + b.dataset.command)'),
+          'each entry shows its slash command')
+    focused = 'document.activeElement.dataset.command'
+    check(cdp.js(focused) == entries[0], 'the first entry has the focus')
+    cdp.key('ArrowDown', vk=40)
+    check(cdp.js(focused) == entries[1], 'the arrow keys move through the entries')
+    cdp.key('End', vk=35)
+    cdp.key('Tab', vk=9)
+    check(cdp.js(focused) == entries[0], 'Tab stays inside the menu: after the last entry comes the first')
+    cdp.key('Escape', vk=27)
+    check(not cdp.js('!!document.querySelector(".main-menu")') and cdp.js('document.activeElement === ' + button), 'Escape closes the menu and gives the focus back')
+    menu_pick(cdp, '[data-command=mem]')
+    cdp.wait('location.hash.endsWith("/memory")', 'the memory page from the menu', 10)
+    check(True, 'an entry of the menu opens its page: Memory')
+    typed_commands(cdp, bot)
+
+
+def typed_commands(cdp, bot):
+    """The same actions typed into the message box, and the list of them."""
+    new_chat(cdp, bot)
+    cdp.js('document.querySelector(".composer textarea").focus()')
+    cdp.type('/')
+    cdp.wait('document.querySelectorAll(".suggest:not(.hidden) button").length > 20', 'the commands under the message box', 10)
+    listed = cdp.js('[...document.querySelectorAll(".suggest button b")].map(b => b.textContent.split(" ")[0])')
+    check(all(c in listed for c in ('/new', '/temp', '/settings', '/mem', '/tasks', '/bot', '/newbot', '/theme', '/keys', '/logout', '/help')),
+          'typing "/" lists the commands of the page: %d' % len(listed))
+    cdp.type('the')
+    cdp.wait('document.querySelector(".suggest button b").textContent.startsWith("/theme")', 'the list to narrow', 10)
+    check(True, 'the list narrows while typing')
+    command(cdp, '/settings')
+    cdp.wait('location.hash.endsWith("/edit") && !!document.querySelector(".page .bot-save")', 'the bot settings of /settings', 10)
+    check(True, '/settings opens the settings of the bot')
+    new_chat(cdp, bot)
+    command(cdp, '/newbot Typed Name')
+    cdp.wait('!!document.querySelector(".page .bot-name") && document.querySelector(".page .bot-name").value === "Typed Name"', 'the form of /newbot', 10)
+    check(True, '/newbot with a name opens the form with that name')
+    new_chat(cdp, bot)
+    command(cdp, '/bot')
+    cdp.wait('!!document.querySelector("dialog.pick-bot[open] .pick-row")', 'the list of bots of /bot', 10)
+    check(cdp.js('document.querySelector("dialog.pick-bot .pick-row.active").dataset.id') == bot['id'], '/bot without a name lists the bots, this one marked')
+    cdp.key('Escape', vk=27)
+    command(cdp, '/help')
+    cdp.wait('!!document.querySelector("dialog.pick-help[open] .pick-row")', 'the list of /help', 10)
+    rows = 'document.querySelectorAll("dialog.pick-help .pick-row").length'
+    total = cdp.js(rows)
+    cdp.type('theme')
+    cdp.wait('%s < %d && %s >= 1' % (rows, total, rows), 'the list of /help to narrow', 10)
+    check(total > 25, '/help lists all commands (%d) and narrows while typing' % total)
+    cdp.enter()
+    cdp.wait('document.querySelector(".composer textarea").value.startsWith("/theme")', 'the chosen command in the message box', 10)
+    check(True, 'a command chosen in /help is put into the message box')
+    command(cdp, '/about')
+    cdp.wait('!!document.querySelector("dialog.about-note[open]")', 'the dialog of /about', 10)
+    check('API level' in cdp.js('document.querySelector("dialog.about-note").innerText'), '/about names the version and the API level')
+    cdp.js('{ document.querySelector("dialog.about-note").close() }')
 
 
 def sidebar_toggle(cdp, bot):
@@ -457,7 +638,7 @@ def sidebar_toggle(cdp, bot):
 
 def tools_and_stop(cdp, bot):
     cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
-    cdp.wait('!!document.querySelector(".welcome")', 'a new chat')
+    cdp.wait('!!document.querySelector(".messages .welcome")', 'a new chat')
     send(cdp, 'Run the bash command `sleep 20; echo done` and tell me its output.')
     cdp.wait('!!document.querySelector("details.tools")', 'the tool line', 60)
     check('Ran' in cdp.js('document.querySelector("details.tools").innerText') or 'command' in cdp.js('document.querySelector("details.tools").innerText'),
@@ -500,7 +681,8 @@ def branch_share_svg(cdp, bot, base):
     say(cdp, 'hazelnut')
     old = chat_id(cdp)
     cdp.js('{ document.querySelectorAll(".msg.user")[1].querySelector(".edit-message").click() }')
-    cdp.wait('!!document.querySelector(".branch-line") && document.querySelector(".composer textarea").value.includes("hazelnut")',
+    # (The line is there from the start, hidden until the name of the old chat is known.)
+    cdp.wait('!!document.querySelector(".branch-line:not(.hidden)") && document.querySelector(".composer textarea").value.includes("hazelnut")',
              'the branch with the old text in the composer', 30)
     check(chat_id(cdp) != old, '"Edit" opens a new chat')
     check('Branched from' in cdp.js('document.querySelector(".branch-line").innerText'), 'the branch says where it came from')
@@ -579,7 +761,9 @@ def scheduled_tasks(cdp, bot):
     """Level 3: a task made with the rule builder, switched off, edited, run now and deleted."""
     cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/schedules' % bot['id'])
     cdp.wait('!!document.querySelector(".schedules-page .schedule-new")', 'the page of scheduled tasks')
-    check(cdp.js('!!document.querySelector(".side-foot .schedules-link")'), 'the sidebar links to the tasks of all bots')
+    cdp.click('.main-menu-button')
+    check(cdp.js('!!document.querySelector(".main-menu .schedules-link")'), 'the menu links to the tasks of all bots')
+    cdp.key('Escape', vk=27)
     zone = api(cdp, 'GET', '/api/info')['timezone']
     check(zone in text_of(cdp, '.schedule-zone'), 'the page names the time zone of the clock times: %s' % zone)
     cdp.click('.schedule-new')
@@ -617,6 +801,8 @@ def scheduled_tasks(cdp, bot):
     cdp.click('.schedule-save')
     cdp.wait('(document.querySelector(".schedule-summary") || {}).textContent === "Every 6 hours"', 'the edited rule', 20)
     scheduled_run(cdp, bot)
+    if api(cdp, 'GET', '/api/info').get('api', 1) >= 5:
+        tasks_overview(cdp, bot)
     cdp.call('Page.navigate', url=cdp.base + '/#/schedules')
     cdp.wait('[...document.querySelectorAll(".schedule-card .schedule-bot")].some(e => e.textContent === %s)' % json.dumps(bot['name']),
              'the tasks of all bots, with the bot named', 20)
@@ -625,6 +811,61 @@ def scheduled_tasks(cdp, bot):
     cdp.click('dialog.confirm button.danger')
     cdp.wait('!document.querySelector(".schedule-card") && !!document.querySelector(".schedules-empty")', 'the task to be deleted', 20)
     check(api(cdp, 'GET', '/api/bots/%s/schedules' % bot['id'])['schedules'] == [], 'Delete, after the question, removes the task')
+
+
+def tasks_overview(cdp, bot):
+    """Level 5: /tasks in a chat opens this bot's tasks; the switch to all bots; a task's model; its past runs."""
+    other = api(cdp, 'POST', '/api/bots', {'name': 'e2e other tasks %d' % os.getpid()})
+    api(cdp, 'POST', '/api/bots/%s/schedules' % other['id'], {'title': 'Not mine', 'prompt': 'x', 'rule': {'kind': 'daily', 'time': '03:00'}, 'enabled': False})
+    try:
+        new_chat(cdp, bot)
+        cdp.js('document.querySelector(".composer textarea").focus()')
+        cdp.type('/tas')
+        cdp.wait('!!document.querySelector(".suggest:not(.hidden) button")', 'slash command suggestions')
+        check('/tasks' in cdp.js('document.querySelector(".suggest").innerText'), '/ suggests /tasks')
+        cdp.type('ks ')  # with the space the popup is gone and Enter sends
+        cdp.enter()
+        cdp.wait('!!document.querySelector(".schedules-page .schedule-card")', 'the tasks after /tasks', 20)
+        titles = 'JSON.stringify([...document.querySelectorAll(".schedule-title")].map(e => e.textContent))'
+        check(cdp.js('location.hash') == '#/b/%s/schedules' % bot['id'] and json.loads(cdp.js(titles)) == ['Nut of the day'],
+              '/tasks opens the tasks of the chat\'s bot only: %s' % cdp.js(titles))
+        check(cdp.js('document.querySelector(".schedule-scope-bot").getAttribute("aria-pressed")') == 'true', 'the switch says whose tasks are shown')
+        cdp.click('.schedule-scope-all')
+        cdp.wait('[...document.querySelectorAll(".schedule-title")].some(e => e.textContent === "Not mine")', 'the tasks of all bots', 20)
+        check('Nut of the day' in cdp.js(titles) and cdp.js('location.hash') == '#/schedules/' + bot['id'], 'the switch shows the tasks of all bots')
+        cdp.click('.schedule-scope-bot')
+        cdp.wait('location.hash.endsWith("/schedules") && !!document.querySelector(".schedule-card") '
+                 '&& ![...document.querySelectorAll(".schedule-title")].some(e => e.textContent === "Not mine")', 'this bot\'s tasks again', 20)
+        task_model(cdp, bot)
+        cdp.click('.schedule-history')
+        cdp.wait('!!document.querySelector(".schedule-history-view .schedule-run-row")', 'the past runs of the task', 20)
+        check('worked' in text_of(cdp, '.schedule-run-line') and cdp.js('!!document.querySelector(".schedule-run-row .schedule-chat")'),
+              'the past runs list the run with a link to its chat: %s' % text_of(cdp, '.schedule-run-line'))
+        cdp.click('.schedule-history-back')
+        cdp.wait('!!document.querySelector(".schedule-card")', 'the tasks after the past runs', 20)
+    finally:
+        api(cdp, 'DELETE', '/api/bots/' + other['id'])
+
+
+def task_model(cdp, bot):
+    """The editor's model picker: the bot's default first, a model of the task's own, and back."""
+    own = api(cdp, 'GET', '/api/bots/' + bot['id'])['model']
+    check(not cdp.js('!!document.querySelector(".schedule-card .schedule-model")'), 'a task on the bot\'s default names no model in the list')
+    cdp.click('.schedule-edit')
+    cdp.wait('!!document.querySelector(".schedule-editor .schedule-model")', 'the model picker of the task')
+    first = cdp.js('document.querySelector(".schedule-model").options[0].textContent')
+    check(cdp.js('document.querySelector(".schedule-model").value') == '' and first.startswith("Bot's default (currently "),
+          'the picker starts on the bot\'s default, named with its model: %s' % first)
+    fill(cdp, '.schedule-model', own)
+    cdp.click('.schedule-save')
+    cdp.wait('!!document.querySelector(".schedule-card .schedule-model")', 'the model in the list', 20)
+    check(api(cdp, 'GET', '/api/bots/%s/schedules' % bot['id'])['schedules'][0].get('model') == own, 'the task is stored with its model')
+    cdp.click('.schedule-edit')
+    cdp.wait('(s => !!s && s.value === %s)(document.querySelector(".schedule-model"))' % json.dumps(own), 'the editor with the task\'s model')
+    fill(cdp, '.schedule-model', '')
+    cdp.click('.schedule-save')
+    cdp.wait('!!document.querySelector(".schedule-card") && !document.querySelector(".schedule-card .schedule-model")', 'the task back on the default', 20)
+    check('model' not in api(cdp, 'GET', '/api/bots/%s/schedules' % bot['id'])['schedules'][0], 'the bot\'s default clears the task\'s model')
 
 
 def scheduled_run(cdp, bot):
@@ -696,8 +937,8 @@ def deep_research_offer(cdp, bot):
     cdp.call('Page.reload')
     cdp.wait('!!document.querySelector(".bot-row")', 'the page after a reload')
     new_chat(cdp, bot)
-    cdp.wait('[...document.querySelectorAll(".welcome .chip")].some(c => c.textContent === "Research a topic in depth")', 'the suggestion of deep research', 20)
-    cdp.js('{ [...document.querySelectorAll(".welcome .chip")].find(c => c.textContent === "Research a topic in depth").click() }')
+    cdp.wait('[...document.querySelectorAll(".messages .welcome .chip")].some(c => c.textContent === "Research a topic in depth")', 'the suggestion of deep research', 20)
+    cdp.js('{ [...document.querySelectorAll(".messages .welcome .chip")].find(c => c.textContent === "Research a topic in depth").click() }')
     check(cdp.js('document.querySelector(".composer textarea").value') == '/deepresearch ', 'the suggestion puts /deepresearch into the message box')
     cdp.js('{ const t = document.querySelector(".composer textarea"); t.value = ""; t.dispatchEvent(new Event("input")); t.focus() }')
     cdp.type('/deep')
@@ -740,7 +981,7 @@ def forgive_404(cdp, since):
 
 def temporary_opened(cdp, before=''):
     """Waits for a temporary chat other than `before` on screen; returns its id."""
-    cdp.wait('!!%s && /\\/c\\/[^\\/]+$/.test(location.hash) && !location.hash.endsWith("/c/" + %s) && !!document.querySelector(".welcome")'
+    cdp.wait('!!%s && /\\/c\\/[^\\/]+$/.test(location.hash) && !location.hash.endsWith("/c/" + %s) && !!document.querySelector(".messages .welcome")'
              % (TEMP_BANNER, json.dumps(before)), 'a new temporary chat', 20)
     return chat_id(cdp)
 
@@ -857,11 +1098,13 @@ def temporary_reloaded_ended(cdp, bot, chat):
 
 
 def temporary_made(cdp, bot):
-    """The sidebar's button makes one on the server; the line, the mark and the expiry show."""
-    check(cdp.js('document.querySelector(".side-title .new-temp").getAttribute("aria-label")') == 'New temporary chat'
-          and not cdp.js('document.querySelector(".side-title .new-temp").hasAttribute("aria-disabled")'),
-          'the sidebar offers "New temporary chat"')
-    cdp.click('.side-title .new-temp')
+    """The menu's entry makes one on the server; the line, the mark and the expiry show."""
+    cdp.click('.main-menu-button')
+    cdp.wait('!!document.querySelector(".main-menu .new-temp")', 'the menu', 10)
+    check(cdp.js('document.querySelector(".main-menu .new-temp .menu-label").textContent') == 'New temporary chat'
+          and not cdp.js('document.querySelector(".main-menu .new-temp").hasAttribute("aria-disabled")'),
+          'the menu offers "New temporary chat"')
+    cdp.click('.main-menu .new-temp')
     chat = temporary_opened(cdp)
     check(text_of(cdp, '.temp-banner .temp-text') == TEMP_LINE, 'a temporary chat says what it is for as long as it is open')
     cdp.wait('/^Ends after (59|60) min without activity$/.test(document.querySelector(".temp-expires").textContent)', 'when it ends', 10)
@@ -903,7 +1146,9 @@ def temporary_talk(cdp, bot, chat):
     cdp.wait('!!%s && document.querySelectorAll(".msg.assistant .md").length >= 2' % TEMP_BANNER, 'the temporary chat after a reload', 30)
     check('pistachio' in answers(cdp) and not cdp.js(stored(chat)) and not cdp.js(listed(bot, chat)),
           'a reload shows it again from its address, and still nothing of it is stored or listed')
-    check(cdp.js('!document.title.startsWith("(")'), 'it is not counted as unread in the title')
+    title = cdp.js('document.title')
+    waiting = [(c.get('bot_name'), c.get('name')) for c in api(cdp, 'GET', '/api/unread').get('chats', [])] if title.startswith('(') else []
+    check(not title.startswith('('), 'it is not counted as unread in the title: %s %s' % (title, waiting))
 
 
 def temporary_cleared(cdp, bot, old):
@@ -969,6 +1214,334 @@ def pages(cdp, bot):
     check('/remember' in cdp.js('document.querySelector(".page").innerText'), 'the library lists the prompts')
 
 
+def choose_picture_file(cdp):
+    """Puts a small red PNG into the form's file input, as the file dialog would."""
+    cdp.js('(async () => { const c = document.createElement("canvas"); c.width = c.height = 64;'
+           ' const g = c.getContext("2d"); g.fillStyle = "#c00"; g.fillRect(0, 0, 64, 64);'
+           ' const blob = await new Promise(ok => c.toBlob(ok, "image/png"));'
+           ' const files = new DataTransfer(); files.items.add(new File([blob], "red.png", {type: "image/png"}));'
+           ' const input = document.querySelector(".page .avatar-file"); input.files = files.files;'
+           ' input.dispatchEvent(new Event("change")); return true })()')
+    cdp.wait('(i => !!i && i.naturalWidth > 0)(document.querySelector(".page .avatar-pending"))', 'the chosen picture in the form', 20)
+
+
+def draft_picture(cdp, name):
+    """Level 5: a picture from a prompt before the bot exists. One is made only with E2E_PICTURES=1."""
+    cdp.click('.avatar-gen-open')
+    cdp.wait('(t => !!t && t.value.length > 0)(document.querySelector("dialog.avatar-gen[open] .avatar-prompt"))', 'the suggested prompt of a new bot', 20)
+    check(name in cdp.js('document.querySelector(".avatar-prompt").value'), 'the prompt is made from the name typed into the form')
+    if os.environ.get('E2E_PICTURES') != '1':
+        cdp.click('.avatar-cancel')
+        cdp.wait('!document.querySelector("dialog.avatar-gen")', 'the dialog to close')
+        return
+    cdp.js('{ document.querySelector(".page .avatar-pending").remove() }')  # the file's: the generated one must appear anew
+    cdp.click('.avatar-generate')
+    cdp.wait('(i => !!i && i.naturalWidth > 0)(document.querySelector(".avatar-preview")) || document.querySelector(".avatar-error").textContent.length > 0',
+             'the preview', 150)
+    check(cdp.js('!!document.querySelector(".avatar-preview")'), 'a picture is generated before the bot exists: %s' % text_of(cdp, '.avatar-error'))
+    cdp.click('.avatar-use')
+    cdp.wait('!document.querySelector("dialog.avatar-gen")', 'the dialog to close after "Use"', 30)
+    cdp.wait('(i => !!i && i.naturalWidth > 0)(document.querySelector(".page .avatar-pending"))', 'the generated picture in the form', 20)
+
+
+def named(cdp, name):
+    return [b for b in api(cdp, 'GET', '/api/bots')['bots'] if b['name'] == name]
+
+
+def new_bot(cdp, info):
+    """The form of a new bot has what the editor has: a bot with a picture and settings that are not the defaults, in one go."""
+    name = 'Newcheck %d' % (time.time() % 100000)
+    cdp.call('Page.navigate', url=cdp.base + '/#/new-bot')
+    # The skill boxes are drawn once the server's list arrives. Name the one
+    # the next steps use: other groups of this class hold valued inputs too.
+    cdp.wait('!!document.querySelector(".page .bot-save") && !!document.querySelector(".page .checks input[value=bots]")', 'the form of a new bot')
+    check(cdp.js('!!document.querySelector(".page .avatar-pick")'), 'a new bot can be given a picture from a file')
+    generates = info.get('api', 1) >= 5 and info.get('images', {}).get('enabled', False)
+    check(cdp.js('!!document.querySelector(".page .avatar-gen-open")') == generates, 'a new bot\'s picture can be generated where the server makes pictures')
+    fill(cdp, '.bot-name', name)
+    fill(cdp, '.bot-persona', 'You answer in one short line.')
+    model = cdp.js('[...document.querySelector(".bot-model").options].filter(o => !o.disabled).pop().value')
+    fill(cdp, '.bot-model', model)
+    fill(cdp, '.bot-tools', 'noshell')
+    cdp.click('.bot-web')  # on by default: off
+    cdp.js('{ document.querySelector(".page .checks input[value=bots]").click() }')  # on by default: off
+    cdp.js('{ document.querySelectorAll(".page .swatches button")[1].click() }')
+    choose_picture_file(cdp)
+    if generates:
+        draft_picture(cdp, name)
+    check(not named(cdp, name), 'nothing is created before "Create bot"')
+    cdp.click('.bot-save')
+    cdp.wait('location.hash.includes("/c/") || location.hash.endsWith("/new")', 'the new bot\'s chat', 30)
+    made = named(cdp, name)
+    check(len(made) == 1, 'one bot is created')
+    bot = made[0]
+    try:
+        check(bot['avatar_version'] > 0, 'the new bot has its picture')
+        kind = cdp.js('fetch("/api/bots/%s/avatar").then(r => r.headers.get("Content-Type"))' % bot['id'])
+        check(kind == 'image/png', 'the picture is served: %s' % kind)
+        check(bot['persona'] == 'You answer in one short line.' and bot['model'] == model, 'persona and model are set: %s' % bot['model'])
+        check(bot['web'] is False and bot['skills'] == [] and bot['disabled_tools'] == ['bash'],
+              'web, skills and tools are as chosen: %s %s %s' % (bot['web'], bot['skills'], bot['disabled_tools']))
+        check(bot['accent'] == '#0e9f8e', 'the colour is the one chosen: %s' % bot['accent'])
+    finally:
+        # Away from its chat first: a page that still looks at a deleted
+        # bot asks for its chats and logs the 404.
+        cdp.call('Page.navigate', url=cdp.base + '/#/library')
+        cdp.wait('document.querySelectorAll(".page .card").length >= 1', 'the library, away from the new bot')
+        api(cdp, 'DELETE', '/api/bots/' + bot['id'])
+
+
+def bot_role(cdp, info):
+    """A bot has a name and may have a role: both show wherever the bot does; a cleared role leaves the name."""
+    if info.get('api', 1) < 5:
+        return
+    name = 'Dr. Lagos %d' % (time.time() % 100000)
+    cdp.call('Page.navigate', url=cdp.base + '/#/new-bot')
+    cdp.wait('!!document.querySelector(".page .bot-role-input")', 'the role in the form of a new bot')
+    check(cdp.js('document.querySelector(".page .bot-role-input").placeholder') == 'e.g. Nutritionist', 'the form has "Role (optional)" with an example')
+    cdp.click('.bot-save')
+    check(not named(cdp, name) and cdp.js('location.hash') == '#/new-bot', 'a bot still needs a name')
+    fill(cdp, '.bot-name', name)
+    fill(cdp, '.bot-role-input', 'Nutritionist')
+    cdp.click('.bot-save')
+    cdp.wait('location.hash.includes("/c/") || location.hash.endsWith("/new")', 'the chat of the bot with a role', 30)
+    bot = named(cdp, name)[0]
+    row = '[...document.querySelectorAll(".bot-row")].find(r => r.querySelector(".name").textContent === %s)' % json.dumps(name)
+    try:
+        check(bot['role'] == 'Nutritionist', 'the server keeps the role')
+        cdp.wait('!!%s && !!%s.querySelector(".role")' % (row, row), 'the role in the sidebar', 20)
+        check(cdp.js(row + '.querySelector(".role").textContent') == 'Nutritionist', 'the sidebar shows the name and, under it, the role')
+        check(text_of(cdp, '.chat-head .title b') == name + ' \u00b7 Nutritionist', 'the head of the chat shows both: %s' % text_of(cdp, '.chat-head .title b'))
+        check(text_of(cdp, '.messages .welcome h1') == "Hi, I'm %s, your Nutritionist." % name, 'the greeting names the role')
+        command(cdp, '/bot nutritionist')
+        time.sleep(0.5)
+        check(('/b/' + bot['id']) in cdp.js('location.hash'), '/bot finds the bot by its role')
+        command(cdp, '/settings')
+        cdp.wait('!!document.querySelector(".page .bot-role-input") && document.querySelector(".page .bot-role-input").value === "Nutritionist"', 'the role in the editor', 10)
+        fill(cdp, '.bot-role-input', '')
+        cdp.click('.bot-save')
+        cdp.wait('!!%s && !%s.querySelector(".role")' % (row, row), 'the sidebar without the role', 20)
+        check(named(cdp, name)[0]['role'] == '', 'the role can be cleared')
+        cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
+        cdp.call('Page.reload')
+        cdp.wait('!!document.querySelector(".messages .welcome") && !!document.querySelector(".chat-head .title b")', 'the chat of the bot without a role', 30)
+        check(text_of(cdp, '.chat-head .title b') == name and text_of(cdp, '.messages .welcome h1') == "Hi, I'm %s." % name, 'without a role only the name is shown')
+    finally:
+        cdp.call('Page.navigate', url=cdp.base + '/#/library')
+        cdp.wait('document.querySelectorAll(".page .card").length >= 1', 'the library, away from the bot with a role')
+        api(cdp, 'DELETE', '/api/bots/' + bot['id'])
+
+
+FIXTURE = os.environ.get('E2E_FIXTURE_URL', 'http://127.0.0.1:8701')          # the test site as the bots' browser reaches it
+FIXTURE_CONTROL = os.environ.get('E2E_FIXTURE_CONTROL', 'http://127.0.0.1:18701')  # and as this check does
+FIXTURE_PASSWORD = 'lovelace-1815'  # internal/browser/fixture: the one account of its members' area
+CARD = 'document.querySelector(".confirm-card")'
+
+
+def fixture_posts():
+    """What the test site received, or None where there is no test site."""
+    try:
+        with urllib.request.urlopen(FIXTURE_CONTROL + '/_fixture/received', timeout=5) as r:
+            return json.load(r).get('posts') or []
+    except (urllib.error.URLError, OSError, ValueError):
+        return None
+
+
+def press_at(cdp, selector):
+    """A real click where the element is: it lands on whatever lies on top there."""
+    x, y = cdp.js('(r => [r.x + r.width / 2, r.y + r.height / 2])(document.querySelector(%s).getBoundingClientRect())' % json.dumps(selector))
+    for kind in ('mousePressed', 'mouseReleased'):
+        cdp.call('Input.dispatchMouseEvent', type=kind, x=x, y=y, button='left', clickCount=1)
+
+
+def on_top(cdp, selector):
+    """An expression: is the element the topmost thing at its own centre?"""
+    return ('(e => { const r = e.getBoundingClientRect(); const t = document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2);'
+            ' return t === e || e.contains(t) })(document.querySelector(%s))' % json.dumps(selector))
+
+
+def vault_entry(cdp):
+    """A saved login made on its page, changed, and never shown again."""
+    menu_pick(cdp, '[data-command=vault]')
+    cdp.wait('location.hash === "#/vault" && !!document.querySelector(".vault-page .vault-new")', 'the page of saved logins from the menu', 20)
+    cdp.click('.vault-new')
+    cdp.wait('!!document.querySelector(".vault-form .vault-password")', 'the form of a new login')
+    kind = cdp.js('(p => p.type + "|" + p.autocomplete)(document.querySelector(".vault-password"))')
+    check(kind == 'password|new-password', 'the password box is one a browser treats as a password: %s' % kind)
+    fill(cdp, '.vault-label', 'Webcheck paper')
+    fill(cdp, '.vault-origins', 'ftp://example.org')
+    cdp.click('.vault-save')
+    check('not a site like' in text_of(cdp, '.vault-error'), 'a site that is none is refused with a sentence: %s' % text_of(cdp, '.vault-error'))
+    fill(cdp, '.vault-origins', FIXTURE + '/login?next=1')
+    fill(cdp, '.vault-username', 'ada')
+    if FIXTURE.startswith('http://'):
+        check('not encrypted' in text_of(cdp, '.vault-warning'), 'an http site is warned about')
+    cdp.click('.vault-save')
+    check(text_of(cdp, '.vault-error') == 'A login needs a password.', 'a new login needs a password')
+    fill(cdp, '.vault-password', FIXTURE_PASSWORD)
+    cdp.click('.vault-save')
+    cdp.wait('[...document.querySelectorAll(".vault-card-label")].some(e => e.textContent === "Webcheck paper")', 'the new login in the list', 20)
+    entry = next(e for e in api(cdp, 'GET', '/api/vault')['entries'] if e['label'] == 'Webcheck paper')
+    check(entry['origins'] == [FIXTURE] and entry['username'] == 'ada', 'the site is cut down to its origin: %s' % entry['origins'])
+    check('password' not in entry and FIXTURE_PASSWORD not in json.dumps(api(cdp, 'GET', '/api/vault')), 'the list holds no password')
+    check(FIXTURE_PASSWORD not in cdp.js('document.documentElement.outerHTML') and not cdp.js(stored(FIXTURE_PASSWORD))
+          and not cdp.js('[...document.querySelectorAll("input")].some(i => i.value === %s)' % json.dumps(FIXTURE_PASSWORD)),
+          'the page keeps the typed password nowhere: not in the page, not in a box, not in its storage')
+    # Changed: the label; the password is left alone and stays (the sign-in below uses it).
+    cdp.js('{ document.querySelector(\'.vault-card[data-vault="%s"] .vault-edit\').click() }' % entry['id'])
+    cdp.wait('!!document.querySelector(".vault-form .vault-replace")', 'the form of the login')
+    check(cdp.js('document.querySelector(".vault-form .vault-password").closest(".field").classList.contains("hidden")'),
+          'the password of a stored login is behind "Replace password"')
+    fill(cdp, '.vault-label', 'Webcheck Gazette')
+    cdp.click('.vault-save')
+    cdp.wait('[...document.querySelectorAll(".vault-card-label")].some(e => e.textContent === "Webcheck Gazette")', 'the changed login', 20)
+    check(True, 'a saved login is created and changed on its page')
+    return entry
+
+
+def browser_bot(cdp, bot, entry):
+    """The browser part of the bot form: the switch, the policy with its warning, a domain, a saved login."""
+    cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
+    cdp.wait('!!document.querySelector(".messages .welcome")', 'a chat of the bot')
+    command(cdp, '/browser ')
+    cdp.wait('location.hash.endsWith("/edit/browser") && !!document.querySelector(".bot-login")', '/browser opens the browser settings', 20)
+    check(cdp.js('!document.querySelector(".bot-browser").checked && document.querySelector(".browser-more").classList.contains("hidden")'),
+          'the browser is off until it is switched on, and its settings are folded away')
+    check(cdp.js('![...document.querySelectorAll(".page .checks input[value]")].some(b => ["browse", "vault"].includes(b.value) && !b.classList.contains("bot-login"))'),
+          'the skills of the browser and the vault have no box of their own')
+    cdp.click('.bot-browser')
+    cdp.click('.bot-submit-allow-all')
+    check(cdp.js('!document.querySelector(".browser-warning").classList.contains("hidden")')
+          and text_of(cdp, '.browser-warning') == 'The bot may send anything it typed to any site without asking.', '"Allow everything" warns in plain words')
+    cdp.click('.bot-submit-allow-domains')
+    fill(cdp, '.browser-domain-input', '*.example.org')
+    cdp.click('.browser-domain-add')
+    check('No wildcards' in text_of(cdp, '.browser-domain-error'), 'a wildcard is refused: %s' % text_of(cdp, '.browser-domain-error'))
+    fill(cdp, '.browser-domain-input', 'https://Example.org/path')
+    cdp.click('.browser-domain-add')
+    check(cdp.js('[...document.querySelectorAll(".browser-domain")].map(c => c.firstChild.textContent)') == ['example.org'], 'a pasted address becomes its host')
+    cdp.js('{ document.querySelector(\'.bot-login[value="%s"]\').click() }' % entry['id'])
+    cdp.click('.bot-save')
+    cdp.wait('!location.hash.includes("/edit")', 'the form saved', 20)
+    saved = api(cdp, 'GET', '/api/bots/' + bot['id'])
+    check(saved.get('browser') is True and saved.get('browser_submit') == 'allow-domains' and saved.get('browser_domains') == ['example.org']
+          and saved.get('vault') == [entry['id']], 'the bot has the browser, its policy, its domain and its saved login')
+    command(cdp, '/browser off')
+    cdp.wait('fetch("/api/bots/%s").then(r => r.json()).then(b => b.browser === false)' % bot['id'], '/browser off', 20)
+    command(cdp, '/browser on')
+    cdp.wait('fetch("/api/bots/%s").then(r => r.json()).then(b => b.browser === true)' % bot['id'], '/browser on', 20)
+    check(True, '/browser on and off switch it')
+
+
+def confirm_card(cdp, title, origin):
+    """Waits for the question above the message box and checks what every question must show."""
+    cdp.wait('!!%s && %s.querySelector(".confirm-title").textContent === %s' % (CARD, CARD, json.dumps(title)), 'the question "%s"' % title, 180)
+    check(text_of(cdp, '.confirm-origin') == origin, 'the question names where the data goes, first and large: %s' % text_of(cdp, '.confirm-origin'))
+    check(cdp.js('/^\\d:\\d\\d$/.test(document.querySelector(".confirm-time").textContent)'), 'it counts down to its end: %s' % text_of(cdp, '.confirm-time'))
+    check(cdp.js('%s.querySelectorAll("a").length === 0' % CARD), 'nothing in it is a link')
+    check(cdp.js('%s.nextElementSibling === null && document.querySelector(".confirm-dock").nextElementSibling.classList.contains("composer")' % CARD),
+          'it stands directly above the message box')
+    check(cdp.js('document.activeElement.classList.contains("confirm-no")'), 'the safe answer has the focus')
+    api(cdp, 'GET', '/api/info')  # (a pause of one request)
+    cdp.js('import("/js/dom.js").then(m => m.toast("A notice while the question waits", undefined, 4000)).then(() => true)')
+    check(cdp.js(on_top(cdp, '.confirm-no')) and cdp.js(on_top(cdp, '.confirm-yes')), 'no notice covers its buttons')
+    time.sleep(0.7)  # a card that was just drawn ignores clicks for a moment (a double click on the one before)
+
+
+def browser_and_vault(cdp, bot):
+    """Level 6: a saved login, a bot with the browser, a form declined and then sent through the question, and a sign-in with the saved login."""
+    if fixture_posts() is None:
+        print('skip  the browser checks: no test site at %s (just run starts it)' % FIXTURE_CONTROL)
+        return
+    urllib.request.urlopen(urllib.request.Request(FIXTURE_CONTROL + '/_fixture/reset', method='POST', data=b''), timeout=5).close()
+    entry = vault_entry(cdp)
+    try:
+        browser_bot(cdp, bot, entry)
+        # Asked for every send: the policy of the checks below.
+        api(cdp, 'PATCH', '/api/bots/' + bot['id'], {'browser_submit': 'ask', 'browser_domains': []})
+        form_declined_and_sent(cdp, bot)
+        saved_login(cdp, bot, entry)
+    finally:
+        vault_deleted(cdp, bot, entry)
+
+
+def form_declined_and_sent(cdp, bot):
+    origin = FIXTURE
+    new_chat(cdp, bot)
+    send(cdp, 'Use the browser tool, one step per call: open %s/form , fill the fields Name with Ada and Email with ada@example.org , '
+              'then click "Send message". Tell me in one line what happened.' % FIXTURE)
+    confirm_card(cdp, 'Send this form?', origin)
+    fields = cdp.js('(l => { const o = {}; l.querySelectorAll("dt").forEach(t => o[t.textContent] = t.nextElementSibling.textContent); return o })(%s)' % CARD)
+    check(fields.get('Name') == 'Ada' and fields.get('Email') == 'ada@example.org', 'it lists what the browser typed, label by label: %s' % fields)
+    check('csrf' in text_of(cdp, '.confirm-others') and text_of(cdp, '.confirm-others').startswith('Also in the request, not typed by the browser:'),
+          'and names what else the request carries: %s' % text_of(cdp, '.confirm-others'))
+    cdp.wait('!!document.querySelector(".chat-row.current .waiting-mark")', 'the chat marked as waiting in the sidebar', 15)
+    check(text_of(cdp, '.status-line').startswith('Browser:'), 'the status line says what the browser does: %s' % text_of(cdp, '.status-line'))
+    # Enter on "Send" is not a yes.
+    cdp.js('document.querySelector(".confirm-yes").focus()')
+    cdp.enter()
+    time.sleep(1)
+    check(cdp.js('!!%s' % CARD) and not any(p.get('path') == '/form' for p in fixture_posts()), 'Enter does not send')
+    press_at(cdp, '.confirm-no')
+    cdp.wait('!%s' % CARD, 'the question to close', 20)
+    cdp.wait('[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("Not sent: you declined."))', 'the line of the outcome', 20)
+    settled(cdp, 180)
+    check(not any(p.get('path') == '/form' for p in fixture_posts()), 'a declined form is not sent')
+    check(cdp.js('!document.querySelector(".waiting-mark") && !document.body.classList.contains("confirming")'), 'the mark is gone with the question')
+
+    send(cdp, 'I changed my mind. Fill the form again if it is empty, then click "Send message" again.')
+    confirm_card(cdp, 'Send this form?', origin)
+    press_at(cdp, '.confirm-yes')
+    cdp.wait('!%s' % CARD, 'the question to close', 20)
+    cdp.wait('[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("You allowed sending to %s."))' % origin, 'the line of the outcome', 20)
+    settled(cdp, 180)
+    posts = [p for p in fixture_posts() if p.get('path') == '/form']
+    check(len(posts) == 1 and 'Ada' in json.dumps(posts[0]), 'a confirmed form is sent, once: %s' % json.dumps(posts)[:200])
+    cdp.js('{ document.querySelectorAll(".msg.assistant details.tools").forEach(d => d.open = true) }')
+    rows = cdp.js('[...document.querySelectorAll(".msg.assistant .tool-row")].map(r => r.querySelector("b").textContent + " " + (r.querySelector("code") || {textContent: ""}).textContent)')
+    check(any(r.startswith('Browser open ' + FIXTURE.split('://')[1]) for r in rows) and any(r.startswith('Browser click') for r in rows),
+          'the calls of the browser read at a glance: %s' % rows[:6])
+    check(cdp.js('[...document.querySelectorAll(".msg.assistant .tool-row > details")].every(d => !d.open)'), 'what the pages said stays folded')
+
+
+def saved_login(cdp, bot, entry):
+    new_chat(cdp, bot)
+    send(cdp, 'Use the browser tool: open %s/login , then sign in with my saved login (action login). Then take a screenshot. '
+              'Tell me in one line whether you are signed in.' % FIXTURE)
+    confirm_card(cdp, 'Sign in with a saved login?', FIXTURE)
+    card = cdp.js('%s.innerText' % CARD)
+    check('Webcheck Gazette' in card and 'ada' in card and FIXTURE_PASSWORD not in card, 'it names the login and the user, never the password')
+    press_at(cdp, '.confirm-yes')
+    cdp.wait('!%s' % CARD, 'the question to close', 20)
+    cdp.wait('[...document.querySelectorAll(".msg")].some(m => m.textContent.includes("You allowed the saved login Webcheck Gazette."))', 'the line of the outcome', 20)
+    settled(cdp, 240)
+    check(cdp.js('!%s' % CARD), 'the sign-in itself is covered by that yes: nothing more is asked')
+    check(any(p.get('path') == '/login' for p in fixture_posts()), 'the site got the sign-in')
+    check(FIXTURE_PASSWORD not in cdp.js('document.documentElement.outerHTML') and not cdp.js(stored(FIXTURE_PASSWORD)),
+          'the password is nowhere in the chat or the page\'s storage')
+    shots = cdp.js('[...document.querySelectorAll(".msg.assistant .tool-images img")].map(i => i.getAttribute("src"))')
+    if shots:
+        check('browser%2Fscreenshots' in shots[0] or 'browser/screenshots' in shots[0], 'a screenshot of the browser is shown under its call: %s' % shots[0][:120])
+    else:
+        print('note  the model took no screenshot: the picture under the call was not checked')
+
+
+def vault_deleted(cdp, bot, entry):
+    """Deleting a login asks first, says which bots lose it, and takes it off them."""
+    cdp.call('Page.navigate', url=cdp.base + '/#/vault')
+    card = '.vault-card[data-vault="%s"]' % entry['id']
+    cdp.wait('!!document.querySelector(%s)' % json.dumps(card), 'the login on its page', 20)
+    cdp.js('{ document.querySelector(%s).click() }' % json.dumps(card + ' .vault-delete'))
+    cdp.wait('!!document.querySelector("dialog.confirm")', 'the question before the delete')
+    said = cdp.js('document.querySelector("dialog.confirm").innerText')
+    check('Delete the saved login Webcheck Gazette?' in said and ('These bots lose it: %s.' % bot['name'] in said or 'No bot uses it.' in said),
+          'the question names the login and the bots that lose it: %s' % said.replace('\n', ' ')[:160])
+    cdp.js('{ document.querySelector("dialog.confirm button.danger, dialog.confirm button.primary").click() }')
+    cdp.wait('!document.querySelector(%s)' % json.dumps(card), 'the login gone from the page', 20)
+    check(not any(e['id'] == entry['id'] for e in api(cdp, 'GET', '/api/vault')['entries'])
+          and entry['id'] not in (api(cdp, 'GET', '/api/bots/' + bot['id']).get('vault') or []), 'it is deleted, and taken off the bot')
+
+
 def phone(cdp, bot):
     cdp.viewport(390, 800, mobile=True)
     time.sleep(0.5)  # the new width reaches the page's media queries
@@ -999,14 +1572,18 @@ def main():
             thinking_level(cdp, bot)
             theme_choice(cdp, bot)
             model_switch(cdp, bot)
+            model_hosts(cdp, bot)
             vi_keys(cdp, bot)
             keys_setting(cdp, bot)
             sidebar_toggle(cdp, bot)
+            main_menu(cdp, bot)
             tools_and_stop(cdp, bot)
             read_while_writing(cdp, bot)
             branch_share_svg(cdp, bot, base)
             pages(cdp, bot)
             info = api(cdp, 'GET', '/api/info')
+            new_bot(cdp, info)
+            bot_role(cdp, info)
             if info.get('api', 1) >= 3:
                 scheduled_tasks(cdp, bot)
                 deep_research_offer(cdp, bot)
@@ -1015,6 +1592,9 @@ def main():
             # Level 4, and a server that makes temporary chats right now.
             if info.get('api', 1) >= 4 and info.get('temporary'):
                 temporary_chat(cdp, bot)
+            # Level 6, and a server that has a browser and a vault.
+            if info.get('api', 1) >= 6 and info.get('browser') and info.get('vault'):
+                browser_and_vault(cdp, bot)
             phone(cdp, bot)
             # Taken before the bot is deleted: the page's next refresh of
             # that bot's chats answers 404, which the browser logs.

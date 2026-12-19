@@ -1,4 +1,4 @@
-# assistants API, level 4
+# assistants API, level 6
 
 One API for the web UI, the Android app and the terminal client. JSON
 everywhere.
@@ -6,7 +6,7 @@ everywhere.
 `GET /api/info` says what the client talks to and whether it can work:
 
 ```json
-{"name":"assistants","api":4,"version":"0.4.2",
+{"name":"assistants","api":6,"version":"0.4.2",
  "ready":true,
  "providers":{"ollama":true,"openrouter":true},
  "usage":{"day":"2026-12-18","requests":212,"tokens":4100000,"cost_usd":0.41,"images":3},
@@ -15,8 +15,16 @@ everywhere.
  "shares":true,
  "temporary":true,
  "images":{"enabled":true,"model":"google/gemini-3.1-flash-lite-image","used":3,"limit":20},
+ "browser":true,"vault":true,
+ "bot_users":true,
  "timezone":"Europe/Sofia"}
 ```
+
+`bot_users` says whether every bot runs as a Linux user of its own in
+the agent container (`docs/design.md`, "One user per bot"). `false`
+means the server was started with `ASSISTANTS_BOT_USERS=off`: the bots
+can then read each other's files and processes. No client needs it to
+work; a diagnostics view may show it.
 
 `GET /healthz` answers `ok` without credentials: the server is up
 (behind a reverse proxy with its own login it is the proxy that answers
@@ -55,6 +63,33 @@ also has `temporary_reason`, the sentence a create would be refused
 with (403 `temporary_off`), and it is absent otherwise: a client shows
 its "New temporary chat" entry disabled, with that sentence, and asks
 the server nothing.
+Level 5 added: a profile picture from a prompt for a bot that does not
+exist yet ([Pictures](#pictures)): `POST /api/avatar/prompt`,
+`POST /api/avatar/generate` and `GET /api/avatar/preview/{id}`, so that
+the form for a new bot offers what the editor offers. Nothing else
+changed: `POST /api/bots` always took every field of a profile.
+Level 5 also added, for [Schedules](#schedules): `model` on a schedule,
+`finished` and `model` on a run, and the history of a schedule's runs
+(`GET …/schedules/{id}/runs`). A server before level 5 ignores a
+`model` that is sent and has no history, so a client offers the model
+of a task and its past runs only from level 5 on.
+Level 5 also added the `role` of a [bot](#bots) and `bot_role` beside
+every `bot_name`.
+Level 5 also added the named themes of the [settings](#uploads-models-files-skills):
+`theme` takes the name of any theme, and `theme_light` and `theme_dark`
+say which themes `system` uses. An older server answers 400 to them.
+Level 6 added the headless browser and the saved logins
+([Browser and vault](#browser-and-vault)): `browser`, `browser_reason`
+and `vault` in this answer; `browser`, `browser_submit`,
+`browser_domains` and `vault` on a [bot](#bots); the stream events
+`browser_confirm` and `browser_confirm_closed`; the routes
+`GET …/chats/{chat}/confirmations`, `POST …/confirmations/{id}`,
+`GET` and `POST /api/vault`, `PUT` and `DELETE /api/vault/{id}`; and
+`details.images` and `details.files` on the results of the `browser`
+tool. `browser` says whether the server has a browser; while it is
+false, `browser_reason` is the sentence to show beside the disabled
+switch. A server before level 6 has none of this and ignores the bot
+fields.
 `ready` is false until the starter bot exists (a fresh install needs a
 few seconds). With no provider `true`, no bot can answer. A limit of 0
 means no cap.
@@ -106,19 +141,34 @@ header: that is how a client tells the two doors apart.
 
 ## Bots
 
-A bot: `{"id","name","persona","model","thinking","web","images","skills":[…],"disabled_tools":[…],"accent":"#rrggbb","created","avatar_version"}`.
+A bot: `{"id","name","role","persona","model","thinking","web","images","skills":[…],"disabled_tools":[…],"accent":"#rrggbb","created","avatar_version"}`.
+`name` is required. `role` (level 5, optional) is what the bot is to
+the person, for example `Nutritionist`: one line of at most 40
+characters without control characters, trimmed; `""` is no role (400
+for anything else). The bot is told its name and its role, and a client
+shows both wherever it shows the name: the name first, the role after
+it, in one line as `Dr. Lagos · Nutritionist`. Where the server sends
+a `bot_name` it sends the `bot_role` beside it (`""` without one). A
+server before level 5 ignores `role` and sends none: a client then
+does not offer the field.
 `model` is `provider/id`. `thinking` is `off|minimal|low|medium|high`.
 `web` gives the bot `web_search` and `web_fetch` (and with them
 `/deepresearch`). `images` (default false) gives it the
 `generate_image` tool; it has an effect only where `/api/info` says
 `images.enabled`, so show the switch disabled otherwise. Both are set
 with `POST` and `PATCH` like every other field.
+Level 6 added four fields, all optional: `browser` (default false)
+gives the bot the `browser` tool, with an effect only where `/api/info`
+says `browser`; `browser_submit` is `ask` (the default), `allow-domains`
+or `allow-all`; `browser_domains` is a list of host names for
+`allow-domains`; `vault` is the list of ids of the saved logins the bot
+may use. See [Browser and vault](#browser-and-vault).
 
 | Route | |
 |---|---|
 | `GET /api/bots` | `{"bots":[…]}`, oldest first; each with `chats`, `running` (chats answering now), `last_active`, `last_preview`, `last_role`, `last_chat` |
 | `GET /api/bots/{bot}/commands` | `{"commands":[{"name","description","argument_hint","source"}]}`: the slash commands, read from files (no process starts) |
-| `POST /api/bots` | create; only `name` is required |
+| `POST /api/bots` | create; only `name` is required, and every field `PATCH` takes is taken (a field that is absent gets its default: `web` and `images` false, no skills, the server's default `model`). The picture is not part of it: send it with `PUT …/avatar` once the bot exists, and when that fails say so, the bot stays |
 | `GET /api/bots/{bot}` | one bot |
 | `PATCH /api/bots/{bot}` | change the fields sent |
 | `DELETE /api/bots/{bot}` | move the bot, its chats and memory to the trash; its schedules are deleted |
@@ -171,7 +221,7 @@ chat" as a draft of their own and create the chat when the user sends.
 | `POST /api/bots/{bot}/chats/{chat}/fork` | `{"entry":"<id of a user message>"}` → 201 `{"chat":{…info},"text","attachments":[{"id","name","kind"}]}`: a new chat with the history before that message, and the message itself to put into the composer. 409 `busy` while the chat answers, 404 `not_found` for an unknown entry, 400 for one that is not a user message |
 | `POST /api/bots/{bot}/chats/{chat}/read` | `{"until":"<RFC 3339 time>"}`: everything up to then is read (`until` absent: now). Answers the chat info |
 | `GET /api/bots/{bot}/chats/{chat}/export?format=md` | the chat as Markdown, as a download (`Content-Disposition` with a name made from the chat's). `&tools=1` adds what the tools did. Photos appear as `[photo: name]`, other attachments as `[file: name]`. `format` absent is `md`; another format is 400. Thinking is never exported. The answer always has `Content-Disposition: attachment; filename="….md"` |
-| `GET /api/unread` | `{"chats":[{"bot","bot_name","chat","name","last_answer","last_preview"}]}`: the unread chats of all bots, newest first, for a client that checks in the background |
+| `GET /api/unread` | `{"chats":[{"bot","bot_name","bot_role","chat","name","last_answer","last_preview"}]}`: the unread chats of all bots, newest first, for a client that checks in the background |
 | `GET /api/bots/{bot}/chats/{chat}/commands` | the commands as the chat's pi reports them (starts it); use the bot's list for autocomplete |
 
 **Branching.** Editing an earlier message never rewrites a chat: the
@@ -248,7 +298,7 @@ are the way back:
 
 | Route | |
 |---|---|
-| `GET /api/temporary` | `{"chats":[{"bot","bot_name","id","name","created","expires","running"}],"limit":5}`: the open temporary chats of all bots, oldest first, and how many may be open at once. Nothing of what was said is in it: no preview, no count of messages, and the `name` is "Temporary chat" unless the person renamed it. `running` is true while the bot answers in it. On a server that makes none: no chats, `limit` 0 |
+| `GET /api/temporary` | `{"chats":[{"bot","bot_name","bot_role","id","name","created","expires","running"}],"limit":5}`: the open temporary chats of all bots, oldest first, and how many may be open at once. Nothing of what was said is in it: no preview, no count of messages, and the `name` is "Temporary chat" unless the person renamed it. `running` is true while the bot answers in it. On a server that makes none: no chats, `limit` 0 |
 | `DELETE /api/temporary` | end all of them, each as its own `DELETE` would (open streams get `closed` with `deleted`) → `{"ok":true,"ended":2}`, the number that were open |
 
 Looking at the list moves no chat's end. A chat from the list is
@@ -529,7 +579,12 @@ Slash commands are prompts. `/compact`, `/model provider/id`,
 the server (`builtin`); `/new` is the client's
 (a new draft), and so is `/clear` (delete the current chat, which moves
 it to the trash, then a new draft; offer `restore` as undo; in a
-temporary chat: delete it, then a new temporary chat, no undo). Everything else in the command list is a prompt template
+temporary chat: delete it, then a new temporary chat, no undo). `/tasks`
+(also typed `/scheduled` or `/cron`) is the client's too and is not in
+the server's command list: it opens the overview of the scheduled
+tasks of the chat's bot, `/tasks all` that of all bots; a client adds
+`/tasks` to its completion where the server has schedules (level 3),
+and never sends it. Everything else in the command list is a prompt template
 (`/remember`, `/memory`, `/bots`, `/nutrition`, `/research`,
 `/deepresearch`), a skill
 (`/skill:name`) or an extension command (`/macsim`).
@@ -596,9 +651,11 @@ tool for it.
  "title":"Morning news","prompt":"What happened overnight? Five headlines.",
  "rule":{"kind":"daily","time":"07:30"},
  "summary":"Daily at 07:30",
+ "model":"ollama-cloud/kimi-k3:cloud",
  "enabled":true,"keep":30,"created":"2026-12-19T06:12:00Z",
  "next_run":"2026-12-20T07:30:00+02:00",
- "last_run":{"at":"2026-12-19T05:30:02Z","status":"ok","chat":"<chat id>"},
+ "last_run":{"at":"2026-12-19T05:30:02Z","finished":"2026-12-19T05:30:41Z","status":"ok",
+             "model":"ollama-cloud/kimi-k3:cloud","chat":"<chat id>"},
  "failures":0,"running":false}
 ```
 
@@ -607,11 +664,12 @@ tool for it.
 | `title` | optional, up to 80 characters; names the chats of the runs |
 | `prompt` | what the bot is asked each time, up to 8000 characters. It is sent like a typed message, so it may be a slash command of the bot (`/deepresearch …`, `/nutrition …`) |
 | `rule` | when it runs, see below. Always a JSON object, in requests and answers: a client that lets the person type "daily 07:30" makes the object itself, and a string is a 400 |
+| `model` | level 5. The model the chats of the runs use, an `id` of `GET /api/models`. Absent: the bot's model, as its profile names it **when a run starts** (not a copy from the day the task was made: give the bot another model and its tasks follow). A picker's first entry is that default, worded with the bot's present model ("Bot's default (currently Kimi K3)"); a list shows the model only when one is set. Thinking is always the bot's level |
 | `summary` | the rule in words, made by the server, for a list: "Daily at 07:30", "Weekdays at 08:00", "Mon, Fri at 18:05", "Every 6 hours", "Once on 24 Dec 2026 at 18:00" |
 | `enabled` | on or off. The server switches a schedule off itself in two cases and says so in `disabled_by`: `"failures"` (three runs in a row failed) or `"done"` (a `once` rule has run, or its time was missed) |
 | `keep` | how many result chats of this schedule are kept, 1 to 500, default 30. After a run, older ones go to the trash (as `DELETE` on the chat does). A result chat the person wrote in is theirs and is never removed: when its turn comes it is kept, and from then on it is not counted and no longer carries `scheduled_by` |
 | `next_run` | the next planned run; absent while the schedule is off |
-| `last_run` | absent before the first. `status` is `ok`, `failed` (the prompt was not taken, the assistant's process died, the model's request failed, or the server restarted during the run), `timeout` (no answer within the run timeout, 15 minutes by default: the run was stopped) or `skipped` (not started: a daily cap of the server was reached, or the time was missed by a day or more). `chat` is the chat the run made (absent when it did not get that far; the chat may have been deleted since). `error` says why, in words, for every status but `ok` |
+| `last_run` | absent before the first. `status` is `ok`, `failed` (the prompt was not taken, the assistant's process died, the model's request failed, or the server restarted during the run), `timeout` (no answer within the run timeout, 15 minutes by default: the run was stopped) or `skipped` (not started: a daily cap of the server was reached, or the time was missed by a day or more). `chat` is the chat the run made (absent when it did not get that far; the chat may have been deleted since). `error` says why, in words, for every status but `ok`. From level 5 on also `finished`, when the run ended (absent for `skipped` and for a run the server died in), and `model`, the model its chat was started with: the schedule's, or the bot's at that moment (absent for a run that was not started) |
 | `failures` | failed and timed-out runs in a row; an `ok` run sets it to 0, a `skipped` one leaves it |
 | `running` | a run of this schedule is in flight or waits for its turn (runs are made one at a time, over all bots) |
 
@@ -650,10 +708,11 @@ together are made one after the other.
 | Route | |
 |---|---|
 | `GET /api/bots/{bot}/schedules` | `{"schedules":[…],"timezone":"Europe/Sofia","now":"2026-12-19T08:12:00+02:00","max_per_bot":20}`, oldest first. `now` is the server's time in that zone, for a client whose own clock or zone differs |
-| `GET /api/schedules` | the same for all bots (each schedule has `bot` and `bot_name`) |
-| `POST /api/bots/{bot}/schedules` | `{"title","prompt","rule","enabled","keep"}` → 201 with the schedule. `prompt` and `rule` are required; `enabled` defaults to true, `keep` to 30. 400 `bad_request` with a sentence that names the fix for a rule that cannot be read, and for the 21st schedule of a bot |
-| `PUT /api/bots/{bot}/schedules/{id}` | the fields to change, same names → the schedule. A field that is not sent stays. A `rule` that differs from the stored one, or `enabled` going from false to true, plans the schedule anew from now and sets `failures` to 0; other edits leave `next_run` and `failures` as they are. That includes a `rule` equal to the stored one (after the spellings above are evened out) and `enabled: true` on a schedule that is on: a client may send the whole form back. `{"enabled":false}` switches it off |
+| `GET /api/schedules` | the same for all bots (each schedule has `bot`, `bot_name` and `bot_role`) |
+| `POST /api/bots/{bot}/schedules` | `{"title","prompt","rule","enabled","keep","model"}` → 201 with the schedule. `prompt` and `rule` are required; `enabled` defaults to true, `keep` to 30, `model` to none (the bot's). 400 `bad_request` with a sentence that names the fix for a rule that cannot be read, for the 21st schedule of a bot, and for a `model` the server does not have or has no key for ("The server has no model x/y. Choose a model from the list, or none for the bot's default.") |
+| `PUT /api/bots/{bot}/schedules/{id}` | the fields to change, same names → the schedule. A field that is not sent stays. A `rule` that differs from the stored one, or `enabled` going from false to true, plans the schedule anew from now and sets `failures` to 0; other edits leave `next_run` and `failures` as they are. That includes a `rule` equal to the stored one (after the spellings above are evened out) and `enabled: true` on a schedule that is on: a client may send the whole form back. `{"enabled":false}` switches it off. `{"model":""}` goes back to the bot's default; a `model` is checked as on `POST`, except the one the schedule already has, which may be sent back even when the server has lost it |
 | `DELETE /api/bots/{bot}/schedules/{id}` | `{"ok":true}`. The chats its runs made stay |
+| `GET /api/bots/{bot}/schedules/{id}/runs` | level 5. `{"runs":[…],"max":50}`: the last runs of the schedule, newest first, each like `last_run`. The server remembers `max` of them per schedule, in the file the schedules are in; they go with the schedule when it is deleted. A run whose chat is not there any more (deleted, or removed by `keep`) has `chat_deleted: true` and no `chat`: show it without a link. A schedule that ran before the server kept a history has its last run only |
 | `POST /api/bots/{bot}/schedules/{id}/run` | run it now, on or off, outside the plan (`next_run` does not move) → 202 with the schedule, `running: true`. The answer does not wait for the run: poll the list until `running` is false and read `last_run`. 409 `busy` when it is already running or waiting |
 
 An unknown schedule, or one of another bot, is 404 `not_found`.
@@ -664,6 +723,17 @@ was away, a schedule runs at most once for all the times it missed,
 and not at all for a time missed by 24 hours or more (`skipped`); a
 run counts against the day's caps like any chat, and at a cap it is
 `skipped` rather than started.
+
+**A model that has gone.** When a schedule names a `model` and the
+server no longer has it at the time of a run (it left the
+configuration, or the key for its provider did), the run is `failed`
+without a chat and without a model request, and `error` says so: "The
+model x/y this task is set to cannot be used: The server has no model
+x/y. Choose another model for the task, or the bot's default." The
+server never answers with another model in its place. Such a run
+counts like any failure: three in a row switch the schedule off
+(`disabled_by: "failures"`). A schedule without a `model` cannot fail
+this way; it runs with whatever the bot has.
 
 ## Pictures
 
@@ -702,8 +772,8 @@ again at `resets_at`.
 
 **A profile picture from a prompt.** For the owner, in the bot editor;
 it works whether the bot's own `images` is on or off, uses the same
-model and counts against the same caps. Only for a bot that exists:
-create the bot first.
+model and counts against the same caps. These routes are for a bot
+that exists; for one that is being created see below.
 
 | Route | |
 |---|---|
@@ -719,6 +789,143 @@ again. Errors of `generate`: 403 `images_off`, 429 `image_limit`,
 `cost_limit` or `budget`, 422 `refused`, 502 `upstream`, 400
 `bad_request` (an empty or too long prompt); the `error` text is fit to
 show. Offer the feature only when `/api/info` says `images.enabled`.
+
+**Before the bot exists** (level 5). The form for a new bot makes the
+picture first and the bot afterwards:
+
+| Route | |
+|---|---|
+| `POST /api/avatar/prompt` | `{"name","role","persona"}` as they stand in the form (all optional) → `{"prompt":"…"}`: the same suggestion, made from them |
+| `POST /api/avatar/generate` | `{"prompt":"…"}` → `{"preview":"<id>","mime":"image/png"}`, with the errors, the time and the cost of the bot's own `generate` |
+| `GET /api/avatar/preview/{id}` | the 256×256 PNG. Only previews made by the route above: a bot's preview is not served here, nor this one under a bot |
+
+There is no `use` for such a preview. The client loads the PNG when it
+shows it, keeps it, and after `POST /api/bots` sends it with
+`PUT /api/bots/{bot}/avatar`, as it would a picture from a file: what
+the person saw is what is stored, however long the form stayed open.
+When that `PUT` fails the bot exists without a picture: say so (the
+picture can be set in the editor), do not create the bot again. On a
+server before level 5 a client offers a picture from a file in the form
+and the generated one only in the editor.
+
+## Browser and vault
+
+Level 6. A bot with `browser: true` has the `browser` tool: a headless
+browser in a pod of its own that only the server talks to. It opens
+pages that need JavaScript, clicks, fills forms, downloads files and
+takes screenshots. Each chat has its own browser session (cookies and
+all); it ends with the chat (delete, `/clear`, the end of a temporary
+chat, deleting the bot) or after 20 minutes without use. Offer the
+switch only where `/api/info` says `browser: true`, and show
+`browser_reason` otherwise.
+
+**Sending needs a yes.** When a click or a form would send data (a
+POST, a form, a request a script makes with a body), the browser holds
+it and the server asks the person in the chat. What happens without
+asking is the bot's `browser_submit`:
+
+| `browser_submit` | |
+|---|---|
+| `ask` (default) | every send is asked |
+| `allow-domains` | sends to the hosts in `browser_domains` (and their subdomains) go through; all others are asked |
+| `allow-all` | nothing is asked |
+
+`browser_domains` are plain host names (`example.org`; no scheme, path
+or wildcard; at most 50; 400 otherwise). After a saved login was used
+in a chat, that chat asks for every send whatever the bot's policy
+says. A scheduled run has nobody to ask: a send that would be asked is
+refused at once and the bot says so in its answer.
+
+The question comes on the chat's [stream](#stream) as a server event
+(it has a `seq` like every event and is replayed to a client that
+joins the run):
+
+```json
+{"seq":41,"event":{"type":"browser_confirm","id":"9c1f…","kind":"submit",
+ "text":"The page wants to send this to https://example.org/form (POST):\n- Name: Ada\n- Email: ada@example.org\n",
+ "requests":[{"origin":"https://example.org","path":"/form","method":"POST",
+              "fields":[{"label":"Name","value":"Ada"},{"label":"Email","value":"ada@example.org"}]}],
+ "expires_at":"2026-12-19T10:02:00Z","expires_in_seconds":110}}
+```
+
+`text` is the whole question in words and is enough for a dialog;
+`requests` is the same, structured, for a client that wants to lay it
+out (where to, and each field with its label; a password field comes
+as dots with `"masked":true`, never with its value). A request may also
+have `"files":["report.pdf"]`, the names of the files a file field
+sends, and `"other_fields":["csrf","newsletter"]`, the names (never the
+values) of what the request carries that the browser did not type:
+show them as "Also in the request, not typed by the browser: …". All
+of these strings are the page's: show them as plain text. `kind` is `submit`
+or `login`. A `login` question asks whether a saved login may be typed
+into the page that is open; it has no `requests` but
+`"login":{"label","origin","username"}`. Show `origin` prominently in
+both kinds: it is where the data goes.
+
+The person answers with
+
+`POST /api/bots/{bot}/chats/{chat}/confirmations/{id}` and the body
+`{"answer":"yes"}` or `{"answer":"no"}` → `{"ok":true}`.
+
+Anything but those two words is 400. 404 with the code
+`confirmation_gone` means the question is not waiting any more (another
+client answered, or it expired): close the dialog. Only a signed-in
+client can answer; the bot cannot. The question ends with
+
+```json
+{"seq":44,"event":{"type":"browser_confirm_closed","id":"9c1f…","answer":"yes"}}
+```
+
+where `answer` is `yes`, `no`, `expired` (nobody answered by
+`expires_at`: that counts as no, also when no client was connected) or
+`aborted` (the run was stopped or the chat ended). Close the dialog on
+this event whoever answered. One tool call can ask several times in a
+row (a form that sends twice): each is its own `browser_confirm`.
+`GET /api/bots/{bot}/chats/{chat}/confirmations` →
+`{"confirmations":[…]}` lists what waits right now, in the shape of the
+event without `type` and `expires_in_seconds`: for a client that opens
+a chat outside its stream (a notification).
+
+While the browser works, the status line (key `assistants`) says
+`Browser: opening example.org…`, `Browser: waiting for your
+confirmation…` and the like.
+
+**Files.** What the browser downloads is written to the bot's home
+under `bots/{bot}/browser/downloads/` and named in the tool result's
+`details.files`, `[{"path","name"}]`; a screenshot goes to
+`bots/{bot}/browser/screenshots/` and is named in `details.images`. A
+client shows both as it shows generated pictures and the files of a
+deep research run (`GET /api/files?path=`). In a temporary chat they go
+to the chat's scratch, are gone with it, and `details` names none. The
+bot can attach a file of its home to a file field of a page; that is a
+send like any other and is asked.
+
+**The vault** keeps logins for sites: a label, the sites it is for, a
+user name and a password. A bot may use the entries listed in its
+`vault` field, and only in the browser: it asks for a login by label,
+the server asks the person (`kind: "login"`, once per chat and entry),
+and types the password into the page itself, and only when the page
+that is open is exactly one of the entry's `origins`. The password
+never reaches the bot, the model, the chat or a file of the home, and
+**no route returns it**: it can be set and replaced, not read.
+
+An entry: `{"id","label","origins":["https://example.org"],"username","notes","created","updated"}`.
+
+| Route | |
+|---|---|
+| `GET /api/vault` | `{"entries":[…]}`, by label |
+| `POST /api/vault` | `{"label","origins":[…],"username","password","notes"}` → 201 and the entry. `label` (at most 60 characters), one to five `origins` and `password` are required |
+| `PUT /api/vault/{id}` | change the fields sent; a `password` that is absent or `""` keeps the stored one |
+| `DELETE /api/vault/{id}` | delete it; it is taken off every bot's `vault` list |
+
+An origin is a scheme, a host and a port: `https://example.org`. An
+address with a path is cut down to it; `http` and `https` only; no
+wildcards. The match is exact: a login for `https://example.org` is
+not typed into `https://www.example.org`, `http://example.org` or
+`https://example.org.evil.test`. Errors are 400 with a sentence to
+show, 404 for an entry that is gone. A copy of a bot
+(`POST …/duplicate`) starts without saved logins. `/api/info` says
+`vault: true` where the server has one.
 
 ## Deep research, and files the bot wrote
 
@@ -788,9 +995,9 @@ A share is a public, read-only copy of a chat or of some of its
 messages, behind a link nobody can guess. It is a snapshot: what is
 said in the chat later is not in it, and deleting the chat does not
 remove it. Info:
-`{"id","path","url","title","created","expires","bot","bot_name","chat","messages","photos"}`.
-`bot_name` is the bot's name as it is now (as it was when the share was
-made, for a bot that is gone), so that a list over all bots can say
+`{"id","path","url","title","created","expires","bot","bot_name","bot_role","chat","messages","photos"}`.
+`bot_name` and `bot_role` are the bot's name and role as they are now
+(as they were when the share was made, for a bot that is gone), so that a list over all bots can say
 whose chat a share is.
 `path` is `/s/<id>`; `url` is the whole address when the server knows
 its public one (`ASSISTANTS_PUBLIC_URL`), otherwise absent: the client
@@ -819,7 +1026,7 @@ The public side needs no credentials and sets no cookie:
 | Route | |
 |---|---|
 | `GET /s/{id}` | the page that shows the share |
-| `GET /s/{id}/data.json` | `{"title","created","bot_name","messages":[{"role","text","model","photos":[n,…]}]}`: user and assistant text only. No tool calls, no thinking, no file paths, no ids of the chat or bot |
+| `GET /s/{id}/data.json` | `{"title","created","bot_name","bot_role","messages":[{"role","text","model","photos":[n,…]}]}`: user and assistant text only. No tool calls, no thinking, no file paths, no ids of the chat or bot |
 | `GET /s/{id}/photo/{n}` | a copied picture |
 
 `model` is the display name of the model that answered (the `name` of
@@ -840,13 +1047,29 @@ link answers 404).
 |---|---|
 | `POST /api/uploads` | multipart field `file`, up to 25 MB (more: 413 `too_large`) → 201 `{"id","name","kind","mime","size"}`. With `?chat=<id>` the file is for that [temporary chat](#temporary-chats) and kept with it (404 when the id is not a live temporary chat: `temporary_ended` or `not_found`); `kind` is `image`, `text`, `document` (PDF, docx, …: converted to text for the bot; `"extracted":false` when no text was found, usually a scan) or `file` |
 | `GET /api/uploads/{id}` | the file: an image with its type, anything else as a download; immutable (a temporary chat's: `no-store`, and 404 once the chat has ended) |
-| `GET /api/models` | `{"models":[{"id","name","provider","vision","reasoning","simulated","available","reason","context_window","web_builtin"}]}`. A model without `vision` gets no image: the bot is told it cannot see it, so warn before sending. `available: false`: the server has no key for the provider. `simulated`: paced like a Mac Studio, slow on purpose. |
-| `GET /api/settings` | `{"editor_keys":"standard","sidebar_hidden":false,"theme":"system"}`: the person's preferences, kept on the server so that they follow to every client, browser and address |
-| `PUT /api/settings` | the fields to change, for example `{"editor_keys":"vi"}` → the settings as they are now; a field that is not sent stays. 400 for an `editor_keys` that is not `standard`, `vi` or `helix` |
+| `GET /api/models` | `{"models":[{"id","name","provider","vision","reasoning","simulated","available","reason","context_window","web_builtin"}]}`. A model without `vision` gets no image: the bot is told it cannot see it, so warn before sending. `available: false`: the server has no key for the provider. `simulated`: paced like a Mac Studio, slow on purpose. From 0.4.4 on also where the model is hosted (see below): `"host":{"id","label","short","kind"}`, `"hosted"`, `"hosted_short"` |
+| `GET /api/settings` | `{"editor_keys":"standard","sidebar_hidden":false,"theme":"system","theme_light":"light","theme_dark":"dark"}`: the person's preferences, kept on the server so that they follow to every client, browser and address |
+| `PUT /api/settings` | the fields to change, for example `{"editor_keys":"vi"}` → the settings as they are now; a field that is not sent stays. 400 for an `editor_keys` that is not `standard`, `vi` or `helix`, and for a theme the server does not know |
 | `GET /api/files?path=` | the agent's home: a directory as `{"path","entries":[{"name","dir","size","modified"}]}`, a file as a download. With `&inline=image` a file that is a PNG, JPEG, GIF or WebP by its content (up to 20 MB) is served with its type for display; anything else is 415 `not_image`. An SVG is never served inline: clients fetch its text and draw it themselves |
 | `GET /api/skills`, `GET /api/prompts` | `{"skills":[{"name","content"}]}`, `{"prompts":[…]}` |
 | `PUT /api/skills/{name}`, `PUT /api/prompts/{name}` | `{"content"}` |
 | `DELETE /api/skills/{name}`, `DELETE /api/prompts/{name}` | |
+
+Where a model is hosted: every model selector shows it beside the
+model's name, in the row and in the chosen state. The server makes the
+words, in one place, so that a further host needs no change in a
+client: `host` is `{"id":"openrouter","label":"OpenRouter API",
+"short":"OpenRouter","kind":"cloud"}`; `kind` is `cloud` (somebody
+else's computers, over their API) or `local` (a machine of the
+owner's; none yet), and a client must show a kind or an id it does not
+know like any other. `hosted` is the line to show ("Ollama API"; for a
+simulated model both facts: "OpenRouter API, paced like a Mac Studio
+M5 Max 64GB"), `hosted_short` the same where room is tight
+("OpenRouter"; "OpenRouter · simulated Mac"). The fields are additive
+and need no API level: a server before 0.4.4 sends none, and a client
+then makes the line from `provider` and `simulated` itself ("Ollama
+API" for `ollama`, "OpenRouter API" for `openrouter`, the provider's
+name for another).
 
 Settings: every client reads them after sign-in and writes a setting
 when the user changes it. `editor_keys` is the key set of the text
@@ -856,4 +1079,14 @@ let a local configuration win for its machine (the terminal client's
 `editor_keys` in its config file), but the server's value is the one
 that is shared. `sidebar_hidden` is the web UI's: its side panel with
 bots and chats is folded away on a wide screen. `theme` is `system`
-(follow the device), `light` or `dark`; 400 for another word.
+(follow the device) or the name of a theme; `theme_light` and
+`theme_dark` (level 5) are the themes `system` uses while the device
+is light and while it is dark. The themes are the same in every
+client: `testdata/themes.json` has their names, whether each is a
+light or a dark one, and their colours, and [commands.md](commands.md)
+says how they are chosen. Before level 5 the only names were `light`
+and `dark` and there were no `theme_light` and `theme_dark`: a client
+that talks to such a server keeps another choice for itself. 400 for a
+name that is no theme, and for a light theme as `theme_dark` (or the
+other way round). A client that reads a name it does not know keeps
+its own choice.

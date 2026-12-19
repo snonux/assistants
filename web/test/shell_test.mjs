@@ -68,6 +68,6 @@ test("an unknown stored theme is the system's", () => {
 	assert.deepEqual(["light", "dark", "system", "", null, "blue"].map(themeOf), ["light", "dark", "system", "system", "system", "system"]);
 });
 
-test("only the three themes are taken from the server", () => {
+test("only a known theme is taken from the server", () => {
 	assert.deepEqual(["system", "light", "dark", "", undefined, "blue"].map(isTheme), [true, true, true, false, false, false]);
 });

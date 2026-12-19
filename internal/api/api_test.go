@@ -121,6 +121,7 @@ type env struct {
 	server *Server
 	home   string
 	config string
+	spawns chan *runner.Spawn // what the chats asked the runner to start
 }
 
 func newEnv(t *testing.T) *env {
@@ -138,7 +139,8 @@ func newEnv(t *testing.T) *env {
 	t.Cleanup(func() { root.Close() })
 	sess := sessions.NewStore(root)
 	up := uploads.NewStore(root, h, "/home/agent")
-	manager := chats.NewManager(fakeSpawner{make(chan *runner.Spawn, 8)}, botStore, sess, up.Attach)
+	spawns := make(chan *runner.Spawn, 8)
+	manager := chats.NewManager(fakeSpawner{spawns}, botStore, sess, up.Attach)
 	t.Cleanup(manager.Shutdown)
 	s := &Server{Auth: auth.New(testToken), Bots: botStore, Sessions: sess, Chats: manager, Uploads: up, Home: h, HomeRoot: root,
 		Config: config, Usage: func() llmproxy.Usage { return llmproxy.Usage{Day: "2026-12-18", Requests: 7} },
@@ -153,7 +155,7 @@ func newEnv(t *testing.T) *env {
 	s.Schedules = schedules.NewScheduler(store, s.ScheduleDeps(func(string) string { return "" }), time.Minute)
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
-	return &env{t: t, srv: srv, server: s, home: home, config: config}
+	return &env{t: t, srv: srv, server: s, home: home, config: config, spawns: spawns}
 }
 
 // do sends a request with the app token and decodes a JSON answer.
@@ -231,7 +233,7 @@ func TestInfoSaysWhetherTheServerCanWork(t *testing.T) {
 		ResetsAt  time.Time `json:"resets_at"`
 	}
 	e.do("GET", "/api/info", nil, &info)
-	if info.API != 4 || !info.Ready || !info.Providers["ollama"] || info.Providers["openrouter"] ||
+	if info.API != 6 || !info.Ready || !info.Providers["ollama"] || info.Providers["openrouter"] ||
 		info.Limits["requests"] != 100 || info.Usage.Requests != 7 || !info.ResetsAt.After(time.Now()) {
 		t.Errorf("info: %+v", info)
 	}
@@ -259,6 +261,39 @@ func TestModelsMarkWhatHasNoKey(t *testing.T) {
 	}
 	if e.server.HasVision("openrouter/q:online") || !e.server.HasVision("ollama-cloud/gemma") || !e.server.HasVision("unknown/model") {
 		t.Error("HasVision")
+	}
+}
+
+// Every model says where it is hosted, in words the server makes: a
+// client shows them and needs no list of hosts of its own.
+func TestModelsSayWhereTheyAreHosted(t *testing.T) {
+	e := newEnv(t)
+	sim := filepath.Join(e.config, "pi", "extensions", "mac-studio-sim")
+	_ = os.MkdirAll(sim, 0o755)
+	_ = os.WriteFile(filepath.Join(e.config, "pi", "models.json"), []byte(`{"providers":{
+		"ollama-cloud":{"models":[{"id":"gemma","name":"Gemma"}]},
+		"openrouter":{"models":[{"id":"q","name":"Q"}]},
+		"garage":{"models":[{"id":"x","name":"X"}]}}}`), 0o644)
+	_ = os.WriteFile(filepath.Join(sim, "config.json"), []byte(`{"label":"sim M5 Max 64GB","models":{"q":{"upstream":{"provider":"openrouter","model":"q"}}}}`), 0o644)
+	var out struct{ Models []Model }
+	e.do("GET", "/api/models", nil, &out)
+	by := map[string]Model{}
+	for _, m := range out.Models {
+		by[m.ID] = m
+	}
+	if g := by["ollama-cloud/gemma"]; g.Host != (Host{ID: "ollama", Label: "Ollama API", Short: "Ollama", Kind: "cloud"}) || g.Hosted != "Ollama API" || g.HostedShort != "Ollama" {
+		t.Errorf("gemma: %+v", g)
+	}
+	if q := by["openrouter/q"]; q.Host.ID != "openrouter" || q.Hosted != "OpenRouter API" {
+		t.Errorf("q: %+v", q)
+	}
+	// A simulated model is at its upstream's host, and says both.
+	if s := by["mac-studio-sim/q"]; s.Host.ID != "openrouter" || s.Hosted != "OpenRouter API, paced like a Mac Studio M5 Max 64GB" || s.HostedShort != "OpenRouter · simulated Mac" {
+		t.Errorf("simulated: %+v", s)
+	}
+	// A provider the table does not have is named by its own name.
+	if x := by["garage/x"]; x.Host.Label != "garage" || x.Hosted != "garage" || x.Host.Kind != "cloud" {
+		t.Errorf("unknown host: %+v", x)
 	}
 }
 

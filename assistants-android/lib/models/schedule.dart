@@ -4,6 +4,7 @@
 library;
 
 import 'json.dart';
+import 'label.dart';
 
 /// The days of a `weekdays` rule, in the server's spelling and order.
 const weekdayIds = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
@@ -113,20 +114,35 @@ class ScheduleRule {
       );
 }
 
-/// `last_run` of a schedule.
+/// One run of a schedule: its `last_run`, and an entry of its history
+/// (`GET …/runs`, level 5).
 class LastRun {
-  const LastRun({this.at, this.status = '', this.chat = '', this.error = ''});
+  const LastRun(
+      {this.at, this.finished, this.status = '', this.chat = '', this.chatDeleted = false, this.error = '', this.model = ''});
   final DateTime? at;
+
+  /// When the run ended (level 5). Absent for a skipped run, for one
+  /// the server died in, and from an older server.
+  final DateTime? finished;
 
   /// ok, failed, timeout or skipped.
   final String status;
 
   /// The chat the run made; empty when it did not get that far. The
-  /// chat may have been deleted since.
+  /// chat of a `last_run` may have been deleted since; a history entry
+  /// says so itself ([chatDeleted]).
   final String chat;
+
+  /// History only: the run made a chat that is not there any more
+  /// (deleted, or removed by the task's `keep`). [chat] is then empty.
+  final bool chatDeleted;
 
   /// Why, in the server's words, for every status but ok.
   final String error;
+
+  /// The model the run's chat was started with (level 5): the task's,
+  /// or the bot's at that moment. Empty for a run that was not started.
+  final String model;
 
   bool get ok => status == 'ok';
 
@@ -139,8 +155,47 @@ class LastRun {
         _ => status,
       };
 
-  factory LastRun.fromJson(Json j) =>
-      LastRun(at: time(j, 'at'), status: str(j, 'status'), chat: str(j, 'chat'), error: str(j, 'error'));
+  /// How it went, in one line: "ok", or the status with the server's
+  /// sentence ("failed: The model … cannot be used.").
+  String get outcome => ok || error.isEmpty ? label : '$label: $error';
+
+  /// How long the run took; null when the server did not say when it
+  /// ended (or said a time before its start).
+  Duration? get duration {
+    final a = at, f = finished;
+    if (a == null || f == null || f.isBefore(a)) return null;
+    return f.difference(a);
+  }
+
+  factory LastRun.fromJson(Json j) => LastRun(
+        at: time(j, 'at'),
+        finished: time(j, 'finished'),
+        status: str(j, 'status'),
+        chat: str(j, 'chat'),
+        chatDeleted: flag(j, 'chat_deleted'),
+        error: str(j, 'error'),
+        model: str(j, 'model'),
+      );
+}
+
+/// "41 s", "2 min 5 s", "1 h 3 min": how long a run took.
+String durationLabel(Duration d) {
+  final s = d.inSeconds;
+  if (s < 60) return '$s s';
+  if (s < 3600) return s % 60 == 0 ? '${s ~/ 60} min' : '${s ~/ 60} min ${s % 60} s';
+  final min = (s % 3600) ~/ 60;
+  return min == 0 ? '${s ~/ 3600} h' : '${s ~/ 3600} h $min min';
+}
+
+/// `GET …/schedules/{id}/runs` (level 5): the runs the server
+/// remembers of one schedule, newest first, and how many it keeps.
+class ScheduleRuns {
+  const ScheduleRuns({this.runs = const [], this.max = 50});
+  final List<LastRun> runs;
+  final int max;
+
+  factory ScheduleRuns.fromJson(Json j) =>
+      ScheduleRuns(runs: objects(j, 'runs').map(LastRun.fromJson).toList(), max: integer(j, 'max', 50));
 }
 
 class Schedule {
@@ -148,10 +203,12 @@ class Schedule {
     this.id = '',
     this.bot = '',
     this.botName = '',
+    this.botRole = '',
     this.title = '',
     this.prompt = '',
     this.rule = const ScheduleRule(),
     this.summary = '',
+    this.model = '',
     this.enabled = true,
     this.disabledBy = '',
     this.keep = scheduleKeepDefault,
@@ -164,12 +221,22 @@ class Schedule {
   final String id;
   final String bot;
   final String botName;
+
+  /// The bot's role, empty without one (level 5).
+  final String botRole;
+
+  /// Name and role of the bot, as every list names it.
+  String get botLabelText => botLabel(botName, botRole);
   final String title;
   final String prompt;
   final ScheduleRule rule;
 
   /// The rule in words, made by the server ("Daily at 07:30").
   final String summary;
+
+  /// The model the chats of the runs use, "provider/id" (level 5).
+  /// Empty: the bot's model, as it is when a run starts.
+  final String model;
   final bool enabled;
 
   /// Why the server switched it off itself: "failures" or "done".
@@ -203,10 +270,12 @@ class Schedule {
         id: str(j, 'id'),
         bot: str(j, 'bot'),
         botName: str(j, 'bot_name'),
+        botRole: str(j, 'bot_role'),
         title: str(j, 'title'),
         prompt: str(j, 'prompt'),
         rule: ScheduleRule.fromJson(obj(j, 'rule')),
         summary: str(j, 'summary'),
+        model: str(j, 'model'),
         enabled: flag(j, 'enabled', true),
         disabledBy: str(j, 'disabled_by'),
         keep: integer(j, 'keep', scheduleKeepDefault),
@@ -217,6 +286,8 @@ class Schedule {
       );
 
   /// What the editor sends: POST takes all of it, PUT the same names.
+  /// Not the model: the editor adds it itself, only where the server
+  /// knows it (level 5) and only when it was chosen or changed.
   Json toFields() => {'title': title.trim(), 'prompt': prompt.trim(), 'rule': rule.toJson(), 'keep': keep};
 
   Schedule copyWith({String? bot, String? botName, String? title, String? prompt, ScheduleRule? rule, int? keep, bool? enabled}) =>
@@ -224,10 +295,12 @@ class Schedule {
         id: id,
         bot: bot ?? this.bot,
         botName: botName ?? this.botName,
+        botRole: botRole,
         title: title ?? this.title,
         prompt: prompt ?? this.prompt,
         rule: rule ?? this.rule,
         summary: summary,
+        model: model,
         enabled: enabled ?? this.enabled,
         disabledBy: disabledBy,
         keep: keep ?? this.keep,

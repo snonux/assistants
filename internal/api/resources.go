@@ -93,6 +93,14 @@ type Model struct {
 	Reasoning bool   `json:"reasoning"` // has thinking levels
 	Simulated bool   `json:"simulated"` // paced like a Mac Studio by the mac-studio-sim extension
 	Provider  string `json:"provider"`  // who serves it: "ollama" or "openrouter"
+	// Host is where the model runs, with the words for it; Hosted and
+	// HostedShort are the line a picker shows beside the model's name
+	// ("OpenRouter API, paced like a Mac Studio M5 Max 64GB";
+	// "OpenRouter · simulated Mac"). Made here and nowhere else (see
+	// hostOf), so that a new host needs no change in any client.
+	Host        Host   `json:"host"`
+	Hosted      string `json:"hosted"`
+	HostedShort string `json:"hosted_short"`
 	// Available is false when the server has no key for the provider;
 	// Reason then says so in words.
 	Available     bool   `json:"available"`
@@ -105,6 +113,51 @@ type Model struct {
 
 // providerOf maps pi's provider names to the proxy's upstreams.
 var providerOf = map[string]string{"ollama-cloud": "ollama", "openrouter": "openrouter"}
+
+// Host is where a model is hosted: an id for programs, a label and a
+// short label for people, and the kind: "cloud" (somebody else's
+// computers, over their API) or "local" (a machine of the owner's).
+type Host struct {
+	ID    string `json:"id"`
+	Label string `json:"label"`
+	Short string `json:"short"`
+	Kind  string `json:"kind"`
+}
+
+// hosts are the hosts this server knows, by the proxy's upstream. THE
+// one place they are named: a further one (a real Mac in the room,
+// kind "local") is a line here, and every client shows it.
+var hosts = map[string]Host{
+	"ollama":     {ID: "ollama", Label: "Ollama API", Short: "Ollama", Kind: "cloud"},
+	"openrouter": {ID: "openrouter", Label: "OpenRouter API", Short: "OpenRouter", Kind: "cloud"},
+}
+
+// hostOf is the host of a provider. One that is not in the table is
+// shown by its own name rather than not at all.
+func hostOf(provider, piProvider string) Host {
+	if h, ok := hosts[provider]; ok {
+		return h
+	}
+	name := provider
+	if name == "" {
+		name = piProvider
+	}
+	return Host{ID: name, Label: name, Short: name, Kind: "cloud"}
+}
+
+// setHost fills in where the model runs. A simulated model runs at its
+// upstream's host and is only slowed down to the speed of the machine
+// pace names ("M5 Max 64GB"): both facts are in the line, since "is it
+// on my Mac?" is what the line is read for.
+func (m *Model) setHost(piProvider, pace string) {
+	m.Host = hostOf(m.Provider, piProvider)
+	m.Hosted, m.HostedShort = m.Host.Label, m.Host.Short
+	if m.Simulated {
+		m.Hosted += ", paced like a Mac Studio " + pace
+		m.Hosted = strings.TrimSpace(m.Hosted)
+		m.HostedShort += " · simulated Mac"
+	}
+}
 
 // HasVision reports whether a model takes images. A model that is not
 // in the list is taken to: the provider then decides.
@@ -154,7 +207,7 @@ func (s *Server) configuredModels() ([]Model, error) {
 	for provider, p := range cfg.Providers {
 		for _, m := range p.Models {
 			byID[provider+"/"+m.ID] = m
-			list = append(list, s.toModel(provider+"/"+m.ID, provider, m, false))
+			list = append(list, s.toModel(provider+"/"+m.ID, provider, m, false, ""))
 		}
 	}
 	list = append(list, s.simulatedModels(byID)...)
@@ -163,14 +216,16 @@ func (s *Server) configuredModels() ([]Model, error) {
 }
 
 // toModel describes one model; piProvider is the provider that really
-// serves it (for a simulated model, its upstream's).
-func (s *Server) toModel(id, piProvider string, m piModel, sim bool) Model {
+// serves it (for a simulated model, its upstream's, and pace the
+// machine it is slowed down to).
+func (s *Server) toModel(id, piProvider string, m piModel, sim bool, pace string) Model {
 	name := m.Name
 	if name == "" {
 		name = m.ID
 	}
 	model := Model{ID: id, Name: name, Vision: slices.Contains(m.Input, "image"), Reasoning: m.Reasoning, Simulated: sim,
 		Provider: providerOf[piProvider], ContextWindow: m.ContextWindow, WebBuiltin: strings.HasSuffix(m.ID, ":online")}
+	model.setHost(piProvider, pace)
 	model.Available = s.Providers == nil || s.Providers[model.Provider]
 	if !model.Available {
 		model.Reason = "The server has no API key for " + model.Provider + "."
@@ -187,6 +242,9 @@ func (s *Server) simulatedModels(upstreams map[string]piModel) []Model {
 		Label  string `json:"label"`
 		Models map[string]struct {
 			Upstream struct{ Provider, Model string } `json:"upstream"`
+			// ContextWindow is what fits in the simulated Mac's memory,
+			// when that is less than the cloud model's window.
+			ContextWindow int64 `json:"contextWindow"`
 		} `json:"models"`
 	}
 	if readJSONFile(filepath.Join(s.Config, "pi", "extensions", "mac-studio-sim", "config.json"), &cfg) != nil {
@@ -198,8 +256,13 @@ func (s *Server) simulatedModels(upstreams map[string]piModel) []Model {
 		if !ok {
 			continue
 		}
-		model := s.toModel("mac-studio-sim/"+id, m.Upstream.Provider, up, true)
+		// The label is "sim M5 Max 64GB": without its first word it
+		// is the machine.
+		model := s.toModel("mac-studio-sim/"+id, m.Upstream.Provider, up, true, strings.TrimPrefix(cfg.Label, "sim "))
 		model.Name = up.Name + " (" + cfg.Label + ")"
+		if m.ContextWindow > 0 && m.ContextWindow < model.ContextWindow {
+			model.ContextWindow = m.ContextWindow
+		}
 		list = append(list, model)
 	}
 	return list

@@ -69,12 +69,25 @@ type Manager struct {
 	// ResearchSources is the source cap of a /deepresearch run, passed
 	// to the extension; 0 is its default.
 	ResearchSources int
+	// Browser says that the server has a headless browser: bots whose
+	// profile allows it then get the `browser` tool (see tools.go).
+	Browser bool
+	// OnEnd, when set, hears the id of every chat that ended for good
+	// (deleted, a temporary chat over, its bot deleted), live or not:
+	// what the server keeps for a chat elsewhere ends with it.
+	OnEnd func(chatID string)
 	// Temp is set where temporary chats can be kept (see temp.go).
 	Temp *Temp
+	// AttachFor, when set, resolves a chat's attachments for its bot
+	// instead of attach: every bot is a Linux user of its own and is
+	// given its own copy of what was attached (uploads.Store.AttachFor).
+	AttachFor func(botID string) Attach
 
 	mu    sync.Mutex
 	chats map[string]*Chat // by chat id
-	ended []string         // ids of temporary chats that are over, newest last
+	// tickets maps the ticket of a chat's running pi to the chat.
+	tickets map[string]*Chat
+	ended   []string // ids of temporary chats that are over, newest last
 }
 
 // NewManager wires a manager. attach may be nil when there are no uploads.
@@ -149,6 +162,11 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 	}
 	m.evict(c)
 	sp := m.profileSpawn(bot)
+	// Every chat's pi gets a ticket: the browser's calls carry it, and
+	// so do the calls of the bots skill, through which a bot reads
+	// another bot's notes (the bots are Linux users of their own and
+	// cannot open each other's files).
+	sp.Ticket = m.ticketFor(c)
 	if c.Temp {
 		// The runner keeps the file under the chat's id in its scratch.
 		sp.Temp, sp.SessionID = true, c.ID
@@ -210,9 +228,12 @@ func lastModel(store *sessions.Store, c *Chat) string {
 // profileSpawn is the part of a pi invocation that comes from the bot's
 // profile and the server's configuration.
 func (m *Manager) profileSpawn(bot *bots.Bot) *runner.Spawn {
+	browser := bot.Browser && m.Browser
+	vault := browser && len(bot.Vault) > 0
 	return &runner.Spawn{Bot: bot.ID, Model: bot.Model, Thinking: bot.Thinking,
-		ExcludeTools: bot.DisabledTools, Skills: bot.Skills, Web: bot.Web,
-		Images: bot.Images && m.Images, ResearchSources: m.ResearchSources}
+		ExcludeTools: bot.DisabledTools, Skills: toolSkills(bot.Skills, browser, vault), Web: bot.Web,
+		Images: bot.Images && m.Images, ResearchSources: m.ResearchSources,
+		Browser: browser, Vault: vault}
 }
 
 // validModel reports whether a session names a model ("/" is what a
@@ -306,10 +327,16 @@ func (m *Manager) end(chatID, reason string) {
 	m.mu.Lock()
 	c := m.chats[chatID]
 	delete(m.chats, chatID)
+	m.dropTicketLocked(c)
 	if c != nil && c.Temp {
 		m.noteEndedLocked(chatID)
 	}
 	m.mu.Unlock()
+	if m.OnEnd != nil {
+		// Also for a chat that is not live here: its browser context
+		// may outlive its pi by the daemon's idle time.
+		m.OnEnd(chatID)
+	}
 	if c == nil {
 		return
 	}
@@ -451,6 +478,7 @@ func (m *Manager) forget(c *Chat) {
 	defer c.mu.Unlock()
 	if !c.Temp && c.proc == nil && c.quietLocked(m.IdleAfter) && m.chats[c.ID] == c {
 		delete(m.chats, c.ID)
+		m.dropTicketLocked(c)
 	}
 }
 

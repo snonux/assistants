@@ -20,6 +20,9 @@ class ServerInfo {
     this.timezone = '',
     this.temporary = false,
     this.temporaryReason = '',
+    this.browser = false,
+    this.browserReason = '',
+    this.vault = false,
   });
 
   final String name;
@@ -64,6 +67,40 @@ class ServerInfo {
   /// from a server that does not say.
   final String temporaryReason;
 
+  /// The server has a headless browser for the bots (level 6,
+  /// `browser`). While it has none, [browserReason] is the sentence to
+  /// show beside the disabled switch (empty when the server gave none).
+  final bool browser;
+  final String browserReason;
+
+  /// The server keeps saved logins (level 6, `vault`).
+  final bool vault;
+
+  /// The server has what API level 6 added: the browser, its
+  /// confirmations and the saved logins.
+  bool get level6 => api >= 6;
+
+  /// A bot can be given the browser: level 6 and a server that has one.
+  bool get hasBrowser => level6 && browser;
+
+  /// Saved logins can be kept: level 6 and a server with a vault.
+  bool get hasVault => level6 && vault;
+
+  /// Why a bot cannot be given the browser here; empty when it can.
+  String get noBrowser => !level6
+      ? tooOldFor('0.5.0')
+      : browser
+          ? ''
+          : (browserReason.isEmpty ? 'This server has no browser.' : browserReason);
+
+  /// Why no logins can be saved here; empty when they can.
+  String get noVault => !level6 ? tooOldFor('0.5.0') : (vault ? '' : 'This server keeps no saved logins.');
+
+  /// The server has what API level 5 added: a model of its own for a
+  /// scheduled task and the history of its runs, a profile picture
+  /// before the bot exists.
+  bool get level5 => api >= 5;
+
   /// The server has what API level 4 added: temporary chats.
   bool get level4 => api >= 4;
 
@@ -105,9 +142,15 @@ class ServerInfo {
       timezone: str(j, 'timezone'),
       temporary: flag(j, 'temporary'),
       temporaryReason: str(j, 'temporary_reason'),
+      browser: flag(j, 'browser'),
+      browserReason: str(j, 'browser_reason'),
+      vault: flag(j, 'vault'),
     );
   }
 }
+
+/// What every client says of something a server before [release] lacks.
+String tooOldFor(String release) => 'The server is too old for this (it needs assistants $release or newer).';
 
 /// `images` of GET /api/info: whether the server can make pictures
 /// (it has an image model and the key for it), and today's count

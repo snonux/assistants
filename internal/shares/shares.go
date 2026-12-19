@@ -49,6 +49,7 @@ type Share struct {
 	Bot      string     `json:"bot"`  // ids, for the owner's list; never sent to the public side
 	Chat     string     `json:"chat"` //
 	BotName  string     `json:"bot_name"`
+	BotRole  string     `json:"bot_role,omitempty"` // the bot's role when the share was made
 	Messages []Message  `json:"messages"`
 	Photos   int        `json:"photos"` // how many pictures were copied
 }

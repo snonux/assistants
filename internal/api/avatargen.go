@@ -18,6 +18,12 @@ import (
 // "images" switch does not matter here; the picture is made on the
 // same path as the bots' (one model, one daily cap) and shown as a
 // preview first. Nothing is stored until the owner takes one.
+//
+// The same is offered for a bot that does not exist yet (API level 5),
+// so that the form for a new bot has what the editor has: the routes
+// under /api/avatar take the name and persona as they stand in the
+// form and keep the preview under no bot. The client keeps the PNG and
+// sends it to PUT …/avatar once the bot is created.
 
 // Pictures makes pictures from prompts; the model proxy in production.
 type Pictures interface {
@@ -90,6 +96,9 @@ func (s *Server) avatarGenRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/bots/{bot}/avatar/generate", s.generateAvatar)
 	mux.HandleFunc("GET /api/bots/{bot}/avatar/preview/{id}", s.avatarPreview)
 	mux.HandleFunc("POST /api/bots/{bot}/avatar/use", s.useAvatar)
+	mux.HandleFunc("POST /api/avatar/prompt", s.draftAvatarPrompt)
+	mux.HandleFunc("POST /api/avatar/generate", s.generateDraftAvatar)
+	mux.HandleFunc("GET /api/avatar/preview/{id}", s.avatarPreview)
 }
 
 // suggestedAvatarPrompt words a prompt for a bot's picture from its
@@ -97,6 +106,9 @@ func (s *Server) avatarGenRoutes(mux *http.ServeMux) {
 // the owner reads and changes it before anything is generated.
 func suggestedAvatarPrompt(b *bots.Bot) string {
 	prompt := `A profile picture for a personal assistant called "` + b.Name + `".`
+	if b.Role != "" {
+		prompt = `A profile picture for a personal assistant called "` + b.Name + `", the user's ` + b.Role + `.`
+	}
 	if persona := clean(b.Persona, 400); persona != "" {
 		prompt += " Its character: " + strings.TrimRight(persona, ".") + "."
 	}
@@ -123,12 +135,42 @@ func failImage(w http.ResponseWriter, err error) {
 	fail(w, http.StatusBadGateway, err)
 }
 
+// draftAvatarPrompt is the suggestion for a bot that is still a form:
+// the name, role and persona come in the body instead of from the store.
+func (s *Server) draftAvatarPrompt(w http.ResponseWriter, r *http.Request) {
+	var draft struct {
+		Name    string `json:"name"`
+		Role    string `json:"role"`
+		Persona string `json:"persona"`
+	}
+	if !readJSON(w, r, &draft) {
+		return
+	}
+	name := clean(draft.Name, 60)
+	if name == "" {
+		name = "Assistant" // the form's name is still empty
+	}
+	writeJSON(w, map[string]string{"prompt": suggestedAvatarPrompt(&bots.Bot{Name: name, Role: clean(draft.Role, bots.MaxRole), Persona: draft.Persona})})
+}
+
 func (s *Server) generateAvatar(w http.ResponseWriter, r *http.Request) {
 	b, err := s.Bots.Get(r.PathValue("bot"))
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
+	s.makePreview(w, r, b.ID)
+}
+
+// generateDraftAvatar makes a preview that belongs to no bot (the bot
+// is being created). It is one picture of the day's cap like any other.
+func (s *Server) generateDraftAvatar(w http.ResponseWriter, r *http.Request) {
+	s.makePreview(w, r, "")
+}
+
+// makePreview generates one picture from the prompt in the body and
+// keeps it as a preview of the bot ("": of a bot to be).
+func (s *Server) makePreview(w http.ResponseWriter, r *http.Request, bot string) {
 	var body struct {
 		Prompt string `json:"prompt"`
 	}
@@ -149,9 +191,11 @@ func (s *Server) generateAvatar(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadGateway, err)
 		return
 	}
-	writeJSON(w, map[string]string{"preview": s.previews.add(b.ID, avatar), "mime": "image/png"})
+	writeJSON(w, map[string]string{"preview": s.previews.add(bot, avatar), "mime": "image/png"})
 }
 
+// avatarPreview serves a preview of the bot in the path; without one
+// in the path (/api/avatar/preview/{id}) a preview of a bot to be.
 func (s *Server) avatarPreview(w http.ResponseWriter, r *http.Request) {
 	png := s.previews.get(r.PathValue("bot"), r.PathValue("id"))
 	if png == nil {
@@ -164,7 +208,8 @@ func (s *Server) avatarPreview(w http.ResponseWriter, r *http.Request) {
 }
 
 // useAvatar stores a preview as the bot's avatar, through the path an
-// uploaded picture takes.
+// uploaded picture takes. Only a preview made for this bot: one made
+// before the bot existed is sent by the client with PUT …/avatar.
 func (s *Server) useAvatar(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Preview string `json:"preview"`

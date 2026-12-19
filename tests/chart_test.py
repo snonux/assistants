@@ -44,15 +44,38 @@ class Chart(unittest.TestCase):
         self.assertNotIn('envFrom', c['agent'])
         self.assertFalse([v for v in pod['volumes'] if 'secret' in v])
 
-    def test_two_uids_and_no_privileges(self):
+    def test_the_server_has_no_privileges(self):
         _, c = containers(render())
-        self.assertEqual(c['server']['securityContext']['runAsUser'], 1001)
-        self.assertEqual(c['agent']['securityContext']['runAsUser'], 1000)
-        for name in ('server', 'agent'):
-            ctx = c[name]['securityContext']
-            self.assertIs(ctx['allowPrivilegeEscalation'], False)
-            self.assertIs(ctx['runAsNonRoot'], True)
-            self.assertEqual(ctx['capabilities'], {'drop': ['ALL']})
+        ctx = c['server']['securityContext']
+        self.assertEqual(ctx['runAsUser'], 1001)
+        self.assertIs(ctx['allowPrivilegeEscalation'], False)
+        self.assertIs(ctx['runAsNonRoot'], True)
+        self.assertEqual(ctx['capabilities'], {'drop': ['ALL']})
+
+    def test_the_agent_can_switch_users_and_nothing_else(self):
+        # One Linux user per bot: the runner starts as uid 0 with the two
+        # capabilities that let it start a process as another user, and
+        # no other; it never gains more, and neither does a bot.
+        pod, c = containers(render())
+        ctx = c['agent']['securityContext']
+        self.assertEqual(ctx['runAsUser'], 0)
+        self.assertIs(ctx['allowPrivilegeEscalation'], False)
+        self.assertEqual(ctx['capabilities'], {'drop': ['ALL'], 'add': ['SETUID', 'SETGID']})
+        self.assertNotIn('privileged', ctx)
+        self.assertEqual(pod['securityContext']['seccompProfile'], {'type': 'RuntimeDefault'})
+        self.assertNotIn('ASSISTANTS_BOT_USERS', yaml.safe_dump(c['agent']))
+        # The server reads the bots' directories through this group.
+        self.assertEqual(pod['securityContext']['supplementalGroups'], [1000])
+
+    def test_without_bot_users_the_agent_is_one_uid_and_says_so(self):
+        _, c = containers(render('botUsers.enabled=false', 'timezone=Europe/Sofia'))
+        ctx = c['agent']['securityContext']
+        self.assertEqual(ctx['runAsUser'], 1000)
+        self.assertIs(ctx['runAsNonRoot'], True)
+        self.assertIs(ctx['allowPrivilegeEscalation'], False)
+        self.assertEqual(ctx['capabilities'], {'drop': ['ALL']})
+        self.assertEqual(c['agent']['env'], [{'name': 'TZ', 'value': 'Europe/Sofia'},
+                                             {'name': 'ASSISTANTS_BOT_USERS', 'value': 'off'}])
 
     def test_each_volume_has_one_writer(self):
         _, c = containers(render())
@@ -195,6 +218,117 @@ class Chart(unittest.TestCase):
             self.assertNotIn('temp', {m['name'] for m in c[name]['volumeMounts']})
         env = {e['name']: e.get('value') for e in c['server']['env']}
         self.assertEqual(env['ASSISTANTS_TEMP_TTL_MINUTES'], '15')
+
+    def test_no_browser_by_default(self):
+        docs = render_all()
+        self.assertEqual([d['kind'] for d in docs].count('Deployment'), 1)
+        self.assertNotIn('browser', yaml.safe_dump(docs).lower().replace('browser-token', ''))
+        _, c = containers(render())
+        env = {e['name'] for e in c['server']['env']}
+        self.assertNotIn('ASSISTANTS_BROWSER_URL', env)
+        self.assertIn('ASSISTANTS_VAULT_KEY', env)
+
+    def browser(self, *sets):
+        """The rendered documents with the browser, by kind and name."""
+        docs = render_all('browser.enabled=true', *sets)
+        return {(d['kind'], d['metadata']['name']): d for d in docs}
+
+    def test_browser_pod_is_locked_down(self):
+        docs = self.browser()
+        pod = docs['Deployment', 'rel-browser']['spec']['template']['spec']
+        self.assertIs(pod['automountServiceAccountToken'], False)
+        self.assertEqual(pod['securityContext']['seccompProfile'],
+                         {'type': 'Localhost', 'localhostProfile': 'profiles/assistants-browser.json'})
+        (c,) = pod['containers']
+        ctx = c['securityContext']
+        self.assertEqual(ctx['runAsUser'], 1002)
+        self.assertIs(ctx['runAsNonRoot'], True)
+        self.assertIs(ctx['allowPrivilegeEscalation'], False)
+        self.assertIs(ctx['readOnlyRootFilesystem'], True)
+        self.assertEqual(ctx['capabilities'], {'drop': ['ALL']})
+        # One Chromium per bot: the daemon's caps (docs/browserd.md) are
+        # measured against this limit.
+        self.assertEqual(c['resources']['limits']['memory'], '2Gi')
+        self.assertEqual(c['resources']['requests']['memory'], '256Mi')
+        # Nothing of the bots or the server is mounted: scratch only.
+        self.assertEqual({v['name'] for v in pod['volumes']}, {'scratch', 'shm'})
+        self.assertTrue(all('emptyDir' in v for v in pod['volumes']))
+        # The Service and the pod's labels are the browser's own: the
+        # server's Service must not select this pod, nor the other way.
+        labels = docs['Deployment', 'rel-browser']['spec']['template']['metadata']['labels']
+        self.assertEqual(docs['Service', 'rel-browser']['spec']['selector'], labels)
+        self.assertNotEqual(docs['Service', 'rel']['spec']['selector'], labels)
+        self.assertFalse(docs['Service', 'rel']['spec']['selector'].items() <= labels.items())
+
+    def test_browser_token_reaches_two_containers_only(self):
+        docs = self.browser()
+        _, c = containers({'Deployment': docs['Deployment', 'rel']})
+        server = {e['name']: e for e in c['server']['env']}
+        self.assertEqual(server['ASSISTANTS_BROWSER_URL']['value'], 'http://rel-browser:8090')
+        ref = {'secretKeyRef': {'name': 'keys', 'key': 'browser-token'}}
+        self.assertEqual(server['ASSISTANTS_BROWSER_TOKEN']['valueFrom'], ref)
+        (b,) = docs['Deployment', 'rel-browser']['spec']['template']['spec']['containers']
+        env = {e['name']: e for e in b['env']}
+        self.assertEqual(env['ASSISTANTS_BROWSER_TOKEN']['valueFrom'], ref)
+        # The browser pod has that one key and nothing else of the Secret.
+        self.assertEqual(yaml.safe_dump(b).count('secretKeyRef'), 1)
+        self.assertNotIn('envFrom', b)
+        # The agent container: no Secret, and not a word of the browser.
+        agent = yaml.safe_dump(c['agent'])
+        self.assertNotIn('secretKeyRef', agent)
+        self.assertNotIn('BROWSER', agent)
+        self.assertNotIn('VAULT', agent)
+
+    def test_browser_allow_hosts_is_never_rendered(self):
+        # The development switch that lifts the address rules: absent
+        # from every rendered manifest, and refused when asked for.
+        for sets in ((), ('browser.seccomp=unconfined',), ('browser.env[0].name=ASSISTANTS_BROWSER_MAX_CONTEXTS',
+                                                         'browser.env[0].value=2')):
+            self.assertNotIn('ASSISTANTS_BROWSER_ALLOW_HOSTS', yaml.safe_dump(render_all('browser.enabled=true', *sets)))
+        with self.assertRaises(subprocess.CalledProcessError):
+            render_all('browser.enabled=true', 'browser.env[0].name=ASSISTANTS_BROWSER_ALLOW_HOSTS',
+                       'browser.env[0].value=10.0.0.1:80')
+
+    def test_browser_seccomp_modes(self):
+        def pod(mode):
+            spec = self.browser('browser.seccomp=' + mode)['Deployment', 'rel-browser']['spec']['template']['spec']
+            return spec['securityContext']['seccompProfile'], {e['name'] for e in spec['containers'][0]['env']}
+        profile, env = pod('unconfined')
+        self.assertEqual(profile, {'type': 'Unconfined'})
+        self.assertNotIn('ASSISTANTS_BROWSER_NO_SANDBOX', env)
+        profile, env = pod('runtimeDefault-nosandbox')
+        self.assertEqual(profile, {'type': 'RuntimeDefault'})
+        self.assertIn('ASSISTANTS_BROWSER_NO_SANDBOX', env)
+        _, env = pod('localhost')
+        self.assertNotIn('ASSISTANTS_BROWSER_NO_SANDBOX', env)
+        with self.assertRaises(subprocess.CalledProcessError):
+            render_all('browser.enabled=true', 'browser.seccomp=off')
+
+    def test_browser_network_policy(self):
+        docs = self.browser()
+        policy = docs['NetworkPolicy', 'rel-browser']['spec']
+        self.assertEqual(policy['policyTypes'], ['Ingress', 'Egress'])
+        self.assertEqual(policy['podSelector']['matchLabels']['app.kubernetes.io/name'], 'assistants-browser')
+        # In: from the server's pod only, on the daemon's port only.
+        (rule,) = policy['ingress']
+        self.assertEqual(rule['ports'], [{'protocol': 'TCP', 'port': 8090}])
+        self.assertEqual(rule['from'], [{'podSelector': {'matchLabels': {
+            'app.kubernetes.io/name': 'assistants', 'app.kubernetes.io/instance': 'rel'}}}])
+        # Out: DNS and the internet, without the private ranges.
+        blocks = [t['ipBlock'] for r in policy['egress'] for t in r['to'] if 'ipBlock' in t]
+        v4 = [b for b in blocks if b['cidr'] == '0.0.0.0/0'][0]
+        for cidr in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', '169.254.0.0/16', '127.0.0.0/8'):
+            self.assertIn(cidr, v4['except'])
+        self.assertFalse([t for r in policy['egress'] for t in r['to'] if 'podSelector' in t and 'namespaceSelector' not in t])
+        # The server's pod may reach the browser pod, and only its port.
+        server = docs['NetworkPolicy', 'rel']['spec']['egress']
+        to = [r for r in server if any(t.get('podSelector', {}).get('matchLabels', {}).get('app.kubernetes.io/name') ==
+                                       'assistants-browser' for t in r['to'])]
+        self.assertEqual(len(to), 1)
+        self.assertEqual(to[0]['ports'], [{'protocol': 'TCP', 'port': 8090}])
+        # Without the browser the server's pod has no such door.
+        plain = render()['NetworkPolicy']['spec']['egress']
+        self.assertFalse([r for r in plain for t in r['to'] if 'podSelector' in t and 'namespaceSelector' not in t])
 
     def test_digest_wins_over_tag(self):
         _, c = containers(render('image.digest=sha256:abc'))

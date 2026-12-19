@@ -28,7 +28,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	model, cmd := m.update(msg)
 	// The banner of a temporary chat wraps differently as its countdown
 	// gets shorter.
-	if len(m.overlayLines()) != m.overlayRows || len(m.bannerLines()) != m.bannerRows {
+	if len(m.overlayLines()) != m.overlayRows || len(m.bannerLines()) != m.bannerRows || len(m.confirmCardLines()) != m.cardRows {
 		m.layout()
 	}
 	return model, cmd
@@ -56,6 +56,12 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.setNotify("editor keys: kept for this run only ("+client.Printable(msg.err.Error())+")", 6*time.Second)
 		}
 		return m, nil
+	case confirmsMsg:
+		return m, m.onConfirms(msg)
+	case confirmAnsweredMsg:
+		return m, m.onConfirmAnswered(msg)
+	case vaultMsg:
+		return m, m.onVault(msg)
 	case openedMsg:
 		return m, m.onOpened(msg)
 	case recMsg:
@@ -126,6 +132,7 @@ func (m *Model) onData(msg tea.Msg) tea.Cmd {
 				m.setBranchNote() // the name of the chat branched from is known now
 				m.refreshView(false)
 			}
+			return m.checkWaiting(msg.bot) // does one of them wait for an answer?
 		}
 	case commandsMsg:
 		m.commands[msg.bot] = msg.cmds
@@ -140,6 +147,13 @@ func (m *Model) refreshLists() tea.Cmd {
 	cmds := []tea.Cmd{m.loadBots(false), m.loadInfo()}
 	if m.botID != "" {
 		cmds = append(cmds, m.loadChats(m.botID))
+	}
+	for _, b := range m.bots {
+		// Another bot that is answering may be waiting for a yes: its
+		// chats are looked at too, so that the list can say so.
+		if b.ID != m.botID && b.Running > 0 && b.Browser && m.info.Supports(6) {
+			cmds = append(cmds, m.loadChats(b.ID))
+		}
 	}
 	return tea.Batch(cmds...)
 }
@@ -225,6 +239,7 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	m.closeConn()
 	m.gen++
 	m.undo, m.earlier, m.freshModel = nil, nil, ""
+	m.leaveConfirms() // a question that waits here goes on waiting: the list marks the chat
 	m.botID, m.chatID = botID, chatID
 	m.tr = NewTranscript()
 	m.tr.Now = m.now
@@ -335,7 +350,7 @@ func (m *Model) chatGone(why string) tea.Cmd {
 
 func (m *Model) onTick() tea.Cmd {
 	m.ticking = false
-	if !m.running && !m.starting {
+	if !m.running && !m.starting && len(m.asks.queue) == 0 { // a question counts down too
 		return nil
 	}
 	m.refreshView(false)

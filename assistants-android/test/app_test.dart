@@ -1,3 +1,4 @@
+import 'package:assistants/net/endpoint.dart';
 import 'package:assistants/state/providers.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -41,10 +42,10 @@ void main() {
       await tapAndWait(tester, find.text('Test'));
       expect(find.textContaining('Wrong password, or too many wrong tries'), findsOneWidget);
 
-      app.fake.info['api'] = 5;
+      app.fake.info['api'] = appApiLevel + 1;
       await fillSetup(tester, user: 'me', password: 'pw');
       await tapAndWait(tester, find.text('Test'));
-      expect(find.textContaining('The server is newer (API level 5'), findsOneWidget);
+      expect(find.textContaining('The server is newer (API level ${appApiLevel + 1}'), findsOneWidget);
 
       // The proxy's basic auth and the token travel in separate headers.
       final headers = fake.requests.last.$3;
@@ -153,14 +154,14 @@ void main() {
       // A new bot starts with the first model that can answer and is not
       // simulated, as in the web UI.
       await tapAndWait(tester, find.text('Vision Model'));
-      expect(find.text('simulated Mac, slow'), findsOneWidget);
+      expect(find.text('slow on purpose'), findsOneWidget);
       expect(find.text('text only'), findsWidgets);
       expect(find.textContaining('no OpenRouter key'), findsOneWidget);
       await tapAndWait(tester, find.text('Vision Model').last);
       expect(find.text('Thinking'), findsOneWidget, reason: 'the model has reasoning');
       await tester.ensureVisible(find.text('nutrition'));
       await tapAndWait(tester, find.text('nutrition'));
-      await tapAndWait(tester, find.text('Save'));
+      await tapAndWait(tester, find.text('Create'));
       final bot = app.fake.bots.single;
       expect([bot['name'], bot['persona'], bot['model'], bot['skills']],
           ['Nutri', 'You count calories.', 'ollama-cloud/vision-model', ['bots', 'nutrition']]);

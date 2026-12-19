@@ -20,11 +20,25 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
 // DefaultModel is what a new bot talks to unless told otherwise.
 const DefaultModel = "ollama-cloud/gemma4:31b-cloud"
+
+// MaxRole is the longest role, in characters: it shares a line with
+// the name wherever a bot is listed.
+const MaxRole = 40
+
+// Label is how a bot is named in one line: the name, and the role
+// after it when there is one ("Dr. Lagos · Nutritionist").
+func Label(name, role string) string {
+	if role == "" {
+		return name
+	}
+	return name + " · " + role
+}
 
 // ErrNotFound is returned for an unknown bot id.
 var ErrNotFound = errors.New("bots: not found")
@@ -32,8 +46,11 @@ var ErrNotFound = errors.New("bots: not found")
 // Bot is one profile. The id never changes: pi's session files record
 // the bot's directory, which is named after it.
 type Bot struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	// Role is what the bot is to the person ("Nutritionist"), shown
+	// beside the name and told to the bot; "" for a bot without one.
+	Role          string    `json:"role"`
 	Persona       string    `json:"persona"`
 	Model         string    `json:"model"` // "provider/id"
 	Thinking      string    `json:"thinking"`
@@ -46,6 +63,9 @@ type Bot struct {
 	// AvatarVersion changes with the avatar and is its ETag; 0 means the
 	// default avatar.
 	AvatarVersion int64 `json:"avatar_version"`
+	// The browser tool, its submit policy and the vault entries the bot
+	// may use (browsing.go); their fields are in the profile's top level.
+	Browsing
 }
 
 // Home is what the store needs done in the agent's home.
@@ -96,6 +116,10 @@ func (b *Bot) normalize() error {
 	if b.Name == "" || utf8.RuneCountInString(b.Name) > 60 {
 		return errors.New("a bot needs a name of at most 60 characters")
 	}
+	b.Role = strings.TrimSpace(b.Role)
+	if utf8.RuneCountInString(b.Role) > MaxRole || strings.IndexFunc(b.Role, unicode.IsControl) >= 0 {
+		return fmt.Errorf("a role is one line of at most %d characters", MaxRole)
+	}
 	if len(b.Persona) > 8000 {
 		return errors.New("the persona is longer than 8000 characters")
 	}
@@ -115,6 +139,9 @@ func (b *Bot) normalize() error {
 		return fmt.Errorf("bad thinking level %q", b.Thinking)
 	case !accentRE.MatchString(b.Accent):
 		return fmt.Errorf("bad accent colour %q", b.Accent)
+	}
+	if err := b.Browsing.normalize(); err != nil {
+		return err
 	}
 	b.Skills, b.DisabledTools = clean(b.Skills), clean(b.DisabledTools)
 	for _, n := range append(slices.Clone(b.Skills), b.DisabledTools...) {
@@ -239,6 +266,9 @@ func (s *Store) Duplicate(id string) (*Bot, error) {
 		return nil, err
 	}
 	copyOf := *src
+	// A copy is a template. The saved logins do not come along: which
+	// bot may use one is decided per bot, by the owner.
+	copyOf.Vault = nil
 	copyOf.Name = clipName(src.Name + " copy")
 	b, err := s.Create(copyOf)
 	if err != nil {

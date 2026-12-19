@@ -131,7 +131,7 @@ func (m *Model) showShares(list []client.Share) {
 	for _, sh := range list {
 		byID[sh.ID] = sh
 		label := truncate(first(oneLine(client.Printable(sh.Title)), "(no title)"), maxShareTitle)
-		if bot := oneLine(client.Printable(sh.BotName)); bot != "" {
+		if bot := botLabel(sh.BotName, sh.BotRole); bot != "" {
 			// Whose chat it is: the list is of all bots (level 3).
 			label = truncate(bot, maxShareBot) + " / " + label
 		}

@@ -60,6 +60,7 @@ func (c *Client) MarkRead(botID, chatID string, until time.Time) (*ChatInfo, err
 type UnreadChat struct {
 	Bot         string     `json:"bot"`
 	BotName     string     `json:"bot_name"`
+	BotRole     string     `json:"bot_role"` // level 5; "" for a bot without a role
 	Chat        string     `json:"chat"`
 	Name        string     `json:"name"`
 	LastAnswer  *time.Time `json:"last_answer,omitempty"`
@@ -163,6 +164,7 @@ type Share struct {
 	// BotName is the bot's name as it is now, or as it was when the
 	// share was made for a bot that is gone (level 3; "" before).
 	BotName  string `json:"bot_name,omitempty"`
+	BotRole  string `json:"bot_role,omitempty"` // level 5
 	Chat     string `json:"chat"`
 	Messages int    `json:"messages"`
 	Photos   bool   `json:"photos"`

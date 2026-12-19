@@ -179,6 +179,13 @@ type Info struct {
 	// Timezone is the IANA name of the zone the clock times of
 	// schedules are meant in (level 3).
 	Timezone string `json:"timezone"`
+	// Browser: the server has a headless browser for the bots (level
+	// 6). While it is false BrowserReason is the sentence to show
+	// beside the disabled switch; see BrowserOff.
+	Browser       bool   `json:"browser"`
+	BrowserReason string `json:"browser_reason"`
+	// Vault: the server keeps saved logins (level 6); see VaultOff.
+	Vault bool `json:"vault"`
 }
 
 // Starting reports that the server said it is not ready yet.
@@ -352,8 +359,13 @@ type Model struct {
 	Reasoning bool   `json:"reasoning"`
 	Simulated bool   `json:"simulated"`
 	Provider  string `json:"provider"`
-	Available bool   `json:"available"` // the server has a key for the provider
-	Reason    string `json:"reason"`
+	// Where it is hosted, in the server's words (0.4.4 on; see host.go
+	// for Where and WhereShort, which every list shows).
+	Host        Host   `json:"host"`
+	Hosted      string `json:"hosted"`
+	HostedShort string `json:"hosted_short"`
+	Available   bool   `json:"available"` // the server has a key for the provider
+	Reason      string `json:"reason"`
 	// ContextWindow is how many tokens the model takes; 0: not known.
 	ContextWindow int64 `json:"context_window"`
 	// WebBuiltin: the model searches the web by itself.

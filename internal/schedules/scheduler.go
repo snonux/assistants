@@ -23,8 +23,16 @@ type Deps struct {
 	// prompt and waits for the answer. It returns the chat's id (also
 	// with an error, once there is a chat) and stops the run when ctx
 	// ends first. It calls made with the chat's id as soon as the chat
-	// exists.
-	Run func(ctx context.Context, bot, name, prompt string, made func(chat string)) (chat string, err error)
+	// exists. model is the schedule's own ("provider/id"), or "" for
+	// the bot's model as its profile names it at that moment.
+	Run func(ctx context.Context, bot, name, prompt, model string, made func(chat string)) (chat string, err error)
+	// BotModel is the model the bot's profile names now, for the record
+	// of a run whose schedule names none. Nil: the record names none.
+	BotModel func(bot string) string
+	// Model says why a schedule's own model cannot be used now (the
+	// server no longer has it, or the key for it), or "". Nil: every
+	// model can.
+	Model func(model string) string
 	// Budget says why a run for the bot must not start now (a daily cap
 	// is reached), or "".
 	Budget func(bot string) string
@@ -136,7 +144,7 @@ func (s *Scheduler) Tick() {
 		}
 		if now.Sub(*e.NextRun) >= catchUp {
 			s.advanceLocked(e, now)
-			e.LastRun = &Run{At: now.UTC(), Status: Skipped, Error: "missed: the server was not running at that time"}
+			e.recordLocked(Run{At: now, Status: Skipped, Error: "missed: the server was not running at that time"})
 			missed = true
 			continue
 		}
@@ -203,8 +211,8 @@ func (s *Store) advanceLocked(e *entry, now time.Time) {
 // schedule off: a prompt that cannot work would otherwise spend the
 // day's budget failing.
 func (s *Store) endLocked(e *entry, r Run) {
-	r.At = r.At.UTC()
-	e.InFlight, e.LastRun = false, &r
+	e.InFlight = false
+	e.recordLocked(r)
 	switch r.Status {
 	case OK:
 		e.Failures = 0
@@ -234,7 +242,7 @@ func (s *Store) begin(j job, skip string) (Schedule, bool) {
 		s.advanceLocked(e, now)
 	}
 	if skip != "" {
-		e.LastRun = &Run{At: now.UTC(), Status: Skipped, Error: skip}
+		e.recordLocked(Run{At: now, Status: Skipped, Error: skip})
 	} else {
 		started := now.UTC()
 		e.LastStarted, e.InFlight = &started, true
@@ -276,7 +284,7 @@ func (s *Store) finish(id string, r Run) []string {
 		if ref, noted := s.data.Chats[r.Chat]; noted {
 			title = ref.Title
 		}
-		s.data.Chats[r.Chat] = chatRef{Schedule: id, Title: title, Bot: e.Bot, At: r.At}
+		s.data.Chats[r.Chat] = chatRef{Schedule: id, Title: title, Bot: e.Bot, At: r.At.UTC()}
 	}
 	if err := s.saveLocked(); err != nil {
 		log.Printf("schedules: %v", err)
@@ -314,18 +322,58 @@ func (s *Scheduler) run(ctx context.Context, j job) {
 		return
 	}
 	started := s.now()
+	r := Run{At: started, Status: OK, Model: s.modelOf(sch)}
+	if why := s.modelGone(sch); why != "" {
+		r.Status, r.Error = Failed, why
+		s.finish(sch.ID, s.ended(r))
+		return
+	}
 	runCtx, cancel := context.WithTimeout(ctx, s.timeout)
-	chat, err := s.deps.Run(runCtx, sch.Bot, chatName(sch, started.In(s.loc)), sch.Prompt,
+	chat, err := s.deps.Run(runCtx, sch.Bot, chatName(sch, started.In(s.loc)), sch.Prompt, sch.Model,
 		func(chat string) { s.NoteChat(sch, chat, started) })
 	cancel()
-	r := Run{At: started, Status: OK, Chat: chat}
+	r.Chat = chat
 	switch {
 	case errors.Is(err, context.DeadlineExceeded):
 		r.Status, r.Error = Timeout, "stopped after "+s.timeout.Round(time.Second).String()+" without an answer"
 	case err != nil:
 		r.Status, r.Error = Failed, clip(err.Error(), 300)
 	}
-	s.retain(sch.Bot, s.finish(sch.ID, r))
+	s.retain(sch.Bot, s.finish(sch.ID, s.ended(r)))
+}
+
+// ended stamps a run with the time it ended.
+func (s *Scheduler) ended(r Run) Run {
+	at := s.now().UTC()
+	r.Finished = &at
+	return r
+}
+
+// modelOf is the model a run of the schedule starts with, for its
+// record: the schedule's own, or the bot's as it is now.
+func (s *Scheduler) modelOf(sch Schedule) string {
+	if sch.Model != "" || s.deps.BotModel == nil {
+		return sch.Model
+	}
+	return s.deps.BotModel(sch.Bot)
+}
+
+// modelGone says, in a sentence for the person, that a schedule's own
+// model cannot be used any more, or "". Such a run fails without a chat
+// and without a model request: the person chose that model, and an
+// answer from another one under the task's name would pass for it. As
+// a failure it counts towards switching the schedule off, so a task
+// nobody looks at does not fail forever.
+func (s *Scheduler) modelGone(sch Schedule) string {
+	if sch.Model == "" || s.deps.Model == nil {
+		return ""
+	}
+	why := s.deps.Model(sch.Model)
+	if why == "" {
+		return ""
+	}
+	return clip("The model "+sch.Model+" this task is set to cannot be used: "+why+
+		" Choose another model for the task, or the bot's default.", 300)
 }
 
 // retain moves the result chats that are over a schedule's Keep to the

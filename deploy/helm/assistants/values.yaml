@@ -13,6 +13,9 @@ image:
 #                       "token" is read as an older name of this key.
 #   ollama-api-key      Ollama Cloud key (chat models, web_search, web_fetch)
 #   openrouter-api-key  OpenRouter key
+#   browser-token       with browser.enabled: the token between the server
+#                       and the browser pod (32+ random characters)
+#   vault-key           optional: the key the saved logins are encrypted with
 # One of the two API keys is enough. Set a spend limit on the OpenRouter
 # key at the provider as well: the server's daily cap is a second line.
 secret:
@@ -72,6 +75,61 @@ shares:
   enabled: true
   publicURL: ""
 
+# The headless browser: the bots' `browser` tool (per bot: the "browser"
+# switch in its profile, off by default) and the saved logins. It runs
+# in a pod of its own, built from image/browser.Dockerfile, and only the
+# server talks to it. Needs the key browser-token in the Secret above
+# (32+ random characters); the optional key vault-key encrypts the saved
+# logins (without it the server keeps a generated key on the config
+# volume, next to them).
+# seccomp: Chromium's sandbox needs three system calls the runtime's
+# default profile refuses. docs/browser-seccomp.md has the details.
+#   localhost                 the profile deploy/seccomp/assistants-browser.json,
+#                             installed on every node as seccompProfile
+#                             (path below the kubelet's seccomp directory)
+#   unconfined                no seccomp filter for this pod; the sandbox works
+#   runtimeDefault-nosandbox  the default filter, Chromium WITHOUT its sandbox
+# resources: every bot that browses has a Chromium of its own in this
+# pod. The daemon's defaults (4 browsers, 8 pages in all, idle browsers
+# stopped above 85 % of the limit) are measured for the 2Gi below; with
+# another limit set ASSISTANTS_BROWSER_MAX_BROWSERS and
+# ASSISTANTS_BROWSER_MAX_PAGES in env (docs/browserd.md, "The measured
+# cost": about 230 MiB per browser with a page, 140 per further page).
+browser:
+  enabled: false
+  image:
+    repository: assistants-browser
+    tag: latest
+    digest: ""
+    pullPolicy: IfNotPresent
+  seccomp: localhost
+  seccompProfile: profiles/assistants-browser.json
+  resources:
+    requests: {memory: 256Mi, cpu: 100m}
+    limits: {memory: 2Gi, cpu: "2"}
+  # /tmp (profiles, downloads on their way to the bot) and /dev/shm.
+  scratchSize: 1Gi
+  shmSize: 256Mi
+  # Extra environment of the daemon (ASSISTANTS_BROWSER_MAX_CONTEXTS,
+  # ...; docs/browserd.md). ASSISTANTS_BROWSER_ALLOW_HOSTS is refused.
+  env: []
+
+# One Linux user per bot: every bot's processes run under a uid of their
+# own (20000 and up), and its directory belongs to that uid, so a bot's
+# shell cannot read another bot's files, memory, chats, temporary chats
+# or the ticket of its tool calls. For this the agent container starts
+# as uid 0 with exactly the capabilities SETUID and SETGID (everything
+# else dropped, no privilege escalation) and becomes uid 1000 at once;
+# a namespace that enforces the "restricted" Pod Security Standard
+# refuses that, "baseline" allows it. The home volume must keep numeric
+# owners apart (no all_squash on NFS); it needs no chown by root.
+# false: all bots share uid 1000 as before version 0.5 and can read each
+# other; the runner logs it and /api/info says "bot_users": false. A
+# home that was used with bot users cannot be used without them again
+# unless you chown it back to 1000.
+botUsers:
+  enabled: true
+
 # Time zone ("Europe/Sofia"); empty is UTC. The bots tell the date and
 # time in it, and the clock times of scheduled tasks are meant in it.
 timezone: ""
@@ -82,7 +140,8 @@ env: []
 # Two volumes, mounted read-write in one container and read-only in the
 # other:
 #   home    the bots' directories (memory, chats, uploads): written by
-#           the agent container (uid 1000), read by the server.
+#           the agent container (the runner, uid 1000, and each bot as
+#           its own uid), read by the server.
 #   config  bot profiles, skills, prompts, pi's configuration: written
 #           by the server (uid 1001), read by the agent container.
 # Without persistence both are emptyDirs and everything is lost with

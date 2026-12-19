@@ -49,6 +49,10 @@ type fakeServer struct {
 	deleted     []string // chats deleted
 	deleteFail  int      // answer DELETE with this status when non-zero
 	uploadChats []string // the ?chat= of each upload
+	// what the browser asks (level 6): the answers that were posted,
+	// as "id=yes", and whether the route says the question is gone
+	confirmAnswers chan string
+	confirmGone    bool
 }
 
 // fakeConn writes records of one websocket.
@@ -86,7 +90,7 @@ func (c *fakeConn) assistantStart() {
 }
 
 func newFakeServer(t *testing.T) *fakeServer {
-	f := &fakeServer{t: t, aborts: make(chan struct{}, 4), dialogs: make(chan map[string]any, 4)}
+	f := &fakeServer{t: t, aborts: make(chan struct{}, 4), dialogs: make(chan map[string]any, 4), confirmAnswers: make(chan string, 4)}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/bots", func(w http.ResponseWriter, r *http.Request) {
 		if f.authFail != 0 {
@@ -184,6 +188,17 @@ func newFakeServer(t *testing.T) *fakeServer {
 		}
 		f.puts = append(f.puts, body)
 		io.WriteString(w, `{"ok":true,"version":"v9"}`)
+	})
+	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/confirmations/{id}", func(w http.ResponseWriter, r *http.Request) {
+		var body map[string]string
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		if f.confirmGone {
+			w.WriteHeader(404)
+			io.WriteString(w, `{"error":"This question is not waiting any more.","code":"confirmation_gone"}`)
+			return
+		}
+		f.confirmAnswers <- r.PathValue("id") + "=" + body["answer"]
+		io.WriteString(w, `{"ok":true}`)
 	})
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/stream", f.stream)
 	f.srv = httptest.NewServer(mux)

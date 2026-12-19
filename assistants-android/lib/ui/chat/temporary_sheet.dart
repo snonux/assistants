@@ -129,7 +129,7 @@ class _TemporaryChatsSheetState extends ConsumerState<TemporaryChatsSheet> {
     return ListTile(
       key: ValueKey('temp-${c.id}'),
       leading: const Icon(temporaryIcon),
-      title: Text('${c.botName} · ${c.name}'),
+      title: Text('${c.botLabelText} · ${c.name}'),
       subtitle: Text(here ? '${tempRowEnds(c)} · open now' : tempRowEnds(c)),
       contentPadding: const EdgeInsets.only(left: 16, right: 4),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [

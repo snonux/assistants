@@ -26,6 +26,9 @@ const usage = `assistants: talk to your bots from the terminal
       --quiet       no progress or chat id on stderr
       --timeout 2m  stop the run after this long
       --speak       read the answer aloud when it is complete (speak_command)
+      When the bot's browser wants to send something, ask shows the question
+      and takes y or n on a terminal (Enter alone is no answer); in a script
+      it prints how to answer (assistants confirm) and goes on waiting.
       --temp        ask in a temporary chat: not saved on the server (still
                     sent to the model provider) and deleted afterwards,
                     also on an error or Ctrl-C; not together with -c
@@ -46,6 +49,8 @@ const usage = `assistants: talk to your bots from the terminal
       --persona ($EDITOR), --persona-file, --model, --thinking, --web=false,
       --images | --no-images (the bot may make pictures),
       --skills a,b, --tools full|noshell|chat, --accent '#rrggbb'; edit also --name
+      --browser on|off (a headless browser), --browser-submit ask|allow-domains|allow-all,
+      --browser-domains a.org,b.org, --vault-entries Label,… (the saved logins it may use)
   assistants bots avatar <bot> --generate ["prompt"] [--yes]
                                      a profile picture from a prompt: shows a preview and asks
   assistants schedules [bot] [--json]   the scheduled tasks (all bots without a name)
@@ -53,6 +58,10 @@ const usage = `assistants: talk to your bots from the terminal
       rules: "daily 07:30", "weekdays mon,wed 07:30", "every 6 hours",
       "once 2026-12-24 18:00"; clock times are in the server's time zone
   assistants schedules run|on|off|rm <bot> <id>   run it now (and wait), switch it, delete it
+  assistants vault [list] | add <label> --site URL [--user U] | edit <label> … | rm <label>
+                                     the saved logins; a password is asked for, never an argument
+  assistants confirm <bot> <chat|last> [yes|no]
+                                     what the bot's browser asks before it sends something, and the answer
   assistants skills  list | show <name> | edit <name> | rm <name>
   assistants prompts list | show <name> | edit <name> | rm <name>
   assistants files [path] [-o file]  list the agent's home, or download a file
@@ -66,10 +75,12 @@ const usage = `assistants: talk to your bots from the terminal
                                      [--days N] [--photos] [--title T]
                                      make a public link and print it (default: the last answer)
   assistants shares                  list the links; shares rm <id> revokes one
+  assistants models                  the models, with where each is hosted (the ids --model takes)
   assistants version
 
 Settings live in ~/.config/assistants/config.toml (url, password, password_cmd,
-basic_user, basic_pass, basic_pass_cmd, editor_keys, speak_command); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
+basic_user, basic_pass, basic_pass_cmd, editor_keys, speak_command, theme, theme_light,
+theme_dark); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
 ASSISTANTS_BASIC_USER and ASSISTANTS_BASIC_PASS override them. Inside a
 bot's own container, "bots" reads the files directly and needs neither.
 `
@@ -98,6 +109,12 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = runLevel2(cmd, args, stdout, stderr)
 	case "schedules":
 		err = runSchedules(args, stdout, stderr)
+	case "vault":
+		err = runVault(args, stdin, stdout, stderr)
+	case "confirm":
+		err = runConfirm(args, stdout, stderr)
+	case "models":
+		err = runModels(args, stdout)
 	case "memory":
 		err = runMemory(args, stdin, stdout, stderr)
 	case "bots":

@@ -1,5 +1,6 @@
-/// The editor of one scheduled task: title, prompt, when it runs (the
-/// rule builder) and how many result chats are kept.
+/// The editor of one scheduled task: title, prompt, the model of its
+/// runs, when it runs (the rule builder) and how many result chats are
+/// kept.
 library;
 
 import 'dart:async';
@@ -12,6 +13,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/schedule.dart';
 import '../net/api.dart';
 import '../state/providers.dart';
+import 'schedule_model.dart';
 
 /// Opens the editor for a new task of the bot [botId], or for
 /// [schedule]. [list] is the answer the task came from: the server's
@@ -42,6 +44,9 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
   late final _prompt = TextEditingController(text: _old.prompt);
   late final _keep = TextEditingController(text: '${_old.keep}');
   late ScheduleRule _rule = _old.rule;
+
+  /// The task's model; empty: the bot's default, which a new task has.
+  late String _model = _old.model;
   bool _busy = false;
   String _error = '';
 
@@ -66,11 +71,15 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
   /// The fields to send. An edit sends the rule only when it changed:
   /// a new rule plans the task anew from now (an "every 6 hours" would
   /// start counting again), and nothing else should move its next run.
+  /// The model goes only to a server that knows it (level 5): for a new
+  /// task when one was chosen, for an edit when it changed, where an
+  /// empty one means "back to the bot's default".
   Map<String, dynamic> _fields() {
     final fields = _old
         .copyWith(title: _title.text, prompt: _prompt.text, rule: _rule, keep: int.parse(_keep.text.trim()))
         .toFields();
     if (!_isNew && jsonEncode(_rule.toJson()) == jsonEncode(_old.rule.toJson())) fields.remove('rule');
+    if (ref.read(level5Provider) && _model != (_isNew ? '' : _old.model)) fields['model'] = _model;
     return fields;
   }
 
@@ -90,7 +99,7 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
       }
     } on ApiException catch (e) {
       // The server's sentence names the fix (a rule it cannot read, the
-      // 21st task of a bot).
+      // 21st task of a bot, a model it does not have).
       if (mounted) {
         setState(() {
           _busy = false;
@@ -109,7 +118,24 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
       appBar: AppBar(title: Text(_isNew ? 'New scheduled task' : 'Edit scheduled task'), actions: [
         TextButton(onPressed: _busy ? null : _save, child: const Text('Save')),
       ]),
-      body: ListView(padding: const EdgeInsets.all(16), children: [
+      // What is wrong stays in sight under the form, which is longer
+      // than a screen: at its end it would be said where nobody looks.
+      body: Column(children: [
+        Expanded(child: _form(theme)),
+        if (_error.isNotEmpty)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 12),
+            child: Text(_error, style: TextStyle(color: theme.colorScheme.error)),
+          ),
+      ]),
+    );
+  }
+
+  /// Not a lazy list: a field that scrolled out of sight keeps its
+  /// state, and the few there are cost nothing to build.
+  Widget _form(ThemeData theme) => SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('${widget.botName} is asked this at the times below. Every run is a new chat, which shows up as unread.',
             style: theme.textTheme.bodySmall),
         const SizedBox(height: 12),
@@ -130,6 +156,9 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
               alignLabelWithHint: true),
         ),
         const SizedBox(height: 16),
+        Text('Model', style: theme.textTheme.titleSmall),
+        TaskModelField(botId: widget.botId, value: _model, onChanged: (m) => setState(() => _model = m)),
+        const SizedBox(height: 8),
         Text('When', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
         RuleBuilder(
@@ -147,14 +176,7 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
               helperText: 'Older ones go to the trash after a run. A chat you wrote in is never removed.',
               helperMaxLines: 2),
         ),
-        if (_error.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.only(top: 16),
-            child: Text(_error, style: TextStyle(color: theme.colorScheme.error)),
-          ),
-      ]),
-    );
-  }
+      ]));
 }
 
 /// When a task runs: Daily at a time, Weekdays (day chips) at a time,

@@ -149,6 +149,9 @@ func (c *Chat) attachFor() Attach {
 	if c.Temp {
 		return c.m.Temp.Attach(c.ID)
 	}
+	if c.m.AttachFor != nil {
+		return c.m.AttachFor(c.BotID)
+	}
 	return c.m.attach
 }
 

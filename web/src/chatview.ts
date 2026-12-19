@@ -2,7 +2,10 @@
 
 import { api, ApiError, type Attachment, type Bot, type ChatInfo, type Command, type Model, type Upload } from "./api.js";
 import { Composer } from "./composer.js";
+import { ConfirmDock } from "./confirmcard.js";
 import { add, chooseDialog, clear, confirmDialog, h, icon, iconButton, menuButton, saveBlob, toast, type MenuItem } from "./dom.js";
+import { find as findCommand, parseCommand, type Server } from "./commands.js";
+import { pickDialog } from "./pick.js";
 import { avatar, carryNodes, dropItem, safeItem, signature, type ItemActions } from "./render.js";
 import { SHARE_CHAT, shareDialog } from "./sharing.js";
 import { LiveReader, speaker } from "./speak.js";
@@ -12,8 +15,8 @@ import { sidebarToggle } from "./settings.js";
 import { scheduleName } from "./schedules.js";
 import { countTemporary } from "./templist.js";
 import { isEndedError, isTemporary, noteTemporary, openTemporary, temporaryExpires } from "./temp.js";
-import { ASK_AGAIN, branchedFrom, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NEW_TEMP_CHAT, NO_ANSWER, TEMP_LIST, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, TEMP_BACK, TEMP_CHAT, TEMP_END_NOW, TEMP_END_TEXT, TEMP_END_TITLE, TEMP_ENDED, TEMP_LINE, tempExpires, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
-import { answerText, carryOver, contextText, modelLabel, sameItem, Transcript, type Item } from "./transcript.js";
+import { ASK_AGAIN, botLabel, hostedAt, hostGroup, modelAndHost, branchedFrom, greeting, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NEW_TEMP_CHAT, NO_ANSWER, TEMP_LIST, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, TEMP_BACK, TEMP_CHAT, TEMP_END_NOW, TEMP_END_TEXT, TEMP_END_TITLE, TEMP_ENDED, TEMP_LINE, tempExpires, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
+import { answerText, carryOver, contextText, modelLabel, modelOf, sameItem, Transcript, type Item } from "./transcript.js";
 import { setTitle } from "./unread.js";
 import { chatThinking, shared } from "./util.js";
 
@@ -40,6 +43,13 @@ export interface ChatHost {
 	temporaryOff: string;
 	// temporaryChats opens the list of the open temporary chats.
 	temporaryChats(): void;
+	// command runs one of the page's slash commands (main.ts); false:
+	// the text is the bot's. server: what the commands depend on.
+	command(name: string, arg: string): boolean;
+	server: Server;
+	// waiting: this chat's bot asks the person something until then (0:
+	// no longer); the sidebar marks the chat (API level 6).
+	waiting(chat: string, until: number): void;
 }
 
 // Handover is the message a branch starts with: put into the message
@@ -65,17 +75,16 @@ const STARTERS: { label: string; text: string; photo?: boolean; needs?: string }
 	{ label: "Calories of a meal", text: "/nutrition ", photo: true },
 ];
 
-// LOCAL are the commands this client runs itself (see Composer.submit).
-// The server's list names them too; they are kept here so that they
-// are offered even when that list could not be loaded.
-const LOCAL: Command[] = [
-	{ name: "new", description: "Start a new chat", source: "builtin" },
-	{ name: "clear", description: "Clear this conversation and start with a fresh context", source: "builtin" },
-];
-
-function withLocal(list: Command[]): Command[] {
-	return [...LOCAL.filter((l) => !list.some((c) => c.name === l.name)), ...list];
+// ownCommands leaves out of the bot's list what the page answers
+// itself (commands.ts): the page's command of that name wins, as /new
+// always did, and the list shows one entry per name.
+function ownCommands(list: Command[]): Command[] {
+	return list.filter((c) => !findCommand(c.name));
 }
+
+// DEFAULT_ACCENTS: the colours of a bot nobody chose a colour for:
+// the first of the editor's list and the server's own default.
+const DEFAULT_ACCENTS = ["#4f6bed", "#5b8def"];
 
 export class ChatView implements StreamEvents, ItemActions {
 	readonly el: HTMLElement;
@@ -97,6 +106,9 @@ export class ChatView implements StreamEvents, ItemActions {
 	private tempEl = h("div", { class: "temp-banner hidden", role: "note" });
 	private expiresEl = h("span", { class: "temp-expires" });
 	private endedEl = h("div", { class: "temp-ended hidden", role: "status" });
+	// What the bot's browser asks before it sends (API level 6): the
+	// card above the message box.
+	private dock: ConfirmDock;
 	private reader = new LiveReader(); // reads the answer in flight aloud, if the user wants that
 	private reading: Item | null = null; // the answer the reader is being fed
 	private unseen = false; // an answer arrived while the page was hidden: not read yet
@@ -112,7 +124,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	private thinkingSelect = h("select", { class: "thinking-select", "aria-label": "Thinking", title: "How much the model reasons before it answers, in this chat" });
 	private thinking: string;
 	private composer: Composer;
-	private commands: Command[] = LOCAL;
+	private commands: Command[] = [];
 	// What stays on screen from before a "Start fresh": the earlier
 	// conversation(s) and their divider lines. Display only, for this
 	// visit of the page: no stream feeds them and nothing is sent of them.
@@ -144,23 +156,34 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.composer = new Composer({
 			send: (text, uploads, followUp) => void this.send(text, uploads, followUp),
 			stop: () => this.stop(),
-			newChat: () => this.newChat(),
-			clearChat: () => void this.clearConversation(),
+			localCommand: (text) => this.localCommand(text),
 			model: () => this.currentModel(),
 			visionModel: () => host.models.find((m) => m.vision && m.available && !m.simulated),
 			switchModel: (id) => void this.pickModel(id),
 			commands: () => this.commands,
+			server: () => this.host.server,
 			models: () => host.models,
 			draftKey: () => this.draftKey(),
 			uploadChat: () => (this.temporary && this.chatID ? this.chatID : ""),
 			uploadFailed: (err) => void this.lost(err),
 			editLast: () => this.editLast(),
 		});
+		this.dock = new ConfirmDock({
+			bot: bot.id,
+			chat: () => this.chatID,
+			note: (text) => this.notify(text, "info"),
+			failed: (message) => toast(message),
+			waiting: (chat, until) => host.waiting(chat, until),
+		});
 		this.pill = h("button", { class: "new-pill hidden", type: "button", onclick: () => this.toBottom() }, "↓ New");
 		this.el = h("div", { class: "main-inner", style: "display:flex;flex-direction:column;flex:1;min-height:0" },
 			this.header(), this.tempEl, this.banner, this.branchEl, this.schedEl,
-			h("div", { class: "messages-wrap" }, this.list, this.pill), this.statusEl, this.composer.el, this.endedEl);
-		this.el.style.setProperty("--accent", bot.accent || "#4f6bed");
+			h("div", { class: "messages-wrap" }, this.list, this.pill), this.statusEl, this.dock.el, this.composer.el, this.endedEl);
+		// The bot's colour is the accent of its chat (style.css). A bot
+		// nobody chose a colour for has one of the two defaults: under a
+		// named theme its chat takes the theme's accent instead.
+		this.el.style.setProperty("--bot-accent", bot.accent || DEFAULT_ACCENTS[0]!);
+		this.el.classList.toggle("plain-accent", !bot.accent || DEFAULT_ACCENTS.includes(bot.accent));
 		this.list.addEventListener("scroll", () => this.scrolled());
 		this.list.addEventListener("touchstart", () => (this.touching = true), { passive: true });
 		for (const end of ["touchend", "touchcancel"]) this.list.addEventListener(end, () => (this.touching = false), { passive: true });
@@ -173,14 +196,14 @@ export class ChatView implements StreamEvents, ItemActions {
 		if (chatID && isTemporary(chatID)) this.setTemporary(temporaryExpires(chatID));
 		if (chatID) this.open(chatID);
 		else this.draw();
-		this.clock = window.setInterval(() => { this.drawStatus(); this.drawExpiry(); }, 1000);
+		this.clock = window.setInterval(() => { this.drawStatus(); this.drawExpiry(); this.dock.tick(); }, 1000);
 		queueMicrotask(() => this.composer.focus());
 	}
 
 	// gotCommands: the bot's commands are known. A greeting on screen is
 	// drawn again: some of its suggestions depend on them.
 	private gotCommands(list: Command[]): void {
-		this.commands = withLocal(list);
+		this.commands = ownCommands(list);
 		if (!this.destroyed) this.list.querySelector(".welcome")?.replaceWith(this.welcome());
 	}
 
@@ -188,6 +211,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.destroyed = true;
 		this.stream?.close();
 		this.composer.destroy();
+		this.dock.reset(); // the question waits on at the server; its card goes with the view
 		speaker.stop(); // what was being read belonged to this chat
 		document.removeEventListener("visibilitychange", this.shown);
 		for (const d of this.drawn.values()) dropItem(d.el);
@@ -201,7 +225,9 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	private header(): HTMLElement {
 		const b = this.bot;
-		this.titleEl.textContent = b.name;
+		// The name, and the role after it in a quieter voice.
+		add(this.titleEl, b.name, b.role ? h("span", { class: "bot-role" }, ` · ${b.role}`) : null);
+		this.titleEl.title = botLabel(b.name, b.role);
 		this.subEl.textContent = "New chat";
 		this.modelSelect.addEventListener("change", () => void this.pickModel(this.modelSelect.value));
 		for (const level of THINKING_LEVELS) this.thinkingSelect.appendChild(h("option", { value: level }, thinkingLabel(level)));
@@ -268,11 +294,14 @@ export class ChatView implements StreamEvents, ItemActions {
 		shareDialog({ bot: this.bot.id, chat: this.chatID, chatName: this.subEl.textContent ?? "" });
 	}
 
+	// fillModels: every row says where the model is hosted, in the row
+	// itself: the chosen one shows it too, since a select shows its
+	// option's text. (Short: the header has little room.)
 	private fillModels(): void {
 		clear(this.modelSelect);
 		const groups = new Map<string, HTMLOptGroupElement>();
 		for (const m of this.host.models) {
-			const name = m.simulated ? "Simulated Mac Studio (slow)" : m.provider === "ollama" ? "Ollama Cloud" : "OpenRouter";
+			const name = hostGroup(m);
 			let g = groups.get(name);
 			if (!g) {
 				g = h("optgroup", { label: name });
@@ -280,7 +309,7 @@ export class ChatView implements StreamEvents, ItemActions {
 				this.modelSelect.appendChild(g);
 			}
 			const flags = [m.vision ? "sees images" : "text only", m.web_builtin ? "web built in" : ""].filter(Boolean).join(", ");
-			g.appendChild(h("option", { value: m.id, disabled: !m.available, title: m.reason ?? "" }, `${m.name} (${flags})`));
+			g.appendChild(h("option", { value: m.id, disabled: !m.available, title: m.reason ?? "" }, `${modelAndHost(m, true)} (${flags})`));
 		}
 		if (!this.host.models.some((m) => m.id === this.model)) this.modelSelect.appendChild(h("option", { value: this.model }, this.model));
 		this.modelSelect.value = this.model;
@@ -375,6 +404,70 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.composer.focus();
 	}
 
+	// localCommand runs what the page itself answers (commands.ts): the
+	// bot never sees it. Anything else is the bot's, and so are /model
+	// and /effort with a value, which the server sets.
+	private localCommand(text: string): boolean {
+		const cmd = parseCommand(text);
+		return cmd ? this.host.command(cmd.spec.name, cmd.arg) : false;
+	}
+
+	// command runs a command about this chat, for main.ts, which has
+	// the list. false: it is the bot's to read (a model or level given).
+	command(name: string, arg: string): boolean {
+		switch (name) {
+			case "new": this.newChat(); return true;
+			case "clear": void this.clearConversation(); return true;
+			case "model": if (arg) return false; void this.chooseModel(); return true;
+			case "effort": if (arg) return false; void this.chooseThinking(); return true;
+			case "export": this.exportCommand(); return true;
+			case "share": this.shareCommand(); return true;
+		}
+		return false;
+	}
+
+	// chooseModel is /model without one: the list of the models that
+	// can answer, the chat's own marked.
+	private async chooseModel(): Promise<void> {
+		const items = this.host.models.filter((m) => m.available).map((m) => ({ id: m.id, label: modelAndHost(m), hint: m.id, current: m.id === this.model }));
+		const id = await pickDialog(items, { title: "Model of this chat", filter: true, cls: "pick-model" });
+		if (id && !this.destroyed) void this.pickModel(id);
+	}
+
+	// chooseThinking is /effort without a level.
+	private async chooseThinking(): Promise<void> {
+		if (this.currentModel()?.reasoning !== true) return toast("This model does not reason: it has no levels.");
+		const items = THINKING_LEVELS.map((l) => ({ id: l, label: thinkingLabel(l), current: l === this.thinking }));
+		const level = await pickDialog(items, { title: THINKING, cls: "pick-effort" });
+		if (!level || this.destroyed) return;
+		this.thinkingSelect.value = level;
+		void this.pickThinking(level);
+	}
+
+	// exportCommand and shareCommand are /export and /share: what the
+	// chat menu offers, with a sentence where the menu has no entry.
+	private exportCommand(): void {
+		if (!this.chatID || this.over) return toast("There is nothing to export yet.");
+		void this.exportMarkdown(false);
+	}
+
+	private shareCommand(): void {
+		if (!this.chatID) return toast("There is nothing to share yet.");
+		if (this.temporary) return toast("A temporary chat is never shared: a share is a copy that is kept.");
+		this.shareChat();
+	}
+
+	// botCommands: the bot's own commands (its prompts and skills), for /help.
+	botCommands(): Command[] {
+		return this.commands;
+	}
+
+	// fillComposer puts a command line into the message box, to be
+	// completed or sent (a choice in /help).
+	fillComposer(line: string): void {
+		this.composer.set(line);
+	}
+
 	// newChat is the + of the header and /new. On a draft the address
 	// does not change, so what is carried from an earlier conversation
 	// is cleared here.
@@ -393,6 +486,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.chatID = null;
 		this.carried = carried;
 		this.wanted = "";
+		this.dock.reset();
 		this.runState(false);
 		this.phase("");
 		this.connected = false;
@@ -506,6 +600,13 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	answeredBy(item: Item): string {
 		return modelLabel(item, this.host.models);
+	}
+
+	// answeredAt: where that model is hosted, for the label's tooltip
+	// (the foot of an answer has no room for it).
+	answeredAt(item: Item): string {
+		const m = modelOf(item, this.host.models);
+		return m ? hostedAt(m) : "";
 	}
 
 	retry(item: Item): void {
@@ -653,7 +754,20 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.connected = state === "open";
 		this.banner.classList.toggle("hidden", state !== "reconnecting");
 		this.banner.textContent = state === "reconnecting" ? RECONNECTING : "";
+		// Every opening: a question may wait that this page never saw
+		// arrive, or one it shows may have ended while it was away.
+		if (state === "open" && this.host.api >= 6) void this.dock.sync();
 		this.changed();
+	}
+
+	// confirm and confirmClosed (StreamEvents): the bot's browser asks
+	// before it sends, and the question is over.
+	confirm(raw: unknown): void {
+		this.dock.add(raw);
+	}
+
+	confirmClosed(id: string, answer: string): void {
+		this.dock.closed(id, answer);
 	}
 
 	info(chat: ChatInfo, model: string): void {
@@ -912,6 +1026,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		if (!this.temporary) this.setTemporary("");
 		this.over = true;
 		this.stream?.close(); // kept: its transcript is what stays on screen
+		this.dock.reset(); // the end of the chat was the browser's "no"
 		this.connected = false;
 		this.runState(false);
 		this.phase("");
@@ -1038,7 +1153,7 @@ export class ChatView implements StreamEvents, ItemActions {
 				if (s.photo) this.composer.camera();
 			} }, s.label));
 		}
-		return h("div", { class: "welcome" }, avatar(this.bot, "big"), h("h1", {}, `Hi, I'm ${this.bot.name}.`),
+		return h("div", { class: "welcome" }, avatar(this.bot, "big"), h("h1", {}, greeting(this.bot.name, this.bot.role)),
 			h("div", { class: "muted" }, "Ask me something, send me a photo or a file, or tell me what to remember."), chips);
 	}
 

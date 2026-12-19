@@ -236,3 +236,25 @@ func TestSettingsAreKeptOnTheServer(t *testing.T) {
 		t.Errorf("the keys changed the side panel: %+v", set)
 	}
 }
+
+// TestThemeSettings: the theme is "system" or one of the named themes,
+// and the two themes "system" uses must each be of their kind.
+func TestThemeSettings(t *testing.T) {
+	e := newEnv(t)
+	var set Settings
+	if e.do("GET", "/api/settings", nil, &set); set.Theme != "system" || set.ThemeLight != "light" || set.ThemeDark != "dark" {
+		t.Fatalf("defaults: %+v", set)
+	}
+	change := map[string]string{"theme": "cyber", "theme_light": "paper", "theme_dark": "midnight"}
+	if code := e.do("PUT", "/api/settings", change, &set); code != 200 || set.Theme != "cyber" || set.ThemeLight != "paper" || set.ThemeDark != "midnight" {
+		t.Fatalf("named themes: %d %+v", code, set)
+	}
+	for _, bad := range []map[string]string{{"theme": "neon"}, {"theme_light": "midnight"}, {"theme_dark": "paper"}, {"theme_dark": "system"}} {
+		if code := e.do("PUT", "/api/settings", bad, nil); code != 400 {
+			t.Errorf("%v: %d", bad, code)
+		}
+	}
+	if e.do("GET", "/api/settings", nil, &set); set.Theme != "cyber" || set.ThemeLight != "paper" {
+		t.Errorf("a refused change changed something: %+v", set)
+	}
+}

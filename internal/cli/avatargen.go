@@ -37,16 +37,10 @@ var openPreview = func(file string) error {
 // suggestion when none is given) and, unless yes, shows the preview
 // and asks before it becomes the bot's picture.
 func generateAvatar(c *client.Client, bot *bots.Bot, prompt string, yes bool, stdin io.Reader, stdout io.Writer) error {
-	info, err := c.Info()
-	if err != nil {
+	if err := canGenerate(c); err != nil {
 		return err
 	}
-	switch {
-	case !info.Supports(3):
-		return client.ErrTooOld3
-	case !info.Images.Enabled:
-		return errors.New("this server makes no pictures (it has no image model set up)")
-	}
+	var err error
 	if prompt = strings.TrimSpace(prompt); prompt == "" {
 		if prompt, err = c.AvatarPrompt(bot.ID); err != nil {
 			return err
@@ -62,6 +56,22 @@ func generateAvatar(c *client.Client, bot *bots.Bot, prompt string, yes bool, st
 		return useAvatar(c, bot, preview, stdout)
 	}
 	return previewAvatars(c, bot, prompt, newPrompter(stdin, stdout), stdout)
+}
+
+// canGenerate says why this server makes no picture from a prompt,
+// nil when it does. `bots create --avatar-prompt` asks before it
+// creates the bot.
+func canGenerate(c *client.Client) error {
+	info, err := c.Info()
+	switch {
+	case err != nil:
+		return err
+	case !info.Supports(3):
+		return client.ErrTooOld3
+	case !info.Images.Enabled:
+		return errors.New("this server makes no pictures (it has no image model set up)")
+	}
+	return nil
 }
 
 const textMaking = "Making a picture… (3 to 20 seconds)"

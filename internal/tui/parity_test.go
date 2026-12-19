@@ -212,7 +212,7 @@ func lastPatch(d *driver) map[string]any {
 func TestBotFormSavesNamePersonaThinkingAndWeb(t *testing.T) {
 	d := newDriver(t, 110)
 	d.open()
-	d.command("/bot")
+	d.command("/settings")
 	d.wantView("Edit Ada", "Name", "Persona", "Thinking", "Web access", "Skills", "Tools", "Everything", "Accent")
 
 	d.key("enter") // Name
@@ -227,6 +227,7 @@ func TestBotFormSavesNamePersonaThinkingAndWeb(t *testing.T) {
 	d.wantView("Edit Lin", "Saved. It applies from your next message.")
 
 	d.fakeEditor(func(old string) string { return old + "You teach cooking.\n" })
+	d.key("down") // Role
 	d.key("down")
 	d.key("enter") // Persona, through the editor, as it was saved
 	if lastPatch(d)["persona"] != "You teach cooking.\n" {
@@ -259,7 +260,7 @@ func TestBotFormModelSkillsToolsAndAccent(t *testing.T) {
 	row := func(n int) {
 		d.m.closeOverlay() // a save comes back to the form
 		d.command("/bot edit")
-		for range n {
+		for range n + 1 { // the rows counted from Persona: Name and Role come before
 			d.key("down")
 		}
 		d.key("enter")
@@ -276,7 +277,7 @@ func TestBotFormModelSkillsToolsAndAccent(t *testing.T) {
 	if lastPatch(d)["model"] != "mac-studio-sim/gemma4-31b" {
 		t.Errorf("model: %v", lastPatch(d))
 	}
-	row(6) // Skills: marks, and the list stays open
+	row(10) // Skills: marks, and the list stays open
 	d.wantView("bake", "cook", "How to cook")
 	d.key("enter")
 	d.key("down")
@@ -291,14 +292,14 @@ func TestBotFormModelSkillsToolsAndAccent(t *testing.T) {
 	}
 	d.key("esc") // back to the form, not out of it
 	d.wantView("Edit Ada")
-	row(7) // Tools
+	row(11) // Tools
 	d.wantView("Everything", "No shell", "Chat only")
 	d.key("down")
 	d.key("enter")
 	if got := lastPatch(d)["disabled_tools"].([]string); strings.Join(got, ",") != "bash" {
 		t.Errorf("tools: %v", got)
 	}
-	row(8) // Accent
+	row(12) // Accent
 	d.key("down")
 	d.key("enter")
 	if got := lastPatch(d)["accent"].(string); !client.ValidAccent(got) {
@@ -309,13 +310,15 @@ func TestBotFormModelSkillsToolsAndAccent(t *testing.T) {
 func TestBotNewDuplicateDeleteAvatar(t *testing.T) {
 	d := newDriver(t, 100)
 	d.open()
-	d.command("/bot new Lin")
+	d.command("/bot new Lin") // the form of a new bot, on "Create bot"
+	if d.be.called("create Lin") {
+		t.Fatal("nothing is created before Enter on Create bot")
+	}
+	d.key("enter")
 	if !d.be.called("create Lin") || d.m.botID != "b9" || d.m.chatID != "" {
 		t.Fatalf("new: calls %v, open %s/%q", d.be.calls, d.m.botID, d.m.chatID)
 	}
 	d.wantView("Lin is ready.")
-	d.command("/bot new")
-	d.wantView("The bot needs a name.")
 	d.send(botsMsg{bots: d.be.bots}) // the server's list again
 	d.send(d.m.openChat("b1", "c1"))
 	d.command("/bot duplicate")

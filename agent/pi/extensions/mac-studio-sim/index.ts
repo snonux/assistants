@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ import {
 	cleanTable,
 	countImages,
 	generationRate,
+	leases,
 	linkedAbort,
 	type PaceStats,
 	paceStream,
@@ -44,6 +45,7 @@ type Preset = { prefill?: number; generation?: number; batchSpeedup?: Point[] };
 interface ModelConfig {
 	upstream: { provider: string; model: string };
 	upstreamRouting?: Record<string, unknown>; // OpenRouter routing for this sim model only
+	contextWindow?: number; // what fits in the simulated Mac's memory, if less than upstream's window
 	charsPerToken: number; // starting estimate; recalibrated from upstream usage
 	kvBytesPerToken: number; // KV cache size, for restoring a prefix from SSD
 	thinkingHistory?: ThinkingHistory; // how the chat template renders earlier thinking
@@ -132,77 +134,11 @@ function params(m: SimModel): SimParams {
 	};
 }
 
-// --- Requests in flight, shared by every pi process (subagents run as children) ---
-// Counted across all sim models: both would run on the same Mac and share its GPU.
+// --- Requests in flight ---
+// Counted by sim.ts's leases in this bot's runtime directory: shared by the
+// pi processes of one bot (subagents run as children) and both sim models.
+const LEASES = leases(path.join(process.env.XDG_RUNTIME_DIR || tmpdir(), "mac-studio-sim"));
 
-// One empty file per request in flight, named <pid>-<seq>. The directory can
-// vanish under a running pi (tmp cleanup), so it is (re)created per request and
-// every failure degrades to "this request runs alone" instead of failing it.
-const LEASE_DIR = path.join(process.env.XDG_RUNTIME_DIR || tmpdir(), "mac-studio-sim");
-// A held lease is touched every few seconds; one not touched for LEASE_MAX_AGE_MS
-// belongs to a process that died mid-request, even if its PID was reused since.
-const LEASE_REFRESH_MS = 5_000;
-const LEASE_MAX_AGE_MS = 30_000;
-let leaseSeq = 0;
-
-function acquireLease(): () => void {
-	const file = path.join(LEASE_DIR, `${process.pid}-${leaseSeq++}`);
-	try {
-		mkdirSync(LEASE_DIR, { recursive: true });
-		writeFileSync(file, "");
-	} catch {
-		return () => {};
-	}
-	const heartbeat = setInterval(() => {
-		try {
-			const now = new Date();
-			utimesSync(file, now, now);
-		} catch {}
-	}, LEASE_REFRESH_MS);
-	heartbeat.unref?.();
-	return () => {
-		clearInterval(heartbeat);
-		try {
-			unlinkSync(file);
-		} catch {}
-	};
-}
-
-function activeRequests(): number {
-	let names: string[];
-	try {
-		names = readdirSync(LEASE_DIR);
-	} catch {
-		return 1;
-	}
-	let n = 0;
-	for (const name of names) {
-		const file = path.join(LEASE_DIR, name);
-		if (leaseAlive(name, file)) n++;
-		else
-			try {
-				unlinkSync(file); // left behind by a dead process
-			} catch {}
-	}
-	return n;
-}
-
-function leaseAlive(name: string, file: string): boolean {
-	try {
-		process.kill(Number(name.split("-")[0]), 0);
-		return Date.now() - statSync(file).mtimeMs < LEASE_MAX_AGE_MS;
-	} catch {
-		return false;
-	}
-}
-
-// --- Prompt cache shared by every pi process ----------------------------------------
-// oMLX's cache serves every client, and its SSD tier survives restarts. Subagents
-// run as separate pi processes, so each process also writes its sessions' latest
-// prefix to a file (one per session, <pid>-<session hash>, in the model's own
-// directory under CACHE_ROOT) and reads the other processes' files, which outlive
-// pi itself like oMLX's SSD cache does. Failures only cost cache hits, never the
-// request.
 const CACHE_ROOT = path.join(process.env.XDG_RUNTIME_DIR || tmpdir(), "mac-studio-sim-cache");
 
 // The files hold block hashes (see PromptCache), one per line: small, and
@@ -403,7 +339,7 @@ function streamMacStudio(model: Model<any>, context: TranscriptContext, options?
 	showStatus(`${config.label} | ctx ${kTok(r.promptTokens)} | ${cachedText(r.cachedTokens, r.restore > 0)} | prefill ~${prefill.toFixed(1)}s`);
 
 	const out = createAssistantMessageEventStream();
-	const release = acquireLease();
+	const release = LEASES.acquire();
 	const upstreamAbort = linkedAbort(options?.signal);
 	paceStream({
 		// Started on first read, so a setup failure (no registry, unknown model)
@@ -418,7 +354,7 @@ function streamMacStudio(model: Model<any>, context: TranscriptContext, options?
 		cachedTokens: r.cachedTokens,
 		restoreSeconds: r.restore,
 		charsPerToken: m.outputCharsPerToken,
-		load: activeRequests,
+		load: LEASES.active,
 		parsePartialJson: (json) => parseStreamingJson(json),
 	})
 		.then((stats) => {
@@ -613,7 +549,7 @@ function describe(m: SimModel): string {
 			` (prefill x${p.prefillFactor.toFixed(2)}, generation x${p.generationFactor.toFixed(2)})`,
 		`cold TTFT: ${ttft}`,
 		`generation tok/s: ${tps}`,
-		`parallel streams, aggregate speedup: ${batch}; requests in flight ${activeRequests()}`,
+		`parallel streams, aggregate speedup: ${batch}; requests in flight ${LEASES.active()}`,
 		`chars/token: prompt ${m.promptCharsPerToken.toFixed(2)}, output ${m.outputCharsPerToken.toFixed(2)}; upstream ${m.cfg.upstream.provider}/${m.cfg.upstream.model}`,
 	].join("\n");
 }
@@ -643,6 +579,8 @@ export default function macStudioSim(pi: ExtensionAPI): void {
 			...model,
 			id: sim.id,
 			name: `${model.name} [${config.label}]`,
+			// The Mac's memory, not the cloud's, bounds the context: pi then compacts where the Mac would have to.
+			contextWindow: Math.min(model.contextWindow, sim.cfg.contextWindow ?? model.contextWindow),
 			api: PROVIDER,
 			// pi's merge, so the sim model reports the upstream model's behavior.
 			compat: mergeCompat(provider.compat, model.compat),

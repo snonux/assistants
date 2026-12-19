@@ -18,40 +18,68 @@ type popupItem struct {
 
 const maxPopup = 6
 
-// localCommands are the slash commands handled here or by the server
-// that may be missing from the bot's list.
-var localCommands = []popupItem{
-	{label: "/new", desc: "Start a new chat (a draft until you send)"},
-	{label: "/temp", desc: "A temporary chat: not saved on this server, in no list, gone when it ends (still sent to the model provider)"},
-	{label: "/temp list", desc: "The temporary chats open on the server: open one again or end it (/temp end-all ends them all)"},
-	{label: "/end", desc: "End this temporary chat now; nothing of it is kept"},
-	{label: "/edit", desc: "Edit your last message in a branch (same as ↑ in an empty box)"},
-	{label: "/editor", desc: "Write the message in $EDITOR (same as Ctrl-E)"},
-	{label: "/speak", desc: "Read the last answer aloud; on|off for every new answer", insert: "/speak "},
-	{label: "/open", desc: "Show a picture of this chat in the viewer: /open [n]", insert: "/open "},
-	{label: "/save", desc: "Write a picture of this chat to a file: /save [n] [path]; a file the bot wrote: /save file [n] [path]", insert: "/save "},
-	{label: "/view", desc: "Read a file an answer wrote (▤), Markdown rendered: /view [n]", insert: "/view "},
-	{label: "/schedules", desc: "Tasks the bot gets at set times: list, new, edit, run now; /schedules all for every bot", insert: "/schedules "},
-	{label: "/export", desc: "Save this chat as Markdown: /export [--tools] [path]", insert: "/export "},
-	{label: "/share", desc: "A public link to the last answer, or /share chat [--days N] [--photos]", insert: "/share "},
-	{label: "/shares", desc: "List the public links; revoke one"},
-	{label: "/keys", desc: "Editor keys: standard, vi or helix (saved for all clients)", insert: "/keys "},
-	{label: "/clear", desc: "Clear this conversation and start with a fresh context (undo with /undo)"},
-	{label: "/undo", desc: "Bring back the chat that was cleared or deleted"},
-	{label: "/attach", desc: "Attach a file", insert: "/attach "},
-	{label: "/later", desc: "Send for after the answer in flight (same as Ctrl-L)", insert: "/later "},
-	{label: "/retry", desc: "Send again what failed or got no answer (same as r)"},
-	{label: "/discard", desc: "Drop the message that was not sent"},
-	{label: "/copy", desc: "Choose a message, code block or link to copy (same as Ctrl-X)"},
-	{label: "/model", desc: "Pick a model (Alt-M), or /model <id>", insert: "/model "},
-	{label: "/thinking", desc: "How much the model reasons in this chat", insert: "/thinking "},
-	{label: "/effort", desc: "Same as /thinking", insert: "/effort "},
-	{label: "/bot", desc: "Edit this bot; new <name>, duplicate, delete, avatar <picture>", insert: "/bot "},
-	{label: "/skills", desc: "List and edit the skills"},
-	{label: "/prompts", desc: "List and edit the prompts (the slash commands)"},
-	{label: "/mem", desc: "The bot's memory files: read, edit, new, delete", insert: "/mem "},
-	{label: "/files", desc: "Browse what the bots have written", insert: "/files "},
-	{label: "/usage", desc: "Today's requests, tokens, cost and pictures against the limits"},
+// commandNotes is what this client says about a command where the
+// shared line (commandSpecs) is not enough: its keys, its arguments
+// here. A command without a note shows the shared line.
+var commandNotes = map[string]string{
+	"new":     "Start a new chat (a draft until you send)",
+	"temp":    "A temporary chat: not saved on this server, in no list, gone when it ends (still sent to the model provider)",
+	"end":     "End this temporary chat now; nothing of it is kept",
+	"edit":    "Edit your last message in a branch (same as ↑ in an empty box)",
+	"editor":  "Write the message in $EDITOR (same as Ctrl-E)",
+	"speak":   "Read the last answer aloud; on|off for every new answer",
+	"open":    "Show a picture of this chat in the viewer: /open [n]",
+	"save":    "Write a picture of this chat to a file: /save [n] [path]; a file the bot wrote: /save file [n] [path]",
+	"view":    "Read a file an answer wrote (▤), Markdown rendered: /view [n]",
+	"tasks":   "Tasks the bot gets at set times: list, new, edit, run now, past runs; /tasks all for every bot",
+	"export":  "Save this chat as Markdown: /export [--tools] [path]",
+	"share":   "A public link to the last answer, or /share chat [--days N] [--photos]",
+	"shares":  "List the public links; revoke one",
+	"keys":    "Editor keys: standard, vi or helix (saved for all clients)",
+	"clear":   "Clear this conversation and start with a fresh context (undo with /undo)",
+	"undo":    "Bring back the chat that was cleared or deleted",
+	"later":   "Send for after the answer in flight (same as Ctrl-L)",
+	"retry":   "Send again what failed or got no answer (same as r)",
+	"copy":    "Choose a message, code block or link to copy (same as Ctrl-X)",
+	"model":   "Pick a model (Alt-M), or /model <id>",
+	"bot":     "Switch to another bot (a name, or the list); edit, new [name], duplicate, delete, avatar <picture>",
+	"skills":  "List and edit the skills",
+	"prompts": "List and edit the prompts (the slash commands)",
+	"mem":     "The bot's memory files: read, edit, new, delete",
+	"files":   "Browse what the bots have written",
+	"search":  "Search the chats of this bot (same as Ctrl-R)",
+	"sidebar": "Hide or show the list of bots and chats (same as Ctrl-B)",
+	"theme":   "The colours of this client: a theme's name, system, or the list with a preview (kept in config.toml)",
+	"logout":  "Forget the stored password and quit",
+}
+
+// extraCommands are entries of the completion beside the shared list:
+// a second word that is a command of its own here, and the name most
+// people type for /effort.
+var extraCommands = map[string][]popupItem{
+	"temp":   {{label: "/temp list", desc: "The temporary chats open on the server: open one again or end it (/temp end-all ends them all)"}},
+	"effort": {{label: "/thinking", desc: "Same as /effort", insert: "/thinking "}},
+}
+
+// localCommands are the commands this client runs itself (and the two
+// the server runs that may be missing from the bot's list), as the
+// completion lists them: the shared list in its order.
+var localCommands = buildLocalCommands()
+
+func buildLocalCommands() []popupItem {
+	var items []popupItem
+	for _, c := range commandSpecs {
+		it := popupItem{label: "/" + c.name, desc: c.does}
+		if note := commandNotes[c.name]; note != "" {
+			it.desc = note
+		}
+		if c.args != "" {
+			it.insert = it.label + " "
+		}
+		items = append(items, it)
+		items = append(items, extraCommands[c.name]...)
+	}
+	return items
 }
 
 // updatePopup recomputes the autocomplete lines from the composer.
@@ -69,6 +97,8 @@ func (m *Model) updatePopup() {
 		m.popup = m.modelItems(arg)
 	case name == "/thinking" || name == "/effort":
 		m.popup = wordItems(name, arg, client.ThinkingLevels, thinkingLabel)
+	case name == "/browser":
+		m.popup = wordItems(name, arg, []string{"on", "off"}, func(string) string { return "" })
 	case name == "/bot":
 		m.popup = wordItems(name, arg, []string{"edit", "new", "duplicate", "delete", "avatar"}, func(string) string { return "" })
 	case name == "/attach":
@@ -102,7 +132,7 @@ func (m *Model) commandItems(typed string) []popupItem {
 		add(c.Name, c.Description, c.Hint)
 	}
 	for _, c := range localCommands {
-		add(c.label, c.desc, "")
+		add(c.label, m.localDesc(c), "")
 	}
 	sort.SliceStable(items, func(i, j int) bool {
 		pi := strings.HasPrefix(strings.ToLower(items[i].label), "/"+want)
@@ -110,6 +140,18 @@ func (m *Model) commandItems(typed string) []popupItem {
 		return pi && !pj
 	})
 	return items
+}
+
+// localDesc is the line of one of this client's commands; one the
+// server cannot serve says why instead.
+func (m *Model) localDesc(c popupItem) string {
+	word, _, _ := strings.Cut(strings.TrimPrefix(c.label, "/"), " ")
+	if spec, ok := findCommand(word); ok {
+		if why := m.unavailable(spec); why != "" {
+			return "unavailable: " + why
+		}
+	}
+	return c.desc
 }
 
 // modelItems completes "/model " from the server's model list.
@@ -120,7 +162,7 @@ func (m *Model) modelItems(typed string) []popupItem {
 		if !strings.Contains(strings.ToLower(md.ID+" "+md.Name), want) {
 			continue
 		}
-		desc := md.Name + " · " + md.Flags()
+		desc := md.NameAndHost() + " · " + md.Flags()
 		if why := unavailable(md); why != "" {
 			// Listed with the reason, not hidden: "where is my model" has
 			// an answer this way. Choosing it is refused by /model.

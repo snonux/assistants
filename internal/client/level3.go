@@ -24,6 +24,12 @@ type ScheduleRun struct {
 	Status string    `json:"status"`          // ok, failed, timeout, skipped
 	Chat   string    `json:"chat,omitempty"`  // the chat it made, if it got that far (may be deleted since)
 	Error  string    `json:"error,omitempty"` // why, in words, for every status but ok
+	// From level 5 on (see schedmodel.go): when the run ended, the
+	// model its chat was started with, and, in the history only, that
+	// the chat it made is gone (Chat is then empty).
+	Finished    *time.Time `json:"finished,omitempty"`
+	Model       string     `json:"model,omitempty"`
+	ChatDeleted bool       `json:"chat_deleted,omitempty"`
 }
 
 // Schedule sends a bot a prompt at set times; every run is a new chat.
@@ -31,11 +37,15 @@ type Schedule struct {
 	ID      string `json:"id"`
 	Bot     string `json:"bot"`
 	BotName string `json:"bot_name"`
+	BotRole string `json:"bot_role"` // the bot's role, "" without one (level 5)
 	Title   string `json:"title"`
 	Prompt  string `json:"prompt"`
 	Rule    Rule   `json:"rule"`
 	// Summary is the rule in words, made by the server ("Daily at 07:30").
 	Summary string `json:"summary"`
+	// Model is the model the runs use (level 5); "": the bot's model,
+	// as it is when a run starts.
+	Model   string `json:"model,omitempty"`
 	Enabled bool   `json:"enabled"`
 	// DisabledBy says why the server switched it off itself: "failures"
 	// or "done" (a once rule has run, or its time was missed).
@@ -82,6 +92,10 @@ type NewSchedule struct {
 	Rule    Rule   `json:"rule"`
 	Enabled *bool  `json:"enabled,omitempty"`
 	Keep    int    `json:"keep,omitempty"`
+	// Model (level 5): "" for the bot's default. A caller checks
+	// Info().Supports(5) before it sets one: an older server takes the
+	// schedule and drops the model without a word.
+	Model string `json:"model,omitempty"`
 }
 
 func schedulesPath(botID string) string {
@@ -108,7 +122,8 @@ func (c *Client) CreateSchedule(botID string, s NewSchedule) (*Schedule, error) 
 }
 
 // UpdateSchedule changes the fields sent (title, prompt, rule,
-// enabled, keep); the others stay.
+// enabled, keep, and from level 5 model, where "" is the bot's
+// default); the others stay.
 func (c *Client) UpdateSchedule(botID, id string, fields map[string]any) (*Schedule, error) {
 	var out Schedule
 	return &out, c.json("PUT", schedulesPath(botID)+"/"+url.PathEscape(id), fields, &out)

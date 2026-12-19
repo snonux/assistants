@@ -14,14 +14,19 @@ import (
 // world is a scheduler on a clock the test moves, with a bot side that
 // records the runs and answers what the test says.
 type world struct {
-	t     *testing.T
-	s     *Scheduler
-	path  string
-	now   time.Time
-	loc   *time.Location
-	runs  []string // "name|prompt" of every run made
-	err   error    // what the next runs end with
-	inRun func()   // called while a run is in flight
+	t    *testing.T
+	s    *Scheduler
+	path string
+	now  time.Time
+	loc  *time.Location
+	runs []string // "name|prompt" of every run made
+	// models are the models the runs were asked to use ("" for the
+	// bot's own); gone and botModel answer the Model and BotModel deps.
+	models   []string
+	gone     map[string]string
+	botModel string
+	err      error  // what the next runs end with
+	inRun    func() // called while a run is in flight
 	// The other side of the dependencies.
 	budget    string
 	trashed   []string
@@ -44,8 +49,9 @@ func (w *world) open() {
 	}
 	store.now = func() time.Time { return w.now }
 	w.s = NewScheduler(store, Deps{
-		Run: func(ctx context.Context, bot, name, prompt string, made func(string)) (string, error) {
+		Run: func(ctx context.Context, bot, name, prompt, model string, made func(string)) (string, error) {
 			w.runs = append(w.runs, name+"|"+prompt)
+			w.models = append(w.models, model)
 			made(fmt.Sprintf("chat-%d", len(w.runs)))
 			if w.inRun != nil {
 				w.inRun()
@@ -53,6 +59,8 @@ func (w *world) open() {
 			return fmt.Sprintf("chat-%d", len(w.runs)), w.err
 		},
 		Budget:    func(string) string { return w.budget },
+		Model:     func(model string) string { return w.gone[model] },
+		BotModel:  func(string) string { return w.botModel },
 		Trash:     func(_, chat string) error { w.trashed = append(w.trashed, chat); return nil },
 		Continued: func(_, chat string) bool { return w.continued[chat] },
 	}, time.Minute)

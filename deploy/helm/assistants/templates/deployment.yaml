@@ -29,7 +29,8 @@ spec:
         seccompProfile:
           type: RuntimeDefault
         # The agent's group, for both containers: it is how the server
-        # (uid 1001) reads the bots' home, which is 0750 agent:agent.
+        # (uid 1001) reads the bots' home. Every bot's directory there is
+        # its bot's with this group and mode 0750; no bot is in the group.
         supplementalGroups: [1000]
       {{- if or (and .Values.persistence.enabled .Values.persistence.chown) .Values.extraInitContainers }}
       initContainers:
@@ -130,6 +131,21 @@ spec:
             - name: ASSISTANTS_PUBLIC_URL
               value: {{ . | quote }}
             {{- end }}
+            # The key the saved logins (the vault) are encrypted with.
+            # Without the key in the Secret the server makes one and
+            # keeps it on the config volume, beside the vault.
+            - name: ASSISTANTS_VAULT_KEY
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: vault-key, optional: true}
+            {{- if .Values.browser.enabled }}
+            # The browser daemon in its own pod, and the token for it:
+            # here and in the browser pod, never in the agent container.
+            - name: ASSISTANTS_BROWSER_URL
+              value: "http://{{ include "assistants.browser.name" . }}:8090"
+            - name: ASSISTANTS_BROWSER_TOKEN
+              valueFrom:
+                secretKeyRef: {name: {{ $secret }}, key: browser-token}
+            {{- end }}
             {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -154,16 +170,41 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command: ["tini", "--", "/usr/local/bin/assistants-runner"]
           securityContext:
+            {{- if .Values.botUsers.enabled }}
+            # One Linux user per bot. To start a process as another user
+            # the runner needs CAP_SETUID and CAP_SETGID, and the kernel
+            # gives a container capabilities only when it starts as uid
+            # 0. So it starts as uid 0 with these two and no other, and
+            # becomes uid 1000 before it does anything else. The bots
+            # hold none: an exec as a bot's uid clears them, and without
+            # privilege escalation nothing brings one back.
+            runAsUser: 0
+            runAsGroup: 0
+            runAsNonRoot: false
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+              add: ["SETUID", "SETGID"]
+            {{- else }}
             runAsUser: 1000
             runAsGroup: 1000
             runAsNonRoot: true
             allowPrivilegeEscalation: false
             capabilities:
               drop: ["ALL"]
-          {{- with .Values.timezone }}
+            {{- end }}
+          {{- if or .Values.timezone (not .Values.botUsers.enabled) }}
           env:
+            {{- with .Values.timezone }}
             - name: TZ
               value: {{ . | quote }}
+            {{- end }}
+            {{- if not .Values.botUsers.enabled }}
+            # All bots as the one uid 1000: they can read each other's
+            # files, chats and tool tickets. The runner and /api/info say so.
+            - name: ASSISTANTS_BOT_USERS
+              value: "off"
+            {{- end }}
           {{- end }}
           {{- with .Values.livenessProbe.agent }}
           livenessProbe:

@@ -74,7 +74,10 @@ button.danger { background: var(--bad); color: #fff; border-color: transparent; 
 button.link { border: 0; background: none; padding: 0; min-height: 0; color: var(--accent); text-decoration: underline; }
 button:disabled { opacity: .5; cursor: default; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-a { color: var(--accent); }
+/* --link and --selection are a named theme's (settings.ts); Light and
+   Dark have none, and a link is the accent as it always was. */
+a { color: var(--link, var(--accent)); }
+::selection { background: var(--selection, Highlight); color: var(--text); }
 input[type=text], input[type=password], input[type=search], select, textarea {
 	width: 100%; border: 1px solid var(--line); background: var(--panel); border-radius: 10px; padding: .55rem .7rem;
 }
@@ -171,7 +174,6 @@ kbd { font: .78rem ui-monospace, Menlo, Consolas, monospace; border: 1px solid v
 .temp-ended p { margin: 0 0 .6rem; }
 .temp-ended .row { justify-content: center; flex-wrap: wrap; }
 .side-actions { display: flex; align-items: center; gap: .1rem; }
-.side-title .new-temp.off { opacity: .45; }
 .menu button.off { opacity: .5; }
 /* the list of the open temporary chats */
 .temp-list-dialog .temp-list-why { margin: 0 0 .5rem; font-weight: 600; }
@@ -397,7 +399,7 @@ dialog input[type=range] { width: 100%; }
 	}
 	html, body { height: auto; }
 	body { background: #fff; }
-	.sidebar, .chat-head, .composer, .status-line, .banner, .temp-banner, .temp-ended, .branch-line, .new-pill, .stub, .drop-overlay, #toasts, dialog,
+	.sidebar, .chat-head, .composer, .confirm-dock, .status-line, .banner, .temp-banner, .temp-ended, .branch-line, .new-pill, .stub, .drop-overlay, #toasts, dialog,
 	.msg-foot button, .md .code .copy, .svg-actions, .home-image-download, .login { display: none !important; }
 	#app { display: block; height: auto; }
 	.main, .main > *, .messages-wrap { display: block !important; height: auto; min-height: 0; overflow: visible; }
@@ -446,6 +448,12 @@ input[type=number], input[type=time], input[type=datetime-local] { border: 1px s
 .schedule-days .chip { cursor: pointer; }
 .schedule-days .chip[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
 .schedule-error { margin: 0 0 .8rem; }
+/* 0.4.4: whose tasks (this bot's or all), and the past runs of one. */
+.schedule-scope { margin-bottom: .6rem; }
+.schedule-scope .chip { cursor: pointer; }
+.schedule-scope .chip[aria-pressed=true] { background: var(--accent); color: var(--accent-ink); border-color: transparent; }
+.schedule-run-row { display: grid; gap: .2rem; }
+.schedule-run-line.failed, .schedule-run-line.timeout { color: var(--bad); }
 .scheduled-mark { display: inline-flex; vertical-align: -.15em; margin-right: .25rem; color: var(--muted); }
 .scheduled-mark .icon { width: .95em; height: .95em; }
 
@@ -464,3 +472,99 @@ input[type=number], input[type=time], input[type=datetime-local] { border: 1px s
 .file-download { display: inline-flex; align-items: center; gap: .35rem; }
 .file-text { background: var(--code); border-radius: 10px; padding: .8rem 1rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; font-size: .88rem; margin: 0; }
 .file-picture { max-width: 100%; max-height: 75vh; border-radius: 10px; border: 1px solid var(--line); }
+
+/* The main menu: one button in the sidebar's head for everything that
+   is not needed all the time. It hangs under the head and may reach
+   over the main pane; each entry has its key and its slash command at
+   the right, quietly. */
+.brand { position: relative; }
+/* the one-line usage in the foot must not widen the panel on a phone */
+.sidebar { min-width: 0; }
+.side-foot { min-width: 0; }
+.brand .grow { flex: 1; }
+.main-menu-wrap { position: static; }
+.main-menu-button { color: var(--text); }
+.main-menu { left: .5rem; right: auto; top: calc(100% - .2rem); width: min(25rem, calc(100vw - 1rem)); max-height: calc(100dvh - 5rem); overflow-y: auto; padding: .4rem; gap: .2rem; font-weight: 400; letter-spacing: 0; }
+.menu-group { display: grid; grid-template-columns: minmax(0, 1fr); padding-bottom: .35rem; }
+.main-menu { grid-template-columns: minmax(0, 1fr); }
+.menu-group + .menu-group { border-top: 1px solid var(--line); padding-top: .2rem; }
+.menu-heading { padding: .55rem .7rem .2rem; font-size: .72rem; text-transform: uppercase; letter-spacing: .07em; color: var(--muted); }
+.menu button.menu-entry { display: flex; align-items: center; justify-content: space-between; gap: .8rem; width: 100%; min-height: 2.3rem; padding: .35rem .7rem; }
+.menu-entry.off .menu-label { opacity: .5; }
+.menu-hint { display: inline-flex; align-items: center; gap: .5rem; color: var(--muted); }
+.menu-hint code { font: .78rem ui-monospace, Menlo, Consolas, monospace; background: none; padding: 0; color: var(--muted); }
+.side-foot .budget { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.side-foot .meter { margin-bottom: 0; }
+/* A list to pick from (pick.ts): bots, themes, keys, commands. */
+dialog.pick { width: min(30rem, calc(100vw - 2rem)); }
+.pick-filter { width: 100%; margin: .3rem 0 .5rem; }
+.pick-list { display: grid; gap: .1rem; max-height: min(55dvh, 26rem); overflow-y: auto; margin: .4rem 0 .8rem; outline: none; }
+.pick-row { display: flex; align-items: baseline; gap: .8rem; border: 0; background: none; text-align: left; border-radius: 8px; padding: .4rem .6rem; min-height: 2.2rem; }
+.pick-row b { font-weight: 600; white-space: nowrap; }
+.pick-row span.small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pick-row.active, .pick-row:hover { background: var(--panel-2); }
+.pick-row.active { box-shadow: inset 3px 0 0 var(--accent); }
+.pick-row.off b { opacity: .5; }
+.pick-help .pick-row b, .pick-model .pick-row span.small { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .88rem; }
+.pick-current { color: var(--accent); }
+.pick-empty { padding: .6rem; }
+.suggest button.off b { opacity: .5; }
+dialog.note p { margin: .4rem 0; }
+/* A chat wears its bot's colour; white is the ink the bots' colours
+   are made for. Under a named theme (data-palette, settings.ts) a bot
+   without a colour of its own leaves the accent to the theme. */
+.main-inner { --accent: var(--bot-accent); --accent-ink: #ffffff; }
+:root[data-palette]:not([data-palette=light]):not([data-palette=dark]) .main-inner.plain-accent { --accent: inherit; --accent-ink: inherit; }
+/* A bot's role: beside the name, quieter. In the list it has a line
+   of its own under the name; in the chat's head it follows the name. */
+.bot-row .role { color: var(--muted); font-size: .8rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-head .title b .bot-role { display: inline; font-weight: 400; font-size: .9em; color: var(--muted); }
+
+/* The browser's question before it sends (confirmcard.ts): a card in
+   the chat's column, directly above the message box. Where the data
+   goes is its largest line. Colours are the theme's roles only. */
+.confirm-dock { padding: .2rem max(.75rem, calc(50% - 410px)) 0; }
+.confirm-card { background: var(--panel); border: 2px solid var(--warn); border-radius: var(--radius); padding: .7rem .9rem; box-shadow: var(--shadow); max-height: min(60vh, 28rem); overflow-y: auto; overscroll-behavior: contain; }
+.confirm-head { display: flex; align-items: baseline; justify-content: space-between; gap: .75rem; margin-bottom: .4rem; }
+.confirm-title { font-size: 1.02rem; }
+.confirm-time { color: var(--warn); font-variant-numeric: tabular-nums; font-weight: 600; flex: none; }
+.confirm-where { display: flex; flex-direction: column; margin: .35rem 0 .1rem; }
+.confirm-origin { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 1.12rem; font-weight: 700; overflow-wrap: anywhere; color: var(--text); }
+.confirm-fields { display: grid; grid-template-columns: minmax(5rem, max-content) 1fr; gap: .15rem .8rem; margin: .45rem 0; }
+.confirm-fields dt { color: var(--muted); overflow-wrap: anywhere; }
+.confirm-fields dd { margin: 0; overflow-wrap: anywhere; white-space: pre-wrap; }
+.confirm-fields dd.masked { color: var(--muted); letter-spacing: .08em; }
+.confirm-others { color: var(--warn); background: var(--warn-bg); border-radius: 8px; padding: .3rem .55rem; margin: .3rem 0; overflow-wrap: anywhere; }
+.confirm-text { white-space: pre-wrap; overflow-wrap: anywhere; font: inherit; font-size: .88rem; margin: .3rem 0 0; background: var(--code); border-radius: 8px; padding: .4rem .55rem; }
+.confirm-words summary { cursor: pointer; }
+.confirm-foot { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; margin-top: .6rem; position: sticky; bottom: -.7rem; background: var(--panel); padding: .35rem 0 .1rem; }
+.confirm-foot .row { margin-left: auto; }
+.confirm-dock.busy button { opacity: .6; pointer-events: none; }
+/* No notice may lie on the card's buttons: while it shows, toasts go to the top. */
+body.confirming #toasts { bottom: auto; top: calc(3.8rem + env(safe-area-inset-top)); }
+.waiting-mark { color: var(--warn); font-weight: 600; }
+
+/* Saved logins (vaultpage.ts) and the browser part of the bot form (botbrowser.ts). */
+.vault-card-origins { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: .9rem; overflow-wrap: anywhere; margin: .15rem 0; }
+.vault-card-notes { margin-top: .25rem; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vault-form { margin-top: .8rem; }
+.vault-form h2 { margin-top: 0; }
+.vault-form input[type=text], .vault-form input[type=password], .vault-form textarea { width: 100%; }
+.vault-error:empty, .vault-warning:empty, .browser-domain-error:empty { display: none; }
+.vault-error { color: var(--bad); margin-bottom: .6rem; }
+.vault-warning { color: var(--warn); margin: -.6rem 0 1rem; }
+.vault-empty { margin-top: 1rem; }
+.browser-more { margin: .6rem 0 0 1.6rem; display: grid; gap: .8rem; }
+.browser-more .label { font-weight: 600; margin-bottom: .3rem; }
+.browser-submit { border: 1px solid var(--line); border-radius: 10px; padding: .5rem .8rem .7rem; margin: 0; min-width: 0; }
+.browser-submit legend { font-weight: 600; padding: 0 .3rem; }
+.browser-warning { margin-top: .5rem; color: var(--bad); background: var(--bad-bg); border-radius: 8px; padding: .35rem .6rem; font-weight: 600; }
+.browser-domains { margin-bottom: .4rem; }
+.browser-domain-error { color: var(--bad); }
+.chip-remove { border: 0; background: none; color: var(--muted); min-height: 0; padding: 0 0 0 .15rem; font-size: 1.05rem; line-height: 1; cursor: pointer; }
+.chip-remove:hover { color: var(--bad); }
+@media (max-width: 760px) {
+	.browser-more { margin-left: 0; }
+	.confirm-card { max-height: 55vh; }
+	.confirm-foot .row { width: 100%; justify-content: flex-end; }
+}

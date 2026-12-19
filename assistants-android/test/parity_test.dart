@@ -8,6 +8,7 @@ import 'package:assistants/models/bot.dart';
 import 'package:assistants/models/catalog.dart';
 import 'package:assistants/state/providers.dart';
 import 'package:assistants/ui/chat/command_suggestions.dart';
+import 'package:assistants/ui/chat/commands.dart';
 import 'package:assistants/ui/setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -27,6 +28,9 @@ void main() {
       await tapAndWait(tester, find.byTooltip('Settings'));
       // Far down the settings by now: the list builds it when scrolled to.
       await tester.scrollUntilVisible(find.text('Sign out'), 300, scrollable: find.byType(Scrollable).first);
+      // Wholly on screen, not just its first pixels: the tap goes to its middle.
+      await tester.ensureVisible(find.text('Sign out'));
+      await tester.pump();
       await tapAndWait(tester, find.text('Sign out'));
       expect(find.text('Sign out?'), findsOneWidget);
       await tapAndWait(tester, find.widgetWithText(FilledButton, 'Sign out'));
@@ -91,13 +95,21 @@ void main() {
     List<String> inserts(String typed) => [for (final s in suggestionsFor(typed, withLocal(commands), models)) s.insert];
 
     test('slash commands match anywhere in the name, prefix matches first, memory commands before equals', () {
-      expect(inserts('/m'), ['/memory ', '/model ', '/remember ', '/compact ']);
-      expect(inserts('/n'), ['/nutrition ', '/new '], reason: 'equals keep the server\'s order');
-      expect(inserts('/'), hasLength(7), reason: 'no cap, and /clear is offered though the server did not list it');
+      // The names that start with what was typed first, the bot's memory
+      // commands leading; then the names that only contain it.
+      expect(inserts('/m').take(3), ['/memory ', '/model ', '/mem']);
+      expect(inserts('/m').indexOf('/remember '), lessThan(inserts('/m').indexOf('/compact ')));
+      expect(inserts('/n').take(3), ['/new', '/newbot ', '/nutrition '], reason: 'equals keep the list\'s order');
+      // No cap: every command of the app, and the bot's that are not also the app's.
+      expect(inserts('/'), hasLength(appCommands.length + 4));
       expect(inserts('/').take(2), ['/memory ', '/remember ']);
       expect(inserts('/nutrition now'), isEmpty);
       expect(suggestionsFor('/nu', commands, models).single.label, '/nutrition [what]');
-      expect(suggestionsFor('/cl', withLocal(const []), models).single.insert, '/clear ');
+      // A command that takes nothing stands without a space: sending it runs it.
+      expect(suggestionsFor('/cl', withLocal(const []), models).single.insert, '/clear');
+      // Found by its other name too, and the exact name comes first.
+      expect(inserts('/del').first, '/clear');
+      expect(inserts('/theme').first, '/theme ');
     });
 
     test('/model completes the ids of the models that can answer', () {

@@ -16,6 +16,7 @@ import '../../chat/view.dart';
 import '../../models/bot.dart';
 import '../../models/catalog.dart';
 import '../../net/api.dart';
+import '../../notify/confirm.dart';
 import '../../offline/queue.dart';
 import '../../platform/pickers.dart';
 import '../../platform/screen_privacy.dart';
@@ -29,17 +30,22 @@ import '../model_picker.dart';
 import '../navigation.dart';
 import '../queue_banner.dart';
 import '../schedules_screen.dart';
+import '../vault_screen.dart';
 import 'attachment_chips.dart';
 import 'branching.dart';
 import 'chat_actions.dart';
+import 'chat_commands.dart';
 import 'chat_list_drawer.dart';
 import 'command_suggestions.dart';
+import 'commands.dart';
 import 'composer.dart';
+import 'confirm_card.dart';
 import 'export_sheet.dart';
 import 'extension_dialogs.dart';
 import 'share_link.dart';
 import 'status_line.dart';
 import 'temporary.dart';
+import 'temporary_sheet.dart';
 import 'transcript_list.dart';
 
 /// One chat with a bot over the stream; without [chatId] a new draft
@@ -139,6 +145,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   final _scaffold = GlobalKey<ScaffoldState>();
 
+  /// Tells the person about a question of the browser while the app is
+  /// not in front, and the lists that this chat waits (confirm_notify.dart).
+  late final ConfirmNotes _confirmNotes = ref.read(confirmNotesProvider);
+
+  /// What the chat list searches for when it opens (`/search words`).
+  String _drawerQuery = '';
+
   /// The client_ids this screen keeps in the offline queue while they
   /// are on their way ([_holdSending]).
   var _held = <String>{};
@@ -148,6 +161,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     super.initState();
     session.draftModel = widget.draftModel;
     session.addListener(_rebuild);
+    // The browser's questions, on a server that has them (level 6).
+    // The server may say so only after the stream opened: then the
+    // list route is asked once it has.
+    session.confirms = ref.read(level6Provider);
+    ref.listenManual(level6Provider, (_, now) {
+      session.confirms = now;
+      if (now) unawaited(session.loadConfirmations());
+    });
     composer.addListener(_rebuild);
     composer.text.addListener(_rebuild);
     _signals = session.signals.listen(_signal);
@@ -170,6 +191,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ref.listenManual(foregroundProvider, (_, now) {
       if (now) session.reconnectNow();
       if (now) _sessionChanged();
+      // Looking at the chat again: the card is the notice now.
+      if (now) unawaited(_confirmNotes.seen(widget.botId));
+      // Leaving with a question on the card: it runs out in two
+      // minutes, so the notification says that it waits.
+      if (!now && session.confirmations.isNotEmpty) _confirmArrived();
     });
     // The server may say only now that it knows read marks.
     ref.listenManual(level2Provider, (_, _) => _sessionChanged());
@@ -288,11 +314,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (session.isOpen && !_wasOpen && _queue.waiting > 0) unawaited(ref.read(queueRunnerProvider).tryNow());
     _wasOpen = session.isOpen;
     _followTemporary();
+    _followConfirmations();
     _holdSending();
     _markRead();
     _readLive();
     _askBranch();
     _askSchedule();
+  }
+
+  /// The lists' "waiting for you" follows what this chat's browser
+  /// asks, and a notification that stood for a question goes with it.
+  void _followConfirmations() {
+    final chat = session.chatId;
+    if (chat == null) return;
+    _confirmNotes.follow(widget.botId, chat, waiting: session.confirmations.isNotEmpty);
+  }
+
+  /// A question arrived, or the app is left while one waits. In front,
+  /// the card above the message box is the notice; behind another app,
+  /// a notification is. Never for a temporary chat: nothing of it goes
+  /// into a notification.
+  void _confirmArrived() {
+    final chat = session.chatId;
+    if (chat == null || session.temporary || ref.read(foregroundProvider)) return;
+    unawaited(_confirmNotes.announce(_bot, chat, session.confirmations.first,
+        showText: ref.read(notifySettingsProvider).showText));
   }
 
   /// A message that is still "Sending…" is also kept in the offline
@@ -538,6 +584,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     switch (s) {
       case RestoreText(:final text):
         composer.restore(text);
+      case ConfirmArrived():
+        _confirmArrived();
       case ChatGone(:final message):
         // A temporary chat's end is on the screen itself.
         // Nor is a deletion asked for on this screen news to it.
@@ -576,9 +624,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// waits for the end of the answer in flight.
   Future<void> _send({String command = '', bool followUp = false}) async {
     final typed = composer.text.text.trim();
-    if (typed == '/new' || typed == '/clear') {
-      composer.clear();
-      return typed == '/new' ? _newChat() : _clear();
+    // A command of the app (commands.dart) is run here and never sent:
+    // /new, /theme, /tasks … With a value, /model and /effort are the
+    // server's to set, and go on as a message.
+    final own = command.isEmpty ? parseAppCommand(typed) : null;
+    if (own != null && runAppCommand(context, ref, _commandHost, own.command, own.arg)) {
+      // Not composer.clear(): attachments stay for the message to come.
+      if (composer.text.text.trim() == typed) composer.text.clear();
+      return;
     }
     final text = command.isEmpty ? typed : '$command $typed'.trim();
     if (text.isEmpty && composer.attachments.isEmpty) return;
@@ -594,6 +647,67 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     composer.clear();
     await session.send(text, attachments: attachments, followUp: followUp);
     unawaited(ref.read(botsProvider.notifier).refresh());
+  }
+
+  /// What the app's commands need of this chat (chat_commands.dart).
+  ChatCommandHost get _commandHost => ChatCommandHost(
+        bot: _bot,
+        // In place of the line of the command before: two in a row
+        // must not wait for each other.
+        say: (text) {
+          ScaffoldMessenger.of(context).hideCurrentSnackBar();
+          _snack(text);
+        },
+        fill: (text) => composer.text.value =
+            TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length)),
+        newChat: _newChat,
+        newTemporary: _newTemporary,
+        clear: () => unawaited(_clear()),
+        pickModel: () => unawaited(_pickModel()),
+        pickThinking: () => unawaited(_pickThinking()),
+        rename: (name) => unawaited(_rename(name)),
+        search: _openChats,
+        export: _exportChat,
+        share: () => _canShare ? _shareChat() : _snack(_nothingYet('share')),
+        temps: () => unawaited(_showTemporary()),
+      );
+
+  /// Why a chat cannot be exported, shared or renamed yet.
+  String _nothingYet(String what) => session.temporary
+      ? 'A temporary chat is not kept: there is nothing to $what.'
+      : 'This chat has no messages yet: there is nothing to $what.';
+
+  void _exportChat() {
+    if (session.chatId == null) return _snack(_nothingYet('export'));
+    unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!, onError: _tempGone));
+  }
+
+  /// `/search [words]` and `/sidebar`: the drawer of this bot's chats,
+  /// its search already looking for [words].
+  void _openChats(String words) {
+    setState(() => _drawerQuery = words);
+    _scaffold.currentState?.openEndDrawer();
+  }
+
+  /// `/rename [name]`: another name for this chat; without one, asked.
+  Future<void> _rename(String name) async {
+    final chat = session.chatId;
+    if (chat == null) return _snack(_nothingYet('rename'));
+    var to = name.trim();
+    if (to.isEmpty) to = (await askChatName(context, session.transcript.name))?.trim() ?? '';
+    if (to.isEmpty || !mounted) return;
+    try {
+      await _api.renameChat(widget.botId, chat, to);
+      _snack('Renamed to "$to".');
+    } on ApiException catch (e) {
+      if (!_tempGone(e)) _snack(e.message);
+    }
+  }
+
+  /// `/temps`: the temporary chats that are open, to go back to one.
+  Future<void> _showTemporary() async {
+    final chosen = await showTemporaryChats(context, current: session.temporary ? session.chatId : null);
+    if (chosen != null && mounted) _openTemporary(TempChat(chosen.bot, chosen.id, chosen.expires));
   }
 
   void _resend(Msg m) => unawaited(session.send(m.shownText, attachments: m.attachments));
@@ -787,8 +901,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       child: Scaffold(
         key: _scaffold,
         appBar: _appBar(bot, models),
+        // Closed again: the next opening starts without /search's words.
+        onEndDrawerChanged: (open) => open ? null : _drawerQuery = '',
         endDrawer: ChatListDrawer(
             botId: widget.botId,
+            query: _drawerQuery,
             currentChat: session.chatId,
             onOpen: _openOther,
             onOpenHit: (chat, entry) => _openOther(chat, entry: entry),
@@ -828,6 +945,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// What a chat that lives has under its conversation: the status, the
   /// composer and what belongs to it.
   List<Widget> _inputs(Bot bot, List<ModelInfo> models) => [
+        // The browser's question: in the bottom bar with the message
+        // box, where no notice of the Scaffold can lie on its buttons.
+        ConfirmArea(session: session),
         StatusLine(session: session, botName: bot.name, onStop: _stop),
         VisionWarning(composer: composer, models: models, modelId: _modelId, onSwitch: _setModel),
         CommandSuggestions(botId: widget.botId, text: composer.text.text, onPick: _pickCommand),
@@ -843,6 +963,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       onResend: _resend,
       empty: DraftHint(
           botName: bot.name,
+          botRole: bot.role,
           onCamera: _camera,
           onStarter: _starter,
           // Deep research reads the web: only for a bot that may.
@@ -913,24 +1034,29 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       surfaceTintColor: temporary ? Colors.transparent : null,
       bottom: context_.isEmpty ? null : ContextLine(context_),
       titleSpacing: 0,
-      title: _barTitle(bot, name.isNotEmpty ? name : (model?.label ?? _modelId)),
+      title: _barTitle(bot, name.isNotEmpty ? name : (model?.labelWithHost ?? _modelId)),
       actions: [
         if (!narrow)
-          IconButton(tooltip: 'Model: ${model?.label ?? _modelId}', icon: const Icon(Icons.tune), onPressed: _pickModel),
+          IconButton(tooltip: 'Model: ${model?.labelWithHost ?? _modelId}', icon: const Icon(Icons.tune), onPressed: _pickModel),
         if (!narrow) IconButton(tooltip: 'New chat', icon: const Icon(Icons.add_comment_outlined), onPressed: _newChat),
         Builder(
           builder: (context) => IconButton(
               tooltip: 'Chats', icon: const Icon(Icons.forum_outlined), onPressed: Scaffold.of(context).openEndDrawer),
         ),
-        _menu(bot, narrow: narrow, model: model?.label ?? _modelId),
+        _menu(bot, narrow: narrow, model: model?.labelWithHost ?? _modelId),
       ],
     );
   }
 
-  /// The bot's face and name, and under it the chat's name or model; a
-  /// temporary chat has its mark in front of that line.
+  /// The bot's face and name, and under it the role and the chat's name
+  /// or model; a temporary chat has its mark in front of that line. The
+  /// role leads the second line instead of following the name: beside
+  /// four buttons a phone leaves the first line room for a short name
+  /// only, and both have to be readable.
   Widget _barTitle(Bot bot, String line) {
     final small = Theme.of(context).textTheme.bodySmall;
+    final role = bot.role.trim();
+    if (role.isNotEmpty) line = '$role · $line';
     return Row(children: [
       BotAvatar(bot, radius: 16),
       const SizedBox(width: 10),
@@ -964,6 +1090,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!, onError: _tempGone)),
           'share' => _shareChat(),
           'schedules' => openSchedules(context, bot: bot),
+          'vault' => openVault(context, ref),
           _ => openBotEditor(context, bot: bot),
         },
         itemBuilder: (_) => [
@@ -981,6 +1108,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             const PopupMenuItem(value: 'share', child: Text('Share chat as link…')),
           const PopupMenuItem(value: 'memory', child: Text('Memory')),
           if (ref.read(level3Provider)) const PopupMenuItem(value: 'schedules', child: Text('Scheduled tasks')),
+          // On a server from level 6 on; one without a vault says why.
+          if (ref.read(level6Provider)) const PopupMenuItem(value: 'vault', child: Text('Saved logins')),
           const PopupMenuItem(value: 'edit', child: Text('Edit bot')),
         ],
       );

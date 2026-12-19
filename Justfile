@@ -5,6 +5,25 @@ PORT := "18480"
 # The app token of the local pod. It guards nothing but your own
 # machine's loopback port; a real deployment gets its own from a Secret.
 DEV_TOKEN := "dev-token-0123456789abcdef"
+# The browser pod of local development: its image, its loopback port and
+# the token the server would present to it. Like DEV_TOKEN it guards
+# nothing but this machine's loopback.
+BROWSER_IMAGE := "localhost/assistants-browser:dev"
+BROWSER_PORT := "18490"
+BROWSER_DEV_TOKEN := "dev-browser-token-0123456789abcdef0123456789"
+# What a container of the browser image may do: what the chart's pod
+# may do. No capabilities, no new privileges, a read-only root, and the
+# seccomp profile Chromium's sandbox needs (docs/browserd.md).
+# The network the two local pods share, so that the server finds the
+# browser pod by its name, as it finds the chart's Service. The agent
+# container is in the server's pod and so on this network too, as in
+# the cluster: what keeps it out of the browser is the token.
+DEV_NET := "assistants-dev"
+# What the agent container may do, here and in the chart: start as uid
+# 0 with the two capabilities that let the runner start each bot under
+# a Linux user of its own, and nothing else.
+AGENT_LIMITS := "--user 0:0 --cap-drop=ALL --cap-add=SETUID --cap-add=SETGID --security-opt no-new-privileges"
+BROWSER_LIMITS := "--user 1002:1002 --cap-drop=ALL --security-opt no-new-privileges --security-opt seccomp=deploy/seccomp/assistants-browser.json --read-only --tmpfs /tmp --shm-size=256m --memory=2048m"
 
 default:
     @just --list
@@ -29,12 +48,21 @@ image:
 # memory-medium emptyDir in the chart: the server makes no temporary
 # chats on a disk. ASSISTANTS_TEMP_TTL_MINUTES is passed on when it is
 # set here (a fraction for a test: 0.5).
+# The server is told where the browser pod is and given its token; the
+# agent container gets neither.
+# The agent container starts as the chart starts it: uid 0 with the
+# capabilities SETUID and SETGID and no other, no new privileges. The
+# runner becomes uid 1000 and starts every bot under a uid of its own
+# (rootless podman maps 65536 ids into the container, which holds them).
+# BOT_USERS=off in the environment gives the pod of before: all bots as
+# uid 1000, able to read each other.
 run: image
     -podman pod rm -f assistants-dev
+    podman network exists {{DEV_NET}} || podman network create {{DEV_NET}}
     podman volume exists assistants-dev-temp || podman volume create --opt type=tmpfs --opt device=tmpfs \
         --opt o=size=512m,mode=0750,uid=1000,gid=1000 assistants-dev-temp
-    podman pod create --name assistants-dev -p 127.0.0.1:{{PORT}}:8080
-    podman run -d --pod assistants-dev --name assistants-dev-agent --user 1000 \
+    podman pod create --name assistants-dev --network {{DEV_NET}} -p 127.0.0.1:{{PORT}}:8080
+    podman run -d --pod assistants-dev --name assistants-dev-agent {{ if env("BOT_USERS", "on") == "off" { "--user 1000 --cap-drop=ALL -e ASSISTANTS_BOT_USERS=off" } else { AGENT_LIMITS } }} \
         -v assistants-dev-home:/home/agent -v assistants-dev-config:/config:ro \
         -v assistants-dev-run:/run/assistants -v assistants-dev-temp:/run/assistants-temp \
         {{IMAGE}} tini -- assistants-runner
@@ -43,15 +71,76 @@ run: image
         -v assistants-dev-run:/run/assistants -v assistants-dev-temp:/run/assistants-temp:ro \
         -e ASSISTANTS_PASSWORD={{DEV_TOKEN}} -e OLLAMA_API_KEY -e OPENROUTER_API_KEY \
         -e ASSISTANTS_TEMP_TTL_MINUTES \
+        -e ASSISTANTS_BROWSER_URL=http://assistants-browser-dev:8090 -e ASSISTANTS_BROWSER_TOKEN={{BROWSER_DEV_TOKEN}} \
         {{IMAGE}} assistantsd
     @echo "open http://127.0.0.1:{{PORT}}/  (password: {{DEV_TOKEN}})"
+    # The browser is its own pod, as in the chart. A failure here (say,
+    # Fedora moved Chromium on and the image's version check refuses)
+    # must not keep the rest of the pod from development.
+    -just browser-run
 
 stop:
     -podman pod rm -f assistants-dev
+    -podman pod rm -f assistants-browser-dev
+
+# Build the browser pod's image: Chromium (headless_shell) and
+# assistants-browserd. Prints the Chromium version it carries.
+browser-image:
+    podman build --format docker -f image/browser.Dockerfile -t {{BROWSER_IMAGE}} .
+    @podman run --rm {{BROWSER_IMAGE}} cat /usr/share/assistants/chromium-version
+
+# Run the browser daemon locally on 127.0.0.1:BROWSER_PORT under the
+# pod's restrictions, together with the fixture site (two origins on the
+# pod's loopback, also published on 18701 and 18702 for tests that ask
+# the site what it received). The fixture is on the daemon's allow list:
+# that switch is for exactly this and nothing else. Never publish the port.
+browser-run: browser-image
+    CGO_ENABLED=0 go build -trimpath -o bin/assistants-browser-fixture ./internal/browser/fixture/cmd
+    -podman pod rm -f assistants-browser-dev
+    podman network exists {{DEV_NET}} || podman network create {{DEV_NET}}
+    podman pod create --name assistants-browser-dev --network {{DEV_NET}} -p 127.0.0.1:{{BROWSER_PORT}}:8090 \
+        -p 127.0.0.1:18701:8701 -p 127.0.0.1:18702:8702
+    podman run -d --pod assistants-browser-dev --name assistants-browser-dev-fixture --user 1002:1002 --cap-drop=ALL \
+        --read-only -v ./bin/assistants-browser-fixture:/fixture:ro,z {{BROWSER_IMAGE}} \
+        /fixture -a 0.0.0.0:8701 -b 0.0.0.0:8702 -internal 127.0.0.1:8703
+    podman run -d --pod assistants-browser-dev --name assistants-browser-dev-browserd {{BROWSER_LIMITS}} \
+        -e ASSISTANTS_BROWSER_TOKEN={{BROWSER_DEV_TOKEN}} \
+        -e ASSISTANTS_BROWSER_ALLOW_HOSTS=127.0.0.1:8701,localhost:8702,127.0.0.1:8702 \
+        {{BROWSER_IMAGE}}
+    @echo "browserd: http://127.0.0.1:{{BROWSER_PORT}}  (token: {{BROWSER_DEV_TOKEN}}); fixture: http://127.0.0.1:8701 inside the pod"
+
+# The browser tests (internal/browser) inside the browser image, with
+# the image's own Chromium and under the pod's restrictions. `just test`
+# runs them too where a Chromium is installed, but only this run says
+# that the sandbox, the fonts and headless_shell behave as shipped.
+browser-test: browser-image
+    CGO_ENABLED=0 go test -c -o bin/browser.test ./internal/browser
+    podman run --rm {{BROWSER_LIMITS}} -v ./bin/browser.test:/browser.test:ro,z {{BROWSER_IMAGE}} \
+        tini -- /browser.test -test.count=1 -test.timeout=15m
+
+# The small-model check of the browser tool against the running browser
+# pod (`just browser-run` first): tasks on the fixture site with gemma4
+# and qwen4. Talks to real models; RUNS and TASKS bound the cost.
+browser-tasks runs="1" tasks="1,2,3,4,5":
+    BROWSERD_URL=http://127.0.0.1:{{BROWSER_PORT}} BROWSERD_TOKEN={{BROWSER_DEV_TOKEN}} \
+        FIXTURE_URL=http://127.0.0.1:8701 FIXTURE_CONTROL=http://127.0.0.1:18701 \
+        go test -count=1 -tags e2e -timeout 30m -v ./e2e/browsertasks/ -runs {{runs}} -tasks {{tasks}}
+
+# The acceptance suite of the browser tool through the real path (bot,
+# extension, server, daemon) against the pod of `just run`: fifteen
+# tasks and one chain of five steps on the fixture site, with gemma4
+# and qwen4. Talks to real models: BUDGET is the most model requests
+# per model; tasks that no longer fit are not started and are named.
+browser-accept runs="1" budget="120" tasks="all" models="gemma4,qwen4":
+    ASSISTANTS_URL=http://127.0.0.1:{{PORT}} ASSISTANTS_TOKEN={{DEV_TOKEN}} \
+        FIXTURE_URL=http://127.0.0.1:8701 FIXTURE_CONTROL=http://127.0.0.1:18701 \
+        go test -count=1 -tags e2e -timeout 90m -v -run TestBrowserAcceptance ./e2e/browsertasks/ \
+        -runs {{runs}} -budget {{budget}} -tasks {{tasks}} -models {{models}}
 
 # Stop the pod and delete its volumes (bots, chats, memory).
 clean: stop
     -podman volume rm assistants-dev-home assistants-dev-config assistants-dev-run assistants-dev-temp
+    -podman network rm {{DEV_NET}}
 
 # Unit tests, the web type check, the chart tests and helm lint. The
 # logo is embedded in two places (go:embed cannot reach assets/); cmp
@@ -63,6 +152,8 @@ test: web
     go vet -tags e2e ./...
     go test ./...
     node --test web/test/*_test.mjs
+    # The bots' extensions' pure logic (Node 22.18+ runs TypeScript as it is).
+    node --test agent/pi/extensions/*.test.ts agent/pi/extensions/mac-studio-sim/*.test.ts
     python3 -m unittest -q tests/chart_test.py
     helm lint deploy/helm/assistants
 
@@ -71,10 +162,22 @@ test: web
 e2e-local:
     ASSISTANTS_URL=http://127.0.0.1:{{PORT}} ASSISTANTS_TOKEN={{DEV_TOKEN}} go test -count=1 -tags e2e -timeout 20m ./e2e/
 
+# The runner's tests (internal/runner) inside the image, started as the
+# pod starts the agent container: uid 0 with SETUID and SETGID only.
+# `just test` runs the same tests without privileges, where nothing can
+# switch users; only this run has real bots under real uids, tries one
+# against the other, and migrates an old home.
+runner-test:
+    CGO_ENABLED=0 go test -c -o bin/runner.test ./internal/runner
+    podman run --rm {{AGENT_LIMITS}} -v ./bin/runner.test:/runner.test:ro,z {{IMAGE}} \
+        tini -- /runner.test -test.count=1 -test.v
+
 # The security checks against the local pod: what a bot's bash can and
-# cannot reach.
-e2e-security:
-    ASSISTANTS_URL=http://127.0.0.1:{{PORT}} ASSISTANTS_TOKEN={{DEV_TOKEN}} go test -count=1 -tags e2e -timeout 20m -run Security ./e2e/
+# cannot reach, also of another bot. The runner's privileged tests first.
+e2e-security: runner-test
+    ASSISTANTS_URL=http://127.0.0.1:{{PORT}} ASSISTANTS_TOKEN={{DEV_TOKEN}} E2E_BROWSER_TOKEN={{BROWSER_DEV_TOKEN}} \
+        E2E_LOGS="podman logs assistants-dev-server; podman logs assistants-browser-dev-browserd" \
+        go test -count=1 -tags e2e -timeout 20m -run Security ./e2e/
 
 # Browser check of the web UI against the local pod (headless Chrome).
 e2e-web:

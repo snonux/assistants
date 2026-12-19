@@ -1,0 +1,8 @@
+navigation: [1] Home | [2] News | [3] Article | [4] About us | [5] Reports | [6] Write to us
+# Newsletter
+## Sign up
+[7] textbox "Your name" (empty)
+[8] textbox "Your email" (empty)
+[9] checkbox "Weekly digest" (not checked)
+[10] button "Subscribe"
+footer: [11] Imprint | [12] Privacy | [13] Terms | [14] Jobs

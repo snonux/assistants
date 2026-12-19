@@ -22,9 +22,15 @@ type Client struct {
 type Proc struct {
 	conn *net.UnixConn
 	io.Reader
+	// UID is the Linux user the runner says this pi runs as; 0 when it
+	// says nothing (a runner without bot users).
+	UID int
 }
 
 func (p *Proc) Write(b []byte) (int, error) { return p.conn.Write(b) }
+
+// RunsAs returns UID: the Linux user of this pi, 0 when not told.
+func (p *Proc) RunsAs() int { return p.UID }
 
 // Close closes only the write half: pi's last output and the runner's
 // exit record can still be read. Kill drops the connection.
@@ -53,19 +59,19 @@ func (c *Client) dial(req *Request) (*net.UnixConn, *bufio.Reader, error) {
 // readReply reads the runner's one-line answer. ReadSlice, not
 // ReadBytes: the runner is in the agent container, and a reply without
 // an end must fail when the buffer is full instead of filling memory.
-func readReply(br *bufio.Reader) error {
+func readReply(br *bufio.Reader) (*Reply, error) {
 	line, err := br.ReadSlice('\n')
 	if err != nil {
-		return fmt.Errorf("runner: no reply: %w", err)
+		return nil, fmt.Errorf("runner: no reply: %w", err)
 	}
 	var r Reply
 	if err := json.Unmarshal(line, &r); err != nil {
-		return err
+		return nil, err
 	}
 	if !r.OK {
-		return errors.New("runner: " + r.Error)
+		return nil, errors.New("runner: " + r.Error)
 	}
-	return nil
+	return &r, nil
 }
 
 // spawnTimeout is how long the runner may take to start pi.
@@ -83,23 +89,40 @@ func (c *Client) Spawn(sp *Spawn) (*Proc, error) {
 	// A runner that takes the request and never answers must not hold
 	// the caller for ever.
 	_ = conn.SetReadDeadline(time.Now().Add(spawnTimeout))
-	if err := readReply(br); err != nil {
+	r, err := readReply(br)
+	if err != nil {
 		conn.Close()
 		return nil, err
 	}
 	_ = conn.SetReadDeadline(time.Time{}) // pi's stream has no deadline
-	return &Proc{conn: conn, Reader: br}, nil
+	return &Proc{conn: conn, Reader: br, UID: r.UID}, nil
 }
 
 func (c *Client) do(req *Request, body []byte) error {
+	_, err := c.ask(req, body)
+	return err
+}
+
+// BotUsers asks the runner whether every bot runs under a Linux user
+// of its own. It is what the runner says of itself: for the operator
+// to see, not a thing to rely on.
+func (c *Client) BotUsers() (bool, error) {
+	r, err := c.ask(&Request{Op: "info"}, nil)
+	if err != nil {
+		return false, err
+	}
+	return r.BotUsers, nil
+}
+
+func (c *Client) ask(req *Request, body []byte) (*Reply, error) {
 	conn, br, err := c.dial(req)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer conn.Close()
 	if body != nil {
 		if _, err := io.Copy(conn, bytes.NewReader(body)); err != nil {
-			return err
+			return nil, err
 		}
 	}
 	_ = conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
@@ -140,6 +163,12 @@ func (c *Client) WipeTemp() error { return c.do(&Request{Op: "temp_wipe"}, nil) 
 type TempHome struct {
 	c    *Client
 	chat string
+}
+
+// TempBegin has the runner make the scratch directory of a temporary
+// chat, as its bot's: files are written there only after this.
+func (c *Client) TempBegin(botID, chatID string) error {
+	return c.do(&Request{Op: "temp_begin", Temp: chatID, Bot: botID}, nil)
 }
 
 // Temp returns the scratch of a temporary chat.

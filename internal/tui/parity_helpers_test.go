@@ -26,13 +26,17 @@ type fakeAdmin struct {
 	upload    *client.Upload
 	uploadErr error
 	botsErr   error
-	failWith  error // the next admin call fails with it
+	failWith  error  // the next admin call fails with it
+	failOn    string // when set: only a call that starts so fails with failWith
 }
 
 func (b *fakeBackend) call(s string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.calls = append(b.calls, s)
+	if b.failOn != "" && !strings.HasPrefix(s, b.failOn) {
+		return nil
+	}
 	err := b.failWith
 	b.failWith = nil
 	return err
@@ -61,7 +65,28 @@ func (b *fakeBackend) RenameChat(bot, chat, name string) error {
 }
 
 func (b *fakeBackend) CreateBot(bot bots.Bot) (*bots.Bot, error) {
+	b.mu.Lock()
+	b.madeBots = append(b.madeBots, bot)
+	b.mu.Unlock()
 	return &bots.Bot{ID: "b9", Name: bot.Name}, b.call("create " + bot.Name)
+}
+
+func (b *fakeBackend) DraftAvatarPrompt(name, role, persona string) (string, error) {
+	return "A profile picture for a personal assistant called \"" + name + "\".", b.call("draft prompt " + name)
+}
+
+func (b *fakeBackend) GenerateDraftAvatar(prompt string) (string, error) {
+	if err := b.call("draft generate"); err != nil {
+		return "", err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.avatarPrompts = append(b.avatarPrompts, prompt)
+	return "dv" + itoa(len(b.avatarPrompts)), nil
+}
+
+func (b *fakeBackend) DraftAvatarPreview(preview string) ([]byte, error) {
+	return []byte("\x89PNG draft " + preview), b.call("draft preview " + preview)
 }
 
 func (b *fakeBackend) PatchBot(id string, fields map[string]any) (*bots.Bot, error) {
@@ -95,6 +120,14 @@ func (b *fakeBackend) PatchBot(id string, fields map[string]any) (*bots.Bot, err
 				bot.DisabledTools = v.([]string)
 			case "accent":
 				bot.Accent = v.(string)
+			case "browser":
+				bot.Browser = v.(bool)
+			case "browser_submit":
+				bot.BrowserSubmit = v.(string)
+			case "browser_domains":
+				bot.BrowserDomains = v.([]string)
+			case "vault":
+				bot.Vault = v.([]string)
 			}
 		}
 		out = *bot
@@ -222,6 +255,7 @@ type fakeLevel3 struct {
 	timezone     string
 	schedUpdates []map[string]any
 	schedMade    []client.NewSchedule
+	schedRuns    []client.ScheduleRun // what ScheduleRuns answers
 	// runsLeft: how many more list answers show a started run as running.
 	runsLeft      int
 	avatarPrompts []string // what GenerateAvatar was asked for
@@ -264,7 +298,7 @@ func (b *fakeBackend) CreateSchedule(bot string, s client.NewSchedule) (*client.
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.schedMade = append(b.schedMade, s)
-	made := client.Schedule{ID: "s9", Bot: bot, Title: s.Title, Prompt: s.Prompt, Rule: s.Rule, Summary: "Daily at " + s.Rule.Time, Keep: s.Keep, Enabled: s.Enabled == nil || *s.Enabled}
+	made := client.Schedule{ID: "s9", Bot: bot, Title: s.Title, Prompt: s.Prompt, Rule: s.Rule, Summary: "Daily at " + s.Rule.Time, Keep: s.Keep, Enabled: s.Enabled == nil || *s.Enabled, Model: s.Model}
 	b.schedules = append(b.schedules, made)
 	return &made, nil
 }
@@ -286,6 +320,9 @@ func (b *fakeBackend) UpdateSchedule(bot, id string, fields map[string]any) (*cl
 		}
 		if v, ok := fields["title"].(string); ok {
 			s.Title = v
+		}
+		if v, ok := fields["model"].(string); ok {
+			s.Model = v
 		}
 		if v, ok := fields["prompt"].(string); ok {
 			s.Prompt = v
@@ -314,6 +351,10 @@ func (b *fakeBackend) DeleteSchedule(bot, id string) error {
 		}
 	}
 	return nil
+}
+
+func (b *fakeBackend) ScheduleRuns(bot, id string) ([]client.ScheduleRun, error) {
+	return b.schedRuns, b.call("schedule runs " + id)
 }
 
 func (b *fakeBackend) RunSchedule(bot, id string) (*client.Schedule, error) {

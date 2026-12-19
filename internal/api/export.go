@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/snonux/assistants/internal/bots"
 	"github.com/snonux/assistants/internal/sessions"
 )
 
@@ -31,7 +32,7 @@ func (s *Server) exportChat(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	text := s.markdown(sess, bot.Name, r.URL.Query().Get("tools") == "1")
+	text := s.markdown(sess, bot, r.URL.Query().Get("tools") == "1")
 	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", exportName(sess.Name)+".md"))
 	_, _ = w.Write([]byte(text))
@@ -60,14 +61,15 @@ func exportName(name string) string {
 
 // markdown writes the chat: a title, the date, then every message
 // under a heading that says who wrote it.
-func (s *Server) markdown(sess *sessions.Session, botName string, tools bool) string {
+func (s *Server) markdown(sess *sessions.Session, bot *bots.Bot, tools bool) string {
+	botName := bot.Name
 	names := s.modelNames()
 	var b strings.Builder
 	title := sess.Name
 	if title == "" {
 		title = "Chat with " + botName
 	}
-	fmt.Fprintf(&b, "# %s\n\n%s · %s\n", oneLine(title), sess.Created.UTC().Format("2 January 2006"), oneLine(botName))
+	fmt.Fprintf(&b, "# %s\n\n%s · %s\n", oneLine(title), sess.Created.UTC().Format("2 January 2006"), oneLine(bots.Label(bot.Name, bot.Role)))
 	for _, e := range sess.Entries {
 		switch {
 		case e.Type == "compaction":

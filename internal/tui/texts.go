@@ -63,6 +63,10 @@ func toolPhase(name string) string {
 		return "Making a picture…"
 	case "research_note":
 		return "Taking a note…"
+	case "browser":
+		// The tool's own status line ("Browser: opening example.org…")
+		// takes this place while it is set.
+		return "Using the browser…"
 	}
 	return "Working…"
 }

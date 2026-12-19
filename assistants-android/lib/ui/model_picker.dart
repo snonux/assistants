@@ -56,6 +56,14 @@ class ModelTile extends StatelessWidget {
       leading: Icon(selected ? Icons.radio_button_checked : Icons.radio_button_unchecked),
       title: Text(m.label),
       subtitle: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        // Where it is hosted, in the row itself: what one asks before
+        // picking. The server's words; the icon tells cloud from local.
+        if (m.where.isNotEmpty)
+          Row(children: [
+            Icon(m.hostKind == 'local' ? Icons.computer_outlined : Icons.cloud_outlined, size: 14),
+            const SizedBox(width: 4),
+            Flexible(child: Text(m.where)),
+          ]),
         Text(m.available ? m.id : '${m.id} · ${m.reason.isEmpty ? 'not available' : m.reason}'),
         Wrap(spacing: 4, children: [for (final b in badges(m)) _Badge(b)]),
       ]),
@@ -67,7 +75,7 @@ class ModelTile extends StatelessWidget {
   static List<String> badges(ModelInfo m) => [
         m.vision ? 'sees images' : 'text only',
         if (m.webBuiltin) 'web built in',
-        if (m.simulated) 'simulated Mac, slow',
+        if (m.simulated) 'slow on purpose',
       ];
 }
 

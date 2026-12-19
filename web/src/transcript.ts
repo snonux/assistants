@@ -5,6 +5,7 @@
 // watched happen.
 
 import type { Attachment, Block, Entry, Message, Stats } from "./api.js";
+import { browserAction } from "./confirm.js";
 import { COMPACTED, thinkingNote } from "./texts.js";
 
 export interface ToolCall {
@@ -452,10 +453,17 @@ export function carryOver(items: Item[], prefix: string, label: string): Item[] 
 // when exactly one has that id; a model that is gone shows its bare id.
 export function modelLabel(item: Item, models: { id: string; name: string }[]): string {
 	if (!item.model) return "";
+	return modelOf(item, models)?.name || item.model;
+}
+
+// modelOf finds the model that gave an answer in the picker's list, by
+// the rule above; undefined when the list does not have it.
+export function modelOf<M extends { id: string }>(item: Item, models: M[]): M | undefined {
+	if (!item.model) return undefined;
 	const exact = models.find((m) => m.id === `${item.provider ?? ""}/${item.model}`);
-	if (exact) return exact.name || item.model;
+	if (exact) return exact;
 	const same = models.filter((m) => m.id.endsWith(`/${item.model}`));
-	return same.length === 1 && same[0]!.name ? same[0]!.name : item.model;
+	return same.length === 1 ? same[0] : undefined;
 }
 
 // answerFigures sums an answer's requests up to what its foot shows.
@@ -599,6 +607,10 @@ export function toolLabel(call: ToolCall): ToolLabel {
 			return { verb: call.state === "error" ? "Made no picture" : "Made a picture", detail: str(a.prompt), group: "picture" };
 		case "research_note":
 			return { verb: "Took a note", detail: str(a.text), group: "note" };
+		case "browser":
+			// What it did, as a person would say it; the page it got back
+			// is the folded result.
+			return { verb: "Browser", detail: browserAction(a), group: "browser" };
 		case "grep":
 		case "find":
 		case "ls":
@@ -623,6 +635,7 @@ export function summarise(calls: ToolCall[]): string {
 	if (n("file")) parts.push(`used ${n("file")} file${n("file") > 1 ? "s" : ""}`);
 	if (n("command")) parts.push(`ran ${n("command")} command${n("command") > 1 ? "s" : ""}`);
 	if (n("picture")) parts.push(n("picture") > 1 ? `made ${n("picture")} pictures` : "made a picture");
+	if (n("browser")) parts.push(n("browser") > 1 ? `used the browser ${n("browser")} times` : "used the browser");
 	if (n("note")) parts.push(`took ${n("note")} note${n("note") > 1 ? "s" : ""}`);
 	if (n("other")) parts.push(`used ${n("other")} tool${n("other") > 1 ? "s" : ""}`);
 	const line = parts.join(" · ");

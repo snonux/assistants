@@ -5,6 +5,9 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import {
 	aspectOf,
+	browserArgs,
+	browserSchema,
+	browserStatus,
 	dateStamp,
 	deepQuestion,
 	DEEP_WEB_CAP,
@@ -21,6 +24,7 @@ import {
 	sourceLimit,
 	strayCitations,
 	WEB_CAP,
+	whoLine,
 } from "./assistants-lib.ts";
 
 test("slug: short, ASCII, never empty", () => {
@@ -280,4 +284,45 @@ test("a model that will not read gets its report after three refusals, with the 
 	for (let i = 0; i < 3; i++) assert.ok(run.reportRefusal());
 	assert.equal(run.reportRefusal(), null);
 	assert.match(run.withSources("# R"), /## Sources\n\nNo sources could be read\./);
+});
+
+test("the bot is told its name, and its role when it has one", () => {
+	assert.equal(whoLine("Ada", ""), "Your name is Ada.");
+	assert.equal(whoLine("Ada", undefined), "Your name is Ada.");
+	assert.equal(whoLine("Dr. Lagos", " Nutritionist "), "Your name is Dr. Lagos. You are the user's Nutritionist.");
+	assert.equal(whoLine("", ""), "");
+	assert.equal(whoLine("Ada", "line\nbreak"), "Your name is Ada.");
+	assert.equal(whoLine("Ada", "x".repeat(81)), "Your name is Ada.");
+});
+
+// The schema is the contract the small models were tested with
+// (e2e/browsertasks): its actions and arguments, and nothing about the
+// vault for a bot without saved logins.
+test("browser: the schema", () => {
+	const plain = browserSchema(false) as { properties: Record<string, { enum?: string[]; type?: unknown }>; required: string[] };
+	assert.deepEqual(plain.properties.action.enum, ["open", "read", "outline", "find", "click", "fill", "back", "screenshot"]);
+	assert.deepEqual(Object.keys(plain.properties), ["action", "url", "ref", "text", "fields"]);
+	assert.deepEqual(plain.properties.ref.type, ["integer", "string"]);
+	assert.deepEqual(plain.required, ["action"]);
+	assert.ok(!JSON.stringify(plain).includes("login"));
+	const vault = browserSchema(true) as typeof plain;
+	assert.equal(vault.properties.action.enum?.at(-1), "login");
+	assert.ok("login" in vault.properties);
+});
+
+test("browser: arguments pass as written, but for the two shapes of fields pi would refuse", () => {
+	const plain = { action: "fill", fields: { Name: "Ada", Copy: true }, ref: 7, extra: [1] };
+	assert.deepEqual(browserArgs(plain), plain);
+	assert.deepEqual(browserArgs({ action: " Fill ", fields: '{"Name":"Ada"}' }), { action: "fill", fields: { Name: "Ada" } });
+	assert.deepEqual(browserArgs({ action: "fill", fields: [{ Name: "Ada" }, { Email: "a@b.c" }] }), { action: "fill", fields: { Name: "Ada", Email: "a@b.c" } });
+	assert.deepEqual(browserArgs({ action: "fill", fields: "Name: Ada" }), { action: "fill" });
+	assert.equal(browserArgs("open"), "open");
+});
+
+test("browser: the status line says what is being done, briefly", () => {
+	assert.equal(browserStatus({ action: "open", url: "https://www.example.org/a/very/long/path?x=1" }), "Browser: opening example.org…");
+	assert.equal(browserStatus({ action: "click", ref: 7 }), "Browser: clicking 7…");
+	assert.equal(browserStatus({ action: "login", login: "Gazette" }), "Browser: signing in with a saved login…");
+	assert.equal(browserStatus({ action: "dance" }), "Browser: working…");
+	assert.ok(browserStatus({ action: "click", ref: "x".repeat(200) }).length < 70);
 });

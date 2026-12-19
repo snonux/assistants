@@ -313,19 +313,44 @@ func (m *Model) saveKeys(name string) tea.Cmd {
 	}
 }
 
-// keysCommand is /keys [standard|vi|helix]. The choice applies at once
+// keysCommand is /keys [standard|vi|helix]; without a word, the list
+// of them. The choice applies at once
 // and is saved on the server; if that fails it still holds for this
 // run, and a notice says so.
 func (m *Model) keysCommand(arg string) tea.Cmd {
 	switch arg {
 	case "":
-		return m.setNotify("editor keys: "+m.keysName()+" (/keys standard|vi|helix)", 5*time.Second)
+		m.pickKeys()
+		return nil
 	case "standard", "vi", "helix":
 		m.setKeys(arg)
 		m.keysChosen = true
 		return tea.Batch(m.setNotify("editor keys: "+arg, 4*time.Second), m.saveKeys(arg))
 	}
 	return m.setNotify("usage: /keys standard|vi|helix", 4*time.Second)
+}
+
+// pickKeys is /keys without a word: the three key sets, the one in use
+// marked.
+func (m *Model) pickKeys() {
+	items := []pickItem{
+		{label: "standard", desc: "the keys of the message box as they are"},
+		{label: "vi", desc: "normal and insert mode, as in Vim"},
+		{label: "helix", desc: "selection first, as in Helix"},
+	}
+	sel := 0
+	for i := range items {
+		items[i].value = items[i].label
+		if items[i].label == m.keysName() {
+			items[i].mark, sel = true, i
+		}
+	}
+	m.openPicker(&picker{title: "Editor keys", items: items, sel: sel,
+		hint: "editor keys: " + m.keysName() + " · Enter sets them, for all your clients · Esc",
+		onPick: func(it pickItem) tea.Cmd {
+			m.closeOverlay()
+			return m.keysCommand(it.value)
+		}})
 }
 
 // modeIndicator is the status line's mode text, empty for standard keys.

@@ -3,7 +3,8 @@
 // the words of the list. Without a DOM, so that node can test it; the
 // page is schedpage.ts. The contract is "Schedules" in docs/API.md.
 
-import type { Rule, Schedule, ScheduleFields } from "./api.js";
+import type { Model, Rule, Schedule, ScheduleFields, ScheduleRun } from "./api.js";
+import { modelAndHost } from "./texts.js";
 
 // The days of a "weekdays" rule, in the server's spelling, with the
 // labels of their chips.
@@ -100,14 +101,86 @@ export function sameRule(rule: Rule, form: RuleForm, zone: string): boolean {
 }
 
 // changedFields is the body of a PUT: only what the editor changed.
-export function changedFields(old: Schedule, now: { title: string; prompt: string; form: RuleForm; keep: number; enabled: boolean }, zone: string): ScheduleFields {
+// model, when given, is the picker's value ("" for the bot's default);
+// it is absent where the server is too old to have one, and then
+// nothing is sent.
+export function changedFields(old: Schedule, now: { title: string; prompt: string; form: RuleForm; keep: number; enabled: boolean; model?: string }, zone: string): ScheduleFields {
 	const out: ScheduleFields = {};
 	if (now.title !== (old.title ?? "")) out.title = now.title;
 	if (now.prompt !== old.prompt) out.prompt = now.prompt;
 	if (!sameRule(old.rule, now.form, zone)) out.rule = ruleOf(now.form);
 	if (now.keep !== old.keep) out.keep = now.keep;
 	if (now.enabled !== old.enabled) out.enabled = now.enabled;
+	if (now.model !== undefined && now.model !== (old.model ?? "")) out.model = now.model;
 	return out;
+}
+
+// --- the model of a task (API level 5) ---
+
+// modelName is a model as a person knows it: its name in the server's
+// list, or its id when the list does not have it (any more).
+export function modelName(models: Model[], id: string): string {
+	return models.find((m) => m.id === id)?.name ?? id;
+}
+
+// ModelOption is one entry of a task's model picker.
+export interface ModelOption { value: string; label: string; disabled: boolean }
+
+// modelOptions are the entries of the picker. The first is the bot's
+// default, worded with the model the bot has now: that is what a task
+// without a model runs with, whatever the bot is given later. A model
+// without a key cannot be chosen and says why; a task's own model that
+// left the list stays in it, marked, so that opening the editor and
+// saving does not change it unnoticed.
+export function modelOptions(models: Model[], botModel: string, current: string): ModelOption[] {
+	const out: ModelOption[] = [{ value: "", label: botModel ? `Bot's default (currently ${modelName(models, botModel)})` : "Bot's default", disabled: false }];
+	for (const m of models) out.push({ value: m.id, label: m.available ? modelAndHost(m, true) : `${modelAndHost(m, true)}: ${m.reason || "not available"}`, disabled: !m.available && m.id !== current });
+	if (current && !models.some((m) => m.id === current)) out.push({ value: current, label: `${current} (no longer available)`, disabled: false });
+	return out;
+}
+
+// NO_TASK_MODEL says why the picker is not offered on an older server:
+// it would take the task and drop the model without a word.
+export const NO_TASK_MODEL = "This server is too old to choose a model for a task: it runs with the bot's model. Update the server to choose one.";
+
+// --- the overview and the past runs ---
+
+// taskCommand reads what was typed into the message box: /tasks (also
+// /scheduled and /cron) opens the tasks of the chat's bot, "/tasks all"
+// those of all bots. null: something else, which is the bot's to read.
+export function taskCommand(text: string): { all: boolean } | null {
+	const m = /^\/(tasks|scheduled|cron)(?:\s+(\S+))?$/i.exec(text.trim());
+	if (!m) return null;
+	if (m[2] && m[2].toLowerCase() !== "all") return null;
+	return { all: !!m[2] };
+}
+
+// tasksHash is the address of the overview. From a bot, "all" keeps
+// the bot in the address, so that the page can offer the way back.
+export function tasksHash(bot: string | undefined, all: boolean): string {
+	if (!bot) return "#/schedules";
+	return all ? `#/schedules/${bot}` : `#/b/${bot}/schedules`;
+}
+
+// durationText: how long a run took, "41 s", "2 min 5 s", "1 h 3 min";
+// "" when the server did not say when it ended.
+export function durationText(run: { at: string; finished?: string }): string {
+	if (!run.finished) return "";
+	const s = Math.round((Date.parse(run.finished) - Date.parse(run.at)) / 1000);
+	if (!(s >= 0)) return "";
+	if (s < 60) return `${s} s`;
+	if (s < 3600) return `${Math.floor(s / 60)} min ${s % 60} s`;
+	return `${Math.floor(s / 3600)} h ${Math.floor((s % 3600) / 60)} min`;
+}
+
+// runLine is one past run in words: "Fri 19 Dec, 07:30: worked · Kimi
+// K3 · 41 s". Why it did not work is the server's sentence, beside it.
+export function runLine(run: ScheduleRun, models: Model[], zone: string, locale?: string): string {
+	const parts = [`${whenText(run.at, zone, locale)}: ${STATUS[run.status] ?? run.status}`];
+	if (run.model) parts.push(modelName(models, run.model));
+	const took = durationText(run);
+	if (took) parts.push(took);
+	return parts.join(" · ");
 }
 
 // scheduleName is what a task is called in a list and in the line of

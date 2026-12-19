@@ -5,6 +5,7 @@ import '../models/bot.dart';
 import '../platform/share_intake.dart';
 import '../state/providers.dart';
 import 'auth_image.dart';
+import 'bot_tile.dart';
 import 'navigation.dart';
 
 /// Content shared from another app: pick the bot (recent first) and
@@ -61,7 +62,7 @@ class _ShareSheet extends ConsumerWidget {
 
   Widget _tile(BuildContext context, Bot b) => ListTile(
         leading: BotAvatar(b),
-        title: Text(b.name),
+        title: BotName(b), // with its role, as everywhere
         subtitle: Wrap(spacing: 8, children: [
           TextButton(onPressed: () => _open(context, b, continueLast: false), child: const Text('New chat')),
           if (b.lastChat.isNotEmpty)

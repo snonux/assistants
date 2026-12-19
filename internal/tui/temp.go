@@ -72,6 +72,15 @@ func (m *Model) needLevel4() tea.Cmd {
 	return nil
 }
 
+// needLevel5 refuses what came with assistants 0.4.4: a picture from a
+// prompt before the bot exists.
+func (m *Model) needLevel5() tea.Cmd {
+	if m.info != nil && !m.info.Supports(5) {
+		return m.setNotify(capital(client.ErrTooOld5.Error())+".", 2*noticeTime)
+	}
+	return nil
+}
+
 // tempCommand is /temp (and Ctrl-T in the switcher): a new temporary
 // chat with the bot, made on the server at once. With one still open
 // behind another chat it goes back to that one instead: this screen

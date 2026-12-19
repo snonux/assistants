@@ -1,0 +1,9 @@
+navigation: [1] Home | [2] News | [3] Article | [4] About us | [5] Reports | [6] Write to us
+# Write to us
+[7] textbox "Name" (empty) (required)
+[8] textbox "Email" (empty) (required)
+[9] select "Topic" = "Please choose" options: Please choose, Subscription, Letter to the editor, Advertising
+[10] textbox "Message" (empty) (multi-line)
+[11] checkbox "Send me a copy" (not checked)
+[12] button "Send message"
+footer: [13] Imprint | [14] Privacy | [15] Terms | [16] Jobs

@@ -2,6 +2,12 @@
 /// prompt (docs/API.md, "Pictures"). The prompt box starts with the
 /// server's suggestion; Generate makes a preview (one of the day's
 /// pictures each time), Use makes it the avatar.
+///
+/// The sheet is the same for a bot that exists and for one that is
+/// being created (the "New bot" screen, API level 5). For the latter
+/// the prompt is suggested from the name and persona of the form, the
+/// preview belongs to no bot, and Use hands the picture back to the
+/// form, which sends it once the bot is created.
 library;
 
 import 'dart:async';
@@ -17,26 +23,33 @@ import '../state/providers.dart';
 /// Longest prompt the server takes.
 const avatarPromptLimit = 4000;
 
-/// What "Use" answers: the bot with its new `avatar_version`, and the
-/// picture, so the editor shows it without another request.
+/// What "Use" answers: the picture, so the editor shows it without
+/// another request, and for a bot that exists the bot with its new
+/// `avatar_version` (null for a bot that is being created: nothing is
+/// stored yet).
 class GeneratedAvatar {
   const GeneratedAvatar(this.bot, this.png);
-  final Bot bot;
+  final Bot? bot;
   final Uint8List png;
 }
 
-/// Opens the sheet for [bot] (one that exists on the server); null when
-/// it was closed without "Use".
-Future<GeneratedAvatar?> generateAvatar(BuildContext context, Bot bot) => showModalBottomSheet<GeneratedAvatar>(
+/// Opens the sheet; null when it was closed without "Use". [bot] is
+/// the bot as the editor has it; [exists] says whether the server
+/// knows it, or it is the form of a new bot.
+Future<GeneratedAvatar?> generateAvatar(BuildContext context, Bot bot, {bool exists = true}) =>
+    showModalBottomSheet<GeneratedAvatar>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => AvatarGenerateSheet(bot: bot),
+      builder: (_) => AvatarGenerateSheet(bot: bot, exists: exists),
     );
 
 class AvatarGenerateSheet extends ConsumerStatefulWidget {
-  const AvatarGenerateSheet({super.key, required this.bot});
+  const AvatarGenerateSheet({super.key, required this.bot, this.exists = true});
   final Bot bot;
+
+  /// False for a bot that is being created.
+  final bool exists;
 
   @override
   ConsumerState<AvatarGenerateSheet> createState() => _AvatarGenerateSheetState();
@@ -68,7 +81,9 @@ class _AvatarGenerateSheetState extends ConsumerState<AvatarGenerateSheet> {
   /// failure leaves the box empty: the person writes their own.
   Future<void> _suggest() async {
     try {
-      final text = await _api.avatarPrompt(_bot);
+      final text = widget.exists
+          ? await _api.avatarPrompt(_bot)
+          : await _api.draftAvatarPrompt(widget.bot.name, widget.bot.persona, role: widget.bot.role);
       if (mounted && _prompt.text.isEmpty) setState(() => _prompt.text = text);
     } on ApiException {
       // Nothing to prefill.
@@ -86,8 +101,9 @@ class _AvatarGenerateSheetState extends ConsumerState<AvatarGenerateSheet> {
       _error = '';
     });
     try {
-      final id = await _api.generateAvatar(_bot, prompt);
-      final png = Uint8List.fromList(await _api.bytes(_api.avatarPreviewPath(_bot, id)));
+      final id = widget.exists ? await _api.generateAvatar(_bot, prompt) : await _api.generateDraftAvatar(prompt);
+      final path = widget.exists ? _api.avatarPreviewPath(_bot, id) : _api.draftAvatarPreviewPath(id);
+      final png = Uint8List.fromList(await _api.bytes(path));
       if (mounted) {
         setState(() {
           _preview = id;
@@ -104,10 +120,13 @@ class _AvatarGenerateSheetState extends ConsumerState<AvatarGenerateSheet> {
   }
 
   /// Stores the preview as the avatar. The server keeps previews for a
-  /// quarter of an hour: one that is gone (404) is made again.
+  /// quarter of an hour: one that is gone (404) is made again. For a
+  /// bot that is being created there is nothing to store it on: the
+  /// picture goes back to the form as it is.
   Future<void> _use() async {
     final png = _picture;
     if (png == null) return;
+    if (!widget.exists) return Navigator.of(context).pop(GeneratedAvatar(null, png));
     setState(() {
       _busy = true;
       _error = '';

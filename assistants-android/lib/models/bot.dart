@@ -1,4 +1,7 @@
 import 'json.dart';
+import 'label.dart';
+
+export 'label.dart';
 
 /// The thinking levels a reasoning model accepts, in order.
 const thinkingLevels = ['off', 'minimal', 'low', 'medium', 'high'];
@@ -43,6 +46,39 @@ ToolPreset? presetOf(List<String> disabled) {
   return null;
 }
 
+/// `browser_submit` of a bot (docs/API.md, "Browser and vault").
+const submitAsk = 'ask';
+const submitAllowDomains = 'allow-domains';
+const submitAllowAll = 'allow-all';
+
+/// The submit policies as the form names them, in the order of caution.
+const submitLabels = {
+  submitAsk: 'Ask every time',
+  submitAllowDomains: 'Allow the listed domains',
+  submitAllowAll: 'Allow everything',
+};
+
+/// Said under "Allow everything", plainly.
+const allowAllWarning = 'The bot may send anything it typed to any site without asking.';
+
+/// At most this many hosts in `browser_domains` (the server's bound).
+const maxBrowserDomains = 50;
+
+/// The skills the switches of the form imply: the server gives `browse`
+/// with the browser and `vault` with a saved login, so the list of
+/// skills does not offer them a second time.
+const impliedSkills = {'browse', 'vault'};
+
+/// A typed host for `browser_domains`, as the server takes it: lower
+/// case, and what was pasted as an address cut down to its host. Null
+/// for what is no host name (a wildcard, a space, nothing).
+String? cleanDomain(String typed) {
+  var d = typed.trim().toLowerCase();
+  d = d.replaceFirst(RegExp(r'^[a-z]+://'), '');
+  d = d.split(RegExp(r'[/?#]')).first;
+  return RegExp(r'^[a-z0-9]([a-z0-9.-]{0,251}[a-z0-9])?$').hasMatch(d) ? d : null;
+}
+
 /// The accent colours to choose from, and the first as a new bot's: the
 /// web UI's palette, so the same swatch is selected in both.
 const accentChoices = ['#4f6bed', '#0e9f8e', '#d9480f', '#b5179e', '#2f9e44', '#e0a100', '#5f3dc4', '#c2255c'];
@@ -59,11 +95,16 @@ class Bot {
   const Bot({
     required this.id,
     required this.name,
+    this.role = '',
     this.persona = '',
     this.model = '',
     this.thinking = 'off',
     this.web = false,
     this.images = false,
+    this.browser = false,
+    this.browserSubmit = submitAsk,
+    this.browserDomains = const [],
+    this.vault = const [],
     this.skills = const [],
     this.disabledTools = const [],
     this.accent = '#5b8def',
@@ -80,7 +121,14 @@ class Bot {
 
   final String id;
   final String name;
+
+  /// What the bot is to its person ("Nutritionist"); empty for none.
+  /// Optional, shown beside the name everywhere (level 5).
+  final String role;
   final String persona;
+
+  /// Name and role in one line: see [botLabel].
+  String get label => botLabel(name, role);
 
   /// "provider/id".
   final String model;
@@ -90,6 +138,21 @@ class Bot {
   /// "May generate pictures": the bot has the tool `generate_image`
   /// (level 3). It only has an effect where the server makes pictures.
   final bool images;
+
+  /// The bot has the `browser` tool (level 6); it only has an effect
+  /// where the server has a browser.
+  final bool browser;
+
+  /// What the browser may send without asking: [submitAsk],
+  /// [submitAllowDomains] or [submitAllowAll].
+  final String browserSubmit;
+
+  /// The hosts [submitAllowDomains] trusts.
+  final List<String> browserDomains;
+
+  /// The ids of the saved logins the bot may use. Ids only: no part
+  /// of a login is ever in a bot's profile.
+  final List<String> vault;
   final List<String> skills;
   final List<String> disabledTools;
 
@@ -124,11 +187,16 @@ class Bot {
   factory Bot.fromJson(Json j) => Bot(
         id: str(j, 'id'),
         name: str(j, 'name'),
+        role: str(j, 'role'),
         persona: str(j, 'persona'),
         model: str(j, 'model'),
         thinking: str(j, 'thinking', 'off'),
         web: flag(j, 'web'),
         images: flag(j, 'images'),
+        browser: flag(j, 'browser'),
+        browserSubmit: str(j, 'browser_submit', submitAsk),
+        browserDomains: strings(j, 'browser_domains'),
+        vault: strings(j, 'vault'),
         skills: strings(j, 'skills'),
         disabledTools: strings(j, 'disabled_tools'),
         accent: str(j, 'accent', '#5b8def'),
@@ -143,14 +211,24 @@ class Bot {
         unread: integer(j, 'unread'),
       );
 
-  /// The editable fields, as POST and PATCH take them.
-  Json toProfile() => {
+  /// The editable fields, as POST and PATCH take them. The role only
+  /// with [withRole] (a server from level 5 on): an older one would
+  /// drop it without a word. The browser's four fields only with
+  /// [withBrowser] (level 6), for the same reason.
+  Json toProfile({bool withRole = false, bool withBrowser = false}) => {
         'name': name,
+        if (withRole) 'role': role,
         'persona': persona,
         'model': model,
         'thinking': thinking,
         'web': web,
         'images': images,
+        if (withBrowser) ...{
+          'browser': browser,
+          'browser_submit': browserSubmit,
+          'browser_domains': browserDomains,
+          'vault': vault,
+        },
         'skills': skills,
         'disabled_tools': disabledTools,
         'accent': accent,
@@ -158,11 +236,16 @@ class Bot {
 
   Bot copyWith({
     String? name,
+    String? role,
     String? persona,
     String? model,
     String? thinking,
     bool? web,
     bool? images,
+    bool? browser,
+    String? browserSubmit,
+    List<String>? browserDomains,
+    List<String>? vault,
     List<String>? skills,
     List<String>? disabledTools,
     String? accent,
@@ -171,11 +254,16 @@ class Bot {
       Bot(
         id: id,
         name: name ?? this.name,
+        role: role ?? this.role,
         persona: persona ?? this.persona,
         model: model ?? this.model,
         thinking: thinking ?? this.thinking,
         web: web ?? this.web,
         images: images ?? this.images,
+        browser: browser ?? this.browser,
+        browserSubmit: browserSubmit ?? this.browserSubmit,
+        browserDomains: browserDomains ?? this.browserDomains,
+        vault: vault ?? this.vault,
         skills: skills ?? this.skills,
         disabledTools: disabledTools ?? this.disabledTools,
         accent: accent ?? this.accent,

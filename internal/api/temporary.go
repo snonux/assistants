@@ -45,6 +45,7 @@ func (s *Server) tempRoutes(mux *http.ServeMux) {
 type tempItem struct {
 	Bot     string    `json:"bot"`
 	BotName string    `json:"bot_name"`
+	BotRole string    `json:"bot_role"` // "" for a bot without a role
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
 	Created time.Time `json:"created"`
@@ -61,7 +62,7 @@ func (s *Server) listTemporary(w http.ResponseWriter, _ *http.Request) {
 			if err != nil {
 				continue // deleted this moment; Temps ends it next time
 			}
-			items = append(items, tempItem{Bot: t.BotID, BotName: b.Name, ID: t.ID, Name: t.Name,
+			items = append(items, tempItem{Bot: t.BotID, BotName: b.Name, BotRole: b.Role, ID: t.ID, Name: t.Name,
 				Created: t.Created, Expires: t.Expires, Running: t.Running})
 		}
 	}

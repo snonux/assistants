@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../chat/confirmations.dart';
 import '../../chat/temporary.dart';
 import '../../models/chat.dart';
 import '../../net/api.dart';
@@ -19,12 +20,31 @@ const searchDebounce = Duration(milliseconds: 300);
 /// How long a deleted chat can be taken back.
 const undoWindow = Duration(seconds: 7);
 
+/// Asks for a chat's name (the list's "Rename" and /rename); null
+/// when cancelled.
+Future<String?> askChatName(BuildContext context, String current) {
+  final c = TextEditingController(text: current);
+  return showDialog<String>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: const Text('Rename chat'),
+      content: TextField(controller: c, autofocus: true),
+      actions: [
+        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+        FilledButton(onPressed: () => Navigator.pop(context, c.text), child: const Text('Rename')),
+      ],
+    ),
+  );
+  // [c] is not disposed: the closing animation still shows the field.
+}
+
 /// A bot's chats: open, rename, delete with undo, and search.
 class ChatListDrawer extends ConsumerStatefulWidget {
   const ChatListDrawer({
     super.key,
     required this.botId,
     this.currentChat,
+    this.query = '',
     required this.onOpen,
     required this.onOpenHit,
     required this.onNew,
@@ -34,6 +54,9 @@ class ChatListDrawer extends ConsumerStatefulWidget {
   });
   final String botId;
   final String? currentChat;
+
+  /// What the search looks for from the start (`/search words`).
+  final String query;
   final void Function(String chatId) onOpen;
 
   /// A search hit: its chat, and the entry of the message to show.
@@ -65,9 +88,22 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
   @override
   void initState() {
     super.initState();
+    if (widget.query.trim().isNotEmpty) {
+      _query.text = widget.query;
+      unawaited(_search(widget.query.trim()));
+    }
     unawaited(_load());
     _temps.addListener(_tempsChanged);
+    _asks.addListener(_asksChanged);
     unawaited(_checkTemporary());
+  }
+
+  /// Which chats wait for an answer to the browser's question; held
+  /// from the start, since dispose() may not ask for it.
+  late final _asks = ref.read(confirmNotesProvider);
+
+  void _asksChanged() {
+    if (mounted) setState(() {});
   }
 
   /// The temporary chats this app holds, in memory only. The row's
@@ -114,6 +150,7 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
   @override
   void dispose() {
     _temps.removeListener(_tempsChanged);
+    _asks.removeListener(_asksChanged);
     _debounce?.cancel();
     _query.dispose();
     super.dispose();
@@ -122,7 +159,10 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
   Future<void> _load() async {
     try {
       final chats = await _api.chats(widget.botId);
-      if (mounted) setState(() => _chats = chats);
+      if (!mounted) return;
+      setState(() => _chats = chats);
+      // Which of the answering chats wait for the person (level 6).
+      if (ref.read(level6Provider)) await ref.read(confirmNotesProvider).check(_api, widget.botId, chats);
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
@@ -150,21 +190,7 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
     await _load();
   }
 
-  Future<String?> _askName(String current) {
-    final c = TextEditingController(text: current);
-    return showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Rename chat'),
-        content: TextField(controller: c, autofocus: true),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, c.text), child: const Text('Rename')),
-        ],
-      ),
-    );
-    // [c] is not disposed: the closing animation still shows the field.
-  }
+  Future<String?> _askName(String current) => askChatName(context, current);
 
   /// Deletes at once (to the server's trash) and offers Undo for
   /// [undoWindow], which restores it. The Undo outlives this drawer (the
@@ -280,7 +306,12 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
             child: ChatTitle(c.title, style: _unread(c) ? const TextStyle(fontWeight: FontWeight.bold) : null),
           ),
         ]),
-        subtitle: Text(c.lastPreview, maxLines: 1, overflow: TextOverflow.ellipsis),
+        // The bot's browser asks something in this chat: said in words,
+        // in place of the preview, since a spinner alone looks like work.
+        subtitle: _waits(c)
+            ? Text(waitingMark,
+                style: TextStyle(color: Theme.of(context).colorScheme.primary, fontWeight: FontWeight.w600))
+            : Text(c.lastPreview, maxLines: 1, overflow: TextOverflow.ellipsis),
         leading: c.running
             ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
             : (_unread(c) ? const UnreadDot() : null),
@@ -299,6 +330,8 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
         ]),
         onTap: () => widget.onOpen(c.id),
       );
+
+  bool _waits(ChatInfo c) => _asks.chatWaits(widget.botId, c.id);
 
   bool _unread(ChatInfo c) => c.unread && c.id != widget.currentChat;
 

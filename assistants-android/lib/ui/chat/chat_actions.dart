@@ -74,8 +74,19 @@ const deepResearchStarter = Starter('Research in depth', '/deepresearch ');
 /// An empty new chat: a greeting, the starters, and the camera.
 class DraftHint extends StatelessWidget {
   const DraftHint(
-      {super.key, required this.botName, required this.onCamera, required this.onStarter, this.deepResearch = false});
+      {super.key,
+      required this.botName,
+      this.botRole = '',
+      required this.onCamera,
+      required this.onStarter,
+      this.deepResearch = false});
   final String botName;
+
+  /// The bot's role, named in the greeting as the web UI does ("Hi, I'm
+  /// Dr. Lagos, your Nutritionist."); empty for a bot without one.
+  final String botRole;
+
+  String get _greeting => botRole.trim().isEmpty ? 'Hi, I\'m $botName.' : 'Hi, I\'m $botName, your ${botRole.trim()}.';
   final VoidCallback onCamera;
   final void Function(Starter) onStarter;
 
@@ -87,7 +98,7 @@ class DraftHint extends StatelessWidget {
         child: SingleChildScrollView(
           padding: const EdgeInsets.all(32),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text('Hi, I\'m $botName.', style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
+            Text(_greeting, style: Theme.of(context).textTheme.titleLarge, textAlign: TextAlign.center),
             const SizedBox(height: 8),
             const Text('Ask me something, send me a photo or a file, or tell me what to remember.',
                 textAlign: TextAlign.center),

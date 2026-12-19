@@ -1,7 +1,8 @@
 // Package runner is the link between the two containers of the pod.
 //
-// assistants-runner runs in the agent container, as the agent's uid, and
-// listens on a unix socket in a volume both containers mount. assistantsd
+// assistants-runner runs in the agent container and listens on a unix
+// socket in a volume both containers mount. It starts every bot under a
+// Linux user of its own (users.go). assistantsd
 // connects and asks for one thing per connection: start a pi process and
 // pipe its stdio, or change a file in the agent's home or in the scratch
 // of a temporary chat. The server never
@@ -24,7 +25,7 @@ import (
 
 // Request is the first line of a connection.
 type Request struct {
-	Op    string `json:"op"` // spawn, write, remove, rename, mkdir, convert, temp_remove, temp_wipe
+	Op    string `json:"op"` // spawn, info, write, remove, rename, mkdir, convert, temp_begin, temp_remove, temp_wipe
 	Spawn *Spawn `json:"spawn,omitempty"`
 	Path  string `json:"path,omitempty"` // relative to the home, or to the scratch of Temp
 	// Temp is the id of a temporary chat: write and convert then work in
@@ -32,6 +33,10 @@ type Request struct {
 	// deletes it. The server names the chat, never a directory: where
 	// the scratch is, is the runner's own setting.
 	Temp string `json:"temp,omitempty"`
+	// Bot, with temp_begin: the bot the temporary chat is of. Its
+	// directory in the scratch is made as that bot's, and what follows
+	// for the chat is done as whoever owns the directory.
+	Bot  string `json:"bot,omitempty"`
 	To   string `json:"to,omitempty"`   // rename and convert target
 	Size int64  `json:"size,omitempty"` // write: bytes that follow the line
 }
@@ -40,6 +45,12 @@ type Request struct {
 type Reply struct {
 	OK    bool   `json:"ok"`
 	Error string `json:"error,omitempty"`
+	// BotUsers: every bot runs under a uid of its own. UID, in the
+	// reply to a spawn, is the one this pi got. The runner is not
+	// believed: the server uses both to tell and to compare, never to
+	// allow something.
+	BotUsers bool `json:"bot_users,omitempty"`
+	UID      int  `json:"uid,omitempty"`
 }
 
 // Exit is the last record of a spawn connection, after pi's own output.
@@ -72,6 +83,16 @@ type Spawn struct {
 	// bot's sessions directory. SessionID is then always the chat's id,
 	// and SessionFile is added when the chat already has a file there.
 	Temp bool `json:"temp,omitempty"`
+	// Browser: the bot gets the `browser` tool. Vault: it may also ask
+	// for a saved login to be filled. Both are what the bot is offered;
+	// what it may do is decided by the server at every call.
+	Browser bool `json:"browser,omitempty"`
+	Vault   bool `json:"vault,omitempty"`
+	// Ticket names this process to the server's tool routes on loopback
+	// (the browser, the other bots' notes), which thereby know the chat
+	// and the bot a call is for. It is made for the agent container and is no secret from it;
+	// it opens nothing but those routes for that one chat.
+	Ticket string `json:"ticket,omitempty"`
 }
 
 var (
@@ -79,6 +100,8 @@ var (
 	fileRE  = regexp.MustCompile(`^[0-9A-Za-z_.-]{1,128}\.jsonl$`)
 	modelRE = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._:/~-]{0,127}$`)
 	nameRE  = regexp.MustCompile(`^[a-z0-9][a-z0-9_-]{0,63}$`)
+	// A ticket ends up in pi's environment: hex and nothing else.
+	ticketRE = regexp.MustCompile(`^[0-9a-f]{32,64}$`)
 )
 
 var thinkingLevels = []string{"", "off", "minimal", "low", "medium", "high", "xhigh", "max"}
@@ -104,6 +127,8 @@ func (s *Spawn) Validate() error {
 		return errors.New("bad thinking level")
 	case s.ResearchSources < 0 || s.ResearchSources > 200:
 		return errors.New("bad research source limit")
+	case s.Ticket != "" && !ticketRE.MatchString(s.Ticket):
+		return errors.New("bad ticket")
 	}
 	for _, n := range append(slices.Clone(s.ExcludeTools), s.Skills...) {
 		if !nameRE.MatchString(n) {

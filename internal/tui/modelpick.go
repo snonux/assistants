@@ -14,17 +14,24 @@ import (
 // no key for is listed with the reason, not hidden: "why is it gone"
 // has no answer on a screen that does not show it.
 
-// modelGroup is who serves a model, as the web UI's list groups them.
-func modelGroup(md client.Model) string {
-	switch {
-	case md.Simulated:
-		return "Simulated Mac Studio (slow)"
-	case md.Provider == "ollama":
-		return "Ollama Cloud"
-	case md.Provider == "openrouter":
-		return "OpenRouter"
+// modelDesc is the line of a model in a list: where it is hosted
+// first (the server's words; what one asks before picking), then what
+// it can do and its id.
+func modelDesc(md client.Model) string {
+	parts := []string{md.Flags(), md.ID}
+	if where := md.Where(); where != "" {
+		parts = append([]string{where}, parts...)
 	}
-	return md.Provider
+	return strings.Join(parts, " · ")
+}
+
+// nameAndHost is a chosen model in one line, with where it is hosted:
+// "gemma4 31B · Ollama". A model the list does not have is its name.
+func (m *Model) nameAndHost(id string) string {
+	if md, ok := m.modelByID(id); ok {
+		return md.NameAndHost()
+	}
+	return m.nameOf(id)
 }
 
 // unavailable is why a model cannot be used, "" when it can.
@@ -79,7 +86,7 @@ func (m *Model) modelPicker(title, current string, onPick func(id string) tea.Cm
 		if name == "" {
 			name = md.ID
 		}
-		desc := strings.Join([]string{md.Flags(), modelGroup(md), md.ID}, " · ")
+		desc := modelDesc(md)
 		p.items = append(p.items, pickItem{label: name, desc: desc, value: md.ID, disabled: unavailable(md), mark: md.ID == current})
 		if md.ID == current {
 			p.sel = i

@@ -37,6 +37,11 @@ type local struct {
 func newSource() (source, bool, error) {
 	home, config := os.Getenv("ASSISTANTS_HOME"), os.Getenv("ASSISTANTS_CONFIG")
 	if os.Getenv("ASSISTANTS_URL") == "" && home != "" && config != "" {
+		// A bot's shell on a server with one Linux user per bot: the
+		// other bots' files are not this bot's to open (botsvia.go).
+		if v := viaServer(config); v != nil {
+			return v, true, nil
+		}
 		root, err := os.OpenRoot(home)
 		if err != nil {
 			return nil, false, err
@@ -134,7 +139,9 @@ func botsCommand(src source, list []bots.Bot, args []string, out io.Writer) erro
 			if n := unread[b.ID]; n > 0 {
 				mark = fmt.Sprintf("  • %d unread", n)
 			}
-			fmt.Fprintf(out, "%s  %-20s %s%s\n", b.ID, b.Name, b.Model, mark)
+			// The role has a column of its own, "-" for a bot without one,
+			// so that the model stays the fourth field for a script.
+			fmt.Fprintf(out, "%s  %-20s %-16s %s%s\n", b.ID, b.Name, first(b.Role, "-"), b.Model, mark)
 		}
 		return nil
 	}

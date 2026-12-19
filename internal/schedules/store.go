@@ -27,6 +27,8 @@ const (
 	// MaxFailures is how many runs in a row may fail before a schedule
 	// is switched off.
 	MaxFailures = 3
+	// MaxRuns is how many past runs of a schedule are remembered.
+	MaxRuns = 50
 )
 
 // Statuses of a run.
@@ -58,15 +60,27 @@ type Run struct {
 	Status string    `json:"status"`          // ok, failed, timeout, skipped
 	Chat   string    `json:"chat,omitempty"`  // the chat it made, if it got that far
 	Error  string    `json:"error,omitempty"` // why it is not ok, for a person
+	// Finished is when the run ended. Absent for a run that was not
+	// started (skipped), for one the server died in, and for runs
+	// recorded before the field existed.
+	Finished *time.Time `json:"finished,omitempty"`
+	// Model is the model the run's chat was started with: the
+	// schedule's own, or the bot's at that moment. Absent for a run
+	// that was not started and for runs recorded before the field.
+	Model string `json:"model,omitempty"`
 }
 
 // Schedule is one task, as the API shows it.
 type Schedule struct {
-	ID      string     `json:"id"`
-	Bot     string     `json:"bot"`
-	Title   string     `json:"title"` // optional; names the chats of the runs
-	Prompt  string     `json:"prompt"`
-	Rule    Rule       `json:"rule"`
+	ID     string `json:"id"`
+	Bot    string `json:"bot"`
+	Title  string `json:"title"` // optional; names the chats of the runs
+	Prompt string `json:"prompt"`
+	Rule   Rule   `json:"rule"`
+	// Model is the model ("provider/id") the runs' chats use. Empty,
+	// as in every schedule stored before the field existed: the bot's
+	// own model, as its profile names it when a run starts.
+	Model   string     `json:"model,omitempty"`
 	Enabled bool       `json:"enabled"`
 	Keep    int        `json:"keep"` // result chats kept; older ones go to the trash
 	Created time.Time  `json:"created"`
@@ -95,6 +109,26 @@ type entry struct {
 	// it: the run is recorded as failed and not started again.
 	LastStarted *time.Time `json:"last_started,omitempty"`
 	InFlight    bool       `json:"in_flight,omitempty"`
+	// Runs are the last MaxRuns runs, oldest first: the history a
+	// person reads to see whether a task has been working. It is kept
+	// here and not in Schedule, so that the lists stay small.
+	Runs []Run `json:"runs,omitempty"`
+}
+
+// recordLocked makes r the schedule's last run and adds it to its
+// history, which drops its oldest entry when it is full.
+func (e *entry) recordLocked(r Run) {
+	r.At = r.At.UTC()
+	if len(e.Runs) == 0 && e.LastRun != nil {
+		// A schedule from before the history was kept: what is known
+		// of its past is its last run, and it stays known.
+		e.Runs = []Run{*e.LastRun}
+	}
+	e.LastRun = &r
+	e.Runs = append(e.Runs, r)
+	if over := len(e.Runs) - MaxRuns; over > 0 {
+		e.Runs = append([]Run(nil), e.Runs[over:]...)
+	}
 }
 
 // chatRef says which schedule made a chat. Title is the schedule's
@@ -208,6 +242,26 @@ func (s *Store) Get(bot, id string) (Schedule, error) {
 	return s.view(e), nil
 }
 
+// Runs returns the remembered runs of a schedule, newest first. A
+// schedule from before the history was kept has at most its last run.
+func (s *Store) Runs(bot, id string) ([]Run, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.findLocked(bot, id)
+	if e == nil {
+		return nil, ErrNotFound
+	}
+	runs := e.Runs
+	if len(runs) == 0 && e.LastRun != nil {
+		runs = []Run{*e.LastRun}
+	}
+	out := make([]Run, 0, len(runs))
+	for i := len(runs) - 1; i >= 0; i-- {
+		out = append(out, runs[i])
+	}
+	return out, nil
+}
+
 // Change is what a create or an update sets; nil leaves a field as it is
 // (on create: at its default).
 type Change struct {
@@ -216,6 +270,9 @@ type Change struct {
 	Rule    *Rule   `json:"rule"`
 	Enabled *bool   `json:"enabled"`
 	Keep    *int    `json:"keep"`
+	// Model "" goes back to the bot's default. Whether the server has
+	// the model is the caller's to check (package api knows the list).
+	Model *string `json:"model"`
 }
 
 // apply puts a change into a schedule and checks the result. It reports
@@ -233,6 +290,9 @@ func (c Change) apply(e *entry, loc *time.Location) (retime bool, err error) {
 	}
 	if e.Keep == 0 {
 		e.Keep = DefaultKeep
+	}
+	if c.Model != nil {
+		e.Model = strings.TrimSpace(*c.Model)
 	}
 	switch {
 	case e.Prompt == "":

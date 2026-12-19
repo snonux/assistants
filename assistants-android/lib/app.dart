@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'platform/notification_gate.dart';
@@ -10,9 +11,7 @@ import 'ui/chat/chat_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/setup_screen.dart';
 import 'ui/share_sheet.dart';
-
-/// The logo's blue: the seed of the app's colours.
-const brandColor = Color(0xFF4F6BED);
+import 'ui/themes.dart';
 
 class AssistantsApp extends ConsumerStatefulWidget {
   const AssistantsApp({super.key});
@@ -78,12 +77,6 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
     unawaited(showShareSheet(context, content));
   }
 
-  ThemeData _theme(Brightness brightness) => ThemeData(
-        colorSchemeSeed: brandColor,
-        brightness: brightness,
-        useMaterial3: true,
-      );
-
   @override
   Widget build(BuildContext context) {
     final configured = ref.watch(serverProvider) != null;
@@ -92,12 +85,20 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
     ref.listen(editorKeysProvider, (_, _) {});
     // And the offline queue's retries, whichever screen is open.
     ref.watch(queueRunnerProvider);
+    // The chosen theme; with "System" the phone's light or dark setting
+    // picks between the two themes chosen for them.
+    final choice = ref.watch(themeProvider);
+    final named = findTheme(choice.theme);
     return MaterialApp(
       navigatorKey: _navigator,
       title: 'Assistants',
       debugShowCheckedModeBanner: false,
-      theme: _theme(Brightness.light),
-      darkTheme: _theme(Brightness.dark),
+      theme: themeData(named ?? choice.resolve(Brightness.light)),
+      darkTheme: themeData(named ?? choice.resolve(Brightness.dark)),
+      themeMode: named == null ? ThemeMode.system : (named.dark ? ThemeMode.dark : ThemeMode.light),
+      // The status bar and the navigation bar wear the theme too.
+      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
+          value: systemBars(Theme.of(context)), child: child ?? const SizedBox.shrink()),
       home: configured ? const HomeScreen() : const SetupScreen(firstRun: true),
     );
   }

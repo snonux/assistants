@@ -77,6 +77,10 @@ type Proxy struct {
 	imageModel string
 	imageSlot  chan struct{}
 	imageHTTP  *http.Client
+	// Tools, when set, serves the paths under /tools/: the server's own
+	// tools for the bots (the browser). They share this listener, and
+	// with it the refusal of whatever a web page made a browser send.
+	Tools http.Handler
 
 	mu       sync.Mutex
 	usage    Usage
@@ -251,6 +255,10 @@ const maxBody = 48 << 20
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if why := p.fromPage(r); why != "" {
 		refuse(w, http.StatusForbidden, why)
+		return
+	}
+	if p.Tools != nil && strings.HasPrefix(r.URL.Path, "/tools/") {
+		p.Tools.ServeHTTP(w, r)
 		return
 	}
 	if r.URL.Path == ImagePath && r.Method == http.MethodPost && p.imageModel != "" {

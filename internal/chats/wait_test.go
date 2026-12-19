@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/snonux/assistants/internal/bots"
 	"github.com/snonux/assistants/internal/sessions"
 )
 
@@ -64,7 +65,7 @@ func TestRunOnceStopsAtTheDeadline(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
 	var early string
-	id, err := m.RunOnce(ctx, bot.ID, "Morning news", "hold", func(chat string) { early = chat })
+	id, err := m.RunOnce(ctx, bot.ID, "Morning news", "hold", "", func(chat string) { early = chat })
 	if !errors.Is(err, context.DeadlineExceeded) || id == "" || early != id {
 		t.Fatalf("id %q, err %v", id, err)
 	}
@@ -117,5 +118,26 @@ func TestSpawnCarriesTheImageSwitch(t *testing.T) {
 		if sp := m.profileSpawn(bot); sp.Images != c.want || sp.ResearchSources != 6 {
 			t.Errorf("profile %v, server %v: %+v", c.profile, c.server, sp)
 		}
+	}
+}
+
+// A run without a model of its own starts with the model the bot's
+// profile names when it runs, not one from an earlier day; a run with
+// one starts with that.
+func TestRunOnceModel(t *testing.T) {
+	m, sp, bot := setup(t)
+	if _, err := m.bots.Update(bot.ID, func(b *bots.Bot) { b.Model = "local/changed-since" }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	_, _ = m.RunOnce(ctx, bot.ID, "Default", "hold", "", nil)
+	ctx2, cancel2 := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel2()
+	_, _ = m.RunOnce(ctx2, bot.ID, "Own", "hold", "local/own", nil)
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if len(sp.spawns) != 2 || sp.spawns[0].Model != "local/changed-since" || sp.spawns[1].Model != "local/own" {
+		t.Fatalf("spawned with: %+v", sp.spawns)
 	}
 }

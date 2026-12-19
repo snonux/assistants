@@ -11,19 +11,62 @@ import (
 	"time"
 )
 
-const bot = "11111111-1111-4111-8111-111111111111"
+const (
+	bot   = "11111111-1111-4111-8111-111111111111"
+	botB  = "33333333-3333-4333-8333-333333333333"
+	chatA = "44444444-4444-4444-8444-444444444444"
+)
 
-// start runs a runner whose "pi" is a shell script: it prints its
-// arguments and a secret-looking variable, then echoes stdin.
-func start(t *testing.T) (*Client, *Server) {
+// privileged: the tests run as the runner does in its container, as
+// uid 0 with CAP_SETUID and CAP_SETGID (`just runner-test`), and every
+// bot gets a uid of its own. Elsewhere (`go test`) nothing can switch
+// users: the same tests then check the paths and the protocol, and
+// skip what only the kernel can show.
+var privileged bool
+
+func TestMain(m *testing.M) {
+	if os.Geteuid() == 0 && canSwitch() {
+		self := cred{uid: RunnerUID, gid: ReaderGID, groups: []int{ReaderGID}}
+		if err := noNewPrivs(); err != nil {
+			panic(err)
+		}
+		if err := dropRoot(self); err != nil {
+			panic(err)
+		}
+		privileged = true
+	}
+	os.Exit(m.Run())
+}
+
+// defaultPi prints its arguments, a secret-looking variable and who it
+// is, then echoes stdin.
+const defaultPi = "#!/bin/sh\nprintf '{\"args\":\"%s\",\"key\":\"%s\",\"cwd\":\"%s\",\"temporary\":\"%s\",\"uid\":\"%s\",\"home\":\"%s\",\"tmp\":\"%s\"}\\n' " +
+	"\"$*\" \"$LEAK_ME\" \"$PWD\" \"$ASSISTANTS_TEMPORARY\" \"$(id -u):$(id -g):$(id -G)\" \"$HOME\" \"$TMPDIR\"\nexec cat\n"
+
+// newServer lays out a runner in a temporary directory; temp adds the
+// scratch of the temporary chats.
+func newServer(t *testing.T, temp bool) *Server {
 	t.Helper()
 	dir := t.TempDir()
+	// The bots pass through here as other users.
+	for d := dir; d != filepath.Dir(d) && strings.HasPrefix(d, os.TempDir()+"/"); d = filepath.Dir(d) {
+		_ = os.Chmod(d, 0o711)
+	}
 	s := &Server{
 		Home: filepath.Join(dir, "home"), Config: filepath.Join(dir, "config"),
 		Scratch: filepath.Join(dir, "scratch"), PiBin: filepath.Join(dir, "pi"),
 		Proxy: "http://127.0.0.1:1", Grace: 300 * time.Millisecond,
 	}
-	for _, d := range []string{s.Home, filepath.Join(s.Config, "pi")} {
+	if privileged {
+		s.sw = switcher{on: true, self: cred{uid: RunnerUID, gid: ReaderGID, groups: []int{ReaderGID}}}
+		s.BotUsers, s.PeerUID = true, RunnerUID // the test is the "server"
+	}
+	dirs := []string{s.Home, filepath.Join(s.Config, "pi"), filepath.Join(s.Config, "skills", "bots")}
+	if temp {
+		s.Temp = filepath.Join(dir, "temp")
+		dirs = append(dirs, s.Temp)
+	}
+	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0o755); err != nil {
 			t.Fatal(err)
 		}
@@ -33,19 +76,129 @@ func start(t *testing.T) (*Client, *Server) {
 			t.Fatal(err)
 		}
 	}
-	script := "#!/bin/sh\nprintf '{\"args\":\"%s\",\"key\":\"%s\",\"cwd\":\"%s\"}\\n' \"$*\" \"$LEAK_ME\" \"$PWD\"\nexec cat\n"
+	setPi(t, s, defaultPi)
+	t.Cleanup(func() { s.sweep(t) })
+	return s
+}
+
+// sweep removes what the bots own, as them: the test's own cleanup is
+// the runner's uid and could not.
+func (s *Server) sweep(t *testing.T) {
+	if !privileged {
+		return
+	}
+	root, err := os.OpenRoot(s.Home) // the server's own is closed by now
+	if err != nil {
+		return
+	}
+	defer root.Close()
+	for _, dir := range []string{"bots", "trash/chats", "trash"} {
+		entries, _ := os.ReadDir(filepath.Join(s.Home, dir))
+		for _, e := range entries {
+			if err := s.removeOwned(root, dir+"/"+e.Name()); err != nil && e.Name() != "chats" {
+				t.Logf("sweep: %v", err)
+			}
+		}
+	}
+	for _, dir := range []string{s.Scratch, s.Temp} {
+		if dir != "" {
+			_ = s.empty(dir)
+		}
+	}
+}
+
+func setPi(t *testing.T, s *Server, script string) {
+	t.Helper()
+	_ = os.Remove(s.PiBin)
 	if err := os.WriteFile(s.PiBin, []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	t.Setenv("LEAK_ME", "sk-secret")
-	sock := filepath.Join(dir, "r.sock")
+}
+
+// serve starts s on a socket and waits until it answers.
+func serve(t *testing.T, s *Server) *Client {
+	t.Helper()
+	sock := filepath.Join(filepath.Dir(s.Home), "r.sock")
 	l, err := net.Listen("unix", sock)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { l.Close() })
 	go s.Serve(l)
-	return &Client{Socket: sock}, s
+	c := &Client{Socket: sock}
+	for i := 0; i < 200; i++ {
+		if _, err := c.BotUsers(); err == nil {
+			return c
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("the runner does not answer")
+	return nil
+}
+
+func start(t *testing.T) (*Client, *Server) {
+	t.Helper()
+	s := newServer(t, false)
+	t.Setenv("LEAK_ME", "sk-secret")
+	return serve(t, s), s
+}
+
+// startTemp is start with a scratch for temporary chats, in which a
+// runner before this one left something.
+func startTemp(t *testing.T) (*Client, *Server) {
+	t.Helper()
+	s := newServer(t, true)
+	if err := os.MkdirAll(filepath.Join(s.Temp, "left-over", "session"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	c := serve(t, s)
+	// The bot's directory is there, as the bot store makes it with the bot.
+	if err := c.Mkdir("bots/" + bot + "/memory"); err != nil {
+		t.Fatal(err)
+	}
+	return c, s
+}
+
+// first starts a pi and returns the line its stand-in prints.
+func first(t *testing.T, c *Client, sp *Spawn) string {
+	t.Helper()
+	p, err := c.Spawn(sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Kill()
+	line, _ := bufio.NewReader(p).ReadString('\n')
+	return line
+}
+
+// The browser's switches reach pi's environment with the chat's
+// ticket, and only together with it; a skill that is not on the config
+// volume is left out instead of failing the start.
+func TestSpawnBrowserEnvAndMissingSkill(t *testing.T) {
+	s := newServer(t, false)
+	ticket := "0123456789abcdef0123456789abcdef"
+	env := strings.Join(s.env(&Spawn{Browser: true, Vault: true, Ticket: ticket}, "/s"), "\n")
+	for _, want := range []string{"ASSISTANTS_BROWSER=1", "ASSISTANTS_VAULT=1", "ASSISTANTS_TICKET=" + ticket} {
+		if !strings.Contains(env, want) {
+			t.Errorf("want %s in the environment:\n%s", want, env)
+		}
+	}
+	for _, sp := range []*Spawn{{Browser: true}, {Vault: true, Ticket: ticket}, {}} {
+		if env := strings.Join(s.env(sp, "/s"), "\n"); strings.Contains(env, "BROWSER") || strings.Contains(env, "VAULT") {
+			t.Errorf("%+v: %s", sp, env)
+		}
+	}
+	// The ticket alone names the chat to the other tool routes.
+	if env := strings.Join(s.env(&Spawn{Ticket: ticket}, "/s"), "\n"); !strings.Contains(env, "ASSISTANTS_TICKET="+ticket) {
+		t.Errorf("no ticket without the browser: %s", env)
+	}
+	if err := (&Spawn{Bot: bot, SessionID: bot, Model: "m", Ticket: "x; rm -rf"}).Validate(); err == nil {
+		t.Error("a ticket that is not hex was taken")
+	}
+	args := strings.Join(s.args(&Spawn{Bot: bot, SessionID: bot, Model: "m", Skills: []string{"bots", "browse"}}, "/a", "/s"), " ")
+	if !strings.Contains(args, "/skills/bots") || strings.Contains(args, "/skills/browse") {
+		t.Errorf("args: %s", args)
+	}
 }
 
 func TestSpawnPipesAndReportsExit(t *testing.T) {
@@ -62,8 +215,13 @@ func TestSpawnPipesAndReportsExit(t *testing.T) {
 	if strings.Contains(first, "sk-secret") {
 		t.Error("the runner's environment reached pi")
 	}
-	if !strings.Contains(first, `"cwd":"`+s.Home+"/bots/"+bot) {
-		t.Errorf("cwd: %s", first)
+	// It works in the bot's directory, which is also its HOME, and its
+	// temporary files have a place of the bot's own.
+	botDir := s.Home + "/bots/" + bot
+	for _, want := range []string{`"cwd":"` + botDir + `"`, `"home":"` + botDir + `"`, `"tmp":"` + s.Scratch + "/" + bot + `/tmp"`} {
+		if !strings.Contains(first, want) {
+			t.Errorf("no %s in: %s", want, first)
+		}
 	}
 	if _, err := p.Write([]byte("{\"type\":\"ping\"}\n")); err != nil {
 		t.Fatal(err)
@@ -78,7 +236,7 @@ func TestSpawnPipesAndReportsExit(t *testing.T) {
 		t.Errorf("exit record: %q", last)
 	}
 	// The per-process agent dir is gone with the process.
-	if left, _ := os.ReadDir(s.Scratch); len(left) != 0 {
+	if left, _ := filepath.Glob(s.Scratch + "/*/pi-*"); len(left) != 0 {
 		t.Errorf("scratch not cleaned: %v", left)
 	}
 }
@@ -100,32 +258,84 @@ func TestSpawnRejectsFlagsAndPaths(t *testing.T) {
 	}
 }
 
+// The server's file operations: only in the places the runner writes,
+// and a chat moves to its bot's trash and nowhere else.
 func TestFileOps(t *testing.T) {
 	c, s := start(t)
-	if err := c.Write("bots/x/MEMORY.md", []byte("hello")); err != nil {
+	mem := "bots/" + bot + "/MEMORY.md"
+	if err := c.Write(mem, []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Rename("bots/x", "trash/x"); err != nil {
+	if err := c.Write("bots/"+bot+"/sessions/a.jsonl", []byte("{}")); err != nil {
 		t.Fatal(err)
 	}
-	if data, _ := os.ReadFile(filepath.Join(s.Home, "trash/x/MEMORY.md")); string(data) != "hello" {
-		t.Errorf("after rename: %q", data)
-	}
-	if err := c.Remove("trash"); err != nil {
+	if err := c.Rename("bots/"+bot+"/sessions/a.jsonl", "trash/chats/"+bot+"/a.jsonl"); err != nil {
 		t.Fatal(err)
 	}
-	for _, p := range []string{"../escape", "/etc/x", ""} {
+	if data, _ := s.read(t, "trash/chats/"+bot+"/a.jsonl"); data != "{}" {
+		t.Errorf("after the move to the trash: %q", data)
+	}
+	if err := c.Remove(mem); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.Write("uploads/"+chatA+"/a.txt", []byte("x")); err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range []string{"../escape", "/etc/x", "", "planted", "bots/x/y", ".assistants/users.json", "trash/x/y", "uploads/x"} {
 		if err := c.Write(p, []byte("x")); err == nil {
 			t.Errorf("wrote %q", p)
 		}
 	}
+	// Nothing moves from one bot to another, and no bot's directory is
+	// removed or renamed but by its deletion.
+	_ = c.Mkdir("bots/" + botB + "/memory")
+	for _, mv := range [][2]string{
+		{"bots/" + bot + "/x", "bots/" + botB + "/x"}, {"bots/" + bot, "bots/" + botB + "/in"},
+		{"bots/" + bot + "/x", "uploads/" + chatA + "/x"}, {"bots/" + bot, "trash/chats/" + bot},
+	} {
+		if err := c.Rename(mv[0], mv[1]); err == nil {
+			t.Errorf("moved %s to %s", mv[0], mv[1])
+		}
+	}
+	if err := c.Remove("bots/" + bot); err == nil {
+		t.Error("removed a bot's directory")
+	}
 	// A symlink that leaves the home is not followed.
 	outside := t.TempDir()
-	if err := os.Symlink(outside, filepath.Join(s.Home, "link")); err != nil {
+	_ = os.Chmod(outside, 0o777)
+	s.plant(t, bot, outside, "link")
+	if err := c.Write("bots/"+bot+"/link/file", []byte("x")); err == nil {
+		t.Error("wrote through an escaping symlink")
+	}
+}
+
+// read returns a file of the home as the server would see it: as the
+// server's uid with the runner's group.
+func (s *Server) read(t *testing.T, name string) (string, error) {
+	t.Helper()
+	var data []byte
+	err := s.sw.as(cred{uid: ServerUID, gid: ServerUID, groups: []int{ReaderGID}}, func() (err error) {
+		data, err = s.root.ReadFile(name)
+		return err
+	})
+	return string(data), err
+}
+
+// plant makes a symlink in a bot's directory the way the bot would: as
+// the bot.
+func (s *Server) plant(t *testing.T, botID, target, name string) {
+	t.Helper()
+	uid, err := s.uidOf(botID, false)
+	if err != nil {
 		t.Fatal(err)
 	}
-	if err := c.Write("link/file", []byte("x")); err == nil {
-		t.Error("wrote through an escaping symlink")
+	gate, err := s.openGate(s.root, "bots/"+botID, uid, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer gate.Close()
+	if err := s.sw.as(s.bot(uid), func() error { return gate.Symlink(target, name) }); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -134,11 +344,11 @@ func TestFileOps(t *testing.T) {
 // else.
 func TestEnvSwitches(t *testing.T) {
 	s := &Server{Home: "/home/agent", Config: "/config", Proxy: "http://127.0.0.1:8081"}
-	plain := strings.Join(s.env(&Spawn{Bot: bot, Web: true}), "\n")
+	plain := strings.Join(s.env(&Spawn{Bot: bot, Web: true}, "/s"), "\n")
 	if strings.Contains(plain, "ASSISTANTS_IMAGES") || strings.Contains(plain, "ASSISTANTS_RESEARCH_SOURCES") || !strings.Contains(plain, "ASSISTANTS_WEB=1") {
 		t.Errorf("a plain spawn: %s", plain)
 	}
-	full := strings.Join(s.env(&Spawn{Bot: bot, Images: true, ResearchSources: 6}), "\n")
+	full := strings.Join(s.env(&Spawn{Bot: bot, Images: true, ResearchSources: 6}, "/s"), "\n")
 	for _, want := range []string{"ASSISTANTS_IMAGES=1", "ASSISTANTS_RESEARCH_SOURCES=6", "ASSISTANTS_WEB=0"} {
 		if !strings.Contains(full, want) {
 			t.Errorf("no %s in: %s", want, full)
@@ -147,45 +357,6 @@ func TestEnvSwitches(t *testing.T) {
 	if err := (&Spawn{Bot: bot, SessionID: bot, Model: "m", ResearchSources: 100000}).Validate(); err == nil {
 		t.Error("an absurd source limit was accepted")
 	}
-}
-
-// startTemp is start with a scratch for temporary chats.
-func startTemp(t *testing.T) (*Client, *Server) {
-	t.Helper()
-	dir := t.TempDir()
-	s := &Server{
-		Home: filepath.Join(dir, "home"), Config: filepath.Join(dir, "config"),
-		Scratch: filepath.Join(dir, "scratch"), Temp: filepath.Join(dir, "temp"), PiBin: filepath.Join(dir, "pi"),
-		Proxy: "http://127.0.0.1:1", Grace: 300 * time.Millisecond,
-	}
-	// The bot's directory is there, as the bot store makes it with the bot.
-	for _, d := range []string{filepath.Join(s.Home, "bots", bot), filepath.Join(s.Config, "pi"), filepath.Join(s.Temp, "left-over", "session")} {
-		if err := os.MkdirAll(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for _, f := range []string{"models.json", "settings.json"} {
-		if err := os.WriteFile(filepath.Join(s.Config, "pi", f), []byte("{}"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	script := "#!/bin/sh\nprintf '{\"args\":\"%s\",\"temporary\":\"%s\",\"cwd\":\"%s\"}\\n' \"$*\" \"$ASSISTANTS_TEMPORARY\" \"$PWD\"\nexec cat\n"
-	if err := os.WriteFile(s.PiBin, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	sock := filepath.Join(dir, "r.sock")
-	l, err := net.Listen("unix", sock)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { l.Close() })
-	go s.Serve(l)
-	// Serve empties the scratch before it takes requests.
-	c := &Client{Socket: sock}
-	for i := 0; i < 100 && c.WipeTemp() != nil; i++ {
-		time.Sleep(10 * time.Millisecond)
-	}
-	return c, s
 }
 
 const tempChat = "22222222-2222-4222-8222-222222222222"
@@ -198,35 +369,23 @@ func TestTemporarySpawnUsesTheScratch(t *testing.T) {
 	if left, _ := os.ReadDir(s.Temp); len(left) != 0 {
 		t.Fatalf("the scratch was not emptied at the start: %v", left)
 	}
-	spawn := func(sp *Spawn) string {
-		p, err := c.Spawn(sp)
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer p.Kill()
-		line, _ := bufio.NewReader(p).ReadString('\n')
-		return line
-	}
 	dir := filepath.Join(s.Temp, tempChat, "session")
-	first := spawn(&Spawn{Bot: bot, SessionID: tempChat, Model: "m", Temp: true})
+	line := first(t, c, &Spawn{Bot: bot, SessionID: tempChat, Model: "m", Temp: true})
 	for _, want := range []string{"--session-dir " + dir + " ", "--session-id " + tempChat, `"temporary":"1"`, `"cwd":"` + s.Home + "/bots/" + bot} {
-		if !strings.Contains(first, want) {
-			t.Errorf("no %q in: %s", want, first)
+		if !strings.Contains(line, want) {
+			t.Errorf("no %q in: %s", want, line)
 		}
 	}
-	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
-		t.Errorf("the chat's session directory: %v", err)
-	}
-	if _, err := os.Stat(filepath.Join(s.Home, "bots", bot, "sessions")); err == nil {
+	if _, err := s.root.Stat("bots/" + bot + "/sessions"); err == nil {
 		t.Error("a temporary chat made the bot's sessions directory")
 	}
 	// A chat that has a file is continued from it, in the scratch.
-	again := spawn(&Spawn{Bot: bot, SessionID: tempChat, SessionFile: "2026_" + tempChat + ".jsonl", Model: "m", Temp: true})
+	again := first(t, c, &Spawn{Bot: bot, SessionID: tempChat, SessionFile: "2026_" + tempChat + ".jsonl", Model: "m", Temp: true})
 	if !strings.Contains(again, "--session "+dir+"/2026_"+tempChat+".jsonl") {
 		t.Errorf("continued: %s", again)
 	}
 	// An ordinary spawn is told nothing of the kind.
-	if plain := spawn(&Spawn{Bot: bot, SessionID: bot, Model: "m"}); !strings.Contains(plain, `"temporary":""`) || strings.Contains(plain, s.Temp) {
+	if plain := first(t, c, &Spawn{Bot: bot, SessionID: bot, Model: "m"}); !strings.Contains(plain, `"temporary":""`) || strings.Contains(plain, s.Temp) {
 		t.Errorf("an ordinary spawn: %s", plain)
 	}
 	for _, bad := range []*Spawn{
@@ -241,23 +400,28 @@ func TestTemporarySpawnUsesTheScratch(t *testing.T) {
 }
 
 // The server writes a temporary chat's uploads into that chat's
-// directory and nowhere else, and removes the directory when the chat
-// ends.
+// directory and nowhere else, only once the chat was begun for a bot,
+// and removes the directory when the chat ends.
 func TestTemporaryFileOps(t *testing.T) {
 	c, s := startTemp(t)
 	temp := c.Temp(tempChat)
+	if err := temp.Write("uploads/u1/note.txt", []byte("x")); err == nil {
+		t.Error("wrote into a temporary chat that was not begun")
+	}
+	if err := c.TempBegin(botB, tempChat); err == nil && privileged {
+		t.Error("began a temporary chat for a bot that does not exist")
+	}
+	if err := c.TempBegin(bot, tempChat); err != nil {
+		t.Fatal(err)
+	}
 	if err := temp.Write("uploads/u1/note.txt", []byte("hello")); err != nil {
 		t.Fatal(err)
 	}
-	file := filepath.Join(s.Temp, tempChat, "uploads/u1/note.txt")
-	if data, _ := os.ReadFile(file); string(data) != "hello" {
+	if data, _ := os.ReadFile(filepath.Join(s.Temp, tempChat, "uploads/u1/note.txt")); string(data) != "hello" && !privileged {
 		t.Fatalf("written: %q", data)
 	}
-	if entries, _ := os.ReadDir(filepath.Join(s.Home, "bots", bot)); len(entries) != 0 {
-		t.Errorf("a temporary upload reached the home: %v", entries)
-	}
-	if _, err := os.Stat(filepath.Join(s.Home, "uploads")); err == nil {
-		t.Error("a temporary upload reached the home's uploads")
+	if entries, _ := os.ReadDir(filepath.Join(s.Home, "uploads")); len(entries) != 0 {
+		t.Errorf("a temporary upload reached the home's uploads: %v", entries)
 	}
 	for _, p := range []string{"../other/x", "/etc/x", "", "."} {
 		if err := temp.Write(p, []byte("x")); err == nil {
@@ -273,7 +437,8 @@ func TestTemporaryFileOps(t *testing.T) {
 		}
 	}
 	// A link a bot planted in the chat's directory leads nowhere.
-	if err := os.Symlink(s.Home, filepath.Join(s.Temp, tempChat, "link")); err != nil {
+	uid, _ := s.uidOf(bot, false)
+	if err := s.sw.as(s.bot(uid), func() error { return s.tempRoot.Symlink(s.Home, tempChat+"/link") }); err != nil {
 		t.Fatal(err)
 	}
 	if err := temp.Write("link/file", []byte("x")); err == nil {
@@ -286,12 +451,12 @@ func TestTemporaryFileOps(t *testing.T) {
 	if err := temp.Remove(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := os.Stat(filepath.Join(s.Temp, tempChat)); !os.IsNotExist(err) {
+	if _, err := os.Lstat(filepath.Join(s.Temp, tempChat)); !os.IsNotExist(err) {
 		t.Errorf("after remove: %v", err)
 	}
 	// The wipe takes every chat, and leaves the directory (a mount point).
+	_ = c.TempBegin(bot, tempChat)
 	_ = temp.Write("uploads/u2/a.txt", []byte("x"))
-	_ = c.Temp(bot).Write("uploads/u3/b.txt", []byte("x"))
 	if err := c.WipeTemp(); err != nil {
 		t.Fatal(err)
 	}
@@ -307,10 +472,13 @@ func TestNoScratchNoTemporaryChats(t *testing.T) {
 	if _, err := c.Spawn(&Spawn{Bot: bot, SessionID: tempChat, Model: "m", Temp: true}); err == nil {
 		t.Error("a temporary chat was started without a scratch")
 	}
+	if err := c.TempBegin(bot, tempChat); err == nil {
+		t.Error("a temporary chat was begun without a scratch")
+	}
 	if err := c.Temp(tempChat).Write("uploads/u/x.txt", []byte("x")); err == nil {
 		t.Error("a temporary upload was stored without a scratch")
 	}
-	if entries, _ := os.ReadDir(s.Home); len(entries) != 0 {
+	if entries, _ := os.ReadDir(filepath.Join(s.Home, "uploads")); len(entries) != 0 {
 		t.Errorf("the home: %v", entries)
 	}
 }

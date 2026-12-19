@@ -41,6 +41,8 @@ ToolLabel toolLabel(String name, Json args) {
       return ToolLabel('Read', shortUrl(url), 'page', url: url, host: urlHost(url));
     case 'generate_image':
       return ToolLabel('Made a picture', str(args, 'prompt'), 'picture');
+    case 'browser':
+      return ToolLabel('Browser', browserStep(args), 'browser');
     case 'research_note':
       // The bot's own note on the page it just read (/deepresearch).
       return ToolLabel('Took a note', str(args, 'text'), 'note');
@@ -63,6 +65,43 @@ ToolLabel toolLabel(String name, Json args) {
       return ToolLabel('Looked through files', pattern.isEmpty ? path : pattern, 'file');
   }
   return ToolLabel(name, '', 'other');
+}
+
+/// One step of the `browser` tool at a glance: "open example.org/news",
+/// "fill 3 fields", "click 'Sign in'". The arguments are the model's:
+/// anything it wrote is cut to one short line.
+String browserStep(Json args) {
+  String short(Object? v) {
+    final s = '${v ?? ''}'.replaceAll(RegExp(r'\s+'), ' ').trim();
+    return s.length > 60 ? '${s.substring(0, 59)}…' : s;
+  }
+
+  // An element is named by its label, or by its number in the list.
+  String ref(Object? v) => v is num || int.tryParse('${v ?? ''}'.trim()) != null ? short(v) : "'${short(v)}'";
+  final target = args['ref'];
+  switch (str(args, 'action').trim().toLowerCase()) {
+    case 'open':
+      return 'open ${short(shortUrl(str(args, 'url')))}'.trim();
+    case 'read':
+      return 'read the page';
+    case 'outline':
+      return 'list the elements';
+    case 'find':
+      return "find '${short(args['text'])}'";
+    case 'click':
+      return target == null ? 'click' : 'click ${ref(target)}';
+    case 'fill':
+      final fields = args['fields'];
+      if (fields is Map && fields.isNotEmpty) return 'fill ${fields.length} field${fields.length == 1 ? '' : 's'}';
+      return target == null ? 'fill the form' : 'fill ${ref(target)}';
+    case 'back':
+      return 'go back';
+    case 'screenshot':
+      return 'take a screenshot';
+    case 'login':
+      return "sign in with the saved login '${short(args['login'])}'";
+  }
+  return short(str(args, 'action'));
 }
 
 Uri? _web(String url) {
@@ -106,6 +145,7 @@ String toolSummary(List<(String, Json)> calls) {
     if (n('search') > 0) n('search') > 1 ? 'Searched the web ${n('search')} times' : 'Searched the web',
     if (n('page') > 0) 'read ${n('page')} page${s('page')}',
     if (n('note') > 0) 'took ${n('note')} note${s('note')}',
+    if (n('browser') > 0) n('browser') > 1 ? 'used the browser ${n('browser')} times' : 'used the browser',
     if (n('picture') > 0) n('picture') > 1 ? 'made ${n('picture')} pictures' : 'made a picture',
     if (n('memory') > 0) 'updated its memory',
     if (n('bots') > 0) 'asked the other bots',

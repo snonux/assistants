@@ -6,6 +6,7 @@ import { add, clear, h, icon, iconButton, toast } from "./dom.js";
 import { canDictate, Dictation, joinDictated } from "./dictate.js";
 import { ModalBinding } from "./modalbind.js";
 import { THINKING_LEVELS, thinkingLabel } from "./texts.js";
+import { matching, usage, type Server } from "./commands.js";
 
 export interface Pending {
 	file: File;
@@ -18,8 +19,13 @@ export interface Pending {
 export interface ComposerHost {
 	send(text: string, attachments: Upload[], followUp: boolean): void;
 	stop(): void;
-	newChat(): void;
-	clearChat(): void; // delete this conversation and start a fresh one
+	// localCommand: a command the page runs itself and the bot never
+	// sees (/new, /tasks, /theme: commands.ts). true: it was one, and
+	// it is done.
+	localCommand?(text: string): boolean;
+	// server: what the page's commands depend on; one it cannot serve
+	// is listed with the reason.
+	server?(): Server;
 	model(): Model | undefined; // the model that will answer
 	visionModel(): Model | undefined; // one to switch to for images
 	switchModel(id: string): void;
@@ -40,6 +46,32 @@ export interface ComposerHost {
 	editLast?(): boolean;
 }
 
+export interface Suggestion {
+	insert: string;
+	label: string;
+	hint: string;
+	off?: boolean; // the server cannot serve it: the hint says why
+}
+
+// suggestions is the list under the message box for what was typed
+// after the slash: the bot's commands that match (those that remember
+// first, as before), then the page's own (commands.ts), all of them,
+// one the server cannot serve with the reason in place of its line.
+// Names that start with the word come before those that only hold it.
+// One of the page's is completed without a space after it: what may
+// follow is optional, so Enter on the full name runs it.
+export function suggestions(word: string, bot: Command[], server: Server): Suggestion[] {
+	const q = word.toLowerCase();
+	const rank = (c: Command) => (["remember", "memory"].includes(c.name) ? 0 : 1);
+	const theirs = bot.filter((c) => c.name.toLowerCase().includes(q)).sort((a, b) => rank(a) - rank(b))
+		.map((c) => ({ name: c.name, s: { insert: `/${c.name} `, label: `/${c.name}${c.argument_hint ? ` ${c.argument_hint}` : ""}`, hint: c.description ?? "" } as Suggestion }));
+	const ours = matching(q, server).map(({ spec, off }) => ({ name: spec.name, s: { insert: `/${spec.name}`, label: usage(spec), hint: off || spec.does, off: !!off } as Suggestion }));
+	const all = q ? [...theirs, ...ours] : [...ours, ...theirs];
+	// The name itself first: Enter on a full name runs that command.
+	const order = (name: string) => (name.toLowerCase() === q ? 0 : name.toLowerCase().startsWith(q) ? 1 : 2);
+	return all.sort((a, b) => order(a.name) - order(b.name)).map((x) => x.s);
+}
+
 const MAX_BYTES = 25 << 20;
 const touch = matchMedia("(pointer: coarse)").matches;
 
@@ -52,7 +84,7 @@ export class Composer {
 	private stopButton: HTMLButtonElement;
 	private files: Pending[] = [];
 	private active = 0;
-	private matches: { insert: string; label: string; hint: string }[] = [];
+	private matches: Suggestion[] = [];
 	private modal: ModalBinding; // Vi or Helix keys, if chosen
 	// Dictation, where the browser can do it; the button is not drawn elsewhere.
 	private dictation: Dictation | null = null;
@@ -122,6 +154,14 @@ export class Composer {
 
 	setRunning(on: boolean): void {
 		this.stopButton.classList.toggle("hidden", !on);
+	}
+
+	// set replaces the text with a command line, ready to be completed.
+	set(text: string): void {
+		this.text.value = text;
+		this.changed();
+		this.text.focus();
+		this.text.setSelectionRange(text.length, text.length);
 	}
 
 	// insert puts text in the composer (a starter chip, restored queue).
@@ -213,11 +253,12 @@ export class Composer {
 		}
 		const uploads = this.files.filter((f) => f.upload).map((f) => f.upload!);
 		if (!text && !uploads.length) return;
-		if (text === "/new" || text === "/clear") {
+		if (!uploads.length && text.startsWith("/")) {
+			// The box is emptied first: a command may fill it again (/help).
+			const kept = this.text.value;
 			this.reset();
-			if (text === "/new") this.host.newChat();
-			else this.host.clearChat();
-			return;
+			if (this.host.localCommand?.(text)) return;
+			this.text.value = kept;
 		}
 		this.host.send(text, uploads, followUp);
 		this.reset();
@@ -343,11 +384,7 @@ export class Composer {
 			this.matches = THINKING_LEVELS.filter((l) => l.startsWith(q))
 				.map((l) => ({ insert: `/${thinking[1]} ${l}`, label: l, hint: l === "off" ? thinkingLabel(l) : "" }));
 		} else if (/^\/[\w:-]*$/.test(value)) {
-			const q = value.slice(1).toLowerCase();
-			const rank = (c: Command) => (["remember", "memory"].includes(c.name) ? 0 : 1);
-			this.matches = this.host.commands().filter((c) => c.name.toLowerCase().includes(q))
-				.sort((a, b) => Number(!a.name.startsWith(q)) - Number(!b.name.startsWith(q)) || rank(a) - rank(b))
-				.map((c) => ({ insert: `/${c.name} `, label: `/${c.name}${c.argument_hint ? ` ${c.argument_hint}` : ""}`, hint: c.description ?? "" }));
+			this.matches = suggestions(value.slice(1), this.host.commands(), this.host.server?.() ?? { api: 1, shares: false, temporaryOff: "" });
 		}
 		this.active = 0;
 		this.drawSuggest();
@@ -357,7 +394,7 @@ export class Composer {
 		clear(this.suggest);
 		this.suggest.classList.toggle("hidden", this.matches.length === 0);
 		this.matches.forEach((m, n) => {
-			const b = h("button", { type: "button", role: "option", class: n === this.active ? "active" : "", onclick: () => this.complete(m) },
+			const b = h("button", { type: "button", role: "option", class: `${n === this.active ? "active" : ""} ${m.off ? "off" : ""}`.trim(), onclick: () => this.complete(m) },
 				h("b", {}, m.label), h("span", {}, m.hint));
 			this.suggest.appendChild(b);
 			if (n === this.active) b.scrollIntoView({ block: "nearest" });

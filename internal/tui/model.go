@@ -41,6 +41,18 @@ type Options struct {
 	// note for the user (where it was saved). nil: the chat screen can
 	// only say to run `assistants login`.
 	SignIn func(password string) (note string, err error)
+	// SignOut forgets the stored password (/logout) and returns what to
+	// tell the user once the screen is gone. nil: the command says to
+	// run `assistants logout`.
+	SignOut func() (note string, err error)
+	// Theme is this machine's theme: "" or "system" for the look the
+	// terminal's own colours give (as before there were themes), or the
+	// name of a theme. ThemeLight and ThemeDark are the themes "system"
+	// uses on a light and on a dark terminal, when the person chose
+	// some. SaveTheme keeps a change (the config file); nil: it lasts
+	// for this run.
+	Theme, ThemeLight, ThemeDark string
+	SaveTheme                    func(theme, light, dark string) error
 	// LoadDraft and SaveDraft keep the unsent text of each chat between
 	// runs. The key is the chat id, or "new:<bot>" for a bot's draft.
 	LoadDraft func(key string) string
@@ -126,6 +138,16 @@ type Model struct {
 	ask     *asker
 	confirm *confirmer
 
+	// what the bot's browser asks before it sends (confirmcard.go):
+	// the questions of the open chat, how many rows their card takes,
+	// and the other chats known to wait for an answer.
+	asks     confirmState
+	cardRows int
+	waiting  map[string]bool
+	// vaultNew is the saved login that is being made (/vault): the one
+	// place a typed password stays, until Save or Esc.
+	vaultNew *vaultDraft
+
 	info       *client.Info // readiness, providers, usage (info.go)
 	saidNoKey  bool         // the "no LLM key" notice was shown once
 	phase      string       // what the bot is doing right now (stream.go)
@@ -140,6 +162,7 @@ type Model struct {
 	signingIn  bool         // the password question is open or being checked
 	signedNote string       // what to say once the first chat is open after signing in at start
 	form       *botForm     // /bot: the bot being edited (botform.go)
+	draft      *botDraft    // /bot new: the bot being made, until "Create bot"
 	// execProcess runs the editor; nil means Bubble Tea's own way
 	// (suspend the screen, run, resume). Tests put a fake editor here.
 	execProcess func(c *exec.Cmd, done func(error) tea.Msg) tea.Cmd
@@ -179,9 +202,15 @@ type Model struct {
 	// the open chat is one; tempAway is one that was left for another
 	// chat and still lives. Both are in memory only.
 	temp, tempAway *tempChat
-	bannerRows     int   // the banner's height at the last layout (see Update)
-	quitting       bool  // the temporary chat is being ended on the way out
-	quitErr        error // that failed: Run says so after the screen is gone
+	bannerRows     int    // the banner's height at the last layout (see Update)
+	quitting       bool   // the temporary chat is being ended on the way out
+	quitErr        error  // that failed: Run says so after the screen is gone
+	quitNote       string // what /logout has to say, printed by Run after the screen
+	// termDark: the terminal's own background is dark (opts.Dark follows
+	// the theme once one is chosen). paintFg and paintBg: the theme's
+	// colours for every row, "" for the terminal's own.
+	termDark         bool
+	paintFg, paintBg string
 }
 
 // outgoing is a prompt that has not been acknowledged yet.
@@ -232,13 +261,17 @@ func New(opts Options) *Model {
 	m := &Model{
 		be: opts.Backend, opts: opts, st: st, now: opts.Now,
 		chats: map[string][]client.ChatInfo{}, commands: map[string][]client.Command{},
-		outbox: map[string]outgoing{}, statuses: map[string]string{},
+		outbox: map[string]outgoing{}, statuses: map[string]string{}, waiting: map[string]bool{},
 		tr: NewTranscript(), ta: ta, vp: viewport.New(80, 20), input: in,
 		width: 80, height: 24,
 		speaker: &speech.Speaker{Argv: opts.SpeakCommand},
 	}
 	m.tr.Now = opts.Now
 	m.setKeys(opts.EditorKeys)
+	m.termDark = opts.Dark
+	if c := m.themeChoice(); !c.Plain() {
+		m.applyTheme(c) // this machine's theme (config.toml); else the look of always
+	}
 	return m
 }
 
@@ -366,6 +399,15 @@ func (m *Model) bot() *client.BotSummary {
 	return nil
 }
 
+// botTitle is the open bot as the status line names it: its name and,
+// when it has one, its role.
+func (m *Model) botTitle() string {
+	if b := m.bot(); b != nil {
+		return botLabel(b.Name, b.Role)
+	}
+	return m.botName()
+}
+
 func (m *Model) botName() string {
 	if b := m.bot(); b != nil {
 		return b.Name
@@ -382,9 +424,11 @@ func (m *Model) modelName() string {
 			id = b.Model
 		}
 	}
+	// With where it is hosted (short: the row is one line): the model
+	// in use is the one whose host one wants to know.
 	for _, md := range m.models {
 		if md.ID == id && md.Name != "" {
-			return md.Name
+			return strings.TrimSuffix(md.Name+" · "+md.HostShort(), " · ")
 		}
 	}
 	if i := strings.LastIndex(id, "/"); i >= 0 {
@@ -467,6 +511,11 @@ func (m *Model) onAction(msg actionMsg) tea.Cmd {
 	}
 	if msg.what == branchAction {
 		m.branching = false // answered or failed: the next edit may ask again
+	}
+	var refused vaultRefused
+	if errors.As(msg.err, &refused) {
+		refused.back() // the form first, then the server's sentence about it
+		return m.setNotify(errText(refused.err), 8*time.Second)
 	}
 	switch {
 	case client.IsAuth(msg.err):

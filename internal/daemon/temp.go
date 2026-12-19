@@ -42,6 +42,13 @@ func newTemp(srv *api.Server, manager *chats.Manager, rc *runner.Client) {
 		Sessions: sessions.NewScratchStore(root),
 		Attach:   func(chatID string) chats.Attach { return files.Attach(chatID) },
 		Begin:    files.Begin,
+		// The chat's directory, made by the runner as the bot's own. A
+		// runner that does not answer makes it with the chat's pi.
+		BeginFor: func(botID, chatID string) {
+			if err := rc.TempBegin(botID, chatID); err != nil {
+				log.Printf("assistantsd: the scratch of a temporary chat: %v", err)
+			}
+		},
 		Remove: func(chatID string) error {
 			files.Forget(chatID)
 			return rc.Temp(chatID).Remove()

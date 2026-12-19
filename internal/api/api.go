@@ -14,6 +14,7 @@ import (
 
 	"github.com/snonux/assistants/internal/auth"
 	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/browse"
 	"github.com/snonux/assistants/internal/chats"
 	"github.com/snonux/assistants/internal/llmproxy"
 	"github.com/snonux/assistants/internal/runner"
@@ -21,6 +22,7 @@ import (
 	"github.com/snonux/assistants/internal/sessions"
 	"github.com/snonux/assistants/internal/shares"
 	"github.com/snonux/assistants/internal/uploads"
+	"github.com/snonux/assistants/internal/vault"
 	"github.com/snonux/assistants/internal/version"
 )
 
@@ -48,6 +50,9 @@ type Server struct {
 	Limits      llmproxy.Limits       // the daily caps
 	// Providers says which LLM providers have a key: "ollama", "openrouter".
 	Providers map[string]bool
+	// BotUsers reports whether the runner starts every bot under a
+	// Linux user of its own, and whether it has said so yet.
+	BotUsers func() (on, known bool)
 	// Ready reports that the runner answers and the starter bot exists.
 	Ready   func() bool
 	Web     fs.FS // the web UI's page, styles and images
@@ -64,6 +69,13 @@ type Server struct {
 	// Pictures makes pictures from prompts (the model proxy); nil when
 	// the server has no way to.
 	Pictures Pictures
+
+	// Browser is the forwarder to the headless browser; nil when the
+	// server has none, and BrowserOff then says why. Vault holds the
+	// saved logins. See browser.go.
+	Browser    *browse.Service
+	BrowserOff string
+	Vault      *vault.Store
 
 	previews  previews   // generated avatars nobody has taken yet; see avatargen.go
 	read      readState  // the read marks; see read.go
@@ -86,6 +98,7 @@ func (s *Server) Handler() http.Handler {
 	s.resourceRoutes(api)
 	s.scheduleRoutes(api)
 	s.avatarGenRoutes(api)
+	s.browserRoutes(api)
 	api.HandleFunc("GET /api/info", s.info)
 	api.HandleFunc("POST /api/logout", func(w http.ResponseWriter, _ *http.Request) {
 		s.Auth.Logout(w)
@@ -176,6 +189,16 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 		"shares":    s.Shares != nil,
 		// Whether a temporary chat can be made right now.
 		"temporary": s.Chats.TempOff() == "",
+	}
+	s.browserInfo(answer)
+	if s.BotUsers != nil {
+		// Whether every bot runs under a Linux user of its own, as the
+		// runner says; left out while the runner has not answered.
+		// false is a pod with ASSISTANTS_BOT_USERS=off: the bots can
+		// read each other's files there.
+		if on, known := s.BotUsers(); known {
+			answer["bot_users"] = on
+		}
 	}
 	if reason := s.Chats.TempOff(); reason != "" {
 		// Why not, in the sentence a create would be refused with: a

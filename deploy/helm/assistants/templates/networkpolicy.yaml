@@ -23,41 +23,15 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
   egress:
+    {{- include "assistants.egress" . | nindent 4 }}
+    {{- if .Values.browser.enabled }}
+    # The browser daemon in its own pod: a private address, so it needs
+    # its own rule. Only the server container has the token for it.
     - to:
-        - namespaceSelector:
+        - podSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ .Values.networkPolicy.dnsNamespace }}
-          podSelector:
-            matchLabels:
-              {{- toYaml .Values.networkPolicy.dnsPodLabels | nindent 14 }}
+              {{- include "assistants.browser.labels" . | nindent 14 }}
       ports:
-        - {protocol: UDP, port: 53}
-        - {protocol: TCP, port: 53}
-    - to:
-        - ipBlock:
-            cidr: 0.0.0.0/0
-            except:
-              - 10.0.0.0/8
-              - 172.16.0.0/12
-              - 192.168.0.0/16
-              - 169.254.0.0/16
-              - 100.64.0.0/10
-              - 127.0.0.0/8
-              {{- range .Values.networkPolicy.blockedCIDRs }}
-              {{- if not (contains ":" .) }}
-              - {{ . }}
-              {{- end }}
-              {{- end }}
-        - ipBlock:
-            cidr: ::/0
-            except:
-              - fc00::/7
-              - fe80::/10
-              - 64:ff9b::/96 # NAT64: every IPv4 address above again
-              - ::1/128
-              {{- range .Values.networkPolicy.blockedCIDRs }}
-              {{- if contains ":" . }}
-              - {{ . }}
-              {{- end }}
-              {{- end }}
+        - {protocol: TCP, port: 8090}
+    {{- end }}
 {{- end }}

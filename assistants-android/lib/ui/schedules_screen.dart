@@ -1,8 +1,10 @@
 /// "Scheduled tasks": the prompts a bot is sent at set times
-/// (docs/API.md, "Schedules"), for one bot (from its menu) or for all
-/// of them (from Settings). Each row says when it runs next, how its
-/// last run went (a tap opens that run's chat), and can be switched
-/// off, run now, edited or deleted.
+/// (docs/API.md, "Schedules"), for one bot (from its menu, or `/tasks`
+/// in its chat) or for all of them (from Settings, or `/tasks all`);
+/// opened for a bot, a switch on top goes to all bots and back. Each
+/// row says when it runs next, with which model when it has one of its
+/// own, how its last run went (a tap opens that run's chat), and can be
+/// switched off, run now, edited, deleted, and asked for its past runs.
 library;
 
 import 'dart:async';
@@ -11,25 +13,32 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/bot.dart';
+import '../models/catalog.dart';
 import '../models/schedule.dart';
 import '../net/api.dart';
 import '../state/providers.dart';
+import 'bot_tile.dart';
 import 'format.dart';
-import 'navigation.dart';
 import 'schedule_editor.dart';
+import 'schedule_runs.dart';
 
 /// How often the list is asked again while a run is in flight.
 const schedulePoll = Duration(seconds: 2);
 
-/// Opens the tasks of [bot], or of all bots without one.
-void openSchedules(BuildContext context, {Bot? bot}) =>
-    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SchedulesScreen(bot: bot))));
+/// Opens the tasks of [bot], or of all bots without one. With [all]
+/// it starts on all bots, and the switch on top leads back to [bot].
+void openSchedules(BuildContext context, {Bot? bot, bool all = false}) => unawaited(
+    Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => SchedulesScreen(bot: bot, all: all))));
 
 class SchedulesScreen extends ConsumerStatefulWidget {
-  const SchedulesScreen({super.key, this.bot});
+  const SchedulesScreen({super.key, this.bot, this.all = false});
 
-  /// Null: the tasks of all bots, each named with its bot.
+  /// The bot the screen was opened from. Null: only the tasks of all
+  /// bots, each named with its bot, and no switch.
   final Bot? bot;
+
+  /// Start on the tasks of all bots although there is a [bot].
+  final bool all;
 
   @override
   ConsumerState<SchedulesScreen> createState() => _SchedulesScreenState();
@@ -39,6 +48,12 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
   ScheduleList? _list;
   String _error = '';
   Timer? _poll;
+
+  /// The scope switch: all bots instead of the screen's own.
+  late bool _all = widget.all || widget.bot == null;
+
+  /// The bot whose tasks are listed; null: those of all bots.
+  Bot? get _bot => _all ? null : widget.bot;
 
   ApiClient get _api => ref.read(apiProvider)!;
 
@@ -59,9 +74,11 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
   /// until `running` is false and `last_run` says how it went.
   Future<void> _load() async {
     _poll?.cancel();
+    final all = _all;
     try {
-      final list = await _api.schedules(widget.bot?.id);
-      if (!mounted) return;
+      final list = await _api.schedules(_bot?.id);
+      // The scope was switched while this was on its way: not its list.
+      if (!mounted || all != _all) return;
       setState(() {
         _list = list;
         _error = '';
@@ -84,6 +101,17 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
     if (mounted) await _load();
   }
 
+  /// "This bot" or "All bots": the other list, loaded anew.
+  void _setScope(bool all) {
+    if (all == _all) return;
+    setState(() {
+      _all = all;
+      _list = null;
+      _error = '';
+    });
+    unawaited(_load());
+  }
+
   Future<void> _delete(Schedule s) async {
     final ok = await showDialog<bool>(
       context: context,
@@ -104,11 +132,11 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
     if (saved && mounted) await _load();
   }
 
-  /// A new task: for this screen's bot, or for one picked first.
+  /// A new task: for the bot that is listed, or for one picked first.
   Future<void> _add() async {
     final list = _list;
     if (list == null) return;
-    final bot = widget.bot ?? await _pickBot();
+    final bot = _bot ?? await _pickBot();
     if (bot == null || !mounted) return;
     final saved = await openScheduleEditor(context, botId: bot.id, botName: bot.name, list: list);
     if (saved && mounted) await _load();
@@ -121,24 +149,10 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
       builder: (sheet) => SafeArea(
         child: ListView(shrinkWrap: true, children: [
           const ListTile(title: Text('A task for which bot?')),
-          for (final b in bots) ListTile(title: Text(b.name), onTap: () => Navigator.pop(sheet, b)),
+          for (final b in bots) ListTile(title: BotName(b), onTap: () => Navigator.pop(sheet, b)),
         ]),
       ),
     );
-  }
-
-  /// The chat a run made. It may have been deleted since (by hand, or
-  /// by the task's own `keep`): said here instead of opening a dead chat.
-  Future<void> _openRun(Schedule s) async {
-    final chat = s.lastRun?.chat ?? '';
-    if (chat.isEmpty) return;
-    try {
-      await _api.chatInfo(s.bot, chat);
-    } on ApiException catch (e) {
-      if (mounted) _snack(e.kind == ApiFailure.notFound ? 'That chat was deleted.' : e.message);
-      return;
-    }
-    if (mounted) openChat(context, s.bot, chatId: chat);
   }
 
   void _act(String what, Schedule s) {
@@ -149,18 +163,36 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
         unawaited(_edit(s));
       case 'delete':
         unawaited(_delete(s));
+      case 'runs':
+        openScheduleRuns(context, schedule: s, list: _list!);
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    final bot = widget.bot;
+    final bot = _bot;
     return Scaffold(
       appBar: AppBar(title: Text(bot == null ? 'Scheduled tasks' : '${bot.name}\'s scheduled tasks')),
       floatingActionButton: _list == null
           ? null
           : FloatingActionButton(tooltip: 'New scheduled task', onPressed: _add, child: const Icon(Icons.add)),
-      body: RefreshIndicator(onRefresh: _load, child: _body()),
+      body: Column(children: [
+        // Only with a bot to go back to: from Settings there is one list.
+        if (widget.bot != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(16, 8, 16, 0),
+            child: SegmentedButton<bool>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(value: false, label: Text('This bot')),
+                ButtonSegment(value: true, label: Text('All bots')),
+              ],
+              selected: {_all},
+              onSelectionChanged: (v) => _setScope(v.single),
+            ),
+          ),
+        Expanded(child: RefreshIndicator(onRefresh: _load, child: _body())),
+      ]),
     );
   }
 
@@ -172,6 +204,9 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
           : ListView(padding: const EdgeInsets.all(32), children: [Text(_error, textAlign: TextAlign.center)]);
     }
     final small = Theme.of(context).textTheme.bodySmall;
+    final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
+    // Past runs are kept from level 5 on: not offered before.
+    final history = ref.watch(level5Provider);
     final zone = list.timezone.isEmpty ? '' : ' Times are in ${list.timezone}, the server\'s time zone.';
     return ListView(padding: const EdgeInsets.only(bottom: 88), children: [
       Padding(
@@ -188,18 +223,20 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
         ScheduleTile(
           schedule: s,
           list: list,
-          showBot: widget.bot == null,
+          showBot: _bot == null,
+          model: s.model.isEmpty ? '' : modelLabel(models, s.model),
+          history: history,
           onToggle: (on) => unawaited(_change(() => _api.updateSchedule(s.bot, s.id, {'enabled': on}))),
           onAction: (what) => _act(what, s),
-          onOpenRun: () => unawaited(_openRun(s)),
+          onOpenRun: () => unawaited(openRunChat(context, _api, s.bot, s.lastRun?.chat ?? '')),
         ),
     ]);
   }
 }
 
 /// One task: its title, the server's summary of the rule, the next run
-/// on the server's clock (or why it is off), how the last run went, the
-/// switch and the menu.
+/// on the server's clock (or why it is off), its model when it has one
+/// of its own, how the last run went, the switch and the menu.
 class ScheduleTile extends StatelessWidget {
   const ScheduleTile({
     super.key,
@@ -209,14 +246,23 @@ class ScheduleTile extends StatelessWidget {
     required this.onAction,
     required this.onOpenRun,
     this.showBot = false,
+    this.model = '',
+    this.history = false,
   });
 
   final Schedule schedule;
   final ScheduleList list;
   final bool showBot;
+
+  /// The name of the task's own model; empty when it runs with the
+  /// bot's, which the row then does not mention.
+  final String model;
+
+  /// Offer "Past runs" (the server keeps them: level 5).
+  final bool history;
   final ValueChanged<bool> onToggle;
 
-  /// "run", "edit" or "delete".
+  /// "run", "edit", "runs" or "delete".
   final ValueChanged<String> onAction;
   final VoidCallback onOpenRun;
 
@@ -238,9 +284,10 @@ class ScheduleTile extends StatelessWidget {
         Expanded(
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Text(s.name, style: theme.textTheme.titleMedium, maxLines: 2, overflow: TextOverflow.ellipsis),
-            Text([if (showBot && s.botName.isNotEmpty) s.botName, s.summary].join(' · '), style: theme.textTheme.bodyMedium),
+            Text([if (showBot && s.botName.isNotEmpty) s.botLabelText, s.summary].join(' · '), style: theme.textTheme.bodyMedium),
             if (_next.isNotEmpty)
               Text(_next, style: s.enabled || s.disabledBy != 'failures' ? muted : muted?.copyWith(color: theme.colorScheme.error)),
+            if (model.isNotEmpty) Text('Model: $model', style: muted),
             _lastRun(theme, muted),
           ]),
         ),
@@ -251,6 +298,7 @@ class ScheduleTile extends StatelessWidget {
           itemBuilder: (_) => [
             PopupMenuItem(value: 'run', enabled: !s.running, child: const Text('Run now')),
             const PopupMenuItem(value: 'edit', child: Text('Edit')),
+            if (history) const PopupMenuItem(value: 'runs', child: Text('Past runs')),
             const PopupMenuItem(value: 'delete', child: Text('Delete')),
           ],
         ),

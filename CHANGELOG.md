@@ -1,5 +1,274 @@
 # Changelog
 
+## 0.5.0 (in progress)
+
+- **Every bot is a Linux user of its own** in the agent container
+  (`docs/design.md`, "One user per bot"). A bot's shell can no longer
+  read another bot's files, memory, sessions, temporary chats or the
+  environment and memory of its processes, cannot signal or trace
+  them, and cannot reach the runner's socket. The bot's directory
+  belongs to its uid (20000 and up); the server still reads all of it.
+  **On upgrade:** the agent container now starts as uid 0 with exactly
+  the capabilities SETUID and SETGID (it becomes uid 1000 at once; the
+  bots have none), so the namespace must allow the "baseline" Pod
+  Security Standard. At its first start the runner copies every bot's
+  directory once to the bot's user (needs free space for the largest
+  bot; nothing is chowned, so it works on NFS); deleted bots in the
+  trash are closed to the bots. `/api/info` has `"bot_users"`.
+  `botUsers.enabled: false` (`ASSISTANTS_BOT_USERS=off`) keeps the old
+  single uid, loudly. A home cannot be made more than 40,000 bots.
+- Attachments are copied into the bot's directory when attached
+  (`uploads/<id>/` below the bot's home); the note for the model names
+  the copy. A bot can no longer open attachments of chats from before
+  the upgrade (the clients still show them): attach the file again.
+- The `bots` skill reads other bots through the server
+  (`POST /tools/bots` on the loopback listener, with the chat's
+  ticket; only for a bot whose profile has the skill). Every chat's pi
+  has a ticket now, and the server refuses a ticket that comes from
+  another bot's user.
+- **A headless browser for the bots** (server side; the clients' parts
+  follow). A bot with the new `browser` switch (off by default) has a
+  `browser` tool: it opens pages that need JavaScript, clicks, fills
+  forms, downloads files and takes screenshots. Chromium runs in a pod
+  of its own (`assistants-browserd`, `docs/browserd.md`); only the
+  server talks to it, with a token the agent container never sees, and
+  the bots reach it through the server, as they reach the models. Each
+  chat has its own browser session, which ends with the chat.
+- **Every bot has its own Chromium process** in the browser pod
+  (one context per chat inside it): started on the bot's first use,
+  stopped five minutes after its last chat context and at once when the
+  bot is deleted. A crash of one bot's browser does not touch another's
+  pages. The daemon caps live browsers (4), contexts per browser (3)
+  and pages in all (8), stops the browser that was idle the longest when
+  another bot needs room or memory runs short (never one with a call in
+  flight or an unanswered confirmation), and otherwise answers "The
+  browser is busy with other bots right now. Try again in a minute."
+  The browser pod's default memory limit is 2Gi. The daemon's API names
+  the bot (`/v1/bots/{bot}/chats/{chat}/…`, `DELETE /v1/bots/{bot}`);
+  `/v1/status` lists every bot's browser.
+- **Page text is marked as untrusted for the model.** Everything in a
+  `browser` result that comes from the page (title, address, text,
+  element labels, dialog text, download names) stands inside
+  `<untrusted-content source="web page">`; the browser's own sentences
+  stay outside, and a page cannot close the wrapper.
+- Fixed: after `find`, clicking an element by its label failed with
+  "several elements match" when the element was also in the outline.
+- **Nothing is sent without a yes.** A click or form that would send
+  data is held and the person is asked in the chat (stream event
+  `browser_confirm`, answered with `POST …/confirmations/{id}`); no
+  answer in time is a no, and so is every such question in a scheduled
+  run. Per bot: `browser_submit` `ask` (default), `allow-domains` with
+  `browser_domains`, or `allow-all`.
+- **Downloads and screenshots** land in the bot's home under
+  `browser/downloads/` and `browser/screenshots/` (through the runner,
+  with safe names, never executable, 50 MB at most); the text of a PDF,
+  text or HTML file comes back with the download, so a small model can
+  answer from it at once. A file of the home can be attached to a file
+  field of a page.
+- **A vault for logins.** Saved logins (label, sites, user name,
+  password) live encrypted on the config volume (`ASSISTANTS_VAULT_KEY`)
+  behind `GET/POST /api/vault` and `PUT/DELETE /api/vault/{id}`; no
+  route returns a password. A bot may use the entries its `vault` field
+  lists: `browser(action: "login")` asks the person once per chat and
+  entry, and the server types the password into the page itself, only
+  on the exact site the entry is for. The model sees "Filled the saved
+  login for …" and nothing else.
+- **API level 6** (`docs/API.md`, "Browser and vault"); `/api/info`
+  says `browser`, `browser_reason` and `vault`.
+- **The browser and the vault in the clients** (web UI, terminal
+  client, Android app). The browser's question stands in a card
+  directly above the message box, never under a notice: what kind it is
+  (a form, a saved login), where the data goes (the site, first and
+  large), every field with its label (a password as dots), what else
+  the request carries, and the time left. The safe answer has the
+  focus and Enter never says yes (a click or tap; `y` in the terminal).
+  The card closes when anybody answered or the time is up, with one
+  line in the chat; a chat opened later shows a question that waits;
+  chats that wait are marked "waiting for you" in the lists, and the
+  Android app raises a notification that opens the chat with the card
+  (also when the app is left while a question waits; never for a
+  temporary chat, and never with text from the page).
+- **Saved logins** have a page in every client (menu, `/vault`, also
+  `/logins`): list, add, change, delete (the question names the bots
+  that lose it). A password is typed and sent once: it is never shown
+  again, and no client keeps it (no draft, no storage, no log, no
+  offline queue; the Android page cannot be screenshotted).
+  Terminal: `assistants vault list|add|edit|rm` reads the password from
+  a prompt without echo or from a pipe and refuses `--password`.
+- **The bot form** has "Browser" (the switch, with the server's reason
+  where there is none), what it may send without asking (ask every
+  time, the listed domains, everything: with a plain warning), the
+  list of domains, and the saved logins the bot may use. The `browse`
+  and `vault` skills come with the switches and have no box of their
+  own. `/browser` opens that part, `/browser on|off` switches it;
+  `assistants bots edit --browser … --browser-submit …
+  --browser-domains … --vault-entries …` in the terminal.
+- A call of the `browser` tool reads at a glance ("open
+  example.org/news", "fill 3 fields", "click 'Sign in'"), its
+  downloads and screenshots are shown like research files and
+  generated pictures, and the status line says what it does.
+- Terminal: `assistants confirm <bot> <chat> [yes|no]` answers a
+  question from a shell; `assistants ask` asks it itself on a terminal
+  and names that command where there is none. An `ask` whose question
+  ran out with nobody answering still prints the answer and exits with
+  code 5, so a script can tell that from a run that did everything
+  (and from one that failed: 1).
+- On a server before 0.5.0, or one without a browser or a vault, every
+  one of these is shown as unavailable with the reason.
+- docs/API.md says what else a `browser_confirm` request may carry
+  (`files`, `other_fields`).
+- **Chart:** `browser.enabled` (default false) adds the browser pod,
+  its Service and NetworkPolicy; `browser.seccomp` picks how Chromium's
+  sandbox gets its system calls (`docs/browser-seccomp.md`). The Secret
+  gets the keys `browser-token` and, optionally, `vault-key`.
+- `just run` starts the browser pod and its fixture site beside the
+  server; `just browser-accept` runs the acceptance tasks of the
+  browser tool through a real bot.
+
+## 0.4.4
+
+- **Muse Glimmer 1.5 on the simulated Mac**:
+  `mac-studio-sim/muse-glimmer-1.5-30b` paces answers with Meta's own
+  M5 Max figures (about 56 tokens per second falling to 46 at 128K,
+  1,400 falling to 810 tokens per second prefill). The answers come
+  from its predecessor, Muse Glimmer 30B: no provider serves 1.5 with
+  tool calls yet.
+- **Mistral 5 Nano** (95B, 7B active, through OpenRouter) is in the model
+  list, and so is `mac-studio-sim/mistral5-nano-95b-a7b`, which paces
+  its answers like a Mac Studio M5 Max with 64 GB would: the 3-bit
+  build that fits there, about 75 tokens per second falling to 51 at
+  195K, 2,000 to 3,200 tokens per second prefill, and a context capped
+  at 195K. An estimate from measurements on neighbouring machines;
+  none exists for this one. A simulated model can now have a smaller
+  context window than its cloud model (`contextWindow` in the
+  simulator's `config.json`).
+- **A new bot can be set up completely before it exists**, its profile
+  picture included. In all three clients the form of a new bot is the
+  form of the editor, so the two cannot drift apart again. Web UI: "New
+  bot" has the picture row (a file, or "Generate picture…" with preview
+  and "Try again"). Android: "Generate picture…" works on the "New bot"
+  screen, and its button says "Create". Terminal client: `/bot new
+  [name]` opens the same list of rows as `/bot` (persona, model,
+  thinking, web, pictures, skills, tools, accent, picture from a prompt
+  or from a file) and "Create bot" sends it; the editor got the row
+  "Picture from a file" too. `assistants bots create` and `bots edit`
+  take `--avatar <file>` and `--avatar-prompt "text"`, and `create`
+  sends all settings in one request.
+- The bot is created first and its picture stored right after, in the
+  same action. When the picture cannot be stored the bot stays, and the
+  client says "… was created, but its picture was not saved: …" instead
+  of failing half-silently or creating the bot twice.
+- Server, API level 5 (shared with the scheduled tasks' model and run
+  history): `POST /api/avatar/prompt`, `POST /api/avatar/generate` and
+  `GET /api/avatar/preview/{id}` make a profile picture from a prompt
+  for a bot that does not exist yet. The preview belongs to no bot;
+  the client keeps the PNG and sends it with `PUT …/avatar` after
+  `POST /api/bots`. A picture is only made when the person presses
+  Generate, and counts against the day's pictures like any other.
+  Older servers: the clients offer the picture from a file in the form
+  and the generated one in the editor, and say why.
+- **A scheduled task can have its own model.** The form of a task (new
+  and edit) has a model picker in all three clients; its first entry,
+  "Bot's default (currently <model>)", is preselected. A task without a
+  model runs with the model its bot has **when the run starts**, not
+  the one it had when the task was made: give the bot another model and
+  its tasks follow. The lists name a model only where a task has its
+  own. Terminal: the row "Model" in the task form, and
+  `assistants schedules add … --model provider/id`; the new
+  `assistants schedules edit <bot> <id> [--title] [--rule] [--keep]
+  [--prompt] [--model]` changes a task, and `--model ""` (or `--model
+  default`) goes back to the bot's default. Thinking stays the bot's
+  level.
+- A model the server does not have (or has no key for) is refused when
+  a task is saved, in a sentence. When a task's model has **gone by the
+  time of a run**, the run fails with "The model x/y this task is set
+  to cannot be used: … Choose another model for the task, or the bot's
+  default." in its last result; no chat is made, no other model answers
+  in its place, and three such runs switch the task off like any other
+  failure.
+- **`/tasks`** (also `/scheduled` and `/cron`; in the terminal also the
+  old `/schedules`) in a chat opens the overview of the scheduled
+  tasks: those of the chat's bot, with a switch to "All bots" and back
+  (`/tasks all` starts there; terminal: `a`). Each task shows its
+  title, the rule in words, the next run, its model if it has one,
+  whether it is on, and how and when the last run went; from there a
+  task is made, edited, switched, run now and deleted. The command is
+  the client's and is never sent to the bot.
+- **Past runs of a task**: the server now remembers the last 50 runs of
+  every schedule (when, how long, ok or the failure sentence, the model
+  that answered, the chat). "Past runs" on a task lists them, with a
+  link to each run's chat; a run whose chat was deleted says so.
+  Terminal: `h` in `/tasks`, and `assistants schedules runs <bot>
+  <id> [--json]`. Runs from before this version are not in the
+  history, except each task's last one.
+- Server, API level 5 (shared with the new-bot picture): `model` on a
+  schedule (`POST`/`PUT`, `""` clears it), `finished` and `model` on a
+  run, `GET /api/bots/{bot}/schedules/{id}/runs`. Against an older
+  server the clients show the model control disabled or replaced by the
+  reason and offer no past runs; the terminal commands refuse `--model`
+  and `runs` with "it needs assistants 0.4.4 or newer" rather than
+  sending what would be ignored.
+
+- **The web sidebar is tidied up.** It keeps the bots, the open bot's
+  chats with their search, and "New chat". Everything else moved into
+  one menu at its top (☰), in three groups (This bot, All bots, App);
+  each entry shows its slash command and its keyboard shortcut. The
+  menu is reached and left by keyboard (arrow keys, Home, End, a
+  letter, Escape; the focus stays in it) and read out as a menu. The
+  shortcuts of before work as before.
+- **Slash commands for everything, the same in all three clients**:
+  `/settings`, `/mem`, `/tasks`, `/files`, `/bot`, `/newbot`, `/skills`,
+  `/prompts`, `/shares`, `/temps`, `/usage`, `/keys`, `/theme`,
+  `/speak`, `/sidebar`, `/rename`, `/search`, `/export`, `/share`,
+  `/about`, `/logout`, `/help` and the ones there were (`/new`,
+  `/temp`, `/clear`, `/model`, `/effort`); `/server` on Android. Typing
+  `/` lists them and filters while you type, `/help` lists all with one
+  line each, a command without its argument opens the list to pick
+  from, and a command the server cannot serve is listed with the
+  reason instead of hidden. The list is `testdata/commands.json`, which
+  each client's table is tested against, and is documented in
+  `docs/commands.md`. Terminal: `/bot` alone now lists the bots to
+  switch to (`/bot <name>` switches); the form it used to open is
+  `/settings` or `/bot edit`. `/keys` alone lists the key sets.
+- **Themes.** Beside Light and Dark (unchanged) there are Solarized
+  Light and Dark, Cyber, Retro Future, Terminal Green, Amber CRT,
+  Polar, Ember, Paper, Midnight and High Contrast Light and Dark, the
+  same in all three clients (`testdata/themes.json`; every theme is
+  tested for WCAG AA contrast). `/theme` opens the list with a live
+  preview, `/theme <name>` sets one; "System" still follows the device,
+  and you choose which theme it wears when light and when dark
+  (`/theme system paper midnight`). The web UI and the Android app keep
+  the choice with the account (`theme`, `theme_light`, `theme_dark` in
+  `/api/settings`, API level 5), so both wear the same; the terminal
+  client keeps it in `config.toml`, because a terminal has colours of
+  its own, and looks exactly as before until a theme is chosen
+  (true colour, 256 colours where that is all there is, nothing with
+  `NO_COLOR`). On Android the status bar and the navigation bar wear
+  the theme too. The public share page keeps its neutral look.
+- **A bot has a name and, if you like, a role**: "Dr. Lagos", the
+  "Nutritionist". The form of a bot (new and edit, in all three
+  clients) has "Name" and "Role (optional)"; both are shown wherever
+  the bot is named: the lists of bots, the chat's head, the pickers,
+  the scheduled tasks, the shared links and the public share page, the
+  temporary chats, the export, and notifications ("Dr. Lagos ·
+  Nutritionist"). Searching or switching bots finds a bot by its role
+  too, and the bot is told its role ("Your name is Dr. Lagos. You are
+  the user's Nutritionist."). Terminal: `assistants bots create|edit
+  --role`, (`--role ""` clears it) and a ROLE column in `bots list`.
+  Server, API level 5: `role` on a bot (up to 40 characters, one line),
+  `bot_role` beside every `bot_name`. Against an older server the
+  clients switch the field off and say why.
+- **Every model selector says where the model is hosted**, in the row
+  and for the chosen model: "gemma4 31B · Ollama API", "Qwen4 35B-A3B ·
+  OpenRouter API", and for a simulated one both facts ("… · OpenRouter
+  API, paced like a Mac Studio M5 Max 64GB"; "OpenRouter · simulated
+  Mac" where room is tight). The server makes the words in one place
+  (`host`, `hosted`, `hosted_short` in `GET /api/models`), so a further
+  host, such as a real local Mac, needs no change in any client; an
+  older server's models are labelled from their provider. New:
+  `assistants models` lists the models with their hosts. In the web UI
+  the model under an answer says its host in its tooltip.
+
 ## 0.4.3
 
 - Android app 0.4.3: after "/clear", "Clear conversation" or deleting the open chat, the notice with Undo no longer lies on the message box and Send (it stayed there until answered, and a tap on Send hit Undo): the composer is the chat screen's bottom bar, which notices appear above, the notice leaves after 7 seconds again, and the screen no longer adds "This chat was deleted." for a deletion it asked for itself.

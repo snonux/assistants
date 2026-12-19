@@ -16,6 +16,9 @@ class ModelInfo {
     this.reason = '',
     this.contextWindow = 0,
     this.webBuiltin = false,
+    this.hosted = '',
+    this.hostedShort = '',
+    this.hostKind = '',
   });
 
   /// "provider/id", as a bot's profile stores it.
@@ -41,7 +44,41 @@ class ModelInfo {
   /// Searches the web on its own (OpenRouter ":online").
   final bool webBuiltin;
 
+  /// Where the model is hosted, in the server's words (0.4.4 on):
+  /// "OpenRouter API, paced like a Mac Studio M5 Max 64GB", and for a
+  /// place with little room "OpenRouter · simulated Mac". [hostKind] is
+  /// "cloud" or "local". Empty from an older server: see [where].
+  final String hosted;
+  final String hostedShort;
+  final String hostKind;
+
   String get label => name.isEmpty ? id : name;
+
+  /// The two providers a server before 0.4.4 names, long and short. A
+  /// newer one sends the words itself, so that a further host (a Mac in
+  /// the room) needs no change here.
+  static const _oldHosts = {
+    'ollama': ['Ollama API', 'Ollama'],
+    'openrouter': ['OpenRouter API', 'OpenRouter'],
+  };
+
+  String _oldWhere(int form, String sim, String alone) {
+    final host = _oldHosts[provider]?[form] ?? provider;
+    if (!simulated) return host;
+    return host.isEmpty ? alone : '$host$sim';
+  }
+
+  /// The line every model list shows beside the name: where the model
+  /// is hosted. Empty when nothing is known.
+  String get where =>
+      hosted.isNotEmpty ? hosted : _oldWhere(0, ', paced like a Mac Studio', 'paced like a Mac Studio');
+
+  /// [where] for a place with little room.
+  String get whereShort => hostedShort.isNotEmpty ? hostedShort : _oldWhere(1, ' · simulated Mac', 'simulated Mac');
+
+  /// The model as a chosen value reads: "gemma4 31B · Ollama". The
+  /// name first, so that a line that is cut keeps it.
+  String get labelWithHost => whereShort.isEmpty ? label : '$label · $whereShort';
 
   factory ModelInfo.fromJson(Json j) => ModelInfo(
         id: str(j, 'id'),
@@ -54,6 +91,9 @@ class ModelInfo {
         reason: str(j, 'reason'),
         contextWindow: integer(j, 'context_window'),
         webBuiltin: flag(j, 'web_builtin'),
+        hosted: str(j, 'hosted'),
+        hostedShort: str(j, 'hosted_short'),
+        hostKind: j['host'] is Map ? '${(j['host'] as Map)['kind'] ?? ''}' : '',
       );
 }
 

@@ -26,13 +26,14 @@ type schedForm struct {
 	title, prompt string
 	rule          string // as words ("daily 07:30"); the server gets the rule made from them
 	summary       string // the server's words for the saved rule
+	model         string // "provider/id"; "": the bot's model, as it is when a run starts
 	keep          int
 	enabled       bool
 	row           int // the row to come back to
 }
 
 func formOf(s client.Schedule) *schedForm {
-	return &schedForm{bot: s.Bot, id: s.ID, title: s.Title, prompt: s.Prompt, rule: s.Rule.Words(), summary: s.Summary, keep: s.Keep, enabled: s.Enabled}
+	return &schedForm{bot: s.Bot, id: s.ID, title: s.Title, prompt: s.Prompt, rule: s.Rule.Words(), summary: s.Summary, model: s.Model, keep: s.Keep, enabled: s.Enabled}
 }
 
 // schedule is the form's task as the list's actions take it.
@@ -54,6 +55,7 @@ func (m *Model) openSchedForm(f *schedForm) {
 		{label: "Title", desc: orDefault(oneLine(client.Printable(f.title)), "none: the chats of the runs are named after the prompt"), value: "title"},
 		{label: "Prompt", desc: orDefault(promptLine(f.prompt), "needed: what the bot is asked each time"), value: "prompt"},
 		{label: "When", desc: when, value: "rule"},
+		{label: "Model", desc: m.schedModelDesc(f), value: "model"},
 		{label: "Keep", desc: itoa(f.keep) + " result chats; older ones go to the trash", value: "keep"},
 		{label: "Enabled", desc: map[bool]string{true: "on", false: "off: it does not run by itself"}[f.enabled], value: "enabled"},
 	}}
@@ -69,6 +71,59 @@ func (m *Model) openSchedForm(f *schedForm) {
 	}
 	p.onEsc = func() tea.Cmd { return m.loadSchedules(f.id) }
 	m.openPicker(p)
+}
+
+// textNoTaskModel is the Model row on a server before level 5, which
+// would take a model and drop it without a word.
+const textNoTaskModel = "the bot's model: this server is too old to choose one for a task (it needs assistants 0.4.4 or newer)"
+
+// schedBotModel is the model the task's bot has now.
+func (m *Model) schedBotModel(f *schedForm) string {
+	if b, ok := m.botByID(f.bot); ok {
+		return b.Model
+	}
+	return ""
+}
+
+// schedModelDesc is the Model row: the task's own model, or that it
+// takes the bot's, named with what the bot has now.
+func (m *Model) schedModelDesc(f *schedForm) string {
+	switch {
+	case m.info != nil && !m.info.Supports(5):
+		return textNoTaskModel
+	case f.model == "":
+		return client.DefaultModelLabel(m.models, m.schedBotModel(f)) + ": whatever the bot has when the task runs"
+	}
+	if _, known := m.modelByID(f.model); !known {
+		return oneLine(client.Printable(f.model)) + " (no longer available: its runs will fail)"
+	}
+	return m.nameAndHost(f.model) + " · " + f.model
+}
+
+// pickSchedModel is Enter on the Model row: the model list with the
+// bot's default as its first entry.
+func (m *Model) pickSchedModel(f *schedForm) tea.Cmd {
+	if m.info != nil && !m.info.Supports(5) {
+		return m.setNotify(capital(client.ErrNoTaskModel.Error())+".", 2*noticeTime)
+	}
+	p := m.modelPicker("Model of the task "+schedName(f.schedule()), f.model, func(id string) tea.Cmd {
+		if id == f.model {
+			m.openSchedForm(f)
+			return nil
+		}
+		return m.schedSet(f, "model", id, func() { f.model = id })
+	})
+	// "" is the entry's value: the server reads it as "back to the bot's model".
+	p.items = append([]pickItem{{label: client.DefaultModelLabel(m.models, m.schedBotModel(f)), desc: "whatever model the bot has when the task runs", mark: f.model == ""}}, p.items...)
+	p.sel = 0
+	for i, it := range p.items {
+		if it.value == f.model {
+			p.sel = i
+		}
+	}
+	p.onEsc = func() tea.Cmd { m.openSchedForm(f); return nil }
+	m.openPicker(p)
+	return nil
 }
 
 // schedZone names the zone the clock times are meant in.
@@ -93,6 +148,8 @@ func (m *Model) schedField(f *schedForm, field string) tea.Cmd {
 		return m.askSchedPrompt(f)
 	case "rule":
 		m.askSchedRule(f, f.rule, "")
+	case "model":
+		return m.pickSchedModel(f)
 	case "keep":
 		m.openAsk("Keep how many result chats? (1 to 500)", "", itoa(f.keep), false, func(text string) tea.Cmd {
 			n, err := strconv.Atoi(strings.TrimSpace(text))
@@ -194,7 +251,7 @@ func (m *Model) createSchedule(f *schedForm) tea.Cmd {
 	if err != nil {
 		return m.setNotify(capital(err.Error())+".", 2*noticeTime)
 	}
-	req := client.NewSchedule{Title: f.title, Prompt: f.prompt, Rule: rule, Keep: f.keep, Enabled: &f.enabled}
+	req := client.NewSchedule{Title: f.title, Prompt: f.prompt, Rule: rule, Keep: f.keep, Enabled: &f.enabled, Model: f.model}
 	be := m.be
 	return m.do("create the task", func() (func() tea.Cmd, error) {
 		made, err := be.CreateSchedule(f.bot, req)

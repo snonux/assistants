@@ -50,6 +50,7 @@ func (i *Info) TemporaryOff() string {
 type TemporaryChat struct {
 	Bot     string    `json:"bot"`
 	BotName string    `json:"bot_name"`
+	BotRole string    `json:"bot_role"` // level 5
 	ID      string    `json:"id"`
 	Name    string    `json:"name"`
 	Created time.Time `json:"created"`

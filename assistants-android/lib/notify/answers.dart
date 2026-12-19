@@ -18,13 +18,20 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../chat/unread.dart';
+import '../models/label.dart';
 import '../offline/background.dart';
 
 /// One notification: a bot's unread chats.
 class AnswerNote {
-  const AnswerNote({required this.bot, required this.title, this.text = '', this.chat = ''});
+  const AnswerNote({required this.bot, required this.title, this.text = '', this.chat = '', String tag = ''})
+      : tag = tag == '' ? bot : tag;
 
-  /// The bot's id: the notification's tag (one per bot).
+  /// What the notification is called: showing one with the same tag
+  /// replaces it. The bot's id for its new answers (one per bot); a
+  /// waiting question of its browser has a tag of its own.
+  final String tag;
+
+  /// The bot's id: whose chat a tap opens.
   final String bot;
 
   /// "Coach: 2 new answers".
@@ -65,7 +72,7 @@ class AndroidNotes implements NotePlatform {
 
   @override
   Future<void> show(AnswerNote n) =>
-      _quiet(() => _plugin.show(tag: n.bot, title: n.title, text: n.text, publicTitle: publicNoteTitle, bot: n.bot, chat: n.chat));
+      _quiet(() => _plugin.show(tag: n.tag, title: n.title, text: n.text, publicTitle: publicNoteTitle, bot: n.bot, chat: n.chat));
 
   @override
   Future<void> cancel(String bot) => _quiet(() => _plugin.cancel(bot));
@@ -134,7 +141,8 @@ BackgroundRetry effectiveNotify(String? stored, {required bool allowed}) =>
 /// [chats] are one bot's unread chats, newest first.
 AnswerNote noteFor(List<UnreadChat> chats, {required bool showText}) {
   final first = chats.first, n = chats.length;
-  final name = first.botName.isEmpty ? 'Assistant' : first.botName;
+  // "Dr. Lagos · Nutritionist": the bot as the app names it everywhere.
+  final name = first.botName.isEmpty ? 'Assistant' : botLabel(first.botName, first.botRole);
   final preview = first.lastPreview.replaceAll(RegExp(r'\s+'), ' ').trim();
   return AnswerNote(
     bot: first.bot,

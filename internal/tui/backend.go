@@ -64,11 +64,17 @@ type Backend interface {
 	UpdateSchedule(botID, id string, fields map[string]any) (*client.Schedule, error)
 	DeleteSchedule(botID, id string) error
 	RunSchedule(botID, id string) (*client.Schedule, error)
+	ScheduleRuns(botID, id string) ([]client.ScheduleRun, error) // API level 5
 	// … and a profile picture from a prompt (the bot form).
 	AvatarPrompt(botID string) (string, error)
 	GenerateAvatar(botID, prompt string) (preview string, err error)
 	AvatarPreview(botID, preview string) ([]byte, error)
 	UseAvatar(botID, preview string) (*bots.Bot, error)
+	// Level 5: the same before the bot exists (the form of a new bot).
+	// There is no "use": the PNG is kept and sent with PutAvatar.
+	DraftAvatarPrompt(name, role, persona string) (string, error)
+	GenerateDraftAvatar(prompt string) (preview string, err error)
+	DraftAvatarPreview(preview string) ([]byte, error)
 	// Level 4 of the API: a temporary chat, and a file uploaded for one
 	// (chatID "" is an ordinary upload).
 	CreateTemporaryChat(botID string) (*client.ChatInfo, error)
@@ -77,6 +83,15 @@ type Backend interface {
 	TemporaryChats() (*client.TemporaryList, error)
 	EndTemporaryChats() (int, error)
 	UploadFileFor(chatID, path string) (*client.Upload, error)
+	// Level 6 of the API: what the bot's browser asks before it sends
+	// something, and the saved logins (/vault). No call returns a
+	// password.
+	Confirmations(botID, chatID string) ([]client.Confirmation, error)
+	AnswerConfirmation(botID, chatID, id string, yes bool) error
+	Vault() ([]client.VaultEntry, error)
+	CreateVaultEntry(change client.VaultChange) (*client.VaultEntry, error)
+	UpdateVaultEntry(id string, change client.VaultChange) (*client.VaultEntry, error)
+	DeleteVaultEntry(id string) error
 	// Open connects to a chat's stream; since and epoch resume it.
 	Open(ctx context.Context, botID, chatID string, since int64, epoch string) (Conn, error)
 }

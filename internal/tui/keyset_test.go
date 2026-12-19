@@ -109,7 +109,8 @@ func TestKeysCommandSwitchesAtRunTime(t *testing.T) {
 	d.wantView("INSERT")
 	d.typeText("/keys")
 	d.key("enter")
-	d.wantView("editor keys: vi")
+	d.wantView("Editor keys", "editor keys: vi", "✓ vi") // the list of them, the one in use marked
+	d.key("esc")
 	d.typeText("/keys standard")
 	d.key("enter")
 	d.wantNotView("INSERT")

@@ -123,7 +123,9 @@ func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	if rec.Chat.Unread {
 		seen = m.markRead() // its newest answer is on screen now
 	}
-	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running), seen, note)
+	// A question asked before this screen was here: the events of the
+	// run replay it, and the list route has it when they do not.
+	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running), seen, note, m.loadConfirms(m.botID, m.chatID))
 }
 
 // onResumed keeps what the screen has: the events after lastEv follow.
@@ -205,7 +207,11 @@ func (m *Model) onSeqEvent(rec *client.Record) tea.Cmd {
 		return nil
 	}
 	m.lastEv = rec.Seq
-	return m.onEvent(DecodeEventSafe(rec.Event))
+	ev := DecodeEventSafe(rec.Event)
+	if cmd, ours := m.confirmEvent(ev.Type, rec.Event); ours {
+		return cmd // the browser's question, or its end: the card's business
+	}
+	return m.onEvent(ev)
 }
 
 // onEvent applies one event to the transcript and to the screen state.

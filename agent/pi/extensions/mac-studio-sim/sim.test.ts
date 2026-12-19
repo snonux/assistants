@@ -2,6 +2,11 @@
 // (Node 22.18+ strips TypeScript types natively.)
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { mkdtempSync, readdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { once } from "node:events";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { readFileSync } from "node:fs";
 import type { AssistantMessage, AssistantMessageEvent, Message, TranscriptContext } from "@earendil-works/pi-ai";
 import { getEventListeners } from "node:events";
@@ -13,6 +18,8 @@ import {
 	commonPrefixLength,
 	countImages,
 	generationRate,
+	LEASE_MAX_AGE_MS,
+	leases,
 	linkedAbort,
 	paceStream,
 	PromptCache,
@@ -632,4 +639,84 @@ test("the final message drops upstream's durationMs, so pi 1.x times the simulat
 test("parallel requests: with 2 in flight, prefill takes twice as long", async () => {
 	const { stats } = await run(buildChat(), { promptTokens: 32768, cachedTokens: 0, load: () => 2 });
 	near(stats.prefillMs / 1000, 2 * ttft(0, 32768), 0.1, "prefill with N=2");
+});
+
+// Each test gets directories of its own, as each bot has in the agent
+// container, and removes them whatever the test ends with.
+function withDirs(n: number, run: (dirs: string[]) => void): void {
+	const dirs: string[] = [];
+	for (let i = 0; i < n; i++) dirs.push(mkdtempSync(path.join(tmpdir(), "sim-leases-")));
+	try {
+		run(dirs);
+	} finally {
+		for (const dir of dirs) rmSync(dir, { recursive: true, force: true });
+	}
+}
+
+test("leases: a request in flight counts until it is released", () => {
+	withDirs(1, ([dir]) => {
+		const l = leases(dir);
+		const first = l.acquire();
+		assert.equal(l.active(), 1);
+		const second = l.acquire();
+		assert.equal(l.active(), 2);
+		first();
+		assert.equal(l.active(), 1);
+		second();
+		assert.equal(l.active(), 0);
+		assert.deepEqual(readdirSync(dir), []);
+	});
+});
+
+test("leases: a directory that cannot be written leaves the request alone, not failed", () => {
+	withDirs(1, ([dir]) => {
+		// A file where the directory should be: nothing can be created below it.
+		const where = path.join(dir, "leases");
+		writeFileSync(where, "");
+		const l = leases(where);
+		const release = l.acquire();
+		assert.equal(typeof release, "function");
+		assert.equal(l.active(), 1, "an unknown count is one request in flight");
+		assert.doesNotThrow(release);
+	});
+});
+
+test("leases: what a dead process left behind is not counted and is removed", async () => {
+	// A process that has exited: its PID is no longer alive.
+	const dead = spawn(process.execPath, ["-e", ""]);
+	await once(dead, "exit");
+	withDirs(1, ([dir]) => {
+		const l = leases(dir);
+		writeFileSync(path.join(dir, `${dead.pid}-0`), "");
+		assert.equal(l.active(), 0);
+		assert.deepEqual(readdirSync(dir), []);
+	});
+});
+
+test("leases: a file of a live process that was not touched for 30 s is stale", () => {
+	withDirs(1, ([dir]) => {
+		const l = leases(dir);
+		const file = path.join(dir, `${process.pid}-0`);
+		writeFileSync(file, "");
+		const old = new Date(Date.now() - LEASE_MAX_AGE_MS - 1_000);
+		utimesSync(file, old, old);
+		assert.equal(l.active(), 0);
+		assert.deepEqual(readdirSync(dir), []);
+	});
+});
+
+test("leases: one directory does not see another's requests", () => {
+	withDirs(2, ([a, b]) => {
+		const mine = leases(a);
+		const other = leases(b);
+		const release = other.acquire();
+		const stop = mine.acquire();
+		try {
+			assert.equal(other.active(), 1);
+			assert.equal(mine.active(), 1, "only this bot's request");
+		} finally {
+			stop();
+			release();
+		}
+	});
 });

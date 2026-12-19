@@ -180,6 +180,7 @@ func (s *Server) readChat(w http.ResponseWriter, r *http.Request) {
 type unreadChat struct {
 	Bot         string    `json:"bot"`
 	BotName     string    `json:"bot_name"`
+	BotRole     string    `json:"bot_role"` // "" for a bot without a role
 	Chat        string    `json:"chat"`
 	Name        string    `json:"name"`
 	LastAnswer  time.Time `json:"last_answer"`
@@ -200,7 +201,7 @@ func (s *Server) unread(w http.ResponseWriter, _ *http.Request) {
 		infos, _ := s.Sessions.List(b.ID) // cached per file
 		for _, info := range infos {
 			if in := s.marked(info); in.Unread {
-				out = append(out, unreadChat{Bot: b.ID, BotName: b.Name, Chat: in.ID, Name: in.Name,
+				out = append(out, unreadChat{Bot: b.ID, BotName: b.Name, BotRole: b.Role, Chat: in.ID, Name: in.Name,
 					LastAnswer: *in.LastAnswer, LastPreview: in.LastPreview})
 			}
 		}

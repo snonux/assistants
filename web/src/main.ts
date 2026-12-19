@@ -4,17 +4,25 @@
 import { budgetLevel, budgetShare, budgetText } from "./budget.js";
 import { api, ApiError, setUnauthorizedHandler, type Bot, type ChatInfo, type Info, type Model, type SearchHit } from "./api.js";
 import { ChatView, type Handover } from "./chatview.js";
+import { aboutDialog, helpDialog, pickBot, pickKeys, usageDialog } from "./appdialogs.js";
+import { find, findBot, menuGroups, parseCommand, unavailable, type Server } from "./commands.js";
 import { add, clear, h, icon, iconButton, relativeTime, toast } from "./dom.js";
-import { editorKeysSelect } from "./modalbind.js";
+import { mainMenu } from "./menu.js";
+import { setEditorKeys } from "./modalbind.js";
 import { botEditor, filesPage, libraryPage, memoryPage, sharesPage } from "./pages.js";
+import { vaultPage } from "./vaultpage.js";
+import { botWaiting, isWaiting, noteWaiting, pollWaiting } from "./waiting.js";
+import { WAITING_MARK } from "./confirm.js";
+import { NO_BROWSER } from "./commands.js";
 import { schedulesPage } from "./schedpage.js";
 import { isLimitError, noteTemporary, tempOffReason } from "./temp.js";
 import { countTemporary, tempListDialog } from "./templist.js";
-import { NEW_TEMP_CHAT, SCHEDULED_MARK, SCHEDULED_TASKS, TEMP_OFF } from "./texts.js";
+import { tasksHash } from "./schedules.js";
+import { SCHEDULED_MARK, TEMP_OFF } from "./texts.js";
 import { avatar } from "./render.js";
-import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, syncSettings, themeSelect, toggleSidebar } from "./settings.js";
-import { isTextBox, shortcutOf, TEMP_KEYS, toggleShortcuts, type Action } from "./shortcuts.js";
-import { canSpeak, initSpeech, speaker, speechDialog, speechToggle } from "./speak.js";
+import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, syncSettings, themeCommand, toggleSidebar } from "./settings.js";
+import { isTextBox, shortcutOf, toggleShortcuts, type Action } from "./shortcuts.js";
+import { canSpeak, initSpeech, speaker, speechDialog, speechPrefs } from "./speak.js";
 import { setUnread, unreadCount } from "./unread.js";
 import { latest } from "./util.js";
 
@@ -56,6 +64,20 @@ const host = {
 		if (replace) history.replaceState(null, "", hash);
 		else location.hash = hash;
 		if (replace) noteRoute();
+	},
+	// command runs one of the page's slash commands (commands.ts);
+	// false: it is not the page's, or it is the bot's with this argument.
+	command: (name: string, arg: string) => runCommand(name, arg),
+	get server(): Server { return { api: host.api, shares: host.shares, temporaryOff: host.api >= 4 ? host.temporaryOff : "", browserOff: host.browser ? "" : host.browserOff, vault: host.vault }; },
+	// Level 6: the server has a headless browser (browserOff: its own
+	// sentence while it has none) and keeps saved logins.
+	get browser() { return state.info?.browser === true; },
+	get browserOff() { return state.info?.browser ? "" : state.info?.browser_reason || NO_BROWSER; },
+	get vault() { return state.info?.vault === true; },
+	// waiting: the chat's view says that its bot asks the person
+	// something (until then; 0: no longer). The sidebar marks the chat.
+	waiting(chat: string, until: number): void {
+		if (noteWaiting(state.bot, chat, until)) redrawSidebar();
 	},
 	newTemporary: (bot: string) => newTemporary(bot),
 	get temporaryOff() { return tempOffReason(state.info, TEMP_OFF); },
@@ -99,26 +121,37 @@ function showLogin(message = ""): void {
 
 // --- sidebar ---
 
+// The sidebar holds what is used all the time: the bots, the chats of
+// the bot in view with their search, and "New chat". Everything else
+// is behind the menu button beside the name (menu.ts), grouped, and
+// each entry there names the slash command that does the same.
 function drawSidebar(): void {
 	clear(sidebar);
 	const scroll = h("div", { class: "side-scroll" });
-	add(scroll, h("div", { class: "side-title" }, "Bots", iconButton("plus", "New bot", () => host.navigate("#/new-bot"))));
-	if (!state.bots.length) scroll.appendChild(h("div", { class: "muted", style: "padding:.5rem" }, state.info?.ready === false ? "Setting up your first assistant…" : "No bots yet. Create one with +."));
+	add(scroll, h("div", { class: "side-title" }, "Bots"));
+	if (!state.bots.length) scroll.appendChild(h("div", { class: "muted", style: "padding:.5rem" }, state.info?.ready === false ? "Setting up your first assistant…" : "No bots yet. The menu above has \"New bot\"."));
 	const sorted = [...state.bots].sort((a, b) => (b.last_active ?? b.created).localeCompare(a.last_active ?? a.created));
 	for (const bot of sorted) scroll.appendChild(botRow(bot));
 	const bot = state.bots.find((b) => b.id === state.bot);
 	if (bot) drawChats(scroll, bot);
-	add(sidebar, h("div", { class: "brand" }, h("img", { src: "logo.svg", alt: "" }), "assistants"), scroll, footer());
+	const menu = mainMenu(() => menuGroups(host.server, !!state.bot), (line) => void runLine(line));
+	add(sidebar, h("div", { class: "brand" }, h("img", { src: "logo.svg", alt: "" }), h("span", { class: "grow" }, "assistants"), menu), scroll, footer());
 }
 
 function botRow(bot: Bot): HTMLElement {
 	const answering = (bot.running ?? 0) > 0;
-	const snippet = answering ? h("div", { class: "snippet answering" }, "Answering") :
+	const snippet = botWaiting(bot.id, Date.now()) ? waitingMark() : answering ? h("div", { class: "snippet answering" }, "Answering") :
 		h("div", { class: "snippet" }, bot.last_preview ? `${bot.last_role === "user" ? "You: " : ""}${bot.last_preview}` : "No chats yet");
 	const unread = bot.unread ?? 0;
 	return h("button", { class: `bot-row ${bot.id === state.bot ? "current" : ""} ${unread > 0 ? "unread" : ""}`, type: "button", onclick: () => host.navigate(`#/b/${bot.id}`) },
-		avatar(bot), h("div", { class: "grow" }, h("div", { class: "name" }, bot.name), snippet),
+		avatar(bot), h("div", { class: "grow" }, h("div", { class: "name" }, bot.name), bot.role ? h("div", { class: "role" }, bot.role) : null, snippet),
 		h("span", { class: "row-time" }, bot.last_active ? relativeTime(bot.last_active) : "", unreadDot(unread)));
+}
+
+// waitingMark stands where "Answering" would: the bot's browser asked
+// something in that chat and nothing goes on until the person answers.
+function waitingMark(): HTMLElement {
+	return h("div", { class: "snippet waiting-mark" }, WAITING_MARK.charAt(0).toUpperCase() + WAITING_MARK.slice(1));
 }
 
 // unreadDot marks a row with answers nobody has read: of a bot, how
@@ -131,7 +164,7 @@ function unreadDot(n: number): HTMLElement | null {
 
 function drawChats(scroll: HTMLElement, bot: Bot): void {
 	add(scroll, h("div", { class: "side-title" }, `Chats with ${bot.name}`, h("span", { class: "side-actions" },
-		tempButton(bot), iconButton("plus", "New chat", () => host.navigate(`#/b/${bot.id}/new`)))));
+		iconButton("plus", "New chat", () => host.navigate(`#/b/${bot.id}/new`)))));
 	const search = h("input", { type: "search", placeholder: "Search these chats", "aria-label": "Search these chats", value: state.query });
 	const results = h("div", {});
 	let timer = 0;
@@ -142,21 +175,6 @@ function drawChats(scroll: HTMLElement, bot: Bot): void {
 	});
 	add(scroll, h("div", { style: "padding:0 .25rem .4rem" }, search), results);
 	void drawResults(results, bot);
-}
-
-// tempButton is "New temporary chat" beside the + of the chats, on a
-// server that knows such chats (API level 4). While the server says it
-// makes none right now the button is switched off and its title is the
-// server's sentence that says why (it is recording requests, it has no
-// memory-only space). It stays a button that can be reached: a click
-// says the sentence (newTemporary), for where a title is never seen.
-function tempButton(bot: Bot): HTMLElement | null {
-	if (host.api < 4) return null;
-	const off = host.temporaryOff;
-	const b = iconButton("temp", NEW_TEMP_CHAT, () => void newTemporary(bot.id), `new-temp ${off ? "off" : ""}`);
-	b.title = off || `${NEW_TEMP_CHAT} (${TEMP_KEYS}): not saved on this server`;
-	if (off) b.setAttribute("aria-disabled", "true");
-	return b;
 }
 
 let makingTemporary = false; // one at a time: a second click makes no second chat
@@ -232,7 +250,7 @@ function openHit(bot: Bot, hit: SearchHit): void {
 
 function chatRow(bot: Bot, chat: ChatInfo): HTMLElement {
 	const open = () => host.navigate(`#/b/${bot.id}/c/${chat.id}`);
-	const snippet = chat.running ? h("div", { class: "snippet answering" }, "Answering") : h("div", { class: "snippet" }, chat.last_preview ?? chat.preview ?? "");
+	const snippet = isWaiting(chat.id, Date.now()) ? waitingMark() : chat.running ? h("div", { class: "snippet answering" }, "Answering") : h("div", { class: "snippet" }, chat.last_preview ?? chat.preview ?? "");
 	const actions = h("span", { class: "actions" },
 		iconButton("edit", "Rename", (e) => { e.stopPropagation(); void renameChat(bot, chat); }),
 		iconButton("trash", "Delete", (e) => { e.stopPropagation(); void deleteChat(bot, chat); }));
@@ -270,34 +288,12 @@ async function deleteChat(bot: Bot, chat: ChatInfo): Promise<void> {
 	toast(`Deleted "${chat.name || "chat"}"`, { label: "Undo", run: () => void api.restoreChat(bot.id, chat.id).then(() => refresh(), (e: Error) => toast(e.message)) }, 7000);
 }
 
+// footer is the day's usage and nothing else: it is watched, not
+// operated. The settings that used to live here are in the menu.
 function footer(): HTMLElement {
 	const foot = h("div", { class: "side-foot" });
 	if (state.info) budgetLine(foot, state.info);
-	add(foot, h("div", { class: "row" },
-		h("button", { class: "link", type: "button", onclick: () => host.navigate("#/library") }, "Skills and prompts"),
-		h("span", { class: "grow" }),
-		h("button", { class: "link", type: "button", onclick: () => void api.logout().then(() => location.reload()) }, "Sign out")));
-	add(foot, h("label", { class: "row editor-keys" }, "Editor keys", h("span", { class: "grow" }), editorKeysSelect((keys) => saveSetting({ editor_keys: keys }, "The editor keys"))));
-	add(foot, h("label", { class: "row editor-keys" }, "Theme", h("span", { class: "grow" }), themeSelect()));
-	if (canSpeak()) foot.appendChild(speechRow());
-	if (host.shares) add(foot, h("div", { class: "row editor-keys" }, h("button", { class: "link shares-link", type: "button", onclick: () => host.navigate("#/shares") }, "Shared links")));
-	// The tasks of all bots; each bot's own are behind its chat menu.
-	if (host.api >= 3) add(foot, h("div", { class: "row editor-keys" }, h("button", { class: "link schedules-link", type: "button", onclick: () => host.navigate("#/schedules") }, SCHEDULED_TASKS)));
-	// A phone has no keys to list.
-	add(foot, h("div", { class: "row editor-keys only-wide" },
-		h("button", { class: "link shortcuts-link", type: "button", onclick: () => toggleShortcuts(host.api) }, "Keyboard shortcuts"), h("span", { class: "grow" }), h("kbd", {}, "?")));
 	return foot;
-}
-
-// speechRow: "Read answers aloud" and the way to its voice. A choice
-// of this browser (speak.ts says why), so nothing is sent anywhere.
-function speechRow(): HTMLElement {
-	const box = speechToggle();
-	// Not left with the focus: the panel is not redrawn under a control
-	// that has it (refresh), and a ticked box needs no more keys.
-	box.addEventListener("change", () => box.blur());
-	return h("label", { class: "row editor-keys speak-row" }, "Read answers aloud", h("span", { class: "grow" }),
-		h("button", { class: "link speak-voice-link", type: "button", onclick: (e) => { e.preventDefault(); speechDialog(); } }, "Voice"), box);
 }
 
 // budgetLine: today's requests and tokens (and money, where the server
@@ -316,6 +312,128 @@ function budgetLine(foot: HTMLElement, info: Info): void {
 	foot.appendChild(meter);
 }
 
+// --- commands ---
+
+// runLine runs a command line as the menu has them ("tasks all").
+function runLine(line: string): void {
+	const cmd = parseCommand(`/${line}`);
+	if (cmd) runCommand(cmd.spec.name, cmd.arg);
+}
+
+// needBot says that a command is about a bot when none is in view.
+function needBot(): string {
+	if (!state.bot) toast("Open a bot first.");
+	return state.bot;
+}
+
+// runCommand does what a slash command of the page says (commands.ts
+// has the list; the menu's entries come here too). true: it was the
+// page's. false: the bot's, as /model and /effort are with an argument
+// (the server sets them). A command the server cannot serve says why.
+function runCommand(name: string, arg: string): boolean {
+	const spec = find(name);
+	if (!spec) return false;
+	const off = unavailable(spec, host.server);
+	if (off) {
+		toast(off);
+		return true;
+	}
+	if (spec.group === "chat" && spec.name !== "search" && spec.name !== "rename" && spec.name !== "temp") {
+		if (state.view) return state.view.command(spec.name, arg);
+		if (spec.name === "new" && needBot()) host.navigate(`#/b/${state.bot}/new`);
+		else if (spec.name !== "new") toast("Open a chat first.");
+		return true;
+	}
+	(BOT_COMMANDS[spec.name] ?? APP_COMMANDS[spec.name])?.(arg);
+	return true;
+}
+
+// The commands about the bot in view and its chats.
+const BOT_COMMANDS: Record<string, (arg: string) => void> = {
+	temp: () => { if (needBot()) void newTemporary(state.bot); },
+	rename: (arg) => void renameCurrent(arg),
+	search: (arg) => focusSearch(arg),
+	settings: () => { if (needBot()) host.navigate(`#/b/${state.bot}/edit`); },
+	mem: () => { if (needBot()) host.navigate(`#/b/${state.bot}/memory`); },
+	tasks: (arg) => host.navigate(tasksHash(state.bot || undefined, arg.toLowerCase() === "all" || !state.bot)),
+	files: () => { if (needBot()) host.navigate(`#/b/${state.bot}/files`); },
+	browser: (arg) => void browserCommand(arg),
+	bot: (arg) => void switchBot(arg),
+	newbot: (arg) => host.navigate(arg ? `#/new-bot/${encodeURIComponent(arg)}` : "#/new-bot"),
+};
+
+// The commands about all bots and about the page itself.
+const APP_COMMANDS: Record<string, (arg: string) => void> = {
+	skills: () => host.navigate("#/library"),
+	prompts: () => host.navigate("#/library"),
+	shares: () => host.navigate("#/shares"),
+	vault: () => host.navigate("#/vault"),
+	temps: () => tempListDialog(host),
+	usage: () => { if (state.info) usageDialog(state.info); },
+	keys: (arg) => void chooseKeys(arg),
+	theme: (arg) => void themeCommand(arg),
+	speak: (arg) => speakCommand(arg),
+	sidebar: () => (matchMedia("(min-width: 761px)").matches ? toggleSidebar() : host.showSidebar()),
+	shortcuts: () => toggleShortcuts(host.api),
+	logout: () => void api.logout().then(() => location.reload()),
+	about: () => aboutDialog(state.info),
+	help: (arg) => void helpDialog(arg, host.server, state.view?.botCommands() ?? []).then((line) => { if (line) state.view?.fillComposer(line); }),
+};
+
+// browserCommand is /browser: the browser part of the bot's settings,
+// or with on or off the switch itself, set at once.
+async function browserCommand(arg: string): Promise<void> {
+	const bot = state.bots.find((b) => b.id === needBot());
+	if (!bot) return;
+	const word = arg.toLowerCase();
+	if (word !== "on" && word !== "off") return host.navigate(`#/b/${bot.id}/edit/browser`);
+	try {
+		await api.patchBot(bot.id, { browser: word === "on" });
+		toast(word === "on" ? `${bot.name} may use the browser from your next message. Sending still needs your yes.` : `${bot.name} no longer uses the browser, from your next message.`);
+		void refresh();
+	} catch (err) { toast((err as Error).message); }
+}
+
+// renameCurrent is /rename: with a name at once, without one it asks.
+async function renameCurrent(arg: string): Promise<void> {
+	const bot = state.bots.find((b) => b.id === state.bot);
+	const chat = state.chats.find((c) => c.id === state.chat);
+	if (!bot || !chat) return toast("There is no saved chat to rename yet.");
+	if (!arg) return renameChat(bot, chat);
+	await api.renameChat(bot.id, chat.id, arg).then(() => refresh(), (e: Error) => toast(e.message));
+}
+
+// switchBot is /bot: the bot whose name or role was given (or starts
+// so), else the list of them.
+async function switchBot(arg: string): Promise<void> {
+	const want = arg.toLowerCase();
+	const named = want ? findBot(state.bots, want) : undefined;
+	if (want && !named) toast(`No bot is called "${arg}".`);
+	const id = named?.id ?? await pickBot(state.bots, state.bot);
+	if (id) host.navigate(`#/b/${id}`);
+}
+
+// chooseKeys is /keys: the editor keys by name, or the list. They are
+// kept on the server, for every browser and client.
+async function chooseKeys(arg: string): Promise<void> {
+	const keys = await pickKeys(arg);
+	if (!keys) return;
+	setEditorKeys(keys);
+	saveSetting({ editor_keys: keys }, "The editor keys");
+	toast(`Editor keys: ${keys}`);
+}
+
+// speakCommand is /speak: on or off for every new answer; without a
+// word, the dialog with the switch, the voice and the speed.
+function speakCommand(arg: string): void {
+	if (!canSpeak()) return toast("This browser cannot read aloud.");
+	const word = arg.toLowerCase();
+	if (word !== "on" && word !== "off") return speechDialog();
+	speechPrefs.on = word === "on";
+	if (!speechPrefs.on) speaker.stop();
+	toast(speechPrefs.on ? "Answers are read aloud." : "Answers are not read aloud.");
+}
+
 // --- data ---
 
 let countedTemporary = false;
@@ -328,6 +446,9 @@ async function refresh(): Promise<void> {
 		return; // offline or signed out: the next round tries again
 	}
 	countUnread();
+	// Chats of other bots, and chats that were left, may wait for an
+	// answer to the browser's question: asked for with the lists.
+	if (host.api >= 6 && host.browser) void pollWaiting(state.bots, state.chats, state.bot, state.view?.chatID ?? "").then((changed) => { if (changed) redrawSidebar(); });
 	if (!countedTemporary && host.api >= 4) {
 		// Once, when the page has loaded: a temporary chat left open by a
 		// page that died is offered in the chat menu. Not with every
@@ -335,9 +456,18 @@ async function refresh(): Promise<void> {
 		countedTemporary = true;
 		void countTemporary();
 	}
-	// Do not redraw under a user who is typing in the search box or
-	// has the editor keys list open.
-	if (document.activeElement?.closest(".sidebar")?.tagName && ["INPUT", "SELECT"].includes((document.activeElement as HTMLElement).tagName)) return;
+	redrawSidebar();
+}
+
+// redrawSidebar draws the sidebar again with what was just learned,
+// unless the person is in the middle of something there: typing in the
+// search box, or with the main menu open (a redraw builds the sidebar
+// anew and would take the menu away from under the pointer). The next
+// round draws it.
+function redrawSidebar(): void {
+	const at = document.activeElement as HTMLElement | null;
+	if (at?.closest(".sidebar") && ["INPUT", "SELECT"].includes(at.tagName)) return;
+	if (sidebar.querySelector(".main-menu")) return;
 	drawSidebar();
 }
 
@@ -372,10 +502,12 @@ function route(): void {
 	const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean).map(decodeURIComponent);
 	const bot = parts[0] === "b" ? state.bots.find((b) => b.id === parts[1]) : undefined;
 	app.classList.toggle("show-main", parts.length > 0);
-	if (parts[0] === "new-bot") return pageRoute("", botEditor(null, host));
+	if (parts[0] === "new-bot") return pageRoute("", botEditor(null, host, parts[1] ?? ""));
 	if (parts[0] === "library") return pageRoute("", libraryPage(host));
 	if (parts[0] === "shares" && host.shares) return pageRoute("", sharesPage(host));
-	if (parts[0] === "schedules" && host.api >= 3) return pageRoute("", schedulesPage(null, host));
+	if (parts[0] === "vault") return pageRoute("", vaultPage(host));
+	// "#/schedules/<bot>": the tasks of all bots, opened from that bot's (the way back).
+	if (parts[0] === "schedules" && host.api >= 3) return pageRoute("", schedulesPage(null, host, state.bots.find((b) => b.id === parts[1]) ?? null));
 	if (!bot && parts[0] === "b" && parts[1] && !looked.has(parts[1])) {
 		// A bot this window has not heard of yet (made on another
 		// device a moment ago): ask once before giving up on the address.
@@ -385,7 +517,7 @@ function route(): void {
 	}
 	if (!bot) return home(parts.length > 0);
 	const sub = parts[2];
-	if (sub === "edit") return pageRoute(bot.id, botEditor(bot, host));
+	if (sub === "edit") return pageRoute(bot.id, botEditor(bot, host, "", parts[3] ?? ""));
 	if (sub === "memory") return pageRoute(bot.id, memoryPage(bot, host, parts[3]));
 	if (sub === "files") return pageRoute(bot.id, filesPage(bot, host, parts[3]));
 	if (sub === "schedules" && host.api >= 3) return pageRoute(bot.id, schedulesPage(bot, host));
@@ -475,12 +607,18 @@ function showFatal(message: string): void {
 // focusSearch goes to the search box of the bot in view, bringing the
 // side panel back first if it is folded away (or, on a phone, behind
 // the chat).
-function focusSearch(): void {
+function focusSearch(words = ""): void {
 	if (sidebarHidden() && matchMedia("(min-width: 761px)").matches) toggleSidebar();
 	host.showSidebar();
 	const box = sidebar.querySelector<HTMLInputElement>("input[type=search]");
-	box?.focus();
-	box?.select();
+	if (!box) return;
+	box.focus();
+	if (words) {
+		// /search words: as if they were typed into the box.
+		box.value = words;
+		box.dispatchEvent(new Event("input"));
+	}
+	box.select();
 }
 
 function runShortcut(action: Action): void {

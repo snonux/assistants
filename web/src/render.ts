@@ -37,6 +37,9 @@ export interface ItemActions {
 	// answeredBy says which model gave an answer, in the picker's words;
 	// "" (or no such method) and the answer carries no label.
 	answeredBy?(item: Item): string;
+	// answeredAt says where that model is hosted ("" when not known):
+	// shown as the label's tooltip, not in the foot.
+	answeredAt?(item: Item): string;
 }
 
 // avatar draws a bot's picture, or its initial on its colour while it
@@ -288,7 +291,8 @@ function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
 	// One label per answer, however many messages and tool calls it
 	// took: in a chat whose model was switched it says who said what.
 	const model = actions.answeredBy?.(item) ?? "";
-	if (model) foot.appendChild(h("span", { class: "msg-model", title: "The model that gave this answer" }, model));
+	const at = actions.answeredAt?.(item) ?? "";
+	if (model) foot.appendChild(h("span", { class: "msg-model", title: at ? `The model that gave this answer, hosted at: ${at}` : "The model that gave this answer" }, model));
 	// The server's figures, the same in every client. The first token
 	// waits for the network and the provider too, so the prefill speed
 	// is a lower bound; the title says so.

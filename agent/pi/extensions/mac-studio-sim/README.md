@@ -3,12 +3,14 @@
 Makes a cloud model feel like it will on a Mac Studio M5 Max 64 GB running
 oMLX. The answers are the cloud model's, unchanged; only the timing changes:
 time to first token follows a simulated prefill (with prompt cache hits and
-misses), and tokens stream at simulated generation speed. Two models:
+misses), and tokens stream at simulated generation speed. Four models:
 
 | model | answers from | on the simulated Mac |
 |-------|--------------|----------------------|
 | `mac-studio-sim/qwen4-35b-a3b` | OpenRouter `qwen/qwen4-35b-a3b` | MoE, 3B active: ~5,000 tok/s prefill, ~125 tok/s generation |
 | `mac-studio-sim/gemma4-31b` | Ollama cloud `gemma4:31b-cloud` (your subscription, `OLLAMA_API_KEY`) | dense 31B: ~700 tok/s prefill, ~38 tok/s with DFlash (~26 without) |
+| `mac-studio-sim/mistral5-nano-95b-a7b` | OpenRouter `mistralai/mistral-5-nano` | MoE, 7B active, as the 3-bit oQ3e build (45.5 GB loaded) with MTP depth 1: ~2,600-3,200 tok/s prefill, ~75 tok/s generation falling to ~51 at 195K, context capped at 195K. An estimate: nobody has measured this model on a 64 GB M5 Max yet (`measured.source` in `config.json` says what it rests on) |
+| `mac-studio-sim/muse-glimmer-1.5-30b` | OpenRouter `meta/muse-glimmer-30b`, the predecessor: nobody serves Glimmer 1.5 with tool calls yet, so only the timing is 1.5's | dense 30B, INT4 with the DFlash-2 drafter: ~1,400 tok/s prefill falling to ~810 at 128K, ~56 tok/s generation falling to ~46 (Meta's M5 Max figures; ~28 without the drafter) |
 
 ```bash
 pimac        # = pi --model mac-studio-sim/qwen4-35b-a3b
@@ -91,9 +93,16 @@ thinking block, and everything from there (that turn's tool calls and results)
 is prefilled again: at ~700 tok/s, a turn with 20K tokens of tool output costs
 ~30 s before the next answer starts.
 
-Requests in flight are counted across processes and models (one file each in
-`$XDG_RUNTIME_DIR/mac-studio-sim`, touched every 5 s while it runs; one left
-behind by a crashed pi stops counting after 30 s). With N active, prefill runs
+Requests in flight are counted across the pi processes of one bot (its
+subagents included) and both models: one file each in
+`$XDG_RUNTIME_DIR/mac-studio-sim`, the bot's own runtime directory. Each
+file is touched every 5 s while its request runs; one left behind by a
+crashed pi stops counting after 30 s and is removed. The count covers one
+bot only: every bot runs as a Linux user of its own and cannot read another
+bot's directory, so the requests of other bots, which the same Mac serves
+too, are not counted.
+
+With N active, prefill runs
 at `p/N` and each stream generates at `g * speedup(N) / N`, with the measured
 aggregate speedup (MTP batches worse: 1.15x at 2 streams vs 1.65x without).
 

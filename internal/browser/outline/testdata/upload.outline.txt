@@ -1,0 +1,6 @@
+navigation: [1] Home | [2] News | [3] Article | [4] About us | [5] Reports | [6] Write to us
+# Send us a document
+[7] file "Document" (no file chosen)
+[8] textbox "Note" (empty)
+[9] button "Upload"
+footer: [10] Imprint | [11] Privacy | [12] Terms | [13] Jobs

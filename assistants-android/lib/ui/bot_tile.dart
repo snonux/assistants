@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../chat/confirmations.dart';
 import '../models/bot.dart';
 import 'auth_image.dart';
 import 'format.dart';
@@ -10,7 +11,11 @@ import 'queue_banner.dart';
 /// have an answer not read yet.
 class BotTile extends StatelessWidget {
   const BotTile(
-      {super.key, required this.bot, required this.onTap, required this.onNewChat, required this.onEdit, this.waiting = false});
+      {super.key, required this.bot, required this.onTap, required this.onNewChat, required this.onEdit, this.waiting = false, this.asking = false});
+
+  /// The bot's browser asks something in one of its chats: "waiting
+  /// for you" in place of "answering…".
+  final bool asking;
 
   /// Messages for this bot wait in the offline queue: a small clock.
   final bool waiting;
@@ -28,17 +33,14 @@ class BotTile extends StatelessWidget {
     return ListTile(
       leading: BotAvatar(bot),
       title: Row(children: [
-        Expanded(
-          child: Text(bot.name,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: bot.unread > 0 ? const TextStyle(fontWeight: FontWeight.bold) : null),
-        ),
+        Expanded(child: BotName(bot, bold: bot.unread > 0)),
         if (waiting) const WaitingClock(),
         if (bot.unread > 0) UnreadCount(bot.unread),
         Text(relativeTime(bot.lastActive), style: theme.textTheme.bodySmall),
       ]),
-      subtitle: answering
+      subtitle: asking
+          ? Text(waitingMark, style: TextStyle(color: theme.colorScheme.primary, fontWeight: FontWeight.w600))
+          : answering
           ? Text('answering…', style: TextStyle(color: theme.colorScheme.primary, fontStyle: FontStyle.italic))
           : Text(bot.lastRole == 'user' ? 'You: $preview' : preview, maxLines: 1, overflow: TextOverflow.ellipsis),
       trailing: IconButton(
@@ -52,6 +54,32 @@ class BotTile extends StatelessWidget {
   }
 
   static String _oneLine(String s) => s.replaceAll(RegExp(r'\s+'), ' ').trim();
+}
+
+/// A bot's name and, quieter after it, its role: one line that keeps
+/// the name when it is cut (the role gives way first).
+class BotName extends StatelessWidget {
+  const BotName(this.bot, {super.key, this.bold = false});
+  final Bot bot;
+  final bool bold;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final weight = bold ? const TextStyle(fontWeight: FontWeight.bold) : null;
+    if (bot.role.trim().isEmpty) return Text(bot.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: weight);
+    // One text: what does not fit is cut at the end, which is the role.
+    return Text.rich(
+      TextSpan(children: [
+        TextSpan(text: bot.name, style: weight),
+        TextSpan(
+            text: ' · ${bot.role.trim()}',
+            style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurfaceVariant)),
+      ]),
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+    );
+  }
 }
 
 /// How many chats have an unread answer, in a small filled pill.

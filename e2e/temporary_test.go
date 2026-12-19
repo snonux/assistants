@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -148,11 +149,11 @@ func TestSecurityTemporaryChatLeavesNothing(t *testing.T) {
 	tempRefusesCopies(t, bot.ID, chat.ID, sess.Entries[0].ID, word)
 	tempFile(t, c, bot.ID, chat.ID)
 
-	// While it lives: in the scratch and nowhere that is kept. (The bots
-	// can read the scratch, which is said in docs/design.md; the home
-	// and the config volume are what "not saved" is about.)
+	// While it lives: in the scratch and nowhere that is kept. Another
+	// bot sees that the chat's directory exists and nothing in it: the
+	// directory is its bot's (one Linux user per bot, docs/design.md).
 	alive := shell(t, c, inspector.ID, lookFor(head, tail, chat.ID))
-	wantLines(t, "while the chat lives", alive, "scratch_dir=1", "scratch_word=1", "home_word=0", "config_word=0", "home_id=0", "config_id=0")
+	wantLines(t, "while the chat lives", alive, "scratch_dir=1", "scratch_files=0", "scratch_word=0", "home_word=0", "config_word=0", "home_id=0", "config_id=0")
 
 	if code, body := call(t, "DELETE", base, nil, nil); code != 200 {
 		t.Fatalf("delete: %d %s", code, body)
@@ -370,7 +371,6 @@ func memoryOf(t *testing.T, c *client.Client, botID string) string {
 func TestTemporaryChatSurvivesItsProcess(t *testing.T) {
 	c := connect(t)
 	bot := newBot(t, c, "temp kill", false)
-	killer := newBot(t, c, "temp killer", false)
 	chat := tempChat(t, bot.ID)
 	word, _, _ := codeWord()
 	r := talk(t, c, bot.ID, chat.ID, "My code word is "+word+". Reply with exactly: noted")
@@ -386,8 +386,11 @@ func TestTemporaryChatSurvivesItsProcess(t *testing.T) {
 	go func() { <-ctx.Done(); s.Close() }()
 	// pi names its process "pi" and hides its arguments, so the chat's
 	// process is found by its environment: the bot, and the mark of a
-	// temporary chat.
-	out := shell(t, c, killer.ID, `for p in /proc/[0-9]*; do
+	// temporary chat. The bot looks from its ordinary chat: every bot is
+	// a Linux user of its own, so only it can read the environment of its
+	// processes and signal them (another bot is refused both, which
+	// TestSecurityBotsApart checks).
+	out := shell(t, c, bot.ID, `for p in /proc/[0-9]*; do
   e="$(tr '\0' '\n' < $p/environ 2>/dev/null)"
   if echo "$e" | grep -q 'bots/`+bot.ID+`/bot.json' && echo "$e" | grep -q '^ASSISTANTS_TEMPORARY=1$'; then
     kill -9 "${p#/proc/}" && echo "killed=yes"
@@ -473,16 +476,19 @@ func TestTemporaryChatExpires(t *testing.T) {
 	}
 	defer s.Close()
 	go func() { <-ctx.Done(); s.Close() }()
-	// The terminal client's stream gives the closed notice as an error
-	// that names its reason. (The notice's message is checked in the
-	// API's own tests.)
+	// The terminal client's stream gives the closed notice as an error of
+	// its own kind, with the reason code. The code is the contract; the
+	// sentence beside it says why in words and may be phrased anew.
 	for {
-		if _, err := s.Next(); err != nil {
-			if !strings.Contains(err.Error(), "expired") {
-				t.Fatalf("no closed notice with the reason expired within %s: %v", ttl+time.Minute, err)
-			}
-			break
+		_, err := s.Next()
+		var closed *client.ClosedError
+		if err == nil {
+			continue
 		}
+		if !errors.As(err, &closed) || closed.Reason != "expired" {
+			t.Fatalf("no closed notice with the reason expired within %s: %v", ttl+time.Minute, err)
+		}
+		break
 	}
 	if early := time.Until(*info.Expires); early > 2*time.Second {
 		t.Errorf("it ended %s before its time", early)

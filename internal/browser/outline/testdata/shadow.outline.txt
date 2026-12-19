@@ -1,0 +1,9 @@
+navigation: [1] Home | [2] News | [3] Article | [4] About us | [5] Reports | [6] Write to us
+# Widgets
+## open shadow heading
+[7] textbox "Code" (empty)
+[8] button "Apply open"
+## closed shadow heading
+[9] textbox "Code" (empty)
+[10] button "Apply closed"
+footer: [11] Imprint | [12] Privacy | [13] Terms | [14] Jobs

@@ -6,7 +6,10 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
+
+	"github.com/snonux/assistants/internal/themes"
 )
 
 // Settings are the person's preferences that follow them to every
@@ -19,8 +22,13 @@ type Settings struct {
 	// SidebarHidden: the web UI's side panel with bots and chats is
 	// folded away on a wide screen, so the conversation has the width.
 	SidebarHidden bool `json:"sidebar_hidden"`
-	// Theme: system (follow the device), light or dark.
+	// Theme: system (follow the device) or the name of a theme
+	// (internal/themes; before 0.4.4 only light and dark).
 	Theme string `json:"theme"`
+	// ThemeLight and ThemeDark: the themes "system" uses while the
+	// device is light and while it is dark.
+	ThemeLight string `json:"theme_light"`
+	ThemeDark  string `json:"theme_dark"`
 }
 
 // settingsMu serialises read-modify-write of the one settings file.
@@ -30,20 +38,24 @@ func (s *Server) settingsFile() string { return filepath.Join(s.Config, "setting
 
 // loadSettings reads the file; a missing or broken one is the defaults.
 func (s *Server) loadSettings() Settings {
-	set := Settings{EditorKeys: "standard", Theme: "system"}
+	set := Settings{EditorKeys: "standard", Theme: themes.System, ThemeLight: themes.DefaultLight, ThemeDark: themes.DefaultDark}
 	if data, err := os.ReadFile(s.settingsFile()); err == nil {
 		_ = json.Unmarshal(data, &set)
 	}
 	if !validKeys(set.EditorKeys) {
 		set.EditorKeys = "standard"
 	}
-	if !validTheme(set.Theme) {
-		set.Theme = "system"
+	if !themes.Valid(set.Theme) {
+		set.Theme = themes.System
+	}
+	if !themes.ValidFor(set.ThemeLight, "light") {
+		set.ThemeLight = themes.DefaultLight
+	}
+	if !themes.ValidFor(set.ThemeDark, "dark") {
+		set.ThemeDark = themes.DefaultDark
 	}
 	return set
 }
-
-func validTheme(t string) bool { return t == "system" || t == "light" || t == "dark" }
 
 func validKeys(k string) bool { return k == "standard" || k == "vi" || k == "helix" }
 
@@ -59,6 +71,8 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		EditorKeys    *string `json:"editor_keys"`
 		SidebarHidden *bool   `json:"sidebar_hidden"`
 		Theme         *string `json:"theme"`
+		ThemeLight    *string `json:"theme_light"`
+		ThemeDark     *string `json:"theme_dark"`
 	}
 	if !readJSON(w, r, &in) {
 		return
@@ -76,12 +90,9 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	if in.SidebarHidden != nil {
 		set.SidebarHidden = *in.SidebarHidden
 	}
-	if in.Theme != nil {
-		if !validTheme(*in.Theme) {
-			fail(w, http.StatusBadRequest, errors.New("theme is system, light or dark"))
-			return
-		}
-		set.Theme = *in.Theme
+	if err := setThemes(&set, in.Theme, in.ThemeLight, in.ThemeDark); err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
 	}
 	data, _ := json.Marshal(set)
 	tmp := s.settingsFile() + ".tmp"
@@ -94,4 +105,30 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, set)
+}
+
+// setThemes takes over the theme fields that were sent. A name that is
+// no theme, or a light theme for the dark (and the other way round),
+// is refused in words that list what there is.
+func setThemes(set *Settings, theme, light, dark *string) error {
+	names := strings.Join(themes.Names(), ", ")
+	if theme != nil {
+		if !themes.Valid(*theme) {
+			return errors.New("theme is system or one of: " + names)
+		}
+		set.Theme = *theme
+	}
+	if light != nil {
+		if !themes.ValidFor(*light, "light") {
+			return errors.New("theme_light is one of the light themes of: " + names)
+		}
+		set.ThemeLight = *light
+	}
+	if dark != nil {
+		if !themes.ValidFor(*dark, "dark") {
+			return errors.New("theme_dark is one of the dark themes of: " + names)
+		}
+		set.ThemeDark = *dark
+	}
+	return nil
 }
