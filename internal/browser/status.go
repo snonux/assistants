@@ -12,6 +12,8 @@ import (
 // Status is one Manager's state: what a test of a single browser looks
 // at. The daemon's answer to GET /v1/status is PoolStatus.
 type Status struct {
+	// Pages is how many of the chat contexts have a page open.
+	Pages          int  `json:"pages"`
 	Contexts       int  `json:"contexts"`     // live chat contexts
 	MaxContexts    int  `json:"max_contexts"` // the cap
 	BrowserRunning bool `json:"browser_running"`
@@ -35,6 +37,11 @@ const versionFile = "/usr/share/assistants/chromium-version"
 func (m *Manager) Status() Status {
 	m.mu.Lock()
 	s := Status{Contexts: len(m.chats), MaxContexts: m.cfg.MaxContexts, BrowserRunning: m.proc != nil}
+	for _, c := range m.chats {
+		if c.tab != nil {
+			s.Pages++
+		}
+	}
 	s.ChromiumProduct, s.ChromiumVersion, _ = strings.Cut(m.version, "/")
 	pid := 0
 	if m.proc != nil {
@@ -128,6 +135,8 @@ func groupRSS(pgid int) int64 {
 // PoolStatus is what GET /v1/status tells the server: the limits, the
 // memory, and every bot that has a browser or had one lately.
 type PoolStatus struct {
+	// Pages is how many chat contexts have a page open, over all browsers.
+	Pages       int `json:"pages"`
 	Browsers    int `json:"browsers"` // live Chromium processes
 	MaxBrowsers int `json:"max_browsers"`
 	Contexts    int `json:"contexts"` // live chat contexts over all browsers
@@ -177,6 +186,7 @@ func (p *Pool) Status() PoolStatus {
 		s.Bots = append(s.Bots, BotStatus{Bot: bot, Running: one.BrowserRunning, Contexts: one.Contexts,
 			RSSBytes: one.BrowserRSSBytes, LastUsed: last.UTC(), IdleSeconds: int(time.Since(last).Seconds())})
 		s.Contexts += one.Contexts
+		s.Pages += one.Pages
 		if one.BrowserRunning {
 			s.Browsers++
 			version = one.ChromiumProduct + "/" + one.ChromiumVersion

@@ -218,14 +218,14 @@ func (t *tab) byNumber(n int) (outline.Item, string) {
 func (t *tab) clickVerb(ref any) Result {
 	it, errText := t.resolve(ref)
 	if errText != "" {
-		return errResult("%s", errText)
+		return errResult("fill-failed", "%s", errText)
 	}
 	if it.Kind == "file" {
-		return errResult("[%d] takes a file. A file cannot be chosen by clicking: ask the user to share the file, then fill this field with the file's name.", it.Num)
+		return errResult("file-field", "[%d] takes a file. A file cannot be chosen by clicking: ask the user to share the file, then fill this field with the file's name.", it.Num)
 	}
 	_, before := t.info()
 	if err := t.click(it.Target); err != nil {
-		return errResult("could not click [%d]: %v. Use action \"outline\" to see the page as it is now.", it.Num, err)
+		return errResult("click-failed", "could not click [%d]: %v. Use action \"outline\" to see the page as it is now.", it.Num, err)
 	}
 	lead := fmt.Sprintf("Clicked [%d] %s %s.", it.Num, it.Kind, pg(fmt.Sprintf("%q", it.Name)))
 	if _, after := t.info(); after != before {
@@ -238,7 +238,7 @@ func (t *tab) clickVerb(ref any) Result {
 func (t *tab) fill(req Request) Result {
 	args, errText := normalizeFill(req.Ref, req.Text, req.Fields)
 	if errText != "" {
-		return errResult("%s", errText)
+		return errResult("fill-failed", "%s", errText)
 	}
 	type target struct {
 		it  outline.Item
@@ -476,21 +476,21 @@ func normOrigin(s string) string {
 func (t *tab) fillSecret(req Request) Result {
 	want := normOrigin(req.Origin)
 	if req.Value == "" || want == "" {
-		return errResult("fill_secret needs ref, value and origin (like https://example.org).")
+		return errResult("bad-arguments", "fill_secret needs ref, value and origin (like https://example.org).")
 	}
 	it, errText := t.resolve(req.Ref, "textbox")
 	if errText != "" {
-		return errResult("NOT filled: %s", errText)
+		return errResult("secret-refused", "NOT filled: %s", errText)
 	}
 	if it.Kind != "textbox" {
-		return errResult("NOT filled: [%d] is a %s, not a text field.", it.Num, it.Kind)
+		return errResult("not-a-text-field", "NOT filled: [%d] is a %s, not a text field.", it.Num, it.Kind)
 	}
 	got, err := t.origin(it.Target)
 	if err != nil || got != want {
 		if err != nil {
 			got = "an unknown site"
 		}
-		return errResult("NOT filled: this field belongs to %s, but the login is for %s. Nothing was typed.", got, want)
+		return errResult("wrong-site", "NOT filled: this field belongs to %s, but the login is for %s. Nothing was typed.", got, want)
 	}
 	t.mu.Lock()
 	t.secrets = append(t.secrets, req.Value)
@@ -498,7 +498,7 @@ func (t *tab) fillSecret(req Request) Result {
 	t.mu.Unlock()
 	t.remember(filledValue{label: it.Name, value: req.Value, masked: true})
 	if err := t.typeText(it.Target, req.Value); err != nil {
-		return errResult("NOT filled: [%d] could not be typed into (%v).", it.Num, err)
+		return errResult("type-failed", "NOT filled: [%d] could not be typed into (%v).", it.Num, err)
 	}
 	done := []string{fmt.Sprintf("[%d] %s %q = (the stored login, hidden)", it.Num, it.Kind, it.Name)}
 	return t.filledResult(done, nil, []outline.Ref{it.Target})

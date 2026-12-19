@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/snonux/assistants/internal/browser/cdp"
@@ -57,6 +58,10 @@ type chat struct {
 	ctxID string
 	dir   string
 	ready chan struct{} // closed when the tab's session is attached
+
+	// announced: the log said that this chat has a browser session (set
+	// under the chat's own lock, read under the manager's).
+	announced atomic.Bool
 
 	// Guarded by Manager.mu.
 	tab     *tab
@@ -366,6 +371,14 @@ func (m *Manager) evictLocked() bool {
 func (m *Manager) forgetLocked(c *chat, why string) {
 	if m.chats[c.id] != c {
 		return
+	}
+	if c.announced.Load() {
+		// why is the daemon's own sentence (it was idle, the bot was
+		// deleted, a chat ended), never anything of a page.
+		if why == "" {
+			why = "the chat ended"
+		}
+		m.log.Printf("browserd: chat %s ended its browser session in %s (%s)", c.id, m.who(), why)
 	}
 	delete(m.chats, c.id)
 	delete(m.byCtx, c.ctxID)

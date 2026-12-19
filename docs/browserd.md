@@ -287,11 +287,29 @@ Not covered: a page of the *right* origin that is itself hostile (it
 can read its own field), and focus moved by a script between the origin
 check and the typing, which stays within the frame's process.
 
+### the log
+
+One line on stderr for each event, without time stamps (the container
+runtime adds its own), and **never an argument of a call**: arguments
+hold page addresses, typed text and secrets. What the lines say:
+
+| Line | When |
+|---|---|
+| `act bot=… chat=… action="open" state=ok 1523ms` | every call: the verb and its outcome. A failed call adds `reason=…`, a few words of the daemon's own (`address-refused`, `page-failed`, `busy`, `no-confirmation`, …), never the text, which may hold an address. A call that brought files says `downloads=N`, one that stopped at a question `held=N`, a screenshot `screenshot` |
+| `question held chat=… … for 1 request(s)` | a click or a form was held for the person |
+| `confirm bot=… chat=… answer=yes state=ok` | the person's answer |
+| `chat … started a browser session in the browser of bot …` | the first call of a chat |
+| `chat … ended its browser session … (why)` | the chat ended, or the session was idle, evicted or lost |
+| `started HeadlessChrome/… as the browser of bot …`, `no chat uses …; stopping it` | a browser starts and stops |
+| `status browsers=1 of 4 contexts=2 pages=1 of 8 memory=450MiB of 2048MiB` | every five minutes, also when nothing happened: a log that is followed shows the daemon alive |
+
+`kubectl logs -f deploy/assistants-browser` follows them all.
+
 ### status
 
 ```json
 {"browsers": 2, "max_browsers": 4,
- "contexts": 3, "max_contexts_per_browser": 3, "max_pages": 8,
+ "contexts": 3, "max_contexts_per_browser": 3, "pages": 2, "max_pages": 8,
  "chromium_version": "159.0.8154.107", "chromium_product": "HeadlessChrome",
  "memory_bytes": 570000000, "memory_working_bytes": 560000000,
  "memory_limit_bytes": 2147483648, "memory_shed_percent": 85,

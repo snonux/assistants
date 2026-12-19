@@ -394,6 +394,8 @@ func (t *tab) takeHold() *hold {
 		h.conf.Requests = append(h.conf.Requests, summarize(r))
 	}
 	h.conf.Text = confirmText(h.conf.Requests)
+	// The question waits for the person now: said without what it holds.
+	t.m.log.Printf("browserd: question held chat=%s in %s for %d request(s)", t.c.id, t.m.who(), len(h.reqs))
 	t.pending = h
 	return h
 }

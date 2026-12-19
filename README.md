@@ -80,7 +80,7 @@ kubectl create secret generic assistants-keys \
   --from-literal=ollama-api-key="$OLLAMA_API_KEY"
 
 helm install assistants deploy/helm/assistants \
-  --set image.repository=registry.example.org/assistants --set image.tag=0.5.0 \
+  --set image.repository=registry.example.org/assistants --set image.tag=0.5.1 \
   --set secret.existingSecret=assistants-keys \
   --set persistence.enabled=true \
   --set ingress.enabled=true --set 'ingress.hosts[0]=assistants.example.org'

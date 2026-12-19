@@ -607,3 +607,68 @@ func TestFailedStartLeavesNothingBehind(t *testing.T) {
 		t.Errorf("%d failed starts leaked %d descriptors", tries, leaked)
 	}
 }
+
+// The log of a call says the verb, the outcome and, for a failure, a
+// reason of the daemon's own. It never says what was asked for: the
+// address a call named is not in it.
+func TestTheLogNamesOutcomesNotArguments(t *testing.T) {
+	buf := &safeBuffer{}
+	token := strings.Repeat("s3", 20)
+	p, err := NewPool(Config{Bin: "/nonexistent/chromium", Token: token, Scratch: t.TempDir()}, log.New(buf, "", 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := httptest.NewServer(p.Handler())
+	t.Cleanup(func() { srv.Close(); p.Close() })
+	auth := "Bearer " + token
+	chat := srv.URL + "/v1/bots/b1/chats/c1"
+	do(t, "POST", chat+"/act", auth, `{"action":"open","url":"https://secret.example/page?token=hush"}`)
+	do(t, "POST", chat+"/act", auth, `{"action":"read"}`)
+	do(t, "POST", chat+"/act", auth, `{"action":"click","ref":"12"}`)
+	do(t, "POST", chat+"/confirm", auth, `{"token":"nope","answer":"yes"}`)
+	lines := buf.String()
+	for _, want := range []string{
+		`act bot=b1 chat=c1 action="open" state=error reason=browser-start`,
+		`act bot=b1 chat=c1 action="read" state=error reason=no-page`,
+		`act bot=b1 chat=c1 action="click" state=error reason=no-page`,
+		`confirm bot=b1 chat=c1 answer=yes state=error`,
+	} {
+		if !strings.Contains(lines, want) {
+			t.Errorf("the log lacks %q:\n%s", want, lines)
+		}
+	}
+	for _, secret := range []string{"secret.example", "hush", `"token"`} {
+		if strings.Contains(lines, secret) {
+			t.Errorf("the log carries an argument of a call (%q):\n%s", secret, lines)
+		}
+	}
+	// A chat that never got a page has no session to end.
+	if strings.Contains(lines, "browser session") {
+		t.Errorf("a session was logged that never started:\n%s", lines)
+	}
+}
+
+// actExtras is what the log adds to a call: counts, and the reason of a
+// failure.
+func TestActExtras(t *testing.T) {
+	for _, tc := range []struct {
+		res  Result
+		want string
+	}{
+		{Result{State: "ok"}, ""},
+		{Result{State: "error", Reason: "busy"}, " reason=busy"},
+		{Result{State: "ok", Downloads: []*Download{{}, {}}}, " downloads=2"},
+		{Result{State: "needs_confirmation", Confirmation: &Confirmation{Requests: []Summary{{}}}}, " held=1"},
+		{Result{State: "ok", Screenshot: &Screenshot{}}, " screenshot"},
+	} {
+		if got := actExtras(tc.res); got != tc.want {
+			t.Errorf("actExtras(%+v) = %q, want %q", tc.res, got, tc.want)
+		}
+	}
+	// A failure without a reason of its own is not silent about why in
+	// its text: that is the text the server shows; the log says only
+	// that it failed.
+	if actExtras(Result{State: "error", Text: "Error: http://x"}) != "" {
+		t.Error("the text of a failure reached the log")
+	}
+}

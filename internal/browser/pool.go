@@ -135,7 +135,7 @@ func (p *Pool) Act(bot, chat string, req Request) Result {
 	m, err := p.manager(bot, create)
 	if err != nil {
 		p.log.Printf("browserd: cannot start a browser: %v", err)
-		return errResult("the browser could not be started. Try again in a moment.")
+		return errResult("browser-start", "the browser could not be started. Try again in a moment.")
 	}
 	if m == nil {
 		return noPage("")
@@ -147,7 +147,7 @@ func (p *Pool) Act(bot, chat string, req Request) Result {
 func (p *Pool) Confirm(bot, chat, token string, yes bool) Result {
 	m, _ := p.manager(bot, false)
 	if m == nil {
-		return errResult("there is no such confirmation waiting; nothing was sent.")
+		return errResult("no-confirmation", "there is no such confirmation waiting; nothing was sent.")
 	}
 	return m.Confirm(chat, token, yes)
 }

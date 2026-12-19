@@ -6,6 +6,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"log"
 	"net/http"
@@ -83,9 +84,31 @@ func (p *Pool) handleAct(w http.ResponseWriter, r *http.Request) {
 	t0 := time.Now()
 	res := p.Act(r.PathValue("bot"), r.PathValue("chat"), req)
 	// The log names the verb and its outcome, never its arguments:
-	// they hold addresses, typed text and secrets.
-	p.log.Printf("browserd: act bot=%s chat=%s action=%q state=%s %dms", r.PathValue("bot"), r.PathValue("chat"), clipAction(req.Action), res.State, time.Since(t0).Milliseconds())
+	// they hold addresses, typed text and secrets. What a log that is
+	// followed can tell from it: why a call failed (a reason of the
+	// daemon's own, never the text, which may hold an address), what the
+	// call brought back, and that it stopped at a question.
+	p.log.Printf("browserd: act bot=%s chat=%s action=%q state=%s%s %dms", r.PathValue("bot"), r.PathValue("chat"), clipAction(req.Action), res.State, actExtras(res), time.Since(t0).Milliseconds())
 	writeJSON(w, http.StatusOK, res)
+}
+
+// actExtras is what else the log of a call says: counts and the
+// reason of a failure, nothing of the arguments.
+func actExtras(res Result) string {
+	var b strings.Builder
+	if res.Reason != "" {
+		fmt.Fprintf(&b, " reason=%s", res.Reason)
+	}
+	if n := len(res.Downloads); n > 0 {
+		fmt.Fprintf(&b, " downloads=%d", n)
+	}
+	if res.Screenshot != nil {
+		b.WriteString(" screenshot")
+	}
+	if res.Confirmation != nil {
+		fmt.Fprintf(&b, " held=%d", len(res.Confirmation.Requests))
+	}
+	return b.String()
 }
 
 // clipAction keeps a made-up action name from flooding the log.
@@ -167,6 +190,21 @@ func (p *Pool) handleStatus(w http.ResponseWriter, r *http.Request) {
 // Run is the daemon: configuration from the environment, the API on
 // the configured port, a clean stop on SIGTERM. It lives here, not in
 // cmd/assistants-browserd, so that main.go stays a few lines.
+// statusEvery is how often the daemon says what it holds: a log that is
+// followed shows a living daemon between two calls, and one that stopped
+// taking calls (or filling up) shows it before anybody asks.
+const statusEvery = 5 * time.Minute
+
+func (p *Pool) logStatus() {
+	t := time.NewTicker(statusEvery)
+	defer t.Stop()
+	for range t.C {
+		s := p.Status()
+		p.log.Printf("browserd: status browsers=%d of %d contexts=%d pages=%d of %d memory=%dMiB of %dMiB",
+			s.Browsers, s.MaxBrowsers, s.Contexts, s.Pages, s.MaxPages, s.MemoryBytes>>20, s.MemoryLimitBytes>>20)
+	}
+}
+
 func Run() error {
 	// No time stamps: the container runtime adds its own, as for the
 	// other two daemons.
@@ -185,6 +223,7 @@ func Run() error {
 	signal.Notify(stop, syscall.SIGINT, syscall.SIGTERM)
 	errc := make(chan error, 1)
 	go func() { errc <- srv.ListenAndServe() }()
+	go p.logStatus()
 	logger.Printf("browserd: listening on %s, browser %s (one per bot, started on first use; at most %d, %d pages)", cfg.Listen, cfg.Bin, cfg.MaxBrowsers, cfg.MaxPages)
 	select {
 	case err := <-errc:

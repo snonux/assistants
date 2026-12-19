@@ -30,7 +30,11 @@ type Request struct {
 // Result is a verb's answer: text for the model, and what the caller
 // needs beside it.
 type Result struct {
-	State        string        `json:"state"` // ok, error, needs_confirmation
+	State string `json:"state"` // ok, error, needs_confirmation
+	// Reason names a failure for the daemon's log (a few words, of the
+	// daemon's own): the log never quotes the text, which may hold an
+	// address. Not part of the API: the server reads the text.
+	Reason       string        `json:"-"`
 	Text         string        `json:"text"`
 	Title        string        `json:"title,omitempty"`
 	URL          string        `json:"url,omitempty"`
@@ -47,8 +51,8 @@ type Screenshot struct {
 
 const actions = "open, read, outline, find, click, fill, back, screenshot"
 
-func errResult(format string, a ...any) Result {
-	return Result{State: "error", Text: "Error: " + fmt.Sprintf(format, a...)}
+func errResult(reason, format string, a ...any) Result {
+	return Result{State: "error", Reason: reason, Text: "Error: " + fmt.Sprintf(format, a...)}
 }
 
 // isOpen reports whether a verb is the one that may start a context.
@@ -60,9 +64,9 @@ func isOpen(action string) bool {
 // none; gone says why it lost the one it had.
 func noPage(gone string) Result {
 	if gone != "" {
-		return errResult("no page is open: this chat's browser was closed because %s. Use action \"open\" with a url to start again.", gone)
+		return errResult("closed", "no page is open: this chat's browser was closed because %s. Use action \"open\" with a url to start again.", gone)
 	}
-	return errResult(`no page is open. Use action "open" with a url first. Example: {"action":"open","url":"https://example.org"}`)
+	return errResult("no-page", `no page is open. Use action "open" with a url first. Example: {"action":"open","url":"https://example.org"}`)
 }
 
 // Act runs one verb for a chat.
@@ -73,17 +77,22 @@ func (m *Manager) Act(chatID string, req Request) Result {
 		return noPage(gone)
 	}
 	if err != nil {
-		return errResult("%v", err)
+		return errResult("busy", "%v", err)
 	}
 	defer m.leave(c)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if err := m.ensureStarted(c); err != nil {
 		if errors.Is(err, errBusyBots) {
-			return errResult("%v", err)
+			return errResult("busy", "%v", err)
 		}
 		m.log.Printf("browserd: cannot start a context: %v", err)
-		return errResult("the browser could not be started. Try again in a moment.")
+		return errResult("browser-start", "the browser could not be started. Try again in a moment.")
+	}
+	// Said once, when the chat's browser is really there: not when the
+	// chat is first noted, for a call whose browser then fails to start.
+	if c.announced.CompareAndSwap(false, true) {
+		m.log.Printf("browserd: chat %s started a browser session in %s", c.id, m.who())
 	}
 	t := c.tabOf(m)
 	res := t.act(req)
@@ -132,7 +141,7 @@ func (t *tab) act(req Request) Result {
 	case "screenshot":
 		return t.screenshot()
 	}
-	return errResult("unknown action %q. The actions are: %s.", req.Action, actions)
+	return errResult("unknown-action", "unknown action %q. The actions are: %s.", req.Action, actions)
 }
 
 // redact removes secrets from a result, wherever a page may have
@@ -190,11 +199,11 @@ func (t *tab) finish(lead string, kind int) Result {
 	}
 	title, addr := t.info()
 	if strings.HasPrefix(addr, "chrome-error://") {
-		return errResult("%s", t.lead(lead)+"\nThe page could not be loaded. Check the address, or go back.")
+		return errResult("page-failed", "%s", t.lead(lead)+"\nThe page could not be loaded. Check the address, or go back.")
 	}
 	body, err := t.view(kind)
 	if err != nil {
-		return errResult("the page could not be read (%v). Use action \"outline\" to try again.", err)
+		return errResult("read-failed", "the page could not be read (%v). Use action \"outline\" to try again.", err)
 	}
 	text := pgBlock(fmt.Sprintf("Page: %s\nURL: %s", title, addr)) + "\n" + body
 	if l := t.lead(lead); l != "" {
@@ -285,10 +294,10 @@ func fixURL(raw string) string {
 func (t *tab) open(raw string) Result {
 	raw = fixURL(raw)
 	if raw == "" {
-		return errResult(`open needs a url. Example: {"action":"open","url":"https://example.org"}`)
+		return errResult("bad-arguments", `open needs a url. Example: {"action":"open","url":"https://example.org"}`)
 	}
 	if why := t.m.rules.checkURL(raw, true); why != "" {
-		return errResult("%s cannot be opened: %s. The browser opens public web pages only.", raw, why)
+		return errResult("address-refused", "%s cannot be opened: %s. The browser opens public web pages only.", raw, why)
 	}
 	t.takeNotes() // what the page before did is of no interest now
 	t.mu.Lock()
@@ -298,7 +307,7 @@ func (t *tab) open(raw string) Result {
 		ErrorText string `json:"errorText"`
 	}
 	if err := t.call(t.session, "Page.navigate", cdp.M{"url": raw}, &r); err != nil {
-		return errResult("%s could not be opened: the address is not valid or the page did not answer.", raw)
+		return errResult("page-failed", "%s could not be opened: the address is not valid or the page did not answer.", raw)
 	}
 	// ERR_ABORTED: the address was a file and became a download, or
 	// the daemon stopped the load itself.
@@ -321,13 +330,13 @@ func (t *tab) openFailed(raw, netErr string) Result {
 		host = u.Hostname()
 	}
 	if why := t.m.egress.lastBlock(host); why != "" {
-		return errResult("%s cannot be opened: %s. The browser opens public web pages only.", raw, why)
+		return errResult("address-refused", "%s cannot be opened: %s. The browser opens public web pages only.", raw, why)
 	}
 	if len(notes) > 0 {
 		// The notes may quote the page: they follow on lines of their own.
-		return errResult("%s could not be opened.\n%s", raw, strings.Join(notes, "\n"))
+		return errResult("page-failed", "%s could not be opened.\n%s", raw, strings.Join(notes, "\n"))
 	}
-	return errResult("%s could not be opened (%s). Check the address.", raw, strings.TrimPrefix(netErr, "net::"))
+	return errResult("page-failed", "%s could not be opened (%s). Check the address.", raw, strings.TrimPrefix(netErr, "net::"))
 }
 
 const readPart = 4000 // characters of text per read
@@ -398,11 +407,11 @@ func (t *tab) loadMore() {
 
 func (t *tab) find(word string) Result {
 	if strings.TrimSpace(word) == "" {
-		return errResult(`find needs text. Example: {"action":"find","text":"contact"}`)
+		return errResult("bad-arguments", `find needs text. Example: {"action":"find","text":"contact"}`)
 	}
 	o, _, err := t.render(outline.Options{Find: word, Max: 60})
 	if err != nil {
-		return errResult("the page could not be read (%v).", err)
+		return errResult("read-failed", "the page could not be read (%v).", err)
 	}
 	title, addr := t.info()
 	if len(o.Items) == 0 {
@@ -426,10 +435,10 @@ func (t *tab) back() Result {
 	}
 	if err := t.call(t.session, "Page.getNavigationHistory", nil, &h); err != nil || h.CurrentIndex < 1 ||
 		h.Entries[h.CurrentIndex-1].URL == "about:blank" {
-		return errResult("there is no earlier page to go back to.")
+		return errResult("no-earlier-page", "there is no earlier page to go back to.")
 	}
 	if err := t.call(t.session, "Page.navigateToHistoryEntry", cdp.M{"entryId": h.Entries[h.CurrentIndex-1].ID}, nil); err != nil {
-		return errResult("could not go back (%v).", err)
+		return errResult("back-failed", "could not go back (%v).", err)
 	}
 	t.settle(8 * time.Second)
 	return t.finish("Went back.", viewPage)
@@ -440,10 +449,10 @@ func (t *tab) screenshot() Result {
 		Data string `json:"data"`
 	}
 	if err := t.call(t.session, "Page.captureScreenshot", cdp.M{"format": "png"}, &r); err != nil {
-		return errResult("the screenshot could not be taken (%v).", err)
+		return errResult("screenshot-failed", "the screenshot could not be taken (%v).", err)
 	}
 	if _, err := base64.StdEncoding.DecodeString(r.Data); err != nil || r.Data == "" {
-		return errResult("the screenshot could not be taken.")
+		return errResult("screenshot-failed", "the screenshot could not be taken.")
 	}
 	title, addr := t.info()
 	return Result{State: "ok", Title: title, URL: addr, Screenshot: &Screenshot{Mime: "image/png", Data: r.Data},
@@ -454,20 +463,20 @@ func (t *tab) screenshot() Result {
 func (m *Manager) Confirm(chatID, token string, yes bool) Result {
 	c, _, err := m.enter(chatID, false)
 	if err != nil {
-		return errResult("there is no such confirmation waiting; nothing was sent.")
+		return errResult("no-confirmation", "there is no such confirmation waiting; nothing was sent.")
 	}
 	defer m.leave(c)
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	t := c.tabOf(m)
 	if t == nil {
-		return errResult("there is no such confirmation waiting; nothing was sent.")
+		return errResult("no-confirmation", "there is no such confirmation waiting; nothing was sent.")
 	}
 	t.mu.Lock()
 	t.deadline = time.Now().Add(m.cfg.ActionTimeout)
 	t.mu.Unlock()
 	if !t.answerHold(token, yes) {
-		return errResult("there is no such confirmation waiting (it may have timed out); nothing was sent.")
+		return errResult("no-confirmation", "there is no such confirmation waiting (it may have timed out); nothing was sent.")
 	}
 	var res Result
 	if yes {

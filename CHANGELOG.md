@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.5.1
+
+- **The browser daemon says more in its log**, for a log that is
+  followed (`kubectl logs -f deploy/assistants-browser`,
+  `docs/browserd.md`, "the log"). A failed call names why, in a few
+  words of the daemon's own (`reason=address-refused`, `page-failed`,
+  `busy`, `no-confirmation`, ...); a call says how many files it
+  brought back, that it stopped at a question, or that it made a
+  screenshot. A line says when a chat's browser session starts and ends
+  and when a question is held for the person. Every five minutes, also
+  when nothing happened, a status line says how many browsers, sessions
+  and pages are open and how full the memory is. `/v1/status` has
+  `pages`. The log still never carries an argument of a call: addresses,
+  typed text and secrets stay out of it.
+- The Android app is unchanged and stays at 0.5.0.
+
 ## 0.5.0
 
 - **Every bot is a Linux user of its own** in the agent container
