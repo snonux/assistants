@@ -50,6 +50,21 @@ func browserPod(t *testing.T) (*botrun.Pod, *client.Client) {
 	if !info.Browser {
 		t.Skipf("the server has no browser: %s", info.Reason)
 	}
+	// The default addresses are the development pod's, and that pod's site
+	// answers on this machine for as long as the pod runs, whichever server
+	// is under test. Only a server reached as that pod has the site; any
+	// other browser refuses a loopback address, so the tasks would fail
+	// for that reason alone. A server with a site of its own is told of it
+	// with E2E_FIXTURE_URL.
+	if os.Getenv("E2E_FIXTURE_URL") == "" {
+		local := false
+		for _, host := range []string{"http://127.0.0.1:", "http://localhost:", "http://10.0.2.2:"} {
+			local = local || strings.HasPrefix(os.Getenv("ASSISTANTS_URL"), host)
+		}
+		if !local {
+			t.Skipf("the test site at %s is the development pod's, not this server's", fixtureURL)
+		}
+	}
 	resp, err := http.Post(fixtureControl+"/_fixture/reset", "text/plain", nil)
 	if err != nil {
 		t.Skipf("the fixture site is not reachable at %s: %v", fixtureControl, err)
