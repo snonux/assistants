@@ -7,10 +7,12 @@
 // refused before the browser sees them, by a scan of the text and not
 // by parsing it.
 //
-// Imports dom.ts only: the public share page (share.ts) uses this file
-// too, and must not pull in anything that needs a login.
+// Imports dom.ts and lightbox.ts (which imports dom.ts) only: the
+// public share page (share.ts) uses this file too, and must not pull
+// in anything that needs a login.
 
 import { download, h, toast } from "./dom.js";
+import { zoomable } from "./lightbox.js";
 import { isSvgBlock } from "./speech.js";
 
 export const MAX_BYTES = 512 * 1024;
@@ -136,7 +138,8 @@ export function svgFigure(source: string, code: HTMLElement): HTMLElement {
 	if (reason) return h("div", { class: "svg-refused" }, h("div", { class: "svg-reason small muted" }, reason), code);
 	const text = withXmlns(source.trim());
 	const url = acquire(text);
-	const img = h("img", { class: "svg-img", src: url, alt: "SVG picture" });
+	// A click shows it large, in the viewer; still as an image, never as markup.
+	const img = zoomable(h("img", { class: "svg-img", src: url, alt: "SVG picture", title: "Show larger" }), () => ({ src: url, alt: "SVG picture", save: { url, name: "picture.svg" } }));
 	const toggle = h("button", { class: "link svg-source", type: "button", "aria-expanded": "false" }, SHOW_SOURCE);
 	const show = (on: boolean) => {
 		code.classList.toggle("hidden", !on);

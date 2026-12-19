@@ -40,8 +40,15 @@ class Rig {
 class CountingJobs implements BackgroundJobs {
   final calls = <(bool, BackgroundRetry)>[];
 
+  /// What the notification check was set to, call by call.
+  final notifyCalls = <BackgroundRetry>[];
+
   @override
-  Future<void> sync({required bool wanted, required BackgroundRetry setting}) async => calls.add((wanted, setting));
+  Future<void> sync(
+      {required bool wanted, required BackgroundRetry setting, BackgroundRetry notify = BackgroundRetry.off}) async {
+    calls.add((wanted, setting));
+    notifyCalls.add(notify);
+  }
 }
 
 void main() {

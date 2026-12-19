@@ -121,6 +121,14 @@ func (p picture) load(be Backend, n int) (name string, data []byte, err error) {
 
 // savePicture is /save [n] [path].
 func (m *Model) savePicture(arg string) tea.Cmd {
+	// "/save file [n] [path]" is a file the bot wrote (filechips.go);
+	// so is a bare /save in a chat that has such files and no picture.
+	if word, rest, _ := strings.Cut(arg, " "); word == "file" {
+		return m.saveChatFile(strings.TrimSpace(rest))
+	}
+	if len(chatPictures(m.allItems())) == 0 && len(chatFiles(m.allItems(), m.tr.Running)) > 0 {
+		return m.saveChatFile(arg)
+	}
 	pic, n, dest, err := m.pickPicture(arg)
 	if err != nil {
 		return m.setNotify(capital(err.Error())+".", noticeTime) // a sentence, like the other notices

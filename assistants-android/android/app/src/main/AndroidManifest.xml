@@ -6,6 +6,11 @@
          that were queued while the server could not be reached (also
          the background job's network constraint). -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
+    <!-- "Check for new answers in the background": the notification of
+         an answer that arrived while the app was closed. Asked for when
+         that setting is switched on (Android 13 and later), never at
+         start. -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <!-- Dictation; asked for at the first tap on the mic. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- The camera is used through the camera app (image_picker), which

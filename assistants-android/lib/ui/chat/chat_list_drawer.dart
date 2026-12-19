@@ -181,10 +181,17 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
         selected: c.id == widget.currentChat,
         // An unread answer: bold, with a dot. Not the chat that is open:
         // it is being read.
-        title: Text(c.title,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: _unread(c) ? const TextStyle(fontWeight: FontWeight.bold) : null),
+        title: Row(children: [
+          // A chat a scheduled task made (level 3).
+          if (c.scheduledBy.isNotEmpty)
+            const Padding(
+              padding: EdgeInsets.only(right: 4),
+              child: Icon(Icons.schedule, size: 16, semanticLabel: 'From a scheduled task'),
+            ),
+          Expanded(
+            child: ChatTitle(c.title, style: _unread(c) ? const TextStyle(fontWeight: FontWeight.bold) : null),
+          ),
+        ]),
         subtitle: Text(c.lastPreview, maxLines: 1, overflow: TextOverflow.ellipsis),
         leading: c.running
             ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
@@ -217,6 +224,29 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
           trailing: Text(relativeTime(h.when), style: Theme.of(context).textTheme.bodySmall),
           onTap: () => widget.onOpenHit(h.chatId, h.entryId),
         ),
+    ]);
+  }
+}
+
+/// The mark the server puts behind a branch's name (docs/API.md,
+/// "Branching"): " (branch)", " (branch 2)".
+final _branchMark = RegExp(r'^(.*\S)( \(branch(?: \d+)?\))$', dotAll: true);
+
+/// A chat's title on one line. A branch keeps its "(branch 2)" in view:
+/// a long name is cut in front of the mark, not through it, or two
+/// branches of one chat could not be told apart in a narrow drawer.
+class ChatTitle extends StatelessWidget {
+  const ChatTitle(this.title, {super.key, this.style});
+  final String title;
+  final TextStyle? style;
+
+  @override
+  Widget build(BuildContext context) {
+    final m = _branchMark.firstMatch(title);
+    if (m == null) return Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: style);
+    return Row(children: [
+      Flexible(child: Text(m.group(1)!, maxLines: 1, overflow: TextOverflow.ellipsis, style: style)),
+      Text(m.group(2)!, maxLines: 1, softWrap: false, style: style),
     ]);
   }
 }

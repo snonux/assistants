@@ -55,6 +55,12 @@ type Spawn struct {
 	ExcludeTools []string `json:"exclude_tools,omitempty"`
 	Skills       []string `json:"skills,omitempty"` // names under <config>/skills
 	Web          bool     `json:"web"`
+	// Images: the bot gets the generate_image tool. The server says so
+	// only for a bot that may and when it has an image model.
+	Images bool `json:"images,omitempty"`
+	// ResearchSources is how many web calls a /deepresearch run may
+	// make; 0 leaves it to the extension's default.
+	ResearchSources int `json:"research_sources,omitempty"`
 }
 
 var (
@@ -83,6 +89,8 @@ func (s *Spawn) Validate() error {
 		return errors.New("bad model")
 	case !slices.Contains(thinkingLevels, s.Thinking):
 		return errors.New("bad thinking level")
+	case s.ResearchSources < 0 || s.ResearchSources > 200:
+		return errors.New("bad research source limit")
 	}
 	for _, n := range append(slices.Clone(s.ExcludeTools), s.Skills...) {
 		if !nameRE.MatchString(n) {

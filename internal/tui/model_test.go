@@ -103,6 +103,7 @@ type fakeBackend struct {
 	puts              []client.Settings
 	fakeLevel2        // fork, read marks, export, pictures, shares (level2_test.go)
 	fakeAdmin         // the routes of the bot form, the library, files and memory (parity_test.go)
+	fakeLevel3        // schedules, the profile picture from a prompt (parity_helpers_test.go)
 }
 
 func (b *fakeBackend) Settings() (client.Settings, error) { return b.settings, nil }

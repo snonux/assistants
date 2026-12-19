@@ -3,12 +3,13 @@
 
 import { api, type Attachment, type Bot } from "./api.js";
 import { add, h, icon, iconButton, toast } from "./dom.js";
+import { saveName, zoomable } from "./lightbox.js";
 import { renderMarkdown } from "./md.js";
 import { canShareSheet, SHARE, SHARE_TEXT, shareSheet } from "./sharing.js";
 import { canSpeak, markReading, READ_ALOUD, toggleReading } from "./speak.js";
 import { dropPictures, svgBlocks } from "./svg.js";
 import { ASK_AGAIN, COPIED, COPY_ANSWER, COPY_CODE, COPY_MESSAGE, COPY_REFUSED, DISCARD, EDIT_MESSAGE, NOT_SENT, QUEUED, RETRY, SENDING, STOPPED } from "./texts.js";
-import { answerFigures, answerText, speedText, summarise, toolLabel, type HomeImage, type Item, type Part, type ToolCall } from "./transcript.js";
+import { answerFigures, answerFiles, answerText, memoryFile, speedText, summarise, toolLabel, type HomeImage, type Item, type Part, type ToolCall } from "./transcript.js";
 
 export interface ItemActions {
 	retry(item: Item): void; // send a failed user message again, in its place
@@ -27,6 +28,9 @@ export interface ItemActions {
 	canShare?(item: Item): boolean;
 	discard(item: Item): void; // drop a failed bubble
 	openMemory(file: string): void;
+	// openFile shows a file a tool wrote (details.files) in the file
+	// viewer. Without the method no file chips are drawn.
+	openFile?(path: string): void;
 	// answeredBy says which model gave an answer, in the picker's words;
 	// "" (or no such method) and the answer carries no label.
 	answeredBy?(item: Item): string;
@@ -56,7 +60,7 @@ export function inkFor(hex: string): string {
 
 // signature changes when an item must be drawn again.
 export function signature(item: Item): string {
-	const parts = item.parts.map((p) => (p.kind === "tool" ? `t${p.call.state}${p.call.output.length}i${p.call.images?.length ?? 0}` : `${p.kind[0]}${p.text.length}`));
+	const parts = item.parts.map((p) => (p.kind === "tool" ? `t${p.call.state}${p.call.output.length}i${p.call.images?.length ?? 0}f${p.call.files?.length ?? 0}` : `${p.kind[0]}${p.text.length}`));
 	return [item.state ?? "", item.live ? 1 : 0, item.error ?? "", item.stopped ? 1 : 0, item.text.length, item.attachments.length, item.stats?.ms ?? "", item.model ?? "", item.requests?.length ?? 0, parts.join(",")].join("|");
 }
 
@@ -115,8 +119,9 @@ export function attachmentList(list: Attachment[]): HTMLElement {
 	const box = h("div", { class: "attachments" });
 	for (const a of list) {
 		if (a.kind === "image") {
-			box.appendChild(h("a", { href: api.uploadURL(a.id), target: "_blank", rel: "noopener" },
-				h("img", { src: api.uploadURL(a.id), alt: a.name, loading: "lazy" })));
+			const src = api.uploadURL(a.id);
+			box.appendChild(zoomable(h("a", { class: "photo-open", href: src, target: "_blank", rel: "noopener" },
+				h("img", { src, alt: a.name, loading: "lazy" })), () => ({ src, alt: a.name, save: { url: src, name: saveName(a.name) } })));
 		} else {
 			const chip = h("a", { class: "file-chip", href: api.uploadURL(a.id), download: a.name });
 			add(chip, icon("file"), h("span", {}, a.name));
@@ -170,16 +175,19 @@ function markdown(text: string, live: boolean): HTMLElement {
 // homeImages shows pictures from the bot's home. The server sends one
 // only if it is a picture by its content (inline=image; an SVG never);
 // what it refuses becomes the file's name. A click opens the picture
-// in a tab of its own, as the pictures of a message do; beside it the
-// download of the file itself.
+// in the viewer, as the pictures of a message do; beside it the
+// download of the file itself, under a name with the file's ending (a
+// generated picture is a JPEG or a PNG, and says which).
 export function homeImages(images: HomeImage[]): HTMLElement {
 	const box = h("div", { class: "tool-images" });
 	for (const i of images) {
 		const src = api.inlineImageURL(i.path);
 		const img = h("img", { src, alt: i.name, loading: "lazy" });
-		const open = h("a", { class: "home-image-open", href: src, target: "_blank", rel: "noopener", title: i.name }, img);
+		const name = saveName(i.name, i.path);
+		const open = zoomable(h("a", { class: "home-image-open", href: src, target: "_blank", rel: "noopener", title: i.name }, img),
+			() => ({ src, alt: i.name, save: { url: api.fileURL(i.path), name } }));
 		img.addEventListener("error", () => open.replaceWith(h("span", { class: "file-chip" }, icon("file"), h("span", {}, i.name))));
-		const save = h("a", { class: "icon-button home-image-download", href: api.fileURL(i.path), download: i.name, title: `Download ${i.name}`, "aria-label": `Download ${i.name}` }, icon("download"));
+		const save = h("a", { class: "icon-button home-image-download", href: api.fileURL(i.path), download: name, title: `Download ${name}`, "aria-label": `Download ${name}` }, icon("download"));
 		box.appendChild(h("div", { class: "home-image", "data-keep": `home:${i.path}` }, open, save));
 	}
 	return box;
@@ -266,6 +274,7 @@ function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
 			chips.appendChild(h("a", { class: "chip", href: label.url, target: "_blank", rel: "noopener noreferrer nofollow", title: label.url }, icon("globe"), label.host));
 		}
 	}
+	fileChips(chips, item, actions);
 	if (chips.childElementCount) body.appendChild(chips);
 	if (item.error) body.appendChild(h("div", { class: "errbox" }, item.error));
 	if (item.live) return;
@@ -284,6 +293,18 @@ function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
 	if (speed) foot.appendChild(h("span", { class: "msg-model msg-speed", title: "Generation speed, time to the first token (network and provider queue included) and prompt reading speed (at least)" }, speed));
 	if (text) answerActions(foot, item, text, actions);
 	if (foot.childNodes.length) body.appendChild(foot);
+}
+
+// fileChips: one chip per file the answer's tools wrote (a report, a
+// draft), next to the source chips; a click opens it in the viewer of
+// the files page. Memory files have their own chip ("Remembered →").
+function fileChips(chips: HTMLElement, item: Item, actions: ItemActions): void {
+	const open = actions.openFile;
+	if (!open) return;
+	for (const f of answerFiles(item)) {
+		if (memoryFile(f.path)) continue;
+		chips.appendChild(h("button", { class: "chip file", type: "button", title: f.path, "data-path": f.path, onclick: () => open.call(actions, f.path) }, icon("file"), f.name));
+	}
 }
 
 // answerActions: copy the answer, hear it, hand its text to the

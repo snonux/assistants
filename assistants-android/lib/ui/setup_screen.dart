@@ -10,7 +10,9 @@ import '../net/server_check.dart';
 import '../platform/tts.dart';
 import '../state/providers.dart';
 import '../storage/store.dart';
+import 'notify_setting.dart';
 import 'queue_banner.dart';
+import 'schedules_screen.dart';
 import 'shares_screen.dart';
 
 /// The server's address and password; a reverse proxy's login only when
@@ -164,7 +166,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             ),
             if (!widget.firstRun) const EditorKeysSetting(),
             if (!widget.firstRun) const ReadAloudSetting(),
+            if (!widget.firstRun) const NotifySetting(),
             if (!widget.firstRun) const BackgroundRetrySetting(),
+            if (!widget.firstRun) const ScheduledTasksEntry(),
             if (!widget.firstRun) const SharedLinksEntry(),
             if (!widget.firstRun) const SignOut(),
           ],
@@ -309,6 +313,28 @@ class ReadAloudSetting extends ConsumerWidget {
           onChanged: (v) => unawaited(set(s.copyWith(rate: (v * 10).round() / 10))),
         ),
       ]),
+    );
+  }
+}
+
+/// "Scheduled tasks": the tasks of all bots (each bot's own are in its
+/// menu). Only on a server that has them (API level 3).
+class ScheduledTasksEntry extends ConsumerWidget {
+  const ScheduledTasksEntry({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(level3Provider)) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.schedule),
+        title: const Text('Scheduled tasks'),
+        subtitle: const Text('Prompts your bots are sent at set times, for all bots.'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => openSchedules(context),
+      ),
     );
   }
 }

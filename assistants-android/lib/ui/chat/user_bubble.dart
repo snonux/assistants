@@ -149,7 +149,8 @@ class PendingLine extends StatelessWidget {
 
   /// What the line says for [m].
   static String text(PendingMessage m) => switch (m.state) {
-        PendingState.waiting => 'Waiting for the server',
+        // A held message is not listed (its chat shows it as "Sending…").
+        PendingState.waiting || PendingState.sending => 'Waiting for the server',
         PendingState.refused => 'Could not be sent: ${m.error}',
       };
 

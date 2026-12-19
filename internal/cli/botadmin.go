@@ -18,12 +18,17 @@ const botAdminUsage = `usage:
   assistants bots duplicate <bot>
   assistants bots delete <bot> [--yes]
   assistants bots avatar <bot> <picture>
+  assistants bots avatar <bot> --generate ["prompt"] [--yes]
+      a picture from a prompt (without one: the server's suggestion). The
+      preview is saved to a temporary file and you are asked before it
+      becomes the bot's picture; --yes uses it at once.
 profile flags:
   --persona            write the persona in $EDITOR
   --persona-file path  read the persona from a file ("-": stdin)
   --model provider/id  the model of new chats
   --thinking level     off, minimal, low, medium or high
   --web=true|false     web search and reading pages
+  --images, --no-images  the bot may make pictures (generate_image)
   --skills a,b         the enabled skills ("" for none)
   --tools preset       full (everything), noshell or chat (no tools)
   --accent '#rrggbb'   the bot's colour`
@@ -41,6 +46,7 @@ type profileFlags struct {
 	name, personaFile, model, thinking string
 	skills, tools, accent              string
 	web, personaEdit, yes              bool
+	images, noImages, generate         bool
 }
 
 func newProfileFlags(cmd string, stderr io.Writer) *profileFlags {
@@ -56,7 +62,10 @@ func newProfileFlags(cmd string, stderr io.Writer) *profileFlags {
 	p.fs.StringVar(&p.skills, "skills", "", "comma-separated skill names")
 	p.fs.StringVar(&p.tools, "tools", "", "full, noshell or chat")
 	p.fs.StringVar(&p.accent, "accent", "", "#rrggbb")
-	p.fs.BoolVar(&p.yes, "yes", false, "do not ask before deleting")
+	p.fs.BoolVar(&p.images, "images", false, "the bot may make pictures")
+	p.fs.BoolVar(&p.noImages, "no-images", false, "the bot makes no pictures")
+	p.fs.BoolVar(&p.generate, "generate", false, "avatar: make the picture from a prompt")
+	p.fs.BoolVar(&p.yes, "yes", false, "do not ask before deleting, or before using a generated picture")
 	return p
 }
 
@@ -84,6 +93,10 @@ func (p *profileFlags) fields() (map[string]any, error) {
 			out["thinking"] = p.thinking
 		case "web":
 			out["web"] = p.web
+		case "images":
+			out["images"] = p.images
+		case "no-images":
+			out["images"] = !p.noImages
 		case "skills":
 			out["skills"] = splitList(p.skills)
 		case "tools":
@@ -156,12 +169,15 @@ func runBotAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
-	if len(words) < 1 || (args[0] == "avatar") != (len(words) == 2) || len(words) > 2 {
+	if !botAdminWords(args[0], p, words) {
 		return usagef(botAdminUsage)
 	}
 	c, err := connect()
 	if err != nil {
 		return err
+	}
+	if p.images && !p.noImages {
+		noteImagesOff(c, stderr)
 	}
 	if args[0] == "create" {
 		return createBot(c, p, words[0], stdin, stdout)
@@ -171,6 +187,10 @@ func runBotAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		return err
 	}
 	switch args[0] {
+	case "avatar":
+		if p.generate {
+			return generateAvatar(c, bot, strings.Join(words[1:], " "), p.yes, stdin, stdout)
+		}
 	case "edit":
 		return editBot(c, p, bot, stdin, stdout)
 	case "duplicate":
@@ -184,6 +204,29 @@ func runBotAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 		return deleteBot(c, p, bot, stdin, stdout)
 	}
 	return setAvatar(c, bot, words[1], stdout)
+}
+
+// botAdminWords checks the words after the flags: a bot, and for
+// avatar a picture file, or with --generate an optional prompt (which
+// may come unquoted, as several words).
+func botAdminWords(cmd string, p *profileFlags, words []string) bool {
+	switch {
+	case len(words) < 1 || (p.generate && cmd != "avatar"):
+		return false
+	case cmd == "avatar" && p.generate:
+		return true
+	case cmd == "avatar":
+		return len(words) == 2
+	}
+	return len(words) == 1
+}
+
+// noteImagesOff says, when --images was asked for, that this server
+// makes no pictures: the switch is saved and has no effect there.
+func noteImagesOff(c *client.Client, stderr io.Writer) {
+	if info, err := c.Info(); err == nil && !info.Images.Enabled {
+		fmt.Fprintln(stderr, "assistants: note: this server makes no pictures (it has no image model, or is older than 0.4.1); --images has no effect there")
+	}
 }
 
 // oneBot finds the bot an admin command means. The server allows two

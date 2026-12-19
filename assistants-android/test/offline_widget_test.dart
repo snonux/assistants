@@ -221,12 +221,19 @@ void main() {
     final fake = FakeServer()..addBot('ada', 'Ada');
     await pumpApp(tester, fake: fake);
     await tapAndWait(tester, find.byTooltip('Settings'));
-    await tester.scrollUntilVisible(find.text('Every 6 hours'), 300, scrollable: find.byType(Scrollable).first);
+    await tester.scrollUntilVisible(find.text('Retry queued messages in the background'), 300,
+        scrollable: find.byType(Scrollable).first);
     expect(find.text('Retry queued messages in the background'), findsOneWidget);
-    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Hourly')).selected, isTrue);
-    expect(find.textContaining('Android may delay background work'), findsOneWidget);
-    await tapAndWait(tester, find.widgetWithText(ChoiceChip, 'Off'));
-    expect(tester.widget<ChoiceChip>(find.widgetWithText(ChoiceChip, 'Off')).selected, isTrue);
+    // The notification check above it has the same choices.
+    Finder chip(String label) =>
+        find.descendant(of: find.byType(BackgroundRetrySetting), matching: find.widgetWithText(ChoiceChip, label));
+    expect(tester.widget<ChoiceChip>(chip('Hourly')).selected, isTrue);
+    expect(find.textContaining('so a retry can come later'), findsOneWidget);
+    // Built by the lazy list, but possibly still below the screen.
+    await tester.ensureVisible(chip('Off'));
+    await frames(tester);
+    await tapAndWait(tester, chip('Off'));
+    expect(tester.widget<ChoiceChip>(chip('Off')).selected, isTrue);
     expect((await SharedPreferences.getInstance()).getString('queue_background'), 'off');
   });
 }

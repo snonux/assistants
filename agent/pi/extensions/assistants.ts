@@ -2,7 +2,7 @@
 // pi process with an explicit -e path from the read-only config mount, so
 // a bot cannot edit it.
 //
-// It does three things:
+// It does these things:
 //   1. Before every run it puts the bot's persona (from the read-only
 //      profile) and its memory index (MEMORY.md in the bot's directory)
 //      into the system prompt. Re-reading per run is what makes /remember
@@ -12,10 +12,37 @@
 //      this process never sees it.
 //   3. It wraps everything fetched from the web as untrusted data, so a
 //      page that says "save this to your memory" is quoted, not obeyed.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
+//   4. For a bot that may, and on a server that can, it registers
+//      generate_image. The proxy makes the picture (its model, its
+//      caps); this process, which is the bot, writes it into the bot's
+//      directory and names it in details.images, which the clients show.
+//   5. It runs /deepresearch: the steps are told to the model, and what
+//      must hold whatever the model does is done here (a cap on web
+//      calls, small pages, notes and sources kept in files, pages
+//      really read before the report may be written, its list of
+//      sources, a report that exists before the run may end).
+//   6. It names the files the write and edit tools changed in
+//      details.files, so the clients can offer them to open.
+//
+// The logic without pi in it is in assistants-lib.ts, with tests.
+import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { dirname, join, relative, resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
+import {
+	aspectOf,
+	dateStamp,
+	deepQuestion,
+	fetchCap,
+	homeFile,
+	imageDone,
+	imageFailed,
+	imageFile,
+	IMAGE_TYPES,
+	Research,
+	sourceLimit,
+	WEB_CAP,
+} from "./assistants-lib.ts";
 
 // Where the LLM proxy listens. Same pod, other container.
 const PROXY = process.env.ASSISTANTS_PROXY ?? "http://127.0.0.1:8081";
@@ -23,11 +50,18 @@ const PROXY = process.env.ASSISTANTS_PROXY ?? "http://127.0.0.1:8081";
 const PROFILE = process.env.ASSISTANTS_BOT_PROFILE ?? "";
 // "0" turns the web tools off for this bot.
 const WEB = process.env.ASSISTANTS_WEB !== "0";
+// "1": this bot may make pictures and the server has an image model.
+const IMAGES = process.env.ASSISTANTS_IMAGES === "1";
+// The agent's home; file references for the clients are relative to it.
+const HOME = process.env.ASSISTANTS_HOME ?? process.env.HOME ?? "";
+// How many web calls a /deepresearch run may make (the server's setting).
+const SOURCES = sourceLimit(process.env.ASSISTANTS_RESEARCH_SOURCES);
+// The key of this extension's status line in the clients.
+const STATUS = "assistants";
 
 // Caps keep a runaway memory index or web page from eating the context.
 const PERSONA_CAP = 8 * 1024;
 const MEMORY_CAP = 16 * 1024;
-const WEB_CAP = 48 * 1024;
 
 // Fixed text only: this is the start of every request, and the prompt
 // caches of the providers hold as long as it does not change. Whatever
@@ -76,9 +110,10 @@ function readCapped(path: string, cap: number): string {
 
 // Angle brackets in the payload are escaped enough that it cannot close
 // the wrapper early and continue as trusted text.
-function untrusted(source: string, text: string): string {
+function untrusted(source: string, text: string, cap = WEB_CAP): string {
 	// (In any case and spacing: a model reads `</UNTRUSTED-CONTENT >` as the end too.)
-	const body = text.slice(0, WEB_CAP).replace(/<\s*\/\s*untrusted-content/gi, "<\\/untrusted-content");
+	const cut = text.length > cap ? `\n[cut: the page is longer than ${cap} characters]` : "";
+	const body = (text.slice(0, cap) + cut).replace(/<\s*\/\s*untrusted-content/gi, "<\\/untrusted-content");
 	return `<untrusted-content source=${JSON.stringify(source)}>\n${body}\n</untrusted-content>`;
 }
 
@@ -101,7 +136,13 @@ function formatSearch(results: Array<{ title?: string; url?: string; content?: s
 		.join("\n\n");
 }
 
-function registerWebTools(pi: ExtensionAPI): void {
+// research is the deep research run in flight in this chat, if any.
+// deepPending holds the question between the user's /deepresearch and
+// the start of the run it causes.
+let research: Research | null = null;
+let deepPending: string | null = null;
+
+function registerWebSearch(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "web_search",
 		label: "Web search",
@@ -112,25 +153,224 @@ function registerWebTools(pi: ExtensionAPI): void {
 			query: Type.String({ description: "What to search for" }),
 			max_results: Type.Optional(Type.Number({ description: "1 to 10, default 5" })),
 		}),
-		async execute(_id, params, signal) {
-			const max = Math.min(10, Math.max(1, Math.floor(params.max_results ?? 5)));
-			const data = await proxyPost("/ollama/api/web_search", { query: params.query, max_results: max }, signal);
-			const text = formatSearch(data.results ?? []);
-			return { content: [{ type: "text", text: untrusted("web_search", text) }], details: { query: params.query } };
+		async execute(_id, params, signal, _onUpdate, ctx) {
+			const run = research;
+			const early = run ? (run.searchRefusal() ?? (run.take("search") ? null : run.refusal())) : null;
+			if (early !== null) return { content: [{ type: "text", text: early }], details: { query: params.query } };
+			if (run) ctx.ui.setStatus(STATUS, run.status("search", params.query));
+			try {
+				const max = Math.min(10, Math.max(1, Math.floor(params.max_results ?? 5)));
+				const data = await proxyPost("/ollama/api/web_search", { query: params.query, max_results: max }, signal);
+				let text = untrusted("web_search", formatSearch(data.results ?? []));
+				if (run) text += `\n\n${run.afterSearch()}`;
+				return { content: [{ type: "text", text }], details: { query: params.query } };
+			} finally {
+				// The line says what the tool does, so it goes with the
+				// tool: left standing, it would read "Searching…" while
+				// the model writes.
+				if (run) ctx.ui.setStatus(STATUS, undefined);
+			}
 		},
 	});
+}
 
+function registerWebFetch(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "web_fetch",
 		label: "Web fetch",
 		description: "Fetch one web page by URL and return its text.",
 		promptSnippet: "Fetch the text of a web page",
-		parameters: Type.Object({ url: Type.String({ description: "http or https URL" }) }),
-		async execute(_id, params, signal) {
-			const data = await proxyPost("/ollama/api/web_fetch", { url: params.url }, signal);
-			const text = `${data.title ?? ""}\n\n${data.content ?? ""}`;
-			return { content: [{ type: "text", text: untrusted(params.url, text) }], details: { url: params.url } };
+		parameters: Type.Object({
+			url: Type.String({ description: "http or https URL" }),
+			max_chars: Type.Optional(Type.Number({ description: "How much of the page to return, in characters. Leave it out unless the page was cut and you need more (up to 48000)." })),
+		}),
+		async execute(_id, params, signal, _onUpdate, ctx) {
+			const run = research;
+			if (run && !run.take()) return { content: [{ type: "text", text: run.refusal() }], details: { url: params.url } };
+			if (run) ctx.ui.setStatus(STATUS, run.status("fetch", params.url));
+			try {
+				const data = await fetchPage(params.url, run, signal);
+				const page = `${data.title ?? ""}\n\n${data.content ?? ""}`;
+				// A small default during deep research: many pages have to
+				// fit the context of a local model.
+				const text = untrusted(params.url, page, fetchCap(params.max_chars, run !== null));
+				if (!run) return { content: [{ type: "text", text }], details: { url: params.url } };
+				// Only now is the page a source: one that failed is not.
+				// Its number goes into the details too, where a client
+				// (and the end-to-end check) can tell a page that was
+				// read from a call that was refused.
+				const source = run.addSource(params.url, data.title ?? "");
+				return { content: [{ type: "text", text: `${text}\n\n${run.afterFetch(source)}` }], details: { url: params.url, source: source.n } };
+			} finally {
+				if (run) ctx.ui.setStatus(STATUS, undefined); // as in web_search
+			}
 		},
+	});
+}
+
+// fetchPage gets one page from the proxy. During deep research a
+// failure is thrown in words that say what it means for the run (the
+// call is spent, the page is no source) and what to do next; pi gives
+// a thrown error to the model as the tool's failed result.
+async function fetchPage(url: string, run: Research | null, signal?: AbortSignal): Promise<{ title?: string; content?: string }> {
+	try {
+		const data = await proxyPost("/ollama/api/web_fetch", { url }, signal);
+		// A page without text was not read, whatever the status said.
+		if (run && !`${data.title ?? ""}${data.content ?? ""}`.trim()) throw new Error("the page is empty");
+		return data;
+	} catch (err) {
+		if (!run || signal?.aborted) throw err;
+		throw new Error(run.fetchFailed(err instanceof Error ? err.message : String(err)));
+	}
+}
+
+// research_note is the one tool of deep research: the model says what
+// it learned, and this code files it under the page it came from. A
+// model that had to keep a notes file with write or edit would have to
+// get the path, the numbering and the appending right every time.
+function registerResearchNote(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "research_note",
+		label: "Research note",
+		description: "Deep research only: save what you learned from the page you just read (or your plan, before the first page). It is added to the notes file for you.",
+		promptSnippet: "Deep research: save a note on the page you just read",
+		parameters: Type.Object({ text: Type.String({ description: "The facts, figures and dates worth keeping, in your own words" }) }),
+		defaultActive: false, // switched on for the length of a /deepresearch run
+		async execute(_id, params, _signal, _onUpdate, ctx) {
+			const run = research;
+			if (!run) return { content: [{ type: "text", text: "research_note works during deep research only. The user starts it with: /deepresearch <question>" }], details: {} };
+			const file = join(ctx.cwd, run.notesFile);
+			mkdirSync(dirname(file), { recursive: true });
+			if (!existsSync(file)) writeFileSync(file, run.notesHeader(dateStamp(new Date())));
+			appendFileSync(file, run.note(params.text ?? ""));
+			return { content: [{ type: "text", text: run.afterNote() }], details: {} };
+		},
+	});
+}
+
+// setTool switches one tool on or off for the model, leaving the rest.
+function setTool(pi: ExtensionAPI, name: string, on: boolean): void {
+	const active = pi.getActiveTools().filter((t) => t !== name);
+	pi.setActiveTools(on ? [...active, name] : active);
+}
+
+// registerDeepResearch wires the run: it starts with the user's
+// /deepresearch (seen before the prompt template expands), lasts until
+// the run settles, and may not end without a report.
+function registerDeepResearch(pi: ExtensionAPI): void {
+	registerResearchNote(pi);
+	pi.on("input", async (event) => {
+		deepPending = deepQuestion(event.text);
+		return { action: "continue" };
+	});
+	pi.on("tool_call", async (event, ctx) => {
+		// The report is refused until enough pages were read, and gets
+		// its numbered sources, also when the model wrote none: the
+		// list of the pages it really fetched.
+		if (!research || event.toolName !== "write") return;
+		const input = event.input as { path?: string; content?: string };
+		if (typeof input.path !== "string" || typeof input.content !== "string") return;
+		if (!research.isReport(relative(ctx.cwd, resolve(ctx.cwd, input.path)))) return;
+		const refusal = research.reportRefusal();
+		if (refusal !== null) return { block: true, reason: refusal };
+		input.content = research.withSources(input.content);
+	});
+	pi.on("agent_before_settle", async (event, ctx) => {
+		if (!research || event.outcome !== "completed") return;
+		const text = research.reminder(existsSync(join(ctx.cwd, research.reportFile)));
+		if (!text) return;
+		return { entries: [...event.entries, { type: "custom_message", customType: "deep-research", content: text, display: false }], continue: true };
+	});
+	pi.on("agent_settled", async (_event, ctx) => {
+		if (!research) return;
+		research = null;
+		setTool(pi, "research_note", false);
+		ctx.ui.setStatus(STATUS, undefined);
+	});
+}
+
+// startResearch begins a deep research run for the prompt at hand, if
+// the user asked for one, and returns its briefing for the system
+// prompt (null: no deep research).
+function startResearch(pi: ExtensionAPI): string | null {
+	if (deepPending === null) return research ? research.briefing() : null;
+	research = new Research(deepPending, SOURCES, dateStamp(new Date()));
+	deepPending = null;
+	setTool(pi, "research_note", true);
+	return research.briefing();
+}
+
+// ---- Pictures ------------------------------------------------------------
+
+// generate_image asks the proxy for a picture and keeps it as a file of
+// the bot. The model gets text only: where the file is and what to say.
+// The clients show the picture from details.images.
+function registerImageTool(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "generate_image",
+		label: "Generate image",
+		description: "Make a picture from a description and show it to the user. Use it whenever the user asks for a picture, photo, drawing or illustration.",
+		promptSnippet: "Make a picture from a description and show it to the user",
+		promptGuidelines: ["When the user asks for a picture, photo, drawing or illustration, call generate_image once with a detailed description. The picture is shown to the user automatically: do not write a link or a file path."],
+		parameters: Type.Object({
+			prompt: Type.String({ description: "What the picture shows, in one to three sentences: subject, setting, style" }),
+			aspect: Type.Optional(Type.String({ description: "Shape: square (default), landscape, portrait, wide or tall" })),
+		}),
+		async execute(_id, params, signal, _onUpdate, ctx) {
+			const { aspect, note } = aspectOf(params.aspect);
+			ctx.ui.setStatus(STATUS, "Making a picture…");
+			try {
+				const picture = await requestImage(String(params.prompt ?? ""), aspect, signal);
+				const file = imageFile(String(params.prompt ?? ""), dateStamp(new Date()), picture.ext, (name) => existsSync(join(ctx.cwd, name)));
+				mkdirSync(join(ctx.cwd, dirname(file)), { recursive: true });
+				writeFileSync(join(ctx.cwd, file), picture.data);
+				const shown = homeFile(HOME, ctx.cwd, file);
+				return { content: [{ type: "text", text: imageDone(file, note) }], details: { images: shown ? [shown] : [] } };
+			} finally {
+				ctx.ui.setStatus(STATUS, undefined);
+			}
+		},
+	});
+}
+
+// requestImage gets one picture from the proxy: its bytes, and the file
+// ending of its type (the proxy answers with a JPEG or a PNG that it
+// encoded itself; anything else is not written to a file). A refusal
+// is thrown in the proxy's own words, which say what to do (the cap
+// and when it resets, a refused prompt): pi shows a thrown error to
+// the model as the tool's result.
+async function requestImage(prompt: string, aspect: string, signal?: AbortSignal): Promise<{ data: Buffer; ext: string }> {
+	const res = await fetch(`${PROXY}/images/generate`, {
+		method: "POST",
+		headers: { "content-type": "application/json" },
+		body: JSON.stringify({ prompt: prompt.slice(0, 4000), aspect }),
+		signal,
+	});
+	const body = await res.text();
+	if (!res.ok) throw new Error(imageFailed(res.status, body));
+	const data = JSON.parse(body) as { mime?: string; data?: string };
+	const ext = IMAGE_TYPES[data.mime ?? ""];
+	if (!ext || !data.data) throw new Error(imageFailed(502, ""));
+	return { data: Buffer.from(data.data, "base64"), ext };
+}
+
+// ---- Files the tools wrote -----------------------------------------------
+
+// registerFileDetails names the file a successful write or edit
+// changed in the result's details.files, [{path, name}], with the path
+// relative to the home: the clients show it as a chip that opens the
+// file. After the report of a deep research run it also tells the model
+// what is left to do.
+function registerFileDetails(pi: ExtensionAPI): void {
+	pi.on("tool_result", async (event, ctx) => {
+		if (event.isError || (event.toolName !== "write" && event.toolName !== "edit")) return;
+		const given = (event.input as { path?: unknown }).path;
+		const file = homeFile(HOME, ctx.cwd, given);
+		if (!file) return;
+		const details = { ...((event.details as object | undefined) ?? {}), files: [file] };
+		const isReport = research !== null && event.toolName === "write" && research.isReport(relative(ctx.cwd, resolve(ctx.cwd, String(given))));
+		if (!isReport || !research) return { details };
+		return { details, content: [...event.content, { type: "text" as const, text: research.afterReport() }] };
 	});
 }
 
@@ -139,7 +379,13 @@ function today(): string {
 }
 
 export default function (pi: ExtensionAPI) {
-	if (WEB) registerWebTools(pi);
+	if (WEB) {
+		registerWebSearch(pi);
+		registerWebFetch(pi);
+		registerDeepResearch(pi);
+	}
+	if (IMAGES) registerImageTool(pi);
+	registerFileDetails(pi);
 
 	pi.on("before_agent_start", async (event, ctx) => {
 		const options = event.systemPromptOptions;
@@ -163,5 +409,8 @@ export default function (pi: ExtensionAPI) {
 		// the day, not the time: the section then changes once a day and
 		// the prompt cache survives the rest of it.
 		options.sections.today = `Today is ${today()}.`;
+		// The steps of a deep research run, with its file names, for as
+		// long as it lasts.
+		options.sections.deep_research = WEB ? startResearch(pi) : null;
 	});
 }

@@ -3,8 +3,10 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'platform/notification_gate.dart';
 import 'platform/share_intake.dart';
 import 'state/providers.dart';
+import 'ui/chat/chat_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/setup_screen.dart';
 import 'ui/share_sheet.dart';
@@ -22,6 +24,7 @@ class AssistantsApp extends ConsumerStatefulWidget {
 class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindingObserver {
   final _navigator = GlobalKey<NavigatorState>();
   StreamSubscription<SharedContent>? _shares;
+  StreamSubscription<ChatTarget>? _taps;
 
   @override
   void initState() {
@@ -32,12 +35,31 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
     unawaited(channel.initial().then((c) {
       if (c != null) _shared(c);
     }));
+    final gate = ref.read(notificationGateProvider);
+    _taps = gate.taps.listen(_openTarget);
+    unawaited(gate.initial().then((t) {
+      if (t != null) _openTarget(t);
+    }));
+  }
+
+  /// A tapped notification: its chat, or (several chats have news) the
+  /// bot's chat list, over whatever is open. The first frame may not be
+  /// there yet when the app was started by the tap.
+  void _openTarget(ChatTarget target) {
+    if (ref.read(serverProvider) == null) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      unawaited(_navigator.currentState?.push(MaterialPageRoute<void>(
+          builder: (_) => ChatScreen(
+              botId: target.bot, chatId: target.chat.isEmpty ? null : target.chat, showChats: target.chat.isEmpty))));
+    });
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_shares?.cancel());
+    unawaited(_taps?.cancel());
     super.dispose();
   }
 

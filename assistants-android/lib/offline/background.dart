@@ -1,13 +1,14 @@
-/// Retrying the offline queue while the app is closed: a periodic
-/// WorkManager job (the workmanager plugin: androidx.work, no Google
-/// Play services) that needs a network, exists only while something is
-/// queued, and is cancelled when the queue empties.
+/// What the app does while it is closed: one periodic WorkManager job
+/// (the workmanager plugin: androidx.work, no Google Play services)
+/// that needs a network and does two things, each when it is switched
+/// on: it retries the offline queue (while something is queued), and
+/// it asks the server for new answers and shows a notification for
+/// them (lib/notify/answers.dart). The job exists only while one of
+/// the two has something to do, at the shorter of their intervals.
 ///
 /// The job runs in an isolate of its own, without the app's widgets: it
 /// reads the server's address from the preferences and its password
-/// from the keystore-backed storage, as the app does at start, sends the
-/// queue (lib/offline/sender.dart) and ends. It shows no notification:
-/// answers appear as unread when the app is opened.
+/// from the keystore-backed storage, as the app does at start.
 library;
 
 import 'dart:async';
@@ -20,12 +21,16 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
 import '../net/api.dart';
+import '../chat/unread.dart';
 import '../net/transport.dart';
+import '../notify/answers.dart';
 import '../storage/store.dart';
 import 'queue.dart';
 import 'sender.dart';
 
-/// "Retry queued messages in the background".
+/// How often something is done in the background: the choices of
+/// "Retry queued messages in the background" and of "Check for new
+/// answers in the background".
 enum BackgroundRetry {
   off('Off', null),
   quarterHour('Every 15 min', Duration(minutes: 15)),
@@ -97,10 +102,20 @@ class QueueLock {
 
 Future<QueueLock> queueLock() async => QueueLock(File('${(await getApplicationSupportDirectory()).path}/queue.lock'));
 
+/// How often the job must run: the shorter of the two intervals that
+/// apply. The queue counts only while something waits in it ([queued]);
+/// null: no job at all.
+Duration? jobInterval({required bool queued, required BackgroundRetry retry, required BackgroundRetry notify}) {
+  final every = [if (queued) ?retry.every, ?notify.every];
+  return every.isEmpty ? null : every.reduce((a, b) => a < b ? a : b);
+}
+
 /// Schedules or cancels the job. An interface so tests need no plugin.
 abstract class BackgroundJobs {
-  /// The job exists exactly when [wanted] and the setting is not Off.
-  Future<void> sync({required bool wanted, required BackgroundRetry setting});
+  /// The job exists exactly when the queue has something to send
+  /// ([wanted]) and its [setting] is not Off, or [notify] is not Off;
+  /// it runs at [jobInterval].
+  Future<void> sync({required bool wanted, required BackgroundRetry setting, BackgroundRetry notify = BackgroundRetry.off});
 }
 
 class WorkmanagerJobs implements BackgroundJobs {
@@ -108,9 +123,10 @@ class WorkmanagerJobs implements BackgroundJobs {
   String _scheduled = '';
 
   @override
-  Future<void> sync({required bool wanted, required BackgroundRetry setting}) async {
-    final every = wanted ? setting.every : null;
-    final now = every == null ? '' : setting.name;
+  Future<void> sync(
+      {required bool wanted, required BackgroundRetry setting, BackgroundRetry notify = BackgroundRetry.off}) async {
+    final every = jobInterval(queued: wanted, retry: setting, notify: notify);
+    final now = every == null ? '' : '${every.inMinutes}';
     if (now == _scheduled) return;
     try {
       if (!_initialized) {
@@ -138,7 +154,8 @@ class WorkmanagerJobs implements BackgroundJobs {
 
 class NoBackgroundJobs implements BackgroundJobs {
   @override
-  Future<void> sync({required bool wanted, required BackgroundRetry setting}) async {}
+  Future<void> sync(
+      {required bool wanted, required BackgroundRetry setting, BackgroundRetry notify = BackgroundRetry.off}) async {}
 }
 
 /// The job's entry point, called by WorkManager in a fresh isolate.
@@ -148,7 +165,7 @@ void backgroundDispatcher() {
     WidgetsFlutterBinding.ensureInitialized();
     DartPluginRegistrant.ensureInitialized();
     try {
-      await sendQueueInBackground();
+      await runInBackground();
     } on Object {
       // Never a failed job: WorkManager would retry on its own clock,
       // and the next period comes anyway.
@@ -157,25 +174,63 @@ void backgroundDispatcher() {
   });
 }
 
-/// What the job does: loads the server and the queue from storage,
-/// sends what waits, and cancels the job when nothing is left.
-Future<SendReport?> sendQueueInBackground() async {
+/// What the job does: loads the server and the settings from storage,
+/// sends what waits in the queue, looks for new answers, and cancels
+/// itself when neither is wanted any more.
+Future<void> runInBackground() async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
   final server = await SettingsStore(prefs, const KeystoreSecrets()).load();
-  final queue = PendingQueue(PrefsQueueStore(prefs), await diskQueueFiles());
   // Signed out, or the password could not be read here: nothing to do.
-  if (server == null || server.token.isEmpty && server.password.isEmpty) return null;
-  final lock = await queueLock();
-  if (!await lock.take()) return null; // the app is sending right now
+  if (server == null || server.token.isEmpty && server.password.isEmpty) return;
+  final api = ApiClient(server.endpoint, IoTransport());
+  const notes = AndroidNotes();
+  final retry = BackgroundRetry.named(prefs.getString(backgroundRetryKey));
+  final notify = effectiveNotify(prefs.getString(notifyEveryKey), allowed: await notes.allowed());
+  final queued = retry == BackgroundRetry.off ? false : await _sendStoredQueue(api, prefs);
   try {
-    final report = await sendQueue(ApiClient(server.endpoint, IoTransport()), queue);
-    if (queue.isEmpty) await Workmanager().cancelByUniqueName(_jobName);
-    return report;
+    await checkAnswers(api, AnswerNotifier(prefs, notes), notify);
+  } on ApiException {
+    // No server right now: the next period asks again.
+  }
+  if (jobInterval(queued: queued, retry: retry, notify: notify) == null) {
+    await Workmanager().cancelByUniqueName(_jobName);
+  }
+}
+
+/// Sends the stored queue; true when something still waits afterwards.
+/// A message an open chat was sending when the app died ([orphanAge])
+/// is the queue's from here on.
+Future<bool> _sendStoredQueue(ApiClient api, SharedPreferences prefs) async {
+  final queue = PendingQueue(PrefsQueueStore(prefs), await diskQueueFiles());
+  try {
+    await queue.adopt(olderThan: orphanAge);
+    if (queue.waiting == 0) return false;
+    final lock = await queueLock();
+    if (!await lock.take()) return true; // the app is sending right now
+    try {
+      await sendQueue(api, queue);
+    } finally {
+      await lock.release();
+    }
+    return queue.waiting > 0;
   } finally {
-    await lock.release();
     queue.dispose();
   }
+}
+
+/// The job's look for new answers, apart from where the server and the
+/// memory come from: nothing while the setting is off, while a check is
+/// not due yet, or while the app is on screen (the person sees the
+/// answers there; what stays unread is news at the next check).
+Future<List<AnswerNote>> checkAnswers(ApiClient api, AnswerNotifier notifier, BackgroundRetry setting,
+    {DateTime? now}) async {
+  final every = setting.every;
+  if (every == null || !notifier.due(every, now: now)) return const [];
+  if (await notifier.platform.foreground()) return const [];
+  final notes = await notifier.notify(await fetchUnread(api));
+  await notifier.checked(now: now);
+  return notes;
 }
 
 /// The worker's send function, apart from where the queue and the

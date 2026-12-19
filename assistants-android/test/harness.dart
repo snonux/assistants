@@ -19,7 +19,9 @@ import 'fakes.dart';
 const testServer = ServerSettings(url: 'https://bots.example.org/', token: 'tok');
 
 class App {
-  App(this.fake, this.container, this.picker, this.secrets, this.saver, this.tts, this.share);
+  App(this.fake, this.container, this.picker, this.secrets, this.saver, this.tts, this.share, this.notes, this.gate);
+  final FakeNotes notes;
+  final FakeGate gate;
   final FakeTts tts;
   final FakeShare share;
   final FakeSaver saver;
@@ -32,9 +34,15 @@ class App {
 /// Starts the app; [configured] false starts on the setup screen.
 /// [prefs] is what the phone has stored (a second start of the app).
 Future<App> pumpApp(WidgetTester tester,
-    {FakeServer? fake, bool configured = true, Map<String, Object> prefs = const {}, FakeTts? tts}) async {
+    {FakeServer? fake,
+    bool configured = true,
+    Map<String, Object> prefs = const {},
+    FakeTts? tts,
+    FakeNotes? notes,
+    FakeGate? gate,
+    Size size = const Size(1080, 2400)}) async {
   // A phone's portrait screen, not the test's default landscape window.
-  tester.view.physicalSize = const Size(1080, 2400);
+  tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 2.625;
   addTearDown(tester.view.reset);
   SharedPreferences.setMockInitialValues(prefs);
@@ -47,6 +55,9 @@ Future<App> pumpApp(WidgetTester tester,
   // as it is without Google's apps.
   final voice = tts ?? FakeTts(engine: false);
   final share = FakeShare();
+  // A phone that has not been asked for the notification permission.
+  final noteShelf = notes ?? gate?.notes ?? FakeNotes();
+  final noteGate = gate ?? FakeGate(noteShelf);
   final container = ProviderContainer(
     retry: (_, _) => null,
     overrides: [
@@ -59,6 +70,8 @@ Future<App> pumpApp(WidgetTester tester,
       speechProvider.overrideWithValue(const NoSpeech()),
       shareProvider.overrideWithValue(share),
       ttsProvider.overrideWithValue(voice),
+      notePlatformProvider.overrideWithValue(noteShelf),
+      notificationGateProvider.overrideWithValue(noteGate),
       // No rasteriser under the fake clock: a PNG is its SVG's text.
       svgRasterizerProvider.overrideWithValue((svg) async => Uint8List.fromList(utf8.encode('PNG:$svg'))),
     ],
@@ -66,7 +79,7 @@ Future<App> pumpApp(WidgetTester tester,
   addTearDown(container.dispose);
   await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const AssistantsApp()));
   await frames(tester);
-  return App(server, container, picker, secrets, saver, voice, share);
+  return App(server, container, picker, secrets, saver, voice, share, noteShelf, noteGate);
 }
 
 /// Pumps a few frames, letting the fake server's answers arrive. Not

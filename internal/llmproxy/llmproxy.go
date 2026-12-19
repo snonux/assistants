@@ -47,6 +47,8 @@ type Limits struct {
 	Requests int64
 	Tokens   int64
 	CostUSD  float64
+	// Images is how many pictures may be generated per day.
+	Images int64
 }
 
 // Usage is one day's count.
@@ -58,6 +60,8 @@ type Usage struct {
 	// said (OpenRouter does, per request), or an estimate from the
 	// model's listed price where an answer of a priced model did not.
 	CostUSD float64 `json:"cost_usd"`
+	// Images is how many pictures were generated (imagegen.go).
+	Images int64 `json:"images"`
 }
 
 // Proxy is the handler. Mount it at "/".
@@ -68,6 +72,11 @@ type Proxy struct {
 	now       func() time.Time
 	hosts     []string // the Host values accepted; empty: any
 	catalog   *catalog // the models that may be asked for; nil: any
+	// imageModel is the one model pictures are made with; "" switches
+	// the route off. imageSlot lets one picture request in at a time.
+	imageModel string
+	imageSlot  chan struct{}
+	imageHTTP  *http.Client
 
 	mu       sync.Mutex
 	usage    Usage
@@ -86,6 +95,9 @@ type Config struct {
 	// Hosts are the Host headers the proxy answers to (see Hosts).
 	// Empty (tests): any.
 	Hosts []string
+	// ImageModel is the OpenRouter model that makes pictures; empty: no
+	// picture generation. Without an OpenRouter key there is none either.
+	ImageModel string
 	// Base URLs, overridden in tests.
 	OpenRouterURL string
 	OllamaURL     string
@@ -109,6 +121,10 @@ func New(cfg Config) *Proxy {
 			{"POST", "/api/web_search"}, {"POST", "/api/web_fetch"},
 		}}
 	}
+	if cfg.OpenRouterKey != "" {
+		p.imageModel = cfg.ImageModel
+	}
+	p.imageSlot, p.imageHTTP = make(chan struct{}, 1), &http.Client{Timeout: imageTimeout}
 	if data, err := os.ReadFile(cfg.StateFile); err == nil {
 		_ = json.Unmarshal(data, &p.usage)
 	}
@@ -181,10 +197,32 @@ func (p *Proxy) settle(estimate, used int64, cost float64) {
 		used = estimate
 	}
 	p.usage.Tokens += used
-	// Rounded to a millionth of a cent: sums of binary fractions would
-	// otherwise show as 0.00006416000000000001 in the clients.
-	p.usage.CostUSD = math.Round((p.usage.CostUSD+max(0, cost))*1e8) / 1e8
+	p.addCostLocked(max(0, cost))
 	p.saveLocked()
+}
+
+// addCostLocked adds to the day's money, rounded to a millionth of a
+// cent: sums of binary fractions would otherwise show as
+// 0.00006416000000000001 in the clients.
+func (p *Proxy) addCostLocked(cost float64) {
+	p.usage.CostUSD = math.Round((p.usage.CostUSD+cost)*1e8) / 1e8
+}
+
+// Budget says why a run that nobody is waiting for (a scheduled task)
+// should not start now: a daily cap is reached. Empty: go ahead.
+// metered is whether the run's model is billed per request.
+func (p *Proxy) Budget(metered bool) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.rollLocked()
+	switch {
+	case p.limits.Requests > 0 && p.usage.Requests >= p.limits.Requests,
+		p.limits.Tokens > 0 && p.usage.Tokens+p.reserved >= p.limits.Tokens:
+		return "the daily LLM budget of this server is used up"
+	case metered && p.limits.CostUSD > 0 && p.usage.CostUSD >= p.limits.CostUSD:
+		return "the daily spending limit of this server is reached"
+	}
+	return ""
 }
 
 // estimate guesses the tokens of an exchange from its size in bytes, at
@@ -213,6 +251,12 @@ const maxBody = 48 << 20
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if why := p.fromPage(r); why != "" {
 		refuse(w, http.StatusForbidden, why)
+		return
+	}
+	if r.URL.Path == ImagePath && r.Method == http.MethodPost && p.imageModel != "" {
+		// The proxy's own route: it builds the upstream request itself.
+		// Switched off, the path is like any other that is not allowed.
+		p.serveImage(w, r)
 		return
 	}
 	name, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")

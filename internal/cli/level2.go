@@ -313,8 +313,14 @@ func runShares(c *client.Client, args []string, stdout io.Writer) error {
 		if sh.Expires != nil {
 			until = "until " + sh.Expires.Local().Format("2006-01-02")
 		}
+		// The bot's name ends the row (a server before 0.4.1 names
+		// none): the columns scripts read stay where they were.
+		title := oneLine(sh.Title)
+		if sh.BotName != "" {
+			title += "  (" + oneLine(sh.BotName) + ")"
+		}
 		fmt.Fprintf(stdout, "%s  %s  %-16s  %3d messages  %s  %s\n", oneLine(sh.ID), sh.Created.Local().Format("2006-01-02"),
-			until, sh.Messages, sh.Link(c.URL), oneLine(sh.Title))
+			until, sh.Messages, sh.Link(c.URL), title)
 	}
 	return nil
 }

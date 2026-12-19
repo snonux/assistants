@@ -153,3 +153,26 @@ Future<bool> confirmDelete(BuildContext context, Bot bot) async {
   // without listeners it is simply collected.
   return ok ?? false;
 }
+
+/// "May generate pictures": the bot gets the tool that makes them
+/// (`images`, level 3). Where the server makes none (no image model or
+/// no key for it) the switch is shown, off and disabled, with why.
+class PicturesSwitch extends StatelessWidget {
+  const PicturesSwitch({super.key, required this.value, required this.available, required this.onChanged});
+  final bool value;
+
+  /// `images.enabled` of the server.
+  final bool available;
+  final ValueChanged<bool> onChanged;
+
+  @override
+  Widget build(BuildContext context) => SwitchListTile(
+        title: const Text('May generate pictures'),
+        subtitle: Text(available
+            ? 'It can make a picture when you ask for one. Pictures count against the day\'s limit.'
+            : 'This server makes no pictures: it has no image model set up.'),
+        // What is stored stays visible; it has no effect on this server.
+        value: value,
+        onChanged: available ? onChanged : null,
+      );
+}

@@ -1,5 +1,171 @@
 # Changelog
 
+## 0.4.1
+
+- Server, API level 3 (`/api/info` says `"api": 3`):
+  - Scheduled tasks: a prompt for a bot daily, on week days, every N
+    hours or once; each run is a new chat, which shows up as unread and
+    carries `scheduled_by`. `GET/POST /api/bots/{bot}/schedules`,
+    `PUT/DELETE …/{id}`, `POST …/{id}/run`, `GET /api/schedules`. One
+    run at a time, a run timeout, off after three failures in a row,
+    skipped at a daily cap, at most one catch-up run after the server
+    was away and none for a run that had started; `keep` result chats
+    per schedule. Clock times are in `ASSISTANTS_TZ` (chart:
+    `timezone`); `ASSISTANTS_SCHEDULE_TIMEOUT_MINUTES` (chart:
+    `schedules.timeoutMinutes`).
+  - Pictures: bots with `images` on get the tool `generate_image`
+    (prompt, optional aspect). The picture is saved in the bot's
+    `images/` and shown from `details.images`. The model proxy makes
+    it with one fixed model, `ASSISTANTS_IMAGE_MODEL` (default
+    `google/gemini-3.1-flash-lite-image` through OpenRouter, about 3
+    cents a picture; `off` for none), at most `ASSISTANTS_MAX_IMAGES`
+    a day (default 20) and within the day's money cap (chart:
+    `images.model`, `images.maxPerDay`). `/api/info` has `images`,
+    `usage.images` and `limits.images`.
+  - A profile picture from a prompt: `GET …/avatar/prompt` suggests
+    one, `POST …/avatar/generate` makes a preview,
+    `GET …/avatar/preview/{id}` shows it, `POST …/avatar/use` stores it.
+  - `/deepresearch <question>`: sub-questions, searches, pages, a note
+    after each page, a report in `research/` with the numbered pages
+    that were read, and a summary that names it. A cap on sources per
+    run (`ASSISTANTS_RESEARCH_SOURCES`, default 25; chart:
+    `research.maxSources`), pages cut to 12,000 characters (`max_chars`
+    on `web_fetch`), progress in the status line.
+  - `details.files` on the results of `write` and `edit`: the files a
+    bot wrote, for the clients to offer as chips.
+  - Deep research must read: the report's `write` is refused until
+    three pages were fetched (half the cap when that is under six),
+    with a sentence that says what to do; the last web calls are kept
+    for pages; a page that failed is no source. The "## Sources"
+    section is always written by the extension from the pages really
+    fetched, also when the model wrote none or read none, and says
+    "Only N sources could be read." when they were too few. Citations
+    like "[1, 3, 4]" are checked too. After each note the tool says
+    how many sub-questions of the plan have no note yet.
+  - A message sent as a prompt template (`/deepresearch …`,
+    `/nutrition` with a photo) is given back as typed, not as the
+    template's text: in the history, the stream, `…/fork`, the export
+    and shares.
+  - The status line `assistants` is cleared when its tool call ends,
+    not at the end of the run.
+  - Chat info has `scheduled_title`, the schedule's title at the time
+    of the run; it outlives the schedule.
+  - The errors of the schedule and avatar routes are whole sentences
+    ("That time is already past: pick a later one."). docs/API.md says
+    what was open: `rule` is always an object, `rule.at` comes back
+    with the server zone's offset, an unchanged rule does not replan,
+    the `client_id` memory is per chat, when a status is cleared.
+  - A branch of a branch is named "… (branch 2)", "… (branch 3)".
+    Share info has `bot_name`. `/api/info` has `timezone`.
+- The tools the bots get are written for small models: one call per
+  step, results that say what to do next, errors that say what
+  happened. Checked live with gemma4 and qwen4.
+- Web UI:
+  - "Scheduled tasks": a page per bot (the chat's menu, the bot editor)
+    and one for all bots (the side panel's foot), with the rule in the
+    server's words, the next run in the server's time zone, the last
+    run with its chat, a switch, "Run now" (the list is asked until the
+    run is over), Edit and Delete. The editor builds the rule: daily
+    at, weekdays at with day chips, every N hours, once at. A chat a
+    run made has a clock in the list and "From the scheduled task …"
+    under its head.
+  - Pictures: the bot editor's switch "May generate pictures" (not
+    movable where the server makes none), "Made a picture" as the tool
+    line, the day's pictures in the usage line, and "Generate
+    picture…" next to the avatar upload: prompt, preview, try again,
+    use. A click on a picture (a photo, a generated picture, an SVG)
+    opens a viewer over the page instead of a tab; downloads keep the
+    file's ending.
+  - Files a bot wrote (`details.files`) are chips under its answer and
+    open in the files page, which now shows a file (Markdown rendered,
+    text, pictures) with a download instead of only downloading it.
+    "Research a topic in depth" among the suggestions of an empty chat.
+  - The status line shows what the bots' tools report ("Making a
+    picture…", "Reading source 7 of 25: example.org"); until now only
+    the simulated models' line was read.
+  - The list of shared links names the bot of each link.
+- Terminal client:
+  - `/schedules` (`/schedules all` for every bot): the tasks with the
+    rule in the server's words, the next run in the server's time
+    zone and the last run; Enter edits, `n` new, Space on or off, `r`
+    run now (asked until the run is over, also after the list is
+    closed), `d` delete, `o` opens the last result. The editor is a
+    form like the bot's; the rule is typed in words ("daily 07:30",
+    "weekdays mon,wed 07:30", "every 6 hours", "once 2026-12-24
+    18:00") and made into the rule here, with the reason when it
+    cannot be read; the prompt is a line, or Ctrl-E for `$EDITOR`. A
+    chat a run made has a clock in the sidebar and in Ctrl-K and "From
+    the scheduled task …" at its top.
+  - `assistants schedules [bot] [--json]`, `schedules add <bot> --rule
+    "…" [--title T] [--keep N] [--disabled] <prompt…>`, `schedules
+    run|on|off|rm <bot> <id or title>`; `run` waits for the result and
+    fails when the run did.
+  - Pictures: "Made a picture" as the tool's line (and "Making a
+    picture…" while it runs), the day's pictures in `/usage` and the
+    sidebar, the switch "Pictures" in `/bot` and `bots create|edit
+    --images | --no-images`; where the server makes none, the switch
+    says so.
+  - A profile picture from a prompt: "Generate picture" in `/bot`
+    (the server's prompt to change, then Open preview, Use, Try again,
+    Change the prompt) and `assistants bots avatar <bot> --generate
+    ["prompt"] [--yes]`, which saves the preview to a temporary file,
+    opens it and asks "Use this picture? [y/N/again]".
+  - Files a bot wrote (`details.files`) are lines under its answer,
+    `▤ research/2026-12-19-x.md · /view · /save file`. `/view [n]`
+    shows a Markdown file in place of the chat, rendered as the
+    answers are (`s` saves, `e` `$EDITOR`); `/save file [n] [path]`
+    writes one. `/deepresearch` completes from the server's command
+    list; "Took a note: …" is the line of `research_note`.
+  - The status line shows what the bots' tools report in place of the
+    tool's general wording ("Reading source 7 of 25: example.org"
+    instead of "Reading a page…").
+  - `/shares` and `assistants shares` name the bot of each link.
+  - The hint under a list and under a question wraps instead of being
+    cut on a narrow screen; the box of a question is as wide as the
+    screen; the bot form shows all its rows.
+  - All of it asks for a server of level 3 first and says "the server
+    is too old for this (it needs assistants 0.4.1 or newer)".
+- Android app (0.4.1, API level 3; what an older server lacks is
+  hidden):
+  - "Scheduled tasks" in a chat's menu (that bot's) and in the
+    settings (all bots): title, the rule in the server's words, the
+    next run on the server's clock, the last run with its chat, a
+    switch, "Run now" (asked until the run is over), Edit, Delete, and
+    why the server switched a task off. The editor builds the rule
+    with a time picker, day chips, a number of hours or a date and
+    time. A chat a run made has a clock in the chat list and "From the
+    scheduled task …" on top.
+  - Notifications for answers that arrive while the app is closed:
+    Settings → "Check for new answers in the background" (Off, every
+    15 min, hourly, every 6 hours), done by the periodic job that also
+    retries the offline queue; Android may delay it. One notification
+    per bot ("Coach: 2 new answers"), private on the lock screen, with
+    the answer's text only if "Show message text in notifications" is
+    on; a tap opens the chat, or the bot's chat list when several have
+    news; nothing is announced twice, and a notification goes when its
+    chat is read. The permission (Android 13 and later) is asked when
+    the check is switched on, never at start; refused, the setting
+    stays Off and says where to allow it. New permission:
+    `POST_NOTIFICATIONS`. No push service and no new dependency: a
+    small plugin in `packages/answer_notify` over the platform's
+    `NotificationManager`.
+  - Pictures: the bot editor's switch "May generate pictures", "Made a
+    picture" as the tool line with the picture under it (full screen,
+    share, save), the day's pictures in the usage line, and "Generate
+    picture…" under the avatar: the server's prompt, Generate, a
+    preview, Try again, Use.
+  - "Research in depth" among the suggestions of an empty chat. Files
+    an answer wrote (`details.files`) are chips under it; the file
+    viewer renders Markdown, with the source, Share and Save. The
+    status line shows what the bots' tools report, while a tool runs.
+  - A message that is "Sending…" is kept in the offline queue until
+    the server acknowledged it, so closing the app in that moment
+    does not lose it.
+  - "Shared links" names the bot of each link. A long branch title is
+    cut in front of "(branch 2)", not through it. Below 360 dp the
+    chat's bar keeps the bot's name and moves "New chat" and the model
+    into its menu. The queue banner's text has room above and below.
+
 ## 0.4.0
 
 - Server, API level 2 (`/api/info` says `"api": 2`):

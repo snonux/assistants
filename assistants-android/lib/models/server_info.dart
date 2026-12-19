@@ -16,6 +16,8 @@ class ServerInfo {
     this.costUsd,
     this.costLimit = 0,
     this.shares = false,
+    this.images = const ImageBudget(),
+    this.timezone = '',
   });
 
   final String name;
@@ -41,6 +43,21 @@ class ServerInfo {
 
   /// Share links are switched on (`"shares": true`).
   final bool shares;
+
+  /// Whether the server makes pictures, and how many of the day's it
+  /// has made (level 3; all off and zero from an older server).
+  final ImageBudget images;
+
+  /// The IANA name of the zone the clock times of schedules are meant
+  /// in (level 3); empty from an older server.
+  final String timezone;
+
+  /// The server has what API level 3 added: scheduled tasks, generated
+  /// pictures, /deepresearch and the files a bot wrote.
+  bool get level3 => api >= 3;
+
+  /// Pictures can be made: level 3, with an image model and its key.
+  bool get canMakePictures => level3 && images.enabled;
 
   /// The server has what API level 2 added: fork, export, unread marks,
   /// `inline=image` on files. Screens hide those on an older server.
@@ -69,6 +86,26 @@ class ServerInfo {
       costUsd: usage['cost_usd'] is num ? (usage['cost_usd'] as num).toDouble() : null,
       costLimit: limits['cost_usd'] is num ? (limits['cost_usd'] as num).toDouble() : 0,
       shares: flag(j, 'shares'),
+      images: ImageBudget.fromJson(obj(j, 'images')),
+      timezone: str(j, 'timezone'),
     );
   }
+}
+
+/// `images` of GET /api/info: whether the server can make pictures
+/// (it has an image model and the key for it), and today's count
+/// against the daily cap (0: no cap).
+class ImageBudget {
+  const ImageBudget({this.enabled = false, this.model = '', this.used = 0, this.limit = 0});
+  final bool enabled;
+  final String model;
+  final int used;
+  final int limit;
+
+  factory ImageBudget.fromJson(Json j) => ImageBudget(
+        enabled: flag(j, 'enabled'),
+        model: str(j, 'model'),
+        used: integer(j, 'used'),
+        limit: integer(j, 'limit'),
+      );
 }

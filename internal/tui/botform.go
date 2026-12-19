@@ -133,18 +133,27 @@ func (m *Model) openBotForm(id string, row int) {
 	if p, ok := client.Preset(client.PresetOf(b.DisabledTools)); ok {
 		preset = p.Label
 	}
+	// Pictures need an image model on the server: without one the two
+	// rows are shown and say why they do nothing.
+	noPictures := ""
+	if m.info == nil || !m.info.Images.Enabled {
+		noPictures = textNoPictures
+	}
 	p := &picker{title: "Edit " + b.Name, sel: row, hint: "Enter changes the row and saves · Esc closes", items: []pickItem{
 		{label: "Name", desc: b.Name, value: "name"},
 		{label: "Persona", desc: TitleFrom(b.Persona, 60), value: "persona"},
 		{label: "Model", desc: m.nameOf(b.Model) + " (new chats; open chats keep theirs)", value: "model"},
 		{label: "Thinking", desc: thinkingLabel(orDefault(b.Thinking, "off")), value: "thinking"},
 		{label: "Web access", desc: onOff[b.Web], value: "web"},
+		{label: "Pictures", desc: map[bool]string{true: "on: it can make pictures when asked", false: "off"}[b.Images && noPictures == ""], value: "images", disabled: noPictures},
 		{label: "Skills", desc: orDefault(strings.Join(b.Skills, ", "), "none"), value: "skills"},
 		{label: "Tools", desc: preset, value: "tools"},
 		{label: "Accent", desc: accentStyle(b.Accent).Render("■ " + b.Accent), value: "accent"},
+		{label: "Generate picture", desc: map[bool]string{true: "a profile picture from a prompt"}[noPictures == ""], value: "avatar", disabled: noPictures},
 		{label: "Duplicate", desc: "a copy of the profile and the picture", value: "duplicate"},
 		{label: "Delete bot", desc: "its chats and memory go to the trash", value: "delete"},
 	}}
+	p.rows = len(p.items) // twelve rows: none of them hidden below the fold
 	p.onPick = func(it pickItem) tea.Cmd { return m.botField(*b, it.value) }
 	m.openPicker(p)
 }
@@ -157,7 +166,7 @@ func orDefault(s, def string) string {
 }
 
 // formRows is the order of the form's rows, to find one by its field.
-var formRows = []string{"name", "persona", "model", "thinking", "web", "skills", "tools", "accent", "duplicate", "delete"}
+var formRows = []string{"name", "persona", "model", "thinking", "web", "images", "skills", "tools", "accent", "avatar", "duplicate", "delete"}
 
 // patchBot saves fields of a bot and comes back to the form (or to
 // what reopen shows: the skills list stays open while boxes are

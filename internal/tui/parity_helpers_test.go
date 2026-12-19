@@ -3,6 +3,7 @@ package tui
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/snonux/assistants/internal/bots"
 	"github.com/snonux/assistants/internal/client"
@@ -211,3 +212,168 @@ func (b *fakeBackend) UpdateIndex(_ string, change func(string) string) error {
 }
 
 var errRefused = &client.Error{Status: 401, Code: "auth", Message: "authentication required"}
+
+// ---- level 3: schedules and the profile picture from a prompt ----
+
+// fakeLevel3 is the fake server's side of them. Embedded in
+// fakeBackend; it shares its mutex through call().
+type fakeLevel3 struct {
+	schedules    []client.Schedule
+	timezone     string
+	schedUpdates []map[string]any
+	schedMade    []client.NewSchedule
+	// runsLeft: how many more list answers show a started run as running.
+	runsLeft      int
+	avatarPrompts []string // what GenerateAvatar was asked for
+	previewGone   bool     // UseAvatar and AvatarPreview answer 404
+}
+
+func (b *fakeBackend) scheduleList(bot string) *client.ScheduleList {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := &client.ScheduleList{Timezone: first(b.timezone, "Europe/Sofia"), MaxPerBot: 20}
+	for i := range b.schedules {
+		s := &b.schedules[i]
+		if s.Running {
+			if b.runsLeft > 0 {
+				b.runsLeft--
+			} else {
+				s.Running = false
+				s.LastRun = &client.ScheduleRun{At: time.Unix(990, 0), Status: "ok", Chat: "c2"}
+			}
+		}
+		if bot == "" || s.Bot == bot {
+			out.Schedules = append(out.Schedules, *s)
+		}
+	}
+	return out
+}
+
+func (b *fakeBackend) Schedules(bot string) (*client.ScheduleList, error) {
+	return b.scheduleList(bot), b.call("schedules " + bot)
+}
+
+func (b *fakeBackend) AllSchedules() (*client.ScheduleList, error) {
+	return b.scheduleList(""), b.call("schedules all")
+}
+
+func (b *fakeBackend) CreateSchedule(bot string, s client.NewSchedule) (*client.Schedule, error) {
+	if err := b.call("schedule create " + bot); err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.schedMade = append(b.schedMade, s)
+	made := client.Schedule{ID: "s9", Bot: bot, Title: s.Title, Prompt: s.Prompt, Rule: s.Rule, Summary: "Daily at " + s.Rule.Time, Keep: s.Keep, Enabled: s.Enabled == nil || *s.Enabled}
+	b.schedules = append(b.schedules, made)
+	return &made, nil
+}
+
+func (b *fakeBackend) UpdateSchedule(bot, id string, fields map[string]any) (*client.Schedule, error) {
+	if err := b.call("schedule update " + id); err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.schedUpdates = append(b.schedUpdates, fields)
+	for i := range b.schedules {
+		s := &b.schedules[i]
+		if s.ID != id {
+			continue
+		}
+		if v, ok := fields["enabled"].(bool); ok {
+			s.Enabled = v
+		}
+		if v, ok := fields["title"].(string); ok {
+			s.Title = v
+		}
+		if v, ok := fields["prompt"].(string); ok {
+			s.Prompt = v
+		}
+		if v, ok := fields["keep"].(int); ok {
+			s.Keep = v
+		}
+		if v, ok := fields["rule"].(client.Rule); ok {
+			s.Rule, s.Summary = v, "The server's words for "+v.Words()
+		}
+		return s, nil
+	}
+	return nil, &client.Error{Status: 404, Message: "no such schedule", Code: "not_found"}
+}
+
+func (b *fakeBackend) DeleteSchedule(bot, id string) error {
+	if err := b.call("schedule delete " + id); err != nil {
+		return err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := range b.schedules {
+		if b.schedules[i].ID == id {
+			b.schedules = append(b.schedules[:i], b.schedules[i+1:]...)
+			break
+		}
+	}
+	return nil
+}
+
+func (b *fakeBackend) RunSchedule(bot, id string) (*client.Schedule, error) {
+	if err := b.call("schedule run " + id); err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := range b.schedules {
+		if b.schedules[i].ID == id {
+			b.schedules[i].Running = true
+			return &b.schedules[i], nil
+		}
+	}
+	return nil, &client.Error{Status: 404, Message: "no such schedule", Code: "not_found"}
+}
+
+func (b *fakeBackend) AvatarPrompt(bot string) (string, error) {
+	return "A profile picture for a personal assistant called \"Ada\".", b.call("avatar prompt " + bot)
+}
+
+func (b *fakeBackend) GenerateAvatar(bot, prompt string) (string, error) {
+	if err := b.call("avatar generate " + bot); err != nil {
+		return "", err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.avatarPrompts = append(b.avatarPrompts, prompt)
+	return "pv" + itoa(len(b.avatarPrompts)), nil
+}
+
+func (b *fakeBackend) gone() error {
+	if b.previewGone {
+		return &client.Error{Status: 404, Message: "no such preview", Code: "not_found"}
+	}
+	return nil
+}
+
+func (b *fakeBackend) AvatarPreview(bot, preview string) ([]byte, error) {
+	if err := b.gone(); err != nil {
+		return nil, err
+	}
+	return []byte("\x89PNG preview " + preview), b.call("avatar preview " + preview)
+}
+
+func (b *fakeBackend) UseAvatar(bot, preview string) (*bots.Bot, error) {
+	if err := b.gone(); err != nil {
+		return nil, err
+	}
+	if err := b.call("avatar use " + preview); err != nil {
+		return nil, err
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	for i := range b.bots {
+		if b.bots[i].ID == bot {
+			b.bots[i].AvatarVersion++
+			out := b.bots[i].Bot
+			return &out, nil
+		}
+	}
+	return &bots.Bot{ID: bot}, nil
+}

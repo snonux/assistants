@@ -59,7 +59,13 @@ type Info struct {
 	// ForkedFrom is the chat this one was branched from, from the
 	// header pi's fork writes. That chat may be gone.
 	ForkedFrom string `json:"forked_from,omitempty"`
-	File       string `json:"-"` // base name of the session file
+	// ScheduledBy is the id of the schedule whose run made this chat.
+	// Like Unread it is not in the file: the API sets it.
+	ScheduledBy string `json:"scheduled_by,omitempty"`
+	// ScheduledTitle is that schedule's title when the run started. It
+	// is kept with the chat's mark, so it outlives the schedule.
+	ScheduledTitle string `json:"scheduled_title,omitempty"`
+	File           string `json:"-"` // base name of the session file
 }
 
 // Entry is one entry of the active branch as the clients get it.

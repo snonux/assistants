@@ -57,7 +57,14 @@ class QueueBanner extends ConsumerWidget {
           child: Row(children: [
             Icon(queue.unreachable ? Icons.cloud_off_outlined : Icons.schedule, size: 18, color: amber),
             const SizedBox(width: 8),
-            Expanded(child: Text(queueSummary(queue), style: Theme.of(context).textTheme.bodySmall)),
+            // Room above and below: on a narrow screen the text wraps
+            // and would touch the banner's edges.
+            Expanded(
+              child: Padding(
+                padding: const EdgeInsets.symmetric(vertical: 8),
+                child: Text(queueSummary(queue), style: Theme.of(context).textTheme.bodySmall),
+              ),
+            ),
             TextButton(
               onPressed: () async {
                 await queue.retryAll();

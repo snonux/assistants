@@ -8,6 +8,9 @@ export interface Bot {
 	model: string;
 	thinking: string;
 	web: boolean;
+	// May make pictures with generate_image (API level 3); it has an
+	// effect only where the server's info says images.enabled.
+	images?: boolean;
 	skills: string[];
 	disabled_tools: string[];
 	accent: string;
@@ -41,6 +44,55 @@ export interface ChatInfo {
 	unread?: boolean; // the newest answer is later than the read mark
 	last_answer?: string; // time of the newest assistant message
 	forked_from?: string; // the chat this one was branched from; it may be gone
+	// API level 3:
+	scheduled_by?: string; // the schedule whose run made this chat; it may be gone
+}
+
+// When a schedule runs (see "Schedules" in docs/API.md). Only the
+// fields of its kind are set.
+export interface Rule {
+	kind: string; // daily, weekdays, hours, once
+	time?: string; // "07:30", a clock time of the server's zone
+	days?: string[]; // some of mon tue wed thu fri sat sun
+	hours?: number; // every N hours
+	at?: string; // once: RFC 3339, or a clock time of the server's zone
+}
+
+// A prompt a bot is sent at set times; every run is a new chat.
+export interface Schedule {
+	id: string;
+	bot: string;
+	bot_name?: string;
+	title?: string;
+	prompt: string;
+	rule: Rule;
+	summary: string; // the rule in the server's words
+	enabled: boolean;
+	disabled_by?: string; // why the server switched it off: failures, done
+	keep: number;
+	created?: string;
+	next_run?: string; // absent while it is off
+	last_run?: { at: string; status: string; chat?: string; error?: string };
+	failures?: number;
+	running?: boolean; // a run is in flight or waits for its turn
+}
+
+// What a list of schedules answers: the clock times are meant in
+// timezone, and now is the server's time there.
+export interface ScheduleList {
+	schedules: Schedule[];
+	timezone: string;
+	now?: string;
+	max_per_bot?: number;
+}
+
+// The fields of a schedule a client sets; on a change only those sent.
+export interface ScheduleFields {
+	title?: string;
+	prompt?: string;
+	rule?: Rule;
+	enabled?: boolean;
+	keep?: number;
 }
 
 // What a fork answers: the new chat, and the message it was forked at,
@@ -60,6 +112,7 @@ export interface Share {
 	created: string;
 	expires?: string; // absent: it stays until revoked
 	bot?: string;
+	bot_name?: string; // whose chat it is (API level 3)
 	chat?: string;
 	messages?: number;
 	photos?: boolean | number;
@@ -199,12 +252,16 @@ export interface Info {
 	name: string;
 	api: number;
 	version: string;
-	usage: { day: string; requests: number; tokens: number; cost_usd?: number };
-	limits: { requests: number; tokens: number; cost_usd?: number };
+	usage: { day: string; requests: number; tokens: number; cost_usd?: number; images?: number };
+	limits: { requests: number; tokens: number; cost_usd?: number; images?: number };
 	resets_at: string;
 	providers: Record<string, boolean>;
 	ready: boolean;
 	shares?: boolean; // public links can be made (see "Shares" in docs/API.md)
+	// API level 3: whether the server can make pictures, and how many of
+	// the day's it has made (limit 0: no cap).
+	images?: { enabled: boolean; model?: string; used: number; limit: number };
+	timezone?: string; // the zone the clock times of schedules are meant in
 }
 
 // The preferences the server keeps, so that they are the same in every
@@ -276,7 +333,7 @@ export function dispositionName(header: string | null): string {
 // fetchFile loads a download into memory, with the page's credential
 // (the cookie) and the server's own words when it refuses: a plain
 // link would save the error's JSON under the file's name.
-async function fetchFile(path: string): Promise<{ blob: Blob; name: string }> {
+export async function fetchFile(path: string): Promise<{ blob: Blob; name: string }> {
 	let res: Response;
 	try {
 		res = await fetch(path, { credentials: "same-origin" });
@@ -334,6 +391,20 @@ export const api = {
 	createShare: (req: ShareRequest) => request<Share>("POST", "/api/shares", req),
 	shares: async () => (await request<{ shares: Share[] }>("GET", "/api/shares")).shares ?? [],
 	revokeShare: (id: string) => request<void>("DELETE", `/api/shares/${enc(id)}`),
+	// --- API level 3 (callers check info.api first) ---
+	schedules: (bot: string) => request<ScheduleList>("GET", `/api/bots/${bot}/schedules`),
+	allSchedules: () => request<ScheduleList>("GET", "/api/schedules"),
+	createSchedule: (bot: string, fields: ScheduleFields) => request<Schedule>("POST", `/api/bots/${bot}/schedules`, fields),
+	putSchedule: (bot: string, id: string, fields: ScheduleFields) => request<Schedule>("PUT", `/api/bots/${bot}/schedules/${enc(id)}`, fields),
+	deleteSchedule: (bot: string, id: string) => request<void>("DELETE", `/api/bots/${bot}/schedules/${enc(id)}`),
+	// Answers at once, with running: true; the list says when it is over.
+	runSchedule: (bot: string, id: string) => request<Schedule>("POST", `/api/bots/${bot}/schedules/${enc(id)}/run`),
+	// A profile picture from a prompt: a suggestion for the prompt, a
+	// preview (one picture of the day's cap each), and the preview stored.
+	avatarPrompt: async (bot: string) => (await request<{ prompt: string }>("GET", `/api/bots/${bot}/avatar/prompt`)).prompt ?? "",
+	generateAvatar: (bot: string, prompt: string) => request<{ preview: string; mime?: string }>("POST", `/api/bots/${bot}/avatar/generate`, { prompt }),
+	avatarPreviewURL: (bot: string, preview: string) => `/api/bots/${bot}/avatar/preview/${enc(preview)}`,
+	useAvatar: (bot: string, preview: string) => request<Bot>("POST", `/api/bots/${bot}/avatar/use`, { preview }),
 
 	commands: async (bot: string) => (await request<{ commands: Command[] }>("GET", `/api/bots/${bot}/commands`)).commands,
 
@@ -348,6 +419,8 @@ export const api = {
 	},
 	files: (path: string) => request<{ path: string; entries: FileEntry[] }>("GET", `/api/files?path=${enc(path)}`),
 	fileURL: (path: string) => `/api/files?path=${enc(path)}`,
+	// A file of the home in memory, for the viewer of the files page.
+	file: (path: string) => fetchFile(`/api/files?path=${enc(path)}`),
 	// A picture of the home, served with its type for an <img> (level 2;
 	// 415 for anything that is not a PNG, JPEG, GIF or WebP).
 	inlineImageURL: (path: string) => `/api/files?path=${enc(path)}&inline=image`,

@@ -276,7 +276,7 @@ func TestBotFormModelSkillsToolsAndAccent(t *testing.T) {
 	if lastPatch(d)["model"] != "mac-studio-sim/gemma4-31b" {
 		t.Errorf("model: %v", lastPatch(d))
 	}
-	row(5) // Skills: marks, and the list stays open
+	row(6) // Skills: marks, and the list stays open
 	d.wantView("bake", "cook", "How to cook")
 	d.key("enter")
 	d.key("down")
@@ -291,14 +291,14 @@ func TestBotFormModelSkillsToolsAndAccent(t *testing.T) {
 	}
 	d.key("esc") // back to the form, not out of it
 	d.wantView("Edit Ada")
-	row(6) // Tools
+	row(7) // Tools
 	d.wantView("Everything", "No shell", "Chat only")
 	d.key("down")
 	d.key("enter")
 	if got := lastPatch(d)["disabled_tools"].([]string); strings.Join(got, ",") != "bash" {
 		t.Errorf("tools: %v", got)
 	}
-	row(7) // Accent
+	row(8) // Accent
 	d.key("down")
 	d.key("enter")
 	if got := lastPatch(d)["accent"].(string); !client.ValidAccent(got) {

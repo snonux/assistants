@@ -1,0 +1,22 @@
+name: answer_notify
+description: "The app's own notifications: a few lines over Android's NotificationManager."
+publish_to: 'none'
+version: 1.0.0
+
+# A plugin of its own, not a method channel of MainActivity, because the
+# background job runs in an engine that has no activity: only plugins
+# are registered there. No dependency beyond Flutter and the platform.
+environment:
+  sdk: ^3.13.4
+  flutter: ">=3.35.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+
+flutter:
+  plugin:
+    platforms:
+      android:
+        package: org.buetow.assistants.notify
+        pluginClass: AnswerNotifyPlugin

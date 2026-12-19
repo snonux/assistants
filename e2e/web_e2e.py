@@ -13,9 +13,15 @@ context size shows, that the editor keys and the hidden side panel
 are settings of the server, not of this browser's storage, that a sent
 message can be copied and asked again, that Undo after /clear reopens
 the chat, that "?" lists the keyboard shortcuts and they work, and that
-/thinking leaves its note. Needs google-chrome (or $CHROME). Talks to a real model.
+/thinking leaves its note, and what API level 3 brought: a scheduled task
+made with the rule builder and run, the picture switch and the profile
+picture dialog, the picture viewer, the offer of deep research and the
+chip of a file the bot wrote. Needs google-chrome (or $CHROME). Talks to a
+real model. With E2E_PICTURES=1 it also generates two pictures (a few
+cents, and two of the day's pictures).
 """
 import json
+import os
 import sys
 import time
 import urllib.error
@@ -505,6 +511,7 @@ def branch_share_svg(cdp, bot, base):
     cdp.wait('(i => i && i.naturalWidth > 0)(document.querySelector(".svg-figure img.svg-img"))', 'the SVG drawn as a picture', 30)
     check(cdp.js('document.querySelector(".svg-figure img.svg-img").src.startsWith("blob:")'), 'an SVG answer is shown as a picture, not as markup')
     check(cdp.js('document.querySelector(".messages svg circle") === null'), 'the SVG is not part of the page')
+    viewer(cdp, '.svg-figure img.svg-img', 'picture.svg')
     md = cdp.js('fetch("/api/bots/" + /\\/b\\/([^\\/]+)/.exec(location.hash)[1] + "/chats/%s/export?format=md").then(r => r.text())' % chat_id(cdp))
     check('walnut' in str(md) and 'svg' in str(md), 'the chat exports as Markdown: %s' % str(md)[:200])
     cdp.js('{ document.querySelector(".chat-menu-button").click() }')
@@ -523,6 +530,11 @@ def branch_share_svg(cdp, bot, base):
     shared = cdp.js('fetch("%s/data.json", {credentials: "omit"}).then(r => r.json()).then(d => JSON.stringify(d))' % path)
     check('walnut' in shared and 'tool' not in json.loads(shared)['messages'][0], 'the link shows the messages without a login')
     sid = path.split('/')[2]
+    # Level 3: the list of links says whose chat each is.
+    cdp.js('{ document.querySelector("dialog.share-dialog")?.close() }')
+    cdp.call('Page.navigate', url=cdp.base + '/#/shares')
+    cdp.wait('!!document.querySelector(".share-card .share-card-bot")', 'the list of shared links', 20)
+    check(bot['name'] in cdp.js('document.querySelector(".share-card .share-card-bot").textContent'), 'a shared link names its bot')
     api(cdp, 'DELETE', '/api/shares/' + sid)
     # From outside the page: a 404 fetched in it would count as a console error.
     try:
@@ -532,6 +544,182 @@ def branch_share_svg(cdp, bot, base):
         gone = e.code == 404
     check(gone, 'a revoked link is gone')
     cdp.js('{ document.querySelector("dialog.share-dialog")?.close() }')
+
+
+LIGHTBOX = 'document.querySelector("dialog.lightbox[open]")'
+
+
+def viewer(cdp, selector, ending):
+    """A click on a picture opens the viewer over the page; Esc closes it."""
+    hash_before = cdp.js('location.hash')
+    cdp.js('{ document.querySelector(%s).click() }' % json.dumps(selector))
+    cdp.wait('(i => !!i && i.naturalWidth > 0)(document.querySelector("dialog.lightbox[open] img.lightbox-img"))', 'the picture viewer', 20)
+    check(cdp.js('location.hash') == hash_before, 'a click on a picture opens the viewer, not another page')
+    check(cdp.js('document.querySelector(".lightbox-download").title').endswith(ending), 'the viewer offers the download with its ending (%s)' % ending)
+    cdp.key('Escape', vk=27)
+    cdp.wait('!%s' % LIGHTBOX, 'the viewer to close with Esc', 10)
+    cdp.js('{ document.querySelector(%s).click() }' % json.dumps(selector))
+    cdp.wait('!!%s' % LIGHTBOX, 'the viewer again', 10)
+    cdp.js('{ %s.click() }' % LIGHTBOX)
+    cdp.wait('!%s' % LIGHTBOX, 'the viewer to close with a click', 10)
+
+
+def fill(cdp, selector, value):
+    """Sets a form control as a person would: its value, then the events."""
+    cdp.js('{ const e = document.querySelector(%s); e.value = %s; e.dispatchEvent(new Event("input", {bubbles: true}));'
+           ' e.dispatchEvent(new Event("change", {bubbles: true})) }' % (json.dumps(selector), json.dumps(value)))
+
+
+def text_of(cdp, selector):
+    return cdp.js('(document.querySelector(%s) || {}).textContent || ""' % json.dumps(selector))
+
+
+def scheduled_tasks(cdp, bot):
+    """Level 3: a task made with the rule builder, switched off, edited, run now and deleted."""
+    cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/schedules' % bot['id'])
+    cdp.wait('!!document.querySelector(".schedules-page .schedule-new")', 'the page of scheduled tasks')
+    check(cdp.js('!!document.querySelector(".side-foot .schedules-link")'), 'the sidebar links to the tasks of all bots')
+    zone = api(cdp, 'GET', '/api/info')['timezone']
+    check(zone in text_of(cdp, '.schedule-zone'), 'the page names the time zone of the clock times: %s' % zone)
+    cdp.click('.schedule-new')
+    cdp.wait('!!document.querySelector(".schedule-editor .schedule-kind")', 'the task editor')
+    # A rule the server refuses: its sentence is shown as it is.
+    fill(cdp, '.schedule-prompt', 'Reply with exactly: pistachio')
+    fill(cdp, '.schedule-kind', 'once')
+    fill(cdp, '.schedule-at', '2020-01-01T10:00')
+    cdp.click('.schedule-save')
+    cdp.wait('document.querySelector(".schedule-error").textContent.length > 0', "the server's words about a time that is past", 20)
+    check('past' in text_of(cdp, '.schedule-error'), "a refused rule shows the server's sentence: %s" % text_of(cdp, '.schedule-error'))
+    cdp.errors.clear()  # the refused save logged a 400, as it should
+    fill(cdp, '.schedule-title-input', 'Nut of the day')
+    fill(cdp, '.schedule-kind', 'weekdays')
+    check(cdp.js('!document.querySelector(".schedule-days").classList.contains("hidden") && document.querySelector(".schedule-at").classList.contains("hidden")'),
+          'the rule builder shows the controls of the chosen kind')
+    for day in ('tue', 'wed', 'thu'):
+        cdp.click('.schedule-days [data-day=%s]' % day)
+    fill(cdp, '.schedule-time', '18:05')
+    cdp.click('.schedule-save')
+    cdp.wait('!!document.querySelector(".schedule-card")', 'the new task in the list', 20)
+    check(text_of(cdp, '.schedule-title') == 'Nut of the day' and text_of(cdp, '.schedule-summary') == 'Mon, Fri at 18:05',
+          'the task shows its title and the rule in the server\'s words: %s' % text_of(cdp, '.schedule-summary'))
+    check(zone in text_of(cdp, '.schedule-next'), 'the next run is shown with the time zone: %s' % text_of(cdp, '.schedule-next'))
+    cdp.click('.schedule-enabled')
+    cdp.wait('!document.querySelector(".schedule-next") && !document.querySelector(".schedule-enabled").checked', 'the task switched off', 20)
+    check(api(cdp, 'GET', '/api/bots/%s/schedules' % bot['id'])['schedules'][0]['enabled'] is False, 'the switch turns the task off on the server')
+    cdp.click('.schedule-edit')
+    cdp.wait('!!document.querySelector(".schedule-editor .schedule-kind")', 'the editor of the task')
+    check(cdp.js('document.querySelector(".schedule-kind").value') == 'weekdays' and cdp.js('document.querySelector(".schedule-time").value') == '18:05'
+          and cdp.js('[...document.querySelectorAll(".schedule-days [aria-pressed=true]")].map(c => c.dataset.day).join()') == 'mon,fri',
+          'the editor shows the stored rule')
+    fill(cdp, '.schedule-kind', 'hours')
+    fill(cdp, '.schedule-hours', '6')
+    cdp.click('.schedule-save')
+    cdp.wait('(document.querySelector(".schedule-summary") || {}).textContent === "Every 6 hours"', 'the edited rule', 20)
+    scheduled_run(cdp, bot)
+    cdp.call('Page.navigate', url=cdp.base + '/#/schedules')
+    cdp.wait('[...document.querySelectorAll(".schedule-card .schedule-bot")].some(e => e.textContent === %s)' % json.dumps(bot['name']),
+             'the tasks of all bots, with the bot named', 20)
+    cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/schedules' % bot['id'])
+    cdp.click('.schedule-delete')
+    cdp.click('dialog.confirm button.danger')
+    cdp.wait('!document.querySelector(".schedule-card") && !!document.querySelector(".schedules-empty")', 'the task to be deleted', 20)
+    check(api(cdp, 'GET', '/api/bots/%s/schedules' % bot['id'])['schedules'] == [], 'Delete, after the question, removes the task')
+
+
+def scheduled_run(cdp, bot):
+    """"Run now" shows a spinner until the run is over, then the result and its chat."""
+    cdp.click('.schedule-run')
+    cdp.wait('!!document.querySelector(".schedule-run:disabled .spinner")', 'the spinner of a run in flight', 20)
+    cdp.wait('!document.querySelector(".schedule-run .spinner") && !!document.querySelector(".schedule-last")', 'the run to end', 180)
+    check('worked' in text_of(cdp, '.schedule-last'), 'the last run is shown with how it went: %s %s' % (text_of(cdp, '.schedule-last'), text_of(cdp, '.schedule-run-error')))
+    cdp.click('.schedule-chat')
+    cdp.wait('!!document.querySelector(".sched-line:not(.hidden) .sched-link")', 'the chat of the run, with its line', 30)
+    check(text_of(cdp, '.sched-line') == 'From the scheduled task Nut of the day', 'a chat a task made says so: %s' % text_of(cdp, '.sched-line'))
+    cdp.wait('[...document.querySelectorAll(".msg.assistant .md")].some(e => e.innerText.includes("pistachio"))', 'the answer of the run', 30)
+    cdp.wait('!!document.querySelector(".chat-row.current .scheduled-mark")', 'the clock mark in the chat list', 30)
+    cdp.click('.sched-line .sched-link')
+    cdp.wait('!!document.querySelector(".schedules-page .schedule-card")', 'the page of tasks from the chat\'s line', 20)
+
+
+def pictures(cdp, bot):
+    """Level 3: the picture switch, the pictures in the usage line, a profile picture from a prompt."""
+    on = api(cdp, 'GET', '/api/info')['images']['enabled']
+    cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/edit' % bot['id'])
+    cdp.wait('!!document.querySelector(".page .bot-images")', 'the picture switch in the bot editor')
+    check(cdp.js('document.querySelector(".bot-images").disabled') == (not on) and 'pictures' in text_of(cdp, '.bot-images-hint'),
+          'the switch can be moved only where the server makes pictures: %s' % text_of(cdp, '.bot-images-hint'))
+    check(('pictures' in cdp.js('document.querySelector(".side-foot .budget").title')) == on, "the usage line counts the day's pictures where there are any")
+    check(cdp.js('!!document.querySelector(".avatar-gen-open")') == on, 'a profile picture can be generated only where the server makes pictures')
+    if not on:
+        return
+    cdp.click('.avatar-gen-open')
+    cdp.wait('(t => !!t && t.value.length > 0)(document.querySelector("dialog.avatar-gen[open] .avatar-prompt"))', 'the suggested prompt', 20)
+    check(bot['name'] in cdp.js('document.querySelector(".avatar-prompt").value'), 'the prompt is prefilled from the bot')
+    if os.environ.get('E2E_PICTURES') == '1':
+        cdp.click('.avatar-generate')
+        cdp.wait('!!document.querySelector(".avatar-stage .spinner") || !!document.querySelector(".avatar-preview")', 'the spinner while the picture is made', 10)
+        cdp.wait('(i => !!i && i.naturalWidth > 0)(document.querySelector(".avatar-preview")) || document.querySelector(".avatar-error").textContent.length > 0',
+                 'the preview', 150)
+        check(cdp.js('!!document.querySelector(".avatar-preview")'), 'a picture is generated and previewed: %s' % text_of(cdp, '.avatar-error'))
+        check(text_of(cdp, '.avatar-generate') == 'Try again', 'the picture can be tried again')
+        cdp.click('.avatar-use')
+        cdp.wait('!document.querySelector("dialog.avatar-gen")', 'the dialog to close after "Use"', 30)
+        check(api(cdp, 'GET', '/api/bots/' + bot['id'])['avatar_version'] > 0, '"Use" makes the preview the bot\'s picture')
+    else:
+        cdp.click('.avatar-cancel')
+        cdp.wait('!document.querySelector("dialog.avatar-gen")', 'the dialog to close')
+    cdp.click('.bot-images')
+    cdp.js('{ [...document.querySelectorAll(".page button.primary")].find(b => b.textContent === "Save").click() }')
+    cdp.wait('location.hash.includes("/c/") || location.hash.endsWith("/new")', 'the chat after saving', 20)
+    check(api(cdp, 'GET', '/api/bots/' + bot['id'])['images'] is True, 'the switch gives the bot the picture tool')
+    if os.environ.get('E2E_PICTURES') == '1':
+        generated_picture(cdp, bot)
+
+
+def generated_picture(cdp, bot):
+    """A picture the bot made is shown under its tool line and opens in the viewer."""
+    new_chat(cdp, bot)
+    send(cdp, 'Use the generate_image tool to make a picture of a red bicycle. Then say done.')
+    settled(cdp, 240)
+    cdp.wait('(i => !!i && i.naturalWidth > 0)(document.querySelector(".tool-images .home-image img"))', 'the generated picture', 30)
+    check('Made a picture' in cdp.js('document.querySelector(".tools .tool-row b").textContent'), 'the tool line says what was made')
+    name = cdp.js('document.querySelector(".home-image-download").download')
+    check(name.endswith(('.jpg', '.jpeg', '.png')), 'the download keeps the ending of the picture: %s' % name)
+    viewer(cdp, '.home-image-open', name[name.rindex('.'):])
+
+
+def deep_research_offer(cdp, bot):
+    """Level 3: /deepresearch is offered, as a command and as a suggestion of the empty chat."""
+    # It needs the web tools; the page learns of the change with a reload.
+    api(cdp, 'PATCH', '/api/bots/' + bot['id'], {'web': True})
+    cdp.call('Page.reload')
+    cdp.wait('!!document.querySelector(".bot-row")', 'the page after a reload')
+    new_chat(cdp, bot)
+    cdp.wait('[...document.querySelectorAll(".welcome .chip")].some(c => c.textContent === "Research a topic in depth")', 'the suggestion of deep research', 20)
+    cdp.js('{ [...document.querySelectorAll(".welcome .chip")].find(c => c.textContent === "Research a topic in depth").click() }')
+    check(cdp.js('document.querySelector(".composer textarea").value') == '/deepresearch ', 'the suggestion puts /deepresearch into the message box')
+    cdp.js('{ const t = document.querySelector(".composer textarea"); t.value = ""; t.dispatchEvent(new Event("input")); t.focus() }')
+    cdp.type('/deep')
+    cdp.wait('!!document.querySelector(".suggest:not(.hidden) button")', 'slash command suggestions')
+    check('/deepresearch' in cdp.js('document.querySelector(".suggest").innerText'), '/ suggests /deepresearch')
+    cdp.js('{ const t = document.querySelector(".composer textarea"); t.value = ""; t.dispatchEvent(new Event("input")) }')
+
+
+def written_file(cdp, bot):
+    """Level 3: a file the bot wrote is a chip under its answer and opens in the file viewer."""
+    new_chat(cdp, bot)
+    send(cdp, 'Use the write tool to write the file notes/todo.md with the content "# Walnut list" and nothing else. Then say done.')
+    settled(cdp, 180)
+    cdp.wait('!!document.querySelector(".msg.assistant .chip.file")', 'the chip of the written file', 20)
+    check(text_of(cdp, '.msg.assistant .chip.file') == 'todo.md', 'a written file is a chip under the answer')
+    check(cdp.js('document.querySelectorAll(".msg.assistant .chip.file").length') == 1, 'one chip per file')
+    cdp.click('.msg.assistant .chip.file')
+    # md.ts draws a "#" line as a heading, one level down, as in an answer.
+    cdp.wait('!!document.querySelector(".file-content .file-md h2")', 'the file in the viewer, as rendered Markdown', 20)
+    check(text_of(cdp, '.file-md h2') == 'Walnut list' and text_of(cdp, '.file-name') == 'todo.md', 'the viewer shows the file')
+    check(cdp.js('!!document.querySelector(".file-download")'), 'the viewer offers the download')
+    cdp.click('.file-back')
+    cdp.wait('!!document.querySelector(".file-list")', 'the list of files', 20)
 
 
 def pages(cdp, bot):
@@ -583,6 +771,11 @@ def main():
             read_while_writing(cdp, bot)
             branch_share_svg(cdp, bot, base)
             pages(cdp, bot)
+            if api(cdp, 'GET', '/api/info').get('api', 1) >= 3:
+                scheduled_tasks(cdp, bot)
+                deep_research_offer(cdp, bot)
+                written_file(cdp, bot)
+                pictures(cdp, bot)
             phone(cdp, bot)
             # Taken before the bot is deleted: the page's next refresh of
             # that bot's chats answers 404, which the browser logs.

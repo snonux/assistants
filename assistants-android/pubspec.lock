@@ -9,6 +9,13 @@ packages:
       url: "https://pub.dev"
     source: hosted
     version: "2.4.1"
+  answer_notify:
+    dependency: "direct main"
+    description:
+      path: "packages/answer_notify"
+      relative: true
+    source: path
+    version: "1.0.0"
   archive:
     dependency: transitive
     description:

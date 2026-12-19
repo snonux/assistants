@@ -155,14 +155,17 @@ type Share struct {
 	ID   string `json:"id"`
 	Path string `json:"path"` // /s/<id>
 	// URL is the whole address when the server knows its public one.
-	URL      string     `json:"url,omitempty"`
-	Title    string     `json:"title"`
-	Created  time.Time  `json:"created"`
-	Expires  *time.Time `json:"expires,omitempty"` // nil: stays until revoked
-	Bot      string     `json:"bot"`
-	Chat     string     `json:"chat"`
-	Messages int        `json:"messages"`
-	Photos   bool       `json:"photos"`
+	URL     string     `json:"url,omitempty"`
+	Title   string     `json:"title"`
+	Created time.Time  `json:"created"`
+	Expires *time.Time `json:"expires,omitempty"` // nil: stays until revoked
+	Bot     string     `json:"bot"`
+	// BotName is the bot's name as it is now, or as it was when the
+	// share was made for a bot that is gone (level 3; "" before).
+	BotName  string `json:"bot_name,omitempty"`
+	Chat     string `json:"chat"`
+	Messages int    `json:"messages"`
+	Photos   bool   `json:"photos"`
 }
 
 // ShareRequest says what to share. Entries empty: the whole chat.

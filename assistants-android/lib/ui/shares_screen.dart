@@ -114,6 +114,8 @@ class _SharesScreenState extends ConsumerState<SharesScreen> {
   Widget _tile(ShareInfo s) => ListTile(
         title: Text(s.title.isEmpty ? 'Shared chat' : s.title, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text([
+          // Whose chat it is, from a server that says (level 3).
+          if (s.botName.isNotEmpty) s.botName,
           'made ${shareDate(s.created)}',
           shareExpiry(s, shareDate),
           if (s.messages > 0) '${s.messages} ${s.messages == 1 ? 'message' : 'messages'}',

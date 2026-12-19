@@ -72,6 +72,11 @@ type Chat struct {
 	lastUsed   time.Time
 	created    time.Time
 	meter      meter // times the model request in flight, for the answer's stats
+	// over is closed when the run in flight has ended, however it ended;
+	// nil while there is none. It is what Wait waits on, so that a
+	// caller without a client (a scheduled task) need not subscribe.
+	over chan struct{}
+	died string // why the last run ended without settling; "" when it settled
 	// A chat branched at another chat's first message has nothing to
 	// copy, so no file: it starts as a draft that remembers the name it
 	// gets with its first message and the model its origin was using.
@@ -267,6 +272,7 @@ func (c *Chat) dialogLocked(rec *pirpc.Record) bool {
 // agent_end pi may still retry, compact or take a queued message.
 func (c *Chat) settledLocked() {
 	c.running = false
+	c.runOverLocked()
 	c.ring, c.ringBytes = nil, 0
 	c.expecting, c.echo = nil, "" // nothing is queued once pi has settled
 	c.lastUsed = time.Now()
@@ -289,6 +295,10 @@ func (c *Chat) endedLocked(reason string) {
 	c.expecting, c.echo = nil, ""
 	c.dialogs = map[string]bool{}
 	c.compacting = false
+	if wasRunning {
+		c.died = strings.TrimSpace("the assistant stopped unexpectedly " + reason)
+	}
+	c.runOverLocked()
 	if wasRunning || reason != "" {
 		// One fixed sentence for the user; what the process said last is
 		// a detail for whoever wants to look.

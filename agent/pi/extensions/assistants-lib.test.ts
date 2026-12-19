@@ -1,0 +1,266 @@
+// Run with: node --test agent/pi/extensions/assistants-lib.test.ts
+// (Node 22.18+ strips TypeScript types natively.) `go test ./...` runs
+// it too, through internal/skeleton.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import {
+	aspectOf,
+	dateStamp,
+	deepQuestion,
+	DEEP_WEB_CAP,
+	fetchCap,
+	homeFile,
+	imageDone,
+	imageFailed,
+	imageFile,
+	IMAGE_TYPES,
+	planItems,
+	Research,
+	slug,
+	sourceLimit,
+	strayCitations,
+	WEB_CAP,
+} from "./assistants-lib.ts";
+
+test("slug: short, ASCII, never empty", () => {
+	assert.equal(slug("A red bicycle, leaning on a white wall in Paris!", "picture"), "a-red-bicycle-leaning-on-a");
+	assert.equal(slug("Çà et là: über Straßen", "x"), "ca-et-la-uber-stra-en");
+	assert.equal(slug("…!?", "picture"), "picture");
+	assert.equal(slug("../../etc/passwd", "x"), "etc-passwd");
+	assert.ok(slug("a".repeat(200), "x").length <= 200);
+	assert.equal(slug(`${"word ".repeat(3)}${"y".repeat(60)}`, "x"), "word-word-word");
+});
+
+test("dateStamp", () => {
+	assert.equal(dateStamp(new Date(2026, 11, 9, 23, 59)), "2026-12-09");
+});
+
+test("aspectOf forgives spelling and falls back to a square", () => {
+	assert.deepEqual(aspectOf(undefined), { aspect: "square", note: "" });
+	assert.deepEqual(aspectOf(" Wide "), { aspect: "wide", note: "" });
+	assert.deepEqual(aspectOf("16:9"), { aspect: "wide", note: "" });
+	assert.deepEqual(aspectOf("vertical"), { aspect: "portrait", note: "" });
+	const odd = aspectOf("8192x8192");
+	assert.equal(odd.aspect, "square");
+	assert.match(odd.note, /not one of square, landscape, portrait, wide, tall/);
+	assert.equal(aspectOf(42).aspect, "square");
+});
+
+test("imageFile: images/<date>-<slug>.<ext>, numbered when taken", () => {
+	const taken = new Set<string>();
+	const has = (n: string) => taken.has(n);
+	assert.equal(imageFile("A red bicycle", "2026-12-19", "jpg", has), "images/2026-12-19-a-red-bicycle.jpg");
+	taken.add("images/2026-12-19-a-red-bicycle.jpg");
+	assert.equal(imageFile("A red bicycle", "2026-12-19", "jpg", has), "images/2026-12-19-a-red-bicycle-2.jpg");
+	taken.add("images/2026-12-19-a-red-bicycle-2.jpg");
+	assert.equal(imageFile("A red bicycle", "2026-12-19", "jpg", has), "images/2026-12-19-a-red-bicycle-3.jpg");
+	assert.equal(imageFile("???", "2026-12-19", "png", has), "images/2026-12-19-picture.png");
+	assert.deepEqual(IMAGE_TYPES, { "image/png": "png", "image/jpeg": "jpg" });
+});
+
+test("the image result tells the model what to say next", () => {
+	const text = imageDone("images/2026-12-19-a-red-bicycle.jpg", "");
+	assert.match(text, /^Saved as images\/2026-12-19-a-red-bicycle\.jpg\./);
+	assert.match(text, /The picture is shown to the user\. Describe it in one sentence, from what you asked for \(you have not seen it\); do not repeat the file path\.$/);
+});
+
+test("image errors are the proxy's plain words, with what to do", () => {
+	const cap = imageFailed(429, JSON.stringify({ error: { code: "image_limit", message: "The daily limit of 20 pictures is used up. New pictures can be made again after midnight UTC (in 5 h 12 min)." } }));
+	assert.match(cap, /^No picture was made\. The daily limit of 20 pictures is used up\. .*in 5 h 12 min\)\. Tell the user; do not try again/);
+	assert.match(imageFailed(403, "<html>"), /switched off/);
+	assert.match(imageFailed(502, ""), /HTTP 502/);
+});
+
+test("homeFile: paths for the clients, only inside the home, not memory", () => {
+	const home = "/home/agent";
+	const cwd = "/home/agent/bots/b1";
+	assert.deepEqual(homeFile(home, cwd, "research/2026-12-19-x.md"), { path: "bots/b1/research/2026-12-19-x.md", name: "2026-12-19-x.md" });
+	assert.deepEqual(homeFile(home, cwd, "/home/agent/bots/b1/notes.txt"), { path: "bots/b1/notes.txt", name: "notes.txt" });
+	assert.deepEqual(homeFile(home, cwd, "@draft.md"), { path: "bots/b1/draft.md", name: "draft.md" });
+	assert.equal(homeFile(home, cwd, "../../../etc/passwd"), null);
+	assert.equal(homeFile(home, cwd, "/tmp/x"), null);
+	assert.equal(homeFile(home, cwd, "MEMORY.md"), null);
+	assert.equal(homeFile(home, cwd, "memory/family.md"), null);
+	assert.equal(homeFile(home, cwd, 7), null);
+	assert.equal(homeFile("", cwd, "x.md"), null);
+});
+
+test("fetchCap: small pages in deep research, bounded always", () => {
+	assert.equal(fetchCap(undefined, false), WEB_CAP);
+	assert.equal(fetchCap(undefined, true), DEEP_WEB_CAP);
+	assert.equal(fetchCap(20000, true), 20000);
+	assert.equal(fetchCap("30000", false), 30000);
+	assert.equal(fetchCap(10, true), 1000);
+	assert.equal(fetchCap(10_000_000, true), WEB_CAP);
+	assert.equal(fetchCap("lots", true), DEEP_WEB_CAP);
+});
+
+test("deepQuestion and sourceLimit", () => {
+	assert.equal(deepQuestion("/deepresearch heat pumps in old houses"), "heat pumps in old houses");
+	assert.equal(deepQuestion("  /deepresearch"), "");
+	assert.equal(deepQuestion("/research heat pumps"), null);
+	assert.equal(deepQuestion("what is /deepresearch?"), null);
+	assert.equal(deepQuestion("/deepresearcher x"), null);
+	assert.equal(sourceLimit(undefined), 25);
+	assert.equal(sourceLimit("6"), 6);
+	assert.equal(sourceLimit("0"), 25);
+	assert.equal(sourceLimit("9999"), 25);
+});
+
+test("a deep research run: the cap holds, every step names the next", () => {
+	const run = new Research("Heat pumps in old houses?", 3, "2026-12-19");
+	assert.equal(run.notesFile, "research/heat-pumps-in-old-houses-notes.md");
+	assert.equal(run.reportFile, "research/2026-12-19-heat-pumps-in-old-houses.md");
+	assert.match(run.briefing(), /3 sources in total/);
+	assert.match(run.briefing(), /research\/2026-12-19-heat-pumps-in-old-houses\.md/);
+	assert.equal(run.note("1. cost 2. noise"), "## Plan\n\n1. cost 2. noise\n\n");
+
+	assert.ok(run.take("search"));
+	assert.equal(run.status("search", "heat pump cost 2026"), "Searching source 1 of 3: heat pump cost 2026");
+	assert.match(run.afterSearch(), /Web call 1 of 3 used\. Next: read the most useful result with web_fetch\./);
+
+	assert.ok(run.take());
+	assert.equal(run.status("fetch", "https://www.example.org/heat?x=1"), "Reading source 2 of 3: example.org");
+	const first = run.addSource("https://www.example.org/heat?x=1", "  Heat pumps\n explained ");
+	assert.deepEqual(first, { n: 1, url: "https://www.example.org/heat?x=1", title: "Heat pumps explained" });
+	assert.match(run.afterFetch(first), /source \[1\]\. Next: call research_note .* 1 web calls left\./);
+	assert.equal(run.note("They cost 12k."), "## [1] Heat pumps explained\n\nhttps://www.example.org/heat?x=1\n\nThey cost 12k.\n\n");
+	assert.equal(run.note("And are quiet."), "And are quiet.\n\n", "a second note on the same page has no second heading");
+	assert.match(run.afterNote(), /Note saved under source \[1\] in research\/heat-pumps-in-old-houses-notes\.md\. Your plan has 2 sub-questions and you have notes on 1 page: at least 1 sub-question has no note yet\. 1 web calls left\. Next: search or read for the next sub-question\.$/);
+
+	assert.ok(run.take());
+	const second = run.addSource("https://study.example/", "");
+	assert.equal(second.title, "study.example");
+	assert.match(run.afterFetch(second), /That was your last web call/);
+	assert.equal(run.addSource("https://study.example/", "again").n, 2, "the same page is one source");
+
+	assert.equal(run.take(), false);
+	assert.equal(run.used, 3);
+	assert.match(run.refusal(), /^Source limit reached: write the report now\./);
+	assert.match(run.refusal(), /write the report to research\/2026-12-19-heat-pumps-in-old-houses\.md with the write tool/);
+	assert.match(run.afterNote(), /No web calls left\. Next: Read research\//);
+});
+
+test("a report always ends with the numbered pages that were read", () => {
+	const run = new Research("x", 5, "2026-12-19");
+	assert.equal(
+		run.withSources("# Report\n\nNothing read [1, 3]."),
+		"# Report\n\nNothing read [1, 3].\n\n## Sources\n\nNo sources could be read. This report rests on search results and on what the model knew.\n",
+		"no pages: the section says so",
+	);
+	assert.match(run.afterReport(), /cites \[1\], \[3\], but no page was read: remove these numbers with the edit tool first\. No sources could be read\./);
+	run.addSource("https://a.example/1", "One");
+	run.addSource("https://b.example/2", "Two");
+	const list = "## Sources\n\n1. [One](https://a.example/1)\n2. [Two](https://b.example/2)\n";
+	// (A budget of 5 asks for 2 pages: these are enough.)
+	assert.equal(run.withSources("Text.\n\n**Sources:**\n- made up"), `Text.\n\n${list}`, "a list under a bold line is the model's own too");
+	assert.equal(run.withSources("Text.\n\nSources\n\n1. made up"), `Text.\n\n${list}`);
+	assert.equal(run.withSources("# Report\n\nText [1]."), `# Report\n\nText [1].\n\n${list}`);
+	// The model's own list at the end, with a page it never fetched, is replaced.
+	assert.equal(run.withSources("# Report\n\nText [1].\n\n## Sources\n1. One\n4. https://never-fetched.example/\n"), `# Report\n\nText [1].\n\n${list}`);
+	assert.equal(run.withSources("# Report\n\nText.\n\n### References:\n- x"), `# Report\n\nText.\n\n${list}`);
+	assert.equal(run.withSources("# Report\n\nText.\n\n## Sources Cited\n\n[1] One"), `# Report\n\nText.\n\n${list}`);
+	// A heading that only mentions sources in the middle of the report stays.
+	const middle = "# Report\n\n## Sources\n\nSee below.\n\n## Findings\n\nText.";
+	assert.equal(run.withSources(middle), `${middle}\n\n${list}`);
+	const other = "# Report\n\n## Sources of error\n\nMany.";
+	assert.equal(run.withSources(other), `${other}\n\n${list}`);
+	assert.ok(run.isReport("./research/2026-12-19-x.md"));
+	assert.ok(!run.isReport("research/x-notes.md"));
+	assert.match(run.afterReport(), /summary of 3 to 5 sentences and name the file research\/2026-12-19-x\.md/);
+	assert.match(run.briefing(), /Do not write the list of sources yourself/);
+	// A citation of a source that does not exist is named, once.
+	run.withSources("# Report\n\nA [1], b [2][4], c [0] and a [3](http://link.example).");
+	assert.deepEqual(strayCitations("a [1, 3, 4] b [2-5] c [7](x) d [1][2]", 2), [3, 4, 5]);
+	assert.match(run.afterReport(), /cites \[0\], \[4\], but its sources are only \[1\] to \[2\]: correct that with the edit tool first\. Next: answer/);
+	assert.doesNotMatch(run.afterReport(), /cites/);
+});
+
+test("a run without a report is sent back, twice at most", () => {
+	const run = new Research("x", 5, "2026-12-19");
+	run.addSource("https://a.example/", "A");
+	run.addSource("https://b.example/", "B"); // enough read: only the report is missing
+	assert.equal(run.reminder(true), null);
+	assert.match(run.reminder(false) ?? "", /research\/2026-12-19-x\.md does not exist/);
+	assert.ok(run.reminder(false));
+	assert.equal(run.reminder(false), null);
+});
+
+test("planItems counts numbered sub-questions only", () => {
+	assert.equal(planItems("Plan: 1. What does it cost? 2. What does it save? 3. Subsidies in 2026?"), 3);
+	assert.equal(planItems("Sub-questions:\n1) cost\n2) noise\n3) radiators\n4) subsidies"), 4);
+	assert.equal(planItems("**1.** cost\n**2.** noise"), 2);
+	assert.equal(planItems("- cost\n- noise"), 0);
+	assert.equal(planItems("In 2026. Prices rose 3. times"), 0);
+	assert.equal(planItems("1. only one"), 0, "one item is not a list");
+});
+
+test("the report is refused until enough pages were read", () => {
+	const run = new Research("x", 8, "2026-12-19");
+	assert.equal(run.minPages(), 3);
+	assert.equal(new Research("x", 4, "d").minPages(), 2, "half a small budget");
+	assert.equal(new Research("x", 25, "d").minPages(), 3);
+	assert.equal(new Research("x", 1, "d").minPages(), 0, "a budget of one search cannot read");
+	assert.match(run.briefing(), /refused until you have read at least 3 pages/);
+
+	assert.ok(run.take("search"));
+	assert.equal(run.reportRefusal(), "You have read 0 pages. Read at least 3 before the report: call web_fetch on the best search results, then research_note after each.");
+	assert.match(run.reminder(false) ?? "", /^The research is not finished: You have read 0 pages\. Read at least 3 .* Then write the report to research\/2026-12-19-x\.md/);
+	assert.ok(run.take());
+	run.addSource("https://a.example/", "A");
+	assert.match(run.reportRefusal() ?? "", /^You have read 1 page\. Read at least 3/);
+	run.note("a fact");
+	assert.match(run.afterNote(), /The report needs at least 3 pages read; you have read 1\.$/);
+	assert.ok(run.take());
+	run.addSource("https://b.example/", "B");
+	assert.ok(run.take());
+	run.addSource("https://c.example/", "C");
+	assert.equal(run.reportRefusal(), null);
+	assert.equal(run.shortfall(), "");
+	run.note("more");
+	assert.match(run.afterNote(), /4 web calls left\. Next: search or read for the next sub-question, or write the report if every sub-question is answered\. Read research\/x-notes\.md, then write/);
+	assert.doesNotMatch(run.afterReport(), /could be read/);
+	assert.match(run.reminder(false) ?? "", /^The report is not written yet/);
+});
+
+test("a budget spent on pages that failed lets an honest report through", () => {
+	const run = new Research("x", 4, "2026-12-19");
+	assert.ok(run.take("search"));
+	assert.ok(run.take());
+	assert.match(run.fetchFailed("HTTP 502"), /^This page could not be read \(HTTP 502\)\. It is not a source: do not cite it\. 2 web calls left\. Next: call web_fetch on another search result\.$/);
+	assert.ok(run.take());
+	run.addSource("https://a.example/", "A");
+	assert.ok(run.reportRefusal(), "one page of two, and a call left");
+	assert.ok(run.take());
+	assert.match(run.fetchFailed("timeout"), /That was your last web call\. Next: Read research\/x-notes\.md, then write the report/);
+	assert.equal(run.reportRefusal(), null, "nothing left to read with");
+	assert.equal(run.withSources("# R\n\nText [1]."), "# R\n\nText [1].\n\n## Sources\n\n1. [A](https://a.example/)\n\nOnly 1 source could be read.\n");
+	assert.match(run.afterReport(), /Only 1 source could be read\. That line was added to the report: say so in your summary too\. Next: answer the user/);
+});
+
+test("the last web calls are kept for pages", () => {
+	const run = new Research("x", 6, "2026-12-19");
+	assert.equal(run.searchRefusal(), null, "the first search is always allowed");
+	for (let i = 0; i < 3; i++) {
+		assert.equal(run.searchRefusal(), null);
+		assert.ok(run.take("search"));
+	}
+	assert.equal(run.searchRefusal(), "No search now: you have 3 web calls left and have read 0 pages of the 3 the report needs. Next: call web_fetch on a search result you have not read yet.");
+	assert.equal(run.used, 3, "a refused search is not counted");
+	assert.ok(run.take());
+	run.addSource("https://a.example/", "A");
+	assert.ok(run.searchRefusal(), "2 calls for 2 pages");
+	assert.ok(run.take());
+	run.addSource("https://b.example/", "B");
+	assert.ok(run.take());
+	run.addSource("https://c.example/", "C");
+	assert.equal(run.searchRefusal(), null);
+});
+
+test("a model that will not read gets its report after three refusals, with the admission", () => {
+	const run = new Research("x", 25, "2026-12-19");
+	assert.ok(run.take("search"));
+	for (let i = 0; i < 3; i++) assert.ok(run.reportRefusal());
+	assert.equal(run.reportRefusal(), null);
+	assert.match(run.withSources("# R"), /## Sources\n\nNo sources could be read\./);
+});

@@ -48,6 +48,7 @@ class AnswerView extends ViewItem {
     this.stopped = false,
     this.live = false,
     this.images = const [],
+    this.files = const [],
   });
 
   /// Markdown of all the turn's assistant texts.
@@ -87,6 +88,10 @@ class AnswerView extends ViewItem {
 
   /// The pictures its tools made, in order.
   final List<ToolImage> images;
+
+  /// The files its tools wrote for the person (`details.files`), one
+  /// per distinct path: a file written twice is one chip.
+  final List<ToolFile> files;
 }
 
 /// A line between messages: a summary of compacted history, an
@@ -158,7 +163,18 @@ AnswerView _answer(List<Msg> msgs, Transcript t, {required bool live}) {
     stopped: last?.stopReason == 'aborted',
     live: live,
     images: [for (final r in rows) ...r.images],
+    files: _distinctFiles(msgs),
   );
+}
+
+/// The files the answer's tool results name, in order, each path once.
+List<ToolFile> _distinctFiles(List<Msg> msgs) {
+  final seen = <String>{};
+  return [
+    for (final m in msgs.where((m) => m.role == 'toolResult' && !m.isError))
+      for (final f in m.files)
+        if (seen.add(f.path)) f,
+  ];
 }
 
 ToolState _state(String id, Map<String, Msg> results, Transcript t) {

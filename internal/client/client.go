@@ -148,16 +148,32 @@ type Info struct {
 		// (level 2). A pointer: absent on an older server, and then
 		// nothing is shown, where a 0 would claim the day was free.
 		CostUSD *float64 `json:"cost_usd"`
+		// Images: the pictures made today (level 3).
+		Images int64 `json:"images"`
 	} `json:"usage"`
 	// Limits of a day; 0 means no cap.
 	Limits struct {
 		Requests int64   `json:"requests"`
 		Tokens   int64   `json:"tokens"`
 		CostUSD  float64 `json:"cost_usd"`
+		Images   int64   `json:"images"` // pictures a day (level 3)
 	} `json:"limits"`
 	ResetsAt time.Time `json:"resets_at"`
 	// Shares: public links to chats can be made on this server.
 	Shares bool `json:"shares"`
+	// Images says whether the server can make pictures (it has an image
+	// model and the key for it), with which model, and how many of the
+	// day's it has made (level 3; a server before that says nothing,
+	// which reads as "not enabled").
+	Images struct {
+		Enabled bool   `json:"enabled"`
+		Model   string `json:"model"`
+		Used    int64  `json:"used"`
+		Limit   int64  `json:"limit"` // 0: no cap
+	} `json:"images"`
+	// Timezone is the IANA name of the zone the clock times of
+	// schedules are meant in (level 3).
+	Timezone string `json:"timezone"`
 }
 
 // Starting reports that the server said it is not ready yet.

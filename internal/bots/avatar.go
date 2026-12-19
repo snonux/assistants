@@ -43,25 +43,37 @@ func (s *Store) Avatar(id string) []byte {
 // produced, whatever the upload claimed to be, and the decoders are
 // memory safe and run without a shell.
 func (s *Store) SetAvatar(id string, upload []byte) (*Bot, error) {
+	out, err := AvatarPNG(upload)
+	if err != nil {
+		return nil, err
+	}
+	return s.storeAvatar(id, out)
+}
+
+// AvatarPNG turns a picture into what an avatar is stored as: its
+// centre square, 256 pixels wide, as PNG. It is also what a generated
+// avatar is previewed as, so the preview is the picture that "use"
+// stores.
+func AvatarPNG(upload []byte) ([]byte, error) {
 	if len(upload) > AvatarMaxBytes {
-		return nil, errors.New("the avatar is larger than 8 MB")
+		return nil, errors.New("The avatar is larger than 8 MB.")
 	}
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(upload))
 	if err != nil {
-		return nil, errors.New("the avatar is not a PNG, JPEG, GIF or WebP image")
+		return nil, errors.New("The avatar is not a PNG, JPEG, GIF or WebP image.")
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width*cfg.Height > avatarMaxPixels {
-		return nil, errors.New("the avatar's dimensions are too large")
+		return nil, errors.New("The avatar's dimensions are too large.")
 	}
 	src, _, err := image.Decode(bytes.NewReader(upload))
 	if err != nil {
-		return nil, errors.New("the avatar cannot be decoded")
+		return nil, errors.New("The avatar cannot be decoded.")
 	}
 	var out bytes.Buffer
 	if err := png.Encode(&out, square(src)); err != nil {
 		return nil, err
 	}
-	return s.storeAvatar(id, out.Bytes())
+	return out.Bytes(), nil
 }
 
 // square crops the centre square and scales it to the avatar size.

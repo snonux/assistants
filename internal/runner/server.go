@@ -335,6 +335,14 @@ func (s *Server) env(sp *Spawn) []string {
 		"ASSISTANTS_WEB=" + web,
 		"ASSISTANTS_BOT_PROFILE=" + filepath.Join(s.Config, "bots", sp.Bot, "bot.json"),
 	}
+	// Switches of the assistants extension. They decide what the bot is
+	// offered, not what it may do: the caps are the proxy's.
+	if sp.Images {
+		env = append(env, "ASSISTANTS_IMAGES=1")
+	}
+	if sp.ResearchSources > 0 {
+		env = append(env, "ASSISTANTS_RESEARCH_SOURCES="+strconv.Itoa(sp.ResearchSources))
+	}
 	// The time zone, so the bots tell the user's date and time.
 	if tz := os.Getenv("TZ"); tz != "" {
 		env = append(env, "TZ="+tz)

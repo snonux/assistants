@@ -1,0 +1,191 @@
+package api
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"path"
+	"strings"
+	"time"
+
+	"github.com/snonux/assistants/internal/schedules"
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+// Scheduled tasks: prompts a bot is sent at set times, each in a new
+// chat. Only these routes make or change one, and they are behind the
+// password like everything else: a bot has no tool for it and cannot
+// write the file they are kept in.
+
+func (s *Server) scheduleRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/schedules", s.listSchedules)
+	mux.HandleFunc("GET /api/bots/{bot}/schedules", s.listSchedules)
+	mux.HandleFunc("POST /api/bots/{bot}/schedules", s.createSchedule)
+	mux.HandleFunc("PUT /api/bots/{bot}/schedules/{id}", s.putSchedule)
+	mux.HandleFunc("DELETE /api/bots/{bot}/schedules/{id}", s.deleteSchedule)
+	mux.HandleFunc("POST /api/bots/{bot}/schedules/{id}/run", s.runSchedule)
+}
+
+// ScheduleDeps is what the scheduler has this server do for a run.
+// budget says why a bot's run must not start now (a daily cap), or "".
+func (s *Server) ScheduleDeps(budget func(botID string) string) schedules.Deps {
+	return schedules.Deps{
+		Run: func(ctx context.Context, bot, name, prompt string, made func(string)) (string, error) {
+			return s.Chats.RunOnce(ctx, bot, name, prompt, made)
+		},
+		Budget:    budget,
+		Trash:     s.trashChat,
+		Continued: s.continued,
+	}
+}
+
+// continued reports whether a chat holds more than one message of the
+// person's: they answered a scheduled result, and it is a conversation
+// of theirs now.
+func (s *Server) continued(botID, chatID string) bool {
+	sess, err := s.Sessions.Read(botID, chatID)
+	if err != nil {
+		return false
+	}
+	mine := 0
+	for _, e := range sess.Entries {
+		if e.Type == "message" && sessions.Role(e.Message) == "user" {
+			mine++
+		}
+	}
+	return mine > 1
+}
+
+// scheduleInfo is a schedule with its bot's name, for a list over all
+// bots.
+type scheduleInfo struct {
+	schedules.Schedule
+	BotName string `json:"bot_name"`
+}
+
+func (s *Server) scheduleInfos(list []schedules.Schedule) []scheduleInfo {
+	names := map[string]string{}
+	out := make([]scheduleInfo, 0, len(list))
+	for _, sch := range s.Schedules.Shown(list...) {
+		if _, ok := names[sch.Bot]; !ok {
+			if b, err := s.Bots.Get(sch.Bot); err == nil {
+				names[sch.Bot] = b.Name
+			}
+		}
+		out = append(out, scheduleInfo{Schedule: sch, BotName: names[sch.Bot]})
+	}
+	return out
+}
+
+// listSchedules answers one bot's schedules, or everybody's. With them
+// comes what an editor needs to word the times: the zone the clock
+// times are in, the server's time, and the cap.
+func (s *Server) listSchedules(w http.ResponseWriter, r *http.Request) {
+	botID := r.PathValue("bot")
+	if botID != "" {
+		if _, err := s.Bots.Get(botID); err != nil {
+			fail(w, http.StatusNotFound, err)
+			return
+		}
+	}
+	loc := s.Schedules.Location()
+	writeJSON(w, map[string]any{
+		"schedules":   s.scheduleInfos(s.Schedules.List(botID)),
+		"timezone":    loc.String(),
+		"now":         time.Now().In(loc).Format(time.RFC3339),
+		"max_per_bot": schedules.MaxPerBot,
+	})
+}
+
+// failSchedule answers a store error: 404 for an unknown schedule, 409
+// busy for one that runs, 400 for one that cannot be stored as sent.
+func failSchedule(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, schedules.ErrNotFound):
+		fail(w, http.StatusNotFound, sessions.ErrNotFound)
+	case errors.Is(err, schedules.ErrBusy):
+		failCode(w, http.StatusConflict, "busy", "This schedule is already running.")
+	case errors.Is(err, schedules.ErrInvalid):
+		fail(w, http.StatusBadRequest, errors.New(strings.TrimPrefix(err.Error(), schedules.ErrInvalid.Error()+": ")))
+	default:
+		fail(w, http.StatusInternalServerError, err)
+	}
+}
+
+func (s *Server) createSchedule(w http.ResponseWriter, r *http.Request) {
+	bot, err := s.Bots.Get(r.PathValue("bot"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	var change schedules.Change
+	if !readJSON(w, r, &change) {
+		return
+	}
+	sch, err := s.Schedules.Create(bot.ID, change)
+	if err != nil {
+		failSchedule(w, err)
+		return
+	}
+	created201(w, s.scheduleInfos([]schedules.Schedule{sch})[0])
+}
+
+func (s *Server) putSchedule(w http.ResponseWriter, r *http.Request) {
+	var change schedules.Change
+	if !readJSON(w, r, &change) {
+		return
+	}
+	sch, err := s.Schedules.Update(r.PathValue("bot"), r.PathValue("id"), change)
+	if err != nil {
+		failSchedule(w, err)
+		return
+	}
+	writeJSON(w, s.scheduleInfos([]schedules.Schedule{sch})[0])
+}
+
+func (s *Server) deleteSchedule(w http.ResponseWriter, r *http.Request) {
+	if err := s.Schedules.Delete(r.PathValue("bot"), r.PathValue("id")); err != nil {
+		failSchedule(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// runSchedule is "run now": the run is queued behind whatever the
+// scheduler is doing, and the answer does not wait for it.
+func (s *Server) runSchedule(w http.ResponseWriter, r *http.Request) {
+	botID, id := r.PathValue("bot"), r.PathValue("id")
+	if err := s.Schedules.RunNow(botID, id); err != nil {
+		failSchedule(w, err)
+		return
+	}
+	sch, err := s.Schedules.Get(botID, id)
+	if err != nil {
+		failSchedule(w, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusAccepted)
+	writeJSONBody(w, s.scheduleInfos([]schedules.Schedule{sch})[0])
+}
+
+// trashChat moves a chat's session file to the home's trash, where it
+// keeps its file name: that is what restoreChat needs to put it back.
+// Its read mark and its place in a schedule's results go with it.
+func (s *Server) trashChat(botID, chatID string) error {
+	s.Chats.Close(chatID)
+	file, err := s.Sessions.Find(botID, chatID)
+	if err == nil {
+		err = s.Home.Rename(file, trashDir(botID)+"/"+path.Base(file))
+	} else if errors.Is(err, sessions.ErrNotFound) {
+		err = nil // it never got a file
+	}
+	if err != nil {
+		return err
+	}
+	s.dropMarks(chatID)
+	if s.Schedules != nil {
+		s.Schedules.ForgetChats(chatID)
+	}
+	return nil
+}

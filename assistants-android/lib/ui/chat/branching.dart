@@ -107,3 +107,44 @@ class BranchedLine extends StatelessWidget {
     );
   }
 }
+
+/// "From the scheduled task Morning news", at the top of a chat a
+/// scheduled run made; a tap opens the bot's scheduled tasks. Without
+/// the name when the task is gone (or not known yet).
+class ScheduledLine extends StatelessWidget {
+  const ScheduledLine({super.key, required this.name, this.onOpen});
+  final String name;
+  final VoidCallback? onOpen;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final style = theme.textTheme.bodySmall?.copyWith(color: theme.colorScheme.outline);
+    return Center(
+      child: InkWell(
+        onTap: onOpen,
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+          child: Text.rich(
+            TextSpan(style: style, children: [
+              WidgetSpan(
+                  alignment: PlaceholderAlignment.middle,
+                  child: Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: Icon(Icons.schedule, size: 14, color: theme.colorScheme.outline),
+                  )),
+              TextSpan(text: name.isEmpty ? 'From a scheduled task' : 'From the scheduled task '),
+              if (name.isNotEmpty)
+                TextSpan(
+                    text: name,
+                    style: TextStyle(color: theme.colorScheme.primary, decoration: TextDecoration.underline)),
+            ]),
+            textAlign: TextAlign.center,
+            maxLines: 2,
+            overflow: TextOverflow.ellipsis,
+          ),
+        ),
+      ),
+    );
+  }
+}

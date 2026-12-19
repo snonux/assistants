@@ -77,6 +77,9 @@ func (m *Model) sidebarView() string {
 	if budget := budgetLine(m.info); budget != "" {
 		lines = append(lines, m.budgetRows(budget)...)
 	}
+	if pics := m.info.PicturesText(); pics != "" {
+		lines = append(lines, m.st.dim.Render(truncate(" "+pics+" today", sidebarWidth-1)))
+	}
 	lines = append(lines, m.st.dim.Render(" Ctrl-K switch · ? keys"))
 	return strings.Join(lines, "\n")
 }
@@ -115,7 +118,7 @@ func (m *Model) chatRows(botID string) []string {
 }
 
 func chatRow(m *Model, c client.ChatInfo) string {
-	title := chatTitle(c)
+	title := clockMark(c) + chatTitle(c) // a clock: a scheduled task made this chat
 	if c.Running {
 		title += " ●"
 	}

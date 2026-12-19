@@ -86,7 +86,8 @@ What follows from that:
   `agent_end` pi may still retry, compact or take a queued message.
 - A prompt carries a client id. It is delivered once however often it
   is resent, and its user message comes back with that id, because the
-  text does not identify it (a prompt template arrives expanded).
+  text does not identify it (attachments are cut from it, and a prompt
+  template is given back as typed only when it is recognised).
 
 - Editing an earlier message makes a branch, never a rewrite. pi's
   `fork` writes a new session file with the history before the message
@@ -98,6 +99,133 @@ What follows from that:
 - Which chats are unread is one read mark per chat on the config
   volume (`state/read.json`), set by the clients. The server does not
   guess who is looking at what.
+
+## Scheduled tasks
+
+A schedule is a prompt, a bot and a rule (daily, on week days, every N
+hours, once). Each run is a new chat, so a result is an unread chat
+like any other and no client needs a second inbox.
+
+- Only the owner makes schedules, through the API. They are one file
+  on the config volume (`schedules.json`, readable by the server's uid
+  only): a bot can neither write nor read it, and has no tool for it.
+  A bot that could schedule itself could keep itself running.
+- One run at a time, through one queue. A run is a pi process and a
+  model request like a chat's; five tasks set for 07:00 must not be
+  five of them at once.
+- The start of a run is written to the file before the prompt is sent,
+  together with the time of the run after it. A server that dies
+  during a run finds the mark when it comes up, records the run as
+  failed and does not make it again: a crash loop does not ask the
+  model the same thing with every restart. For the same reason a
+  schedule is never run twice to make up for missed times, and a time
+  missed by a day or more is skipped.
+- A run is bounded: a timeout stops it (pi's abort), three failures in
+  a row switch the schedule off, the day's caps skip it rather than
+  fail it, and only so many result chats are kept.
+- The scheduler follows a run with `Chat.Wait`, not with a
+  subscription. A subscriber is somebody who can answer an extension's
+  dialog: with one present, dialogs wait instead of being cancelled,
+  and a run nobody watches would hang on the first question.
+- Clock times are in one zone, the server's (`ASSISTANTS_TZ`), computed
+  day by day with the zone's rules rather than by adding 24 hours.
+
+## Pictures
+
+The bots make pictures with `generate_image`. As with chat requests the
+bot writes the request and the proxy decides what it may be, only more
+so, because a picture costs a hundred times a chat turn:
+
+- The proxy has a route of its own, `POST /images/generate`, that takes
+  a prompt and a shape. It builds the upstream request from those two
+  and nothing else. The model is the server's setting; there is no
+  field for a count, a size or an address to fill in. The image model
+  is not in `models.json`, so it cannot be asked through the chat
+  route either.
+- Only a picture that comes back inline is taken. It is decoded and
+  encoded again in Go (as with avatars), so what reaches the bot's
+  home and later a browser is pixels this program produced. An address
+  is never fetched and never passed on.
+- One request at a time, a timeout, a bound on the answer, a cap on
+  pictures per day and the day's money cap. A picture is counted
+  before it is asked for and given back when none was made.
+- The extension, which runs as the bot, writes the file into the bot's
+  directory: the home's one writer is still the agent side. The model
+  gets text; the clients get the file's path in `details.images`.
+- The bot's `images` switch decides whether it is offered the tool, not
+  whether the route answers: every process in the agent container can
+  reach the proxy. The caps are therefore global, and they are the
+  wall.
+- A profile picture from a prompt is the same path, called by the API
+  for the owner, with a preview that is stored only when taken.
+
+## Deep research
+
+`/deepresearch` is a prompt template plus code in the extension. The
+steps are told to the model; what has to hold whatever the model does
+is not left to it:
+
+- a cap on web calls per run, after which the tools answer "Source
+  limit reached: write the report now.";
+- pages cut to 12,000 characters by default, so that many of them fit
+  the context of a local model;
+- notes go through one tool, `research_note(text)`, which files them
+  under the page they belong to; the model never has to append to a
+  file;
+- the report is refused until pages were read: three, or half the cap
+  when that is less. In a real run a model searched once, fetched
+  nothing and wrote a report that cited "[1, 3, 4]". Now the `write`
+  answers "You have read 0 pages. Read at least 3 before the report:
+  …", and the last web calls are kept for pages (a search that would
+  leave too few is refused, uncounted). Two ways out, both honest: a
+  budget spent on pages that failed, and three refusals in a row (a
+  model that will not read is not made to by a fourth, and it would
+  otherwise write the same long report for ever). The report then
+  says "Only N sources could be read.";
+- the report's list of sources is the pages that were really fetched,
+  written by the extension, always: a list the model made up is
+  replaced, a missing one is added, and a page that could not be
+  fetched is not on it;
+- after each note the tool counts for the model: the numbered
+  sub-questions of its plan against the pages it has notes on. Which
+  note answers which sub-question the code cannot know, so it says
+  only what it does know ("at least 2 sub-questions have no note
+  yet"). Small models stopped after two or three pages with most of
+  the budget left;
+- a run that wants to end without a report is sent back to write it,
+  or to read first.
+
+## What was typed, not what pi made of it
+
+pi expands a prompt template before the text enters the chat, and
+keeps only the expansion. A client that watched the message being sent
+shows `/nutrition`; after a reload the history showed the template's
+paragraph. `sessions.Lean`, which every message passes on its way to a
+client (history, live events, fork, export, shares), finds the way
+back: a user message that is exactly a template's body with something
+in the placeholders' place becomes `/<name> <arguments>` again. Only
+an exact structural match counts, read against the templates as they
+are now: a wrong guess would put words in the person's mouth, a missed
+one only leaves the text as pi wrote it. Storing what was typed beside
+the session would be exact, but it would be a second record of the
+chat that forks, restores and pi's own compaction would all have to
+keep in step.
+
+## Easy enough for a small model
+
+The bots here are often local-class models (gemma4, qwen4). Every tool
+they are given follows the same rules, and a feature is not done until
+both of them use it right in a live run:
+
+- few tools, plain names, one to three flat arguments;
+- one call does a whole step (`generate_image` makes, stores and shows
+  the picture; `research_note` finds the file and the heading);
+- forgiving input: an unknown `aspect` is a square picture with a note,
+  not an error;
+- every result ends by saying what to do next, and every error says
+  what happened and whether to try again, in words that can be passed
+  on to the user as they are;
+- whatever can be enforced in code is, instead of asked for in words.
 
 ## Public share links
 
@@ -159,5 +287,7 @@ and should not get one. So that this one open door leads nowhere:
 ## Not built
 
 Avatar galleries, a shared directory between bots, OCR of scans, push
-notifications, scheduled tasks, MCP, semantic search, a context meter.
+notifications, MCP, semantic search, a context meter. Schedules that
+write into an existing chat, bots that make their own schedules,
+editing a picture, a local image model.
 Regenerating an answer in place: asking again is a branch.

@@ -63,6 +63,12 @@ type Manager struct {
 	// Vision reports whether a model ("provider/id") takes images. Nil
 	// means every model does.
 	Vision func(model string) bool
+	// Images says that the server can make pictures: bots whose profile
+	// allows it then get the generate_image tool.
+	Images bool
+	// ResearchSources is the source cap of a /deepresearch run, passed
+	// to the extension; 0 is its default.
+	ResearchSources int
 
 	mu    sync.Mutex
 	chats map[string]*Chat // by chat id
@@ -130,7 +136,7 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 		return nil, err
 	}
 	m.evict(c)
-	sp := profileSpawn(bot)
+	sp := m.profileSpawn(bot)
 	file, err := m.sessions.Find(c.BotID, c.ID)
 	if err != nil {
 		sp.SessionID = c.ID // no file yet: a chat without an answer so far
@@ -153,10 +159,11 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 }
 
 // profileSpawn is the part of a pi invocation that comes from the bot's
-// profile.
-func profileSpawn(bot *bots.Bot) *runner.Spawn {
+// profile and the server's configuration.
+func (m *Manager) profileSpawn(bot *bots.Bot) *runner.Spawn {
 	return &runner.Spawn{Bot: bot.ID, Model: bot.Model, Thinking: bot.Thinking,
-		ExcludeTools: bot.DisabledTools, Skills: bot.Skills, Web: bot.Web}
+		ExcludeTools: bot.DisabledTools, Skills: bot.Skills, Web: bot.Web,
+		Images: bot.Images && m.Images, ResearchSources: m.ResearchSources}
 }
 
 // validModel reports whether a session names a model ("/" is what a

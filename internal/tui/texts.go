@@ -59,6 +59,10 @@ func toolPhase(name string) string {
 		return "Writing…"
 	case "read":
 		return "Reading a file…"
+	case "generate_image":
+		return "Making a picture…"
+	case "research_note":
+		return "Taking a note…"
 	}
 	return "Working…"
 }

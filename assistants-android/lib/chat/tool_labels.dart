@@ -39,6 +39,11 @@ ToolLabel toolLabel(String name, Json args) {
     case 'web_fetch':
       final url = str(args, 'url');
       return ToolLabel('Read', shortUrl(url), 'page', url: url, host: urlHost(url));
+    case 'generate_image':
+      return ToolLabel('Made a picture', str(args, 'prompt'), 'picture');
+    case 'research_note':
+      // The bot's own note on the page it just read (/deepresearch).
+      return ToolLabel('Took a note', str(args, 'text'), 'note');
     case 'bash':
       final command = str(args, 'command');
       final bots = _botsCommand.firstMatch(command);
@@ -100,6 +105,8 @@ String toolSummary(List<(String, Json)> calls) {
   final parts = [
     if (n('search') > 0) n('search') > 1 ? 'Searched the web ${n('search')} times' : 'Searched the web',
     if (n('page') > 0) 'read ${n('page')} page${s('page')}',
+    if (n('note') > 0) 'took ${n('note')} note${s('note')}',
+    if (n('picture') > 0) n('picture') > 1 ? 'made ${n('picture')} pictures' : 'made a picture',
     if (n('memory') > 0) 'updated its memory',
     if (n('bots') > 0) 'asked the other bots',
     if (n('file') > 0) 'used ${n('file')} file${s('file')}',

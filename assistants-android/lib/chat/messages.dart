@@ -46,6 +46,21 @@ class ToolImage {
       ];
 }
 
+/// A file a tool wrote in the agent's home (`details.files` of the
+/// result of a `write` or `edit`, level 3): a report, a draft, a list.
+/// Opened with GET /api/files?path=….
+class ToolFile {
+  const ToolFile(this.path, this.name);
+  final String path;
+  final String name;
+
+  /// The files a tool result names; entries without a path are left out.
+  static List<ToolFile> of(Json message) => [
+        for (final f in objects(obj(message, 'details'), 'files'))
+          if (str(f, 'path').isNotEmpty) ToolFile(str(f, 'path'), str(f, 'name', str(f, 'path').split('/').last)),
+      ];
+}
+
 /// What the server measured of one answer (`stats` on an assistant
 /// message, docs/API.md). Every figure is optional: the server leaves
 /// out what it cannot compute, and so null here means "not known".
@@ -145,6 +160,7 @@ class Msg {
     this.entryId = '',
     this.command = '',
     this.images = const [],
+    this.files = const [],
     this.timestamp,
   }) : blocks = blocks ?? [];
 
@@ -184,6 +200,9 @@ class Msg {
 
   /// toolResult: the pictures the tool made.
   final List<ToolImage> images;
+
+  /// toolResult: the files the tool wrote for the person.
+  final List<ToolFile> files;
 
   /// When the entry was written; null for a message that arrived live.
   final DateTime? timestamp;
@@ -232,6 +251,7 @@ class Msg {
       entryId: entryId,
       command: str(m, 'command'),
       images: ToolImage.of(m),
+      files: ToolFile.of(m),
       timestamp: timestamp,
     );
   }

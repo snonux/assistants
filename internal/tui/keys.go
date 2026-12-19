@@ -32,6 +32,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.mem != nil {
 		return m, m.memEditKey(msg) // the memory editor has the whole keyboard
 	}
+	if m.viewer != nil && !(m.mode == modeAsk && m.signingIn) {
+		return m, m.viewerKey(asText(msg)) // and so has a file being read
+	}
 	typed := msg // the modal core takes a burst apart into its keys
 	msg = asText(msg)
 	if cmd, open := m.overlayKey(msg); open {
@@ -342,8 +345,10 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 		return m.editLast(), true
 	case "/editor":
 		return m.editComposer(), true
-	case "/save", "/open", "/speak", "/export", "/share", "/shares":
+	case "/save", "/open", "/view", "/speak", "/export", "/share", "/shares":
 		return m.outputCommand(name, arg), true
+	case "/schedules":
+		return m.schedulesCommand(arg), true
 	case "/clear":
 		return m.clearChat(), true
 	case "/undo":
@@ -361,13 +366,16 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 }
 
 // outputCommand is the commands that take something out of the chat:
-// a picture, the spoken answer, the chat as a file or as a link.
+// a picture, a file the bot wrote, the spoken answer, the chat as a
+// file or as a link.
 func (m *Model) outputCommand(name, arg string) tea.Cmd {
 	switch name {
 	case "/save":
 		return m.savePicture(arg)
 	case "/open":
 		return m.openPicture(arg)
+	case "/view":
+		return m.viewCommand(arg)
 	case "/speak":
 		return m.speakCommand(arg)
 	case "/export":

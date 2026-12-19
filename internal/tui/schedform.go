@@ -1,0 +1,215 @@
+package tui
+
+import (
+	"strconv"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+
+	"github.com/snonux/assistants/internal/client"
+)
+
+// The editor of a scheduled task: a small form like the bot's, a list
+// of rows that Enter changes. An existing task saves each change at
+// once; a new one is filled in first (it needs a prompt and a rule)
+// and made by its last row.
+
+// defaultKeep is the server's default for the result chats kept.
+const defaultKeep = 30
+
+// textRuleHint is what may be typed for a rule, for the hint line.
+const textRuleHint = "daily 07:30 · weekdays mon,wed 07:30 · every 6 hours · once 2026-12-24 18:00"
+
+// schedForm is the task the form shows. id is "" for a new one.
+type schedForm struct {
+	bot, id       string
+	title, prompt string
+	rule          string // as words ("daily 07:30"); the server gets the rule made from them
+	summary       string // the server's words for the saved rule
+	keep          int
+	enabled       bool
+	row           int // the row to come back to
+}
+
+func formOf(s client.Schedule) *schedForm {
+	return &schedForm{bot: s.Bot, id: s.ID, title: s.Title, prompt: s.Prompt, rule: s.Rule.Words(), summary: s.Summary, keep: s.Keep, enabled: s.Enabled}
+}
+
+// schedule is the form's task as the list's actions take it.
+func (f *schedForm) schedule() client.Schedule {
+	return client.Schedule{ID: f.id, Bot: f.bot, Title: f.title, Prompt: f.prompt, Enabled: f.enabled}
+}
+
+// openSchedForm shows the form.
+func (m *Model) openSchedForm(f *schedForm) {
+	title, hint := "New task for "+m.nameOfBot(f.bot), "Enter changes a row · the last row makes the task · Esc back to the list"
+	if f.id != "" {
+		title, hint = "Edit the task "+schedName(f.schedule()), "Enter changes the row and saves · Esc back to the list"
+	}
+	when := orDefault(f.rule, "needed, for example: "+textRuleHint)
+	if f.summary != "" {
+		when += "  (" + oneLine(client.Printable(f.summary)) + ", " + m.schedZone() + ")"
+	}
+	p := &picker{title: title, hint: hint, sel: f.row, items: []pickItem{
+		{label: "Title", desc: orDefault(oneLine(client.Printable(f.title)), "none: the chats of the runs are named after the prompt"), value: "title"},
+		{label: "Prompt", desc: orDefault(promptLine(f.prompt), "needed: what the bot is asked each time"), value: "prompt"},
+		{label: "When", desc: when, value: "rule"},
+		{label: "Keep", desc: itoa(f.keep) + " result chats; older ones go to the trash", value: "keep"},
+		{label: "Enabled", desc: map[bool]string{true: "on", false: "off: it does not run by itself"}[f.enabled], value: "enabled"},
+	}}
+	if f.id == "" {
+		p.items = append(p.items, pickItem{label: "Create the task", value: "create"})
+	} else {
+		p.items = append(p.items, pickItem{label: "Run now", desc: "outside the plan; the result is a new chat", value: "run"},
+			pickItem{label: "Delete", desc: "the chats its runs made stay", value: "delete"})
+	}
+	p.onPick = func(it pickItem) tea.Cmd {
+		f.row = m.pick.sel
+		return m.schedField(f, it.value)
+	}
+	p.onEsc = func() tea.Cmd { return m.loadSchedules(f.id) }
+	m.openPicker(p)
+}
+
+// schedZone names the zone the clock times are meant in.
+func (m *Model) schedZone() string {
+	if m.sched != nil && m.sched.list != nil && m.sched.list.Timezone != "" {
+		return oneLine(client.Printable(m.sched.list.Timezone))
+	}
+	if m.info != nil && m.info.Timezone != "" {
+		return oneLine(client.Printable(m.info.Timezone))
+	}
+	return "the server's time zone"
+}
+
+// schedField is Enter on a row of the form.
+func (m *Model) schedField(f *schedForm, field string) tea.Cmd {
+	switch field {
+	case "title":
+		m.openAsk("Title (names the chats of the runs; may be empty)", "", f.title, false, func(text string) tea.Cmd {
+			return m.schedSet(f, "title", strings.TrimSpace(text), func() { f.title = strings.TrimSpace(text) })
+		})
+	case "prompt":
+		return m.askSchedPrompt(f)
+	case "rule":
+		m.askSchedRule(f, f.rule, "")
+	case "keep":
+		m.openAsk("Keep how many result chats? (1 to 500)", "", itoa(f.keep), false, func(text string) tea.Cmd {
+			n, err := strconv.Atoi(strings.TrimSpace(text))
+			if err != nil || n < 1 || n > 500 {
+				m.openSchedForm(f)
+				return m.setNotify("Keep is a number from 1 to 500.", noticeTime)
+			}
+			return m.schedSet(f, "keep", n, func() { f.keep = n })
+		})
+	case "enabled":
+		on := !f.enabled
+		return m.schedSet(f, "enabled", on, func() { f.enabled = on })
+	case "create":
+		return m.createSchedule(f)
+	case "run":
+		return m.runSchedule(f.schedule())
+	case "delete":
+		s := f.schedule()
+		m.openConfirm("Delete the task "+schedName(s)+"?", "The chats its runs made stay.", func() tea.Cmd {
+			return m.schedAction(s, "delete", func(be Backend) error { return be.DeleteSchedule(s.Bot, s.ID) })
+		})
+	}
+	return nil
+}
+
+// askSchedPrompt asks for the prompt: a line here, or with Ctrl-E in
+// $EDITOR, which is also where a prompt of several lines is edited (a
+// one-line box would run them together).
+func (m *Model) askSchedPrompt(f *schedForm) tea.Cmd {
+	set := func(text string) tea.Cmd {
+		text = strings.TrimSpace(text)
+		if text == "" {
+			m.openSchedForm(f)
+			return m.setNotify("The task needs a prompt.", noticeTime)
+		}
+		return m.schedSet(f, "prompt", text, func() { f.prompt = text })
+	}
+	inEditor := func(text string) tea.Cmd { return m.editThen(text, set) }
+	if strings.Contains(strings.TrimSpace(f.prompt), "\n") {
+		return inEditor(f.prompt)
+	}
+	m.openAsk("Prompt: what the bot is asked each time (a slash command works too)", "Ctrl-E writes it in $EDITOR, for several lines", f.prompt, false, set)
+	m.ask.onEditor = inEditor
+	return nil
+}
+
+// askSchedRule asks when the task runs, in words. A rule that cannot
+// be read is asked for again with what was typed and the reason.
+func (m *Model) askSchedRule(f *schedForm, typed, why string) {
+	m.openAsk("When does it run? Times are in "+m.schedZone(), textRuleHint, typed, false, func(text string) tea.Cmd {
+		rule, err := client.ParseRule(text)
+		if err != nil {
+			m.askSchedRule(f, text, capital(err.Error())+".")
+			return nil
+		}
+		// The words are kept as typed until the server answers with its
+		// own spelling; its summary of the old rule no longer applies.
+		return m.schedSet(f, "rule", rule, func() { f.rule, f.summary = rule.Words(), "" })
+	})
+	m.ask.note = why
+}
+
+// schedSet changes one field: in the form alone for a task that does
+// not exist yet, else on the server too, at once. The form is shown
+// again first, so a refusal (a once time that is past) leaves it open
+// under the server's sentence.
+func (m *Model) schedSet(f *schedForm, field string, value any, apply func()) tea.Cmd {
+	if f.id == "" {
+		apply()
+		m.openSchedForm(f)
+		return nil
+	}
+	m.openSchedForm(f)
+	be := m.be
+	return m.do("save", func() (func() tea.Cmd, error) {
+		saved, err := be.UpdateSchedule(f.bot, f.id, map[string]any{field: value})
+		return func() tea.Cmd {
+			row := f.row
+			*f = *formOf(*saved)
+			f.row = row
+			if m.schedTitles != nil {
+				m.schedTitles[saved.ID] = schedName(*saved)
+			}
+			m.openSchedForm(f)
+			return m.setNotify("Saved.", noticeTime/2)
+		}, err
+	})
+}
+
+// createSchedule is the last row of a new task's form.
+func (m *Model) createSchedule(f *schedForm) tea.Cmd {
+	switch {
+	case strings.TrimSpace(f.prompt) == "":
+		return m.setNotify("The task needs a prompt: what the bot is asked each time.", noticeTime)
+	case f.rule == "":
+		return m.setNotify("The task needs a rule under When, for example: daily 07:30", noticeTime)
+	}
+	rule, err := client.ParseRule(f.rule)
+	if err != nil {
+		return m.setNotify(capital(err.Error())+".", 2*noticeTime)
+	}
+	req := client.NewSchedule{Title: f.title, Prompt: f.prompt, Rule: rule, Keep: f.keep, Enabled: &f.enabled}
+	be := m.be
+	return m.do("create the task", func() (func() tea.Cmd, error) {
+		made, err := be.CreateSchedule(f.bot, req)
+		return func() tea.Cmd {
+			return tea.Batch(m.loadSchedules(made.ID), m.setNotify("Created: "+oneLine(client.Printable(made.Summary))+".", noticeTime))
+		}, err
+	})
+}
+
+// promptLine is a prompt in a row: its first line, and how many more
+// there are.
+func promptLine(prompt string) string {
+	line := TitleFrom(prompt, 60)
+	if n := strings.Count(strings.TrimSpace(prompt), "\n"); n > 0 && line != "" {
+		line += "  (and " + itoa(n) + " more lines)"
+	}
+	return line
+}

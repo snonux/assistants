@@ -83,6 +83,9 @@ type Item struct {
 	// Images are the pictures the call made (the result's
 	// details.images): files in the agent's home, for /open and /save.
 	Images []ToolImage
+	// Files are the files the call wrote for the person (the result's
+	// details.files): shown as chips under the answer, for /view.
+	Files []ToolFile
 }
 
 // Transcript reduces history entries and stream events to Items.
@@ -240,7 +243,7 @@ func (t *Transcript) loadMessage(id string, m message) {
 	case "assistant":
 		t.finishAssistant(-1, id, m)
 	case "toolResult":
-		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError, toolImages(m.raw))
+		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError, toolImages(m.raw), toolFiles(m.raw))
 	case "bashExecution":
 		it := t.ensureTool(id, "bash", mustJSON(map[string]string{"command": m.Command}))
 		it.Output, it.Finished = m.Output, true
@@ -306,7 +309,7 @@ func (t *Transcript) ensureTool(id, name string, args json.RawMessage) *Item {
 }
 
 // endTool pairs a result with its call by id.
-func (t *Transcript) endTool(id, name string, args json.RawMessage, output string, isErr bool, images []ToolImage) {
+func (t *Transcript) endTool(id, name string, args json.RawMessage, output string, isErr bool, images []ToolImage, files []ToolFile) {
 	it := t.ensureTool(id, name, args)
 	if !it.Started.IsZero() && it.Took == 0 {
 		it.Took = max(t.now().Sub(it.Started), time.Nanosecond)
@@ -314,6 +317,9 @@ func (t *Transcript) endTool(id, name string, args json.RawMessage, output strin
 	it.Output, it.IsError, it.Finished = output, isErr, true
 	if len(images) > 0 {
 		it.Images = images
+	}
+	if len(files) > 0 {
+		it.Files = files
 	}
 }
 
@@ -382,7 +388,7 @@ func (t *Transcript) Apply(ev Event) Result {
 			t.ensureTool(ev.ToolCallID, ev.ToolName, ev.Args).Output = out
 		}
 	case "tool_execution_end":
-		t.endTool(ev.ToolCallID, ev.ToolName, ev.Args, resultText(ev.Result), ev.IsError, toolImages(ev.Result))
+		t.endTool(ev.ToolCallID, ev.ToolName, ev.Args, resultText(ev.Result), ev.IsError, toolImages(ev.Result), toolFiles(ev.Result))
 	case "compaction_end":
 		// (While it runs, and while the provider is retried, the status
 		// line says so: those are states, not parts of the conversation.)
@@ -485,7 +491,7 @@ func (t *Transcript) messageEnd(m message) {
 	case "user":
 		t.userEnd(m)
 	case "toolResult":
-		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError, toolImages(m.raw))
+		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError, toolImages(m.raw), toolFiles(m.raw))
 	}
 }
 

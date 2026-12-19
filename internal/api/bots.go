@@ -9,6 +9,7 @@ import (
 	"github.com/snonux/assistants/internal/safefile"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"path"
 	"regexp"
@@ -110,6 +111,7 @@ type botPatch struct {
 	Model         *string   `json:"model"`
 	Thinking      *string   `json:"thinking"`
 	Web           *bool     `json:"web"`
+	Images        *bool     `json:"images"`
 	Skills        *[]string `json:"skills"`
 	DisabledTools *[]string `json:"disabled_tools"`
 	Accent        *string   `json:"accent"`
@@ -128,6 +130,9 @@ func (p *botPatch) apply(b *bots.Bot) {
 	set(&b.Accent, p.Accent)
 	if p.Web != nil {
 		b.Web = *p.Web
+	}
+	if p.Images != nil {
+		b.Images = *p.Images
 	}
 	if p.Skills != nil {
 		b.Skills = *p.Skills
@@ -168,6 +173,12 @@ func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
 		ids = append(ids, c.ID)
 	}
 	s.dropMarks(ids...)
+	if s.Schedules != nil {
+		// Its tasks go with it: there is nobody left to ask.
+		if err := s.Schedules.DeleteBot(id); err != nil {
+			log.Printf("api: deleting the schedules of bot %s: %v", id, err)
+		}
+	}
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -210,7 +221,7 @@ func (s *Server) getAvatar(w http.ResponseWriter, r *http.Request) {
 func (s *Server) putAvatar(w http.ResponseWriter, r *http.Request) {
 	data, err := io.ReadAll(http.MaxBytesReader(w, r.Body, bots.AvatarMaxBytes+1))
 	if err != nil {
-		fail(w, http.StatusRequestEntityTooLarge, errors.New("the avatar is larger than 8 MB"))
+		fail(w, http.StatusRequestEntityTooLarge, errors.New("The avatar is larger than 8 MB."))
 		return
 	}
 	b, err := s.Bots.SetAvatar(r.PathValue("bot"), data)

@@ -57,6 +57,18 @@ type Backend interface {
 	CreateShare(req client.ShareRequest) (*client.Share, error)
 	Shares() ([]client.Share, error)
 	RevokeShare(id string) error
+	// Level 3 of the API: scheduled tasks (/schedules) …
+	Schedules(botID string) (*client.ScheduleList, error)
+	AllSchedules() (*client.ScheduleList, error)
+	CreateSchedule(botID string, s client.NewSchedule) (*client.Schedule, error)
+	UpdateSchedule(botID, id string, fields map[string]any) (*client.Schedule, error)
+	DeleteSchedule(botID, id string) error
+	RunSchedule(botID, id string) (*client.Schedule, error)
+	// … and a profile picture from a prompt (the bot form).
+	AvatarPrompt(botID string) (string, error)
+	GenerateAvatar(botID, prompt string) (preview string, err error)
+	AvatarPreview(botID, preview string) ([]byte, error)
+	UseAvatar(botID, preview string) (*bots.Bot, error)
 	// Open connects to a chat's stream; since and epoch resume it.
 	Open(ctx context.Context, botID, chatID string, since int64, epoch string) (Conn, error)
 }

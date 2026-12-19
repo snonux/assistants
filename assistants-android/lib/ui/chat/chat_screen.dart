@@ -26,6 +26,7 @@ import '../memory_screen.dart';
 import '../model_picker.dart';
 import '../navigation.dart';
 import '../queue_banner.dart';
+import '../schedules_screen.dart';
 import 'attachment_chips.dart';
 import 'branching.dart';
 import 'chat_actions.dart';
@@ -52,6 +53,7 @@ class ChatScreen extends ConsumerStatefulWidget {
     this.reveal = '',
     this.compose,
     this.forkedFrom = '',
+    this.showChats = false,
   });
   final String botId;
   final String? chatId;
@@ -74,6 +76,10 @@ class ChatScreen extends ConsumerStatefulWidget {
   /// The chat this one was just branched from, until its own history
   /// says so.
   final String forkedFrom;
+
+  /// Opens with the bot's chat list (the drawer) showing: a tap on a
+  /// notification about several chats lands here.
+  final bool showChats;
 
   /// Content shared from another app, put into the composer.
   final SharedContent? shared;
@@ -103,6 +109,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   String _branchAsked = '';
   String? _branchName = '';
 
+  /// The scheduled task whose run made this chat: the id that was asked
+  /// about, and the task's name (empty: not known, or the task is gone).
+  String _scheduleAsked = '';
+  String _scheduleName = '';
+
+  final _scaffold = GlobalKey<ScaffoldState>();
+
+  /// The client_ids this screen keeps in the offline queue while they
+  /// are on their way ([_holdSending]).
+  var _held = <String>{};
+
   @override
   void initState() {
     super.initState();
@@ -130,6 +147,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
     // The server may say only now that it knows read marks.
     ref.listenManual(level2Provider, (_, _) => _sessionChanged());
+    session.onChatCreated = (chat) => unawaited(_queue.bindHeld(widget.botId, chat));
+    if (widget.showChats) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scaffold.currentState?.openEndDrawer());
+    }
   }
 
   /// A branched message goes into the composer with its files (they are
@@ -159,15 +180,60 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // The stream connected: the server is there, so the queue goes out.
     if (session.isOpen && !_wasOpen && _queue.waiting > 0) unawaited(ref.read(queueRunnerProvider).tryNow());
     _wasOpen = session.isOpen;
+    _holdSending();
     _markRead();
     _readLive();
     _askBranch();
+    _askSchedule();
+  }
+
+  /// A message that is still "Sending…" is also kept in the offline
+  /// queue until the server has acknowledged it, so that killing the
+  /// app in that moment cannot lose it: the next start finds it there
+  /// and sends it again under the same client_id, which the server
+  /// takes only once. Here the outbox is compared with what is held:
+  /// new ones are stored, acknowledged (or refused) ones are let go.
+  void _holdSending() {
+    final sending = {
+      for (final o in session.outbox)
+        if (o.state == SendState.sending) o.clientId: o,
+    };
+    for (final id in _held.difference(sending.keys.toSet())) {
+      unawaited(_queue.release(id));
+    }
+    for (final o in sending.values.where((o) => !_held.contains(o.clientId))) {
+      unawaited(_queue.hold(
+        id: o.clientId,
+        bot: widget.botId,
+        chat: session.chatId ?? '',
+        text: o.text,
+        followUp: o.followUp,
+        attachments: o.attachments.map(QueuedFile.uploaded).toList(),
+        model: session.draftModel ?? '',
+        thinking: session.draftThinking ?? '',
+      ));
+    }
+    _held = sending.keys.toSet();
+  }
+
+  /// "From the scheduled task Morning news": the task's name, asked
+  /// once. A task that is gone leaves the line without a name.
+  void _askSchedule() {
+    final id = session.scheduledBy;
+    if (id.isEmpty || id == _scheduleAsked || !ref.read(level3Provider)) return;
+    _scheduleAsked = id;
+    unawaited(_api.schedules(widget.botId).then<void>((list) {
+      final name = list.schedules.where((s) => s.id == id).firstOrNull?.name ?? '';
+      if (mounted && name.isNotEmpty) setState(() => _scheduleName = name);
+    }, onError: (Object _) {}));
   }
 
   void _markRead() {
     final chat = session.chatId;
     if (chat == null || !session.isOpen || !ref.read(level2Provider) || !ref.read(foregroundProvider)) return;
     final answers = session.transcript.messages.where((m) => m.role == 'assistant').length;
+    // Read here: its notification, if there is one, has done its work.
+    unawaited(ref.read(answerNotifierProvider).chatRead(widget.botId, chat));
     unawaited(_marker.seen(chat, answers).then((told) {
       // The bot list's count follows.
       if (told && mounted) unawaited(ref.read(botsProvider.notifier).refresh());
@@ -239,6 +305,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     HardwareKeyboard.instance.removeHandler(_escape);
     _queue.removeListener(_rebuildOnly);
     unawaited(_created?.cancel());
+    // What is still on its way when the chat is left is the queue's from
+    // here on: the session and its connection end with this screen.
+    unawaited(_queue.adopt(ids: _held));
     // Leaving the chat ends the reading. After this frame: the reader's
     // listeners are being torn down with it.
     final reader = _reader;
@@ -575,6 +644,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final bot = _bot;
     final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
     return Scaffold(
+      key: _scaffold,
       appBar: _appBar(bot, models),
       endDrawer: ChatListDrawer(
           botId: widget.botId,
@@ -599,13 +669,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Widget _transcript(Bot bot, List<ModelInfo> models) => TranscriptList(
       session: session,
       onAction: (a) => showMessageActions(context, ref, a, _handlers),
-      header: _forkedFrom.isEmpty || _branchName == ''
-          ? null
-          : BranchedLine(
-              name: _branchName ?? '',
-              onOpen: _branchName == null ? null : () => _openOther(_forkedFrom, drawer: false)),
+      header: _header(bot),
       onResend: _resend,
-      empty: DraftHint(botName: bot.name, onCamera: _camera, onStarter: _starter),
+      empty: DraftHint(
+          botName: bot.name,
+          onCamera: _camera,
+          onStarter: _starter,
+          // Deep research reads the web: only for a bot that may.
+          deepResearch: bot.web && ref.watch(level3Provider)),
       earlier: widget.earlier,
       earlierModel: widget.earlierModel,
       models: models,
@@ -615,6 +686,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       pending: _pending,
       onPending: (action, m) => unawaited(_pendingAction(action, m)),
     );
+
+  /// The quiet line on top of a chat that did not start by hand: where
+  /// it was branched from, or which scheduled task made it.
+  Widget? _header(Bot bot) {
+    if (session.scheduledBy.isNotEmpty && ref.watch(level3Provider)) {
+      return ScheduledLine(name: _scheduleName, onOpen: () => openSchedules(context, bot: bot));
+    }
+    if (_forkedFrom.isEmpty || _branchName == '') return null;
+    return BranchedLine(
+        name: _branchName ?? '', onOpen: _branchName == null ? null : () => _openOther(_forkedFrom, drawer: false));
+  }
 
   Widget _composer() => Composer(
       controller: composer,
@@ -646,6 +728,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final model = findModel(models, _modelId);
     final name = session.transcript.name;
     final context_ = contextSize(session.transcript.contextTokens, model?.contextWindow ?? 0);
+    // On a narrow screen (a small phone, a large display size) four
+    // buttons leave the bot's name a few letters: the model and the new
+    // chat then move into the menu.
+    final narrow = MediaQuery.sizeOf(context).width < narrowChatBar;
     return AppBar(
       bottom: context_.isEmpty ? null : ContextLine(context_),
       titleSpacing: 0,
@@ -661,37 +747,51 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         ),
       ]),
       actions: [
-        IconButton(tooltip: 'Model: ${model?.label ?? _modelId}', icon: const Icon(Icons.tune), onPressed: _pickModel),
-        IconButton(tooltip: 'New chat', icon: const Icon(Icons.add_comment_outlined), onPressed: _newChat),
+        if (!narrow)
+          IconButton(tooltip: 'Model: ${model?.label ?? _modelId}', icon: const Icon(Icons.tune), onPressed: _pickModel),
+        if (!narrow) IconButton(tooltip: 'New chat', icon: const Icon(Icons.add_comment_outlined), onPressed: _newChat),
         Builder(
           builder: (context) => IconButton(
               tooltip: 'Chats', icon: const Icon(Icons.forum_outlined), onPressed: Scaffold.of(context).openEndDrawer),
         ),
-        PopupMenuButton<String>(
-          tooltip: 'More',
-          onSelected: (v) => switch (v) {
-            'memory' => openMemory(context, bot),
-            'clear' => unawaited(_clear()),
-            'thinking' => unawaited(_pickThinking()),
-            'export' => unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!)),
-            'share' => _shareChat(),
-            _ => openBotEditor(context, bot: bot),
-          },
-          itemBuilder: (_) => [
-            PopupMenuItem(value: 'clear', enabled: session.chatId != null, child: const Text('Clear conversation')),
-            const PopupMenuItem(value: 'thinking', child: Text('Thinking level')),
-            if (session.chatId != null && ref.read(level2Provider))
-              const PopupMenuItem(value: 'export', child: Text('Export as Markdown')),
-            if (session.chatId != null && ref.read(sharesProvider))
-              const PopupMenuItem(value: 'share', child: Text('Share chat as link…')),
-            const PopupMenuItem(value: 'memory', child: Text('Memory')),
-            const PopupMenuItem(value: 'edit', child: Text('Edit bot')),
-          ],
-        ),
+        _menu(bot, narrow: narrow, model: model?.label ?? _modelId),
       ],
     );
   }
+
+  /// The chat's menu; with [narrow] also what the bar has no room for.
+  Widget _menu(Bot bot, {required bool narrow, required String model}) => PopupMenuButton<String>(
+        tooltip: 'More',
+        onSelected: (v) => switch (v) {
+          'model' => unawaited(_pickModel()),
+          'new' => _newChat(),
+          'memory' => openMemory(context, bot),
+          'clear' => unawaited(_clear()),
+          'thinking' => unawaited(_pickThinking()),
+          'export' => unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!)),
+          'share' => _shareChat(),
+          'schedules' => openSchedules(context, bot: bot),
+          _ => openBotEditor(context, bot: bot),
+        },
+        itemBuilder: (_) => [
+          if (narrow) const PopupMenuItem(value: 'new', child: Text('New chat')),
+          if (narrow) PopupMenuItem(value: 'model', child: Text('Model: $model')),
+          PopupMenuItem(value: 'clear', enabled: session.chatId != null, child: const Text('Clear conversation')),
+          const PopupMenuItem(value: 'thinking', child: Text('Thinking level')),
+          if (session.chatId != null && ref.read(level2Provider))
+            const PopupMenuItem(value: 'export', child: Text('Export as Markdown')),
+          if (session.chatId != null && ref.read(sharesProvider))
+            const PopupMenuItem(value: 'share', child: Text('Share chat as link…')),
+          const PopupMenuItem(value: 'memory', child: Text('Memory')),
+          if (ref.read(level3Provider)) const PopupMenuItem(value: 'schedules', child: Text('Scheduled tasks')),
+          const PopupMenuItem(value: 'edit', child: Text('Edit bot')),
+        ],
+      );
 }
+
+/// Below this width the chat's bar keeps only "Chats" and the menu
+/// beside the bot's name.
+const narrowChatBar = 360.0;
 
 /// A thin line under the app bar: how full the chat's context is, after
 /// each answer ("Context 12.3k / 128k (10%)"). Its own line, since the

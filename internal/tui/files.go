@@ -16,6 +16,8 @@ import (
 // read-only, as the web UI's file page. Enter opens a directory or
 // shows a file in $EDITOR (a temporary copy: changes are not sent
 // back); Ctrl-S downloads it into the directory the client runs in.
+// (/view, for the files an answer wrote, renders Markdown here and
+// has the editor one key away: filechips.go.)
 
 // openFiles lists a directory of the agent's home; "" is the open
 // bot's own directory.
@@ -95,7 +97,8 @@ func (m *Model) fetchFile(file string, then func(file string, data []byte) tea.C
 
 // viewFile shows a file in the editor. What the bot wrote may hold
 // escape sequences; an editor shows them as text, where printing the
-// file would let them drive the terminal.
+// file would let them drive the terminal. The copy is thrown away:
+// changes are not sent back.
 func (m *Model) viewFile(file string, data []byte) tea.Cmd {
 	f, err := os.CreateTemp("", "assistants-*-"+path.Base(file))
 	if err != nil {

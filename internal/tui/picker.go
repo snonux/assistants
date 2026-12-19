@@ -41,6 +41,9 @@ type picker struct {
 	// what is too long for a row and must be read whole (a share's
 	// link). It is wrapped, never cut.
 	detail func(it pickItem) string
+	// rows, when set, is how many rows show at once instead of
+	// maxPickRows: a form is seen whole, its last rows are actions.
+	rows int
 }
 
 const maxPickRows = 10
@@ -130,8 +133,12 @@ func (m *Model) pickerLines() []string {
 	lines := []string{head}
 	list := p.visible()
 	sel := min(p.sel, max(0, len(list)-1))
-	start := min(max(0, sel-maxPickRows+1), max(0, len(list)-maxPickRows))
-	for i := start; i < len(list) && i < start+maxPickRows; i++ {
+	rows := maxPickRows
+	if p.rows > 0 {
+		rows = p.rows
+	}
+	start := min(max(0, sel-rows+1), max(0, len(list)-rows))
+	for i := start; i < len(list) && i < start+rows; i++ {
 		lines = append(lines, truncate(m.pickRow(list[i], i == sel), m.mainWidth()))
 	}
 	if len(list) == 0 {
@@ -143,7 +150,11 @@ func (m *Model) pickerLines() []string {
 		}
 	}
 	if p.hint != "" {
-		lines = append(lines, m.st.dim.Render(truncate(p.hint, m.mainWidth())))
+		// Wrapped, not cut: on a narrow screen the last keys of a list
+		// (and Esc) were the ones that fell off.
+		for _, row := range wrapHanging(p.hint, max(20, m.mainWidth()-1)) {
+			lines = append(lines, m.st.dim.Render(row))
+		}
 	}
 	return lines
 }
@@ -176,11 +187,18 @@ type asker struct {
 	title, hint string
 	input       textinput.Model
 	onSubmit    func(text string) tea.Cmd
+	// onEditor, when set, is Ctrl-E: the text so far goes to $EDITOR,
+	// for what needs more than a line (a scheduled task's prompt).
+	onEditor func(text string) tea.Cmd
+	// note, when set, is why the last answer was not taken (a rule
+	// that cannot be read): shown with the question, where the eye is.
+	note string
 }
 
 // openAsk asks for one line. secret hides what is typed.
 func (m *Model) openAsk(title, hint, prefill string, secret bool, onSubmit func(string) tea.Cmd) {
 	in := newInput("")
+	in.Width = max(in.Width, m.mainWidth()-4) // a prompt or a rule is longer than a name
 	in.SetValue(prefill)
 	in.CursorEnd()
 	if secret {
@@ -200,6 +218,13 @@ func (m *Model) askKey(msg tea.KeyMsg) tea.Cmd {
 		text := a.input.Value()
 		m.closeOverlay()
 		return a.onSubmit(text)
+	case "ctrl+e":
+		if a.onEditor != nil {
+			text := a.input.Value()
+			m.closeOverlay()
+			return a.onEditor(text)
+		}
+		return nil
 	}
 	var cmd tea.Cmd
 	a.input, cmd = a.input.Update(msg)
@@ -207,12 +232,23 @@ func (m *Model) askKey(msg tea.KeyMsg) tea.Cmd {
 }
 
 func (m *Model) askLines() []string {
-	lines := []string{m.st.accent.Render(m.ask.title), m.ask.input.View()}
+	lines := []string{m.st.accent.Render(m.ask.title)}
+	if m.ask.note != "" {
+		for _, row := range wrapHanging(m.ask.note, max(20, m.mainWidth()-1)) {
+			lines = append(lines, m.st.errText.Render(row))
+		}
+	}
+	lines = append(lines, m.ask.input.View())
 	hint := "Enter confirms, Esc cancels"
 	if m.ask.hint != "" {
 		hint = m.ask.hint + " · " + hint
 	}
-	return append(lines, m.st.dim.Render(truncate(hint, m.mainWidth())))
+	// Wrapped, not cut: the hint of a rule is its examples, and the
+	// keys come after them.
+	for _, row := range wrapHanging(hint, max(20, m.mainWidth()-1)) {
+		lines = append(lines, m.st.dim.Render(row))
+	}
+	return lines
 }
 
 // confirmer is a yes/no question; y (or Enter) runs onYes, any other

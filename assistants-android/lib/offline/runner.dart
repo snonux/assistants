@@ -19,6 +19,7 @@ class QueueRunner {
     required this.api,
     required this.jobs,
     required this.setting,
+    this.notify = _never,
     this.lock,
     this.foreground = _always,
   }) {
@@ -30,6 +31,7 @@ class QueueRunner {
   }
 
   static bool _always() => true;
+  static BackgroundRetry _never() => BackgroundRetry.off;
 
   final PendingQueue queue;
 
@@ -37,6 +39,10 @@ class QueueRunner {
   final ApiClient? Function() api;
   final BackgroundJobs jobs;
   final BackgroundRetry Function() setting;
+
+  /// "Check for new answers in the background", as it applies: the
+  /// same job does that, whether or not anything is queued.
+  final BackgroundRetry Function() notify;
 
   /// Shared with the background worker; null in tests.
   final Future<QueueLock> Function()? lock;
@@ -47,8 +53,7 @@ class QueueRunner {
   int _known = -1;
   bool _disposed = false;
 
-  /// The queue changed: the background job exists while something
-  /// waits, and a message that was just queued starts the clock.
+  /// The queue changed: the background job follows what waits, and a message that was just queued starts the clock.
   void _queueChanged() {
     final waiting = queue.waiting;
     if (waiting == _known) return;
@@ -64,8 +69,8 @@ class QueueRunner {
     }
   }
 
-  /// After a change of the setting, too.
-  Future<void> syncJob() => jobs.sync(wanted: queue.waiting > 0, setting: setting());
+  /// After a change of either setting, too.
+  Future<void> syncJob() => jobs.sync(wanted: queue.waiting > 0, setting: setting(), notify: notify());
 
   void _schedule() {
     _timer?.cancel();

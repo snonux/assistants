@@ -1,0 +1,140 @@
+// Scheduled tasks, as far as they are logic: the rule builder's form
+// and the rule it stands for, clock times in the server's zone, and
+// the words of the list. Without a DOM, so that node can test it; the
+// page is schedpage.ts. The contract is "Schedules" in docs/API.md.
+
+import type { Rule, Schedule, ScheduleFields } from "./api.js";
+
+// The days of a "weekdays" rule, in the server's spelling, with the
+// labels of their chips.
+export const DAYS: [string, string][] = [["mon", "Mon"], ["tue", "Tue"], ["wed", "Wed"], ["thu", "Thu"], ["fri", "Fri"], ["sat", "Sat"], ["sun", "Sun"]];
+export const WORKDAYS = ["mon", "tue", "wed", "thu", "fri"];
+
+// The kinds of rule, as the builder names them.
+export const KINDS: [string, string][] = [["daily", "Daily at"], ["weekdays", "Weekdays at"], ["hours", "Every N hours"], ["once", "Once at"]];
+
+export const DEFAULT_KEEP = 30;
+
+// RuleForm is what the rule builder holds: every control's value,
+// whichever kind is chosen, so that switching the kind loses nothing.
+export interface RuleForm {
+	kind: string;
+	time: string; // "07:30"
+	days: string[];
+	hours: number;
+	at: string; // "2026-12-24T18:00", a clock time of the server's zone
+}
+
+// wallClock is a moment as the clock of a zone shows it, in the form a
+// datetime-local input takes: "2026-12-24T18:00". The server's zone is
+// not the browser's, so the Date's own getters would be wrong. For a
+// zone this browser does not know, the text's own figures are kept.
+export function wallClock(iso: string, zone: string): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return "";
+	try {
+		const parts = new Intl.DateTimeFormat("en-CA", { timeZone: zone || undefined, hourCycle: "h23", year: "numeric", month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" }).formatToParts(d);
+		const p = (type: string) => parts.find((x) => x.type === type)?.value ?? "";
+		return `${p("year")}-${p("month")}-${p("day")}T${p("hour")}:${p("minute")}`;
+	} catch {
+		return iso.slice(0, 16);
+	}
+}
+
+// whenText writes a moment for the list, in the server's zone: "Sat 20
+// Dec, 07:30". The zone itself is named once, by the page.
+export function whenText(iso: string, zone: string, locale?: string): string {
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return "";
+	const form: Intl.DateTimeFormatOptions = { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
+	try {
+		return d.toLocaleString(locale, { ...form, timeZone: zone || undefined });
+	} catch {
+		return d.toLocaleString(locale, form); // an unknown zone: the browser's own
+	}
+}
+
+// formOf fills the builder from a rule (none: a new task, daily at 08:00).
+export function formOf(rule: Rule | undefined, zone: string): RuleForm {
+	const known = KINDS.some(([k]) => k === rule?.kind);
+	return {
+		kind: known ? rule!.kind : "daily",
+		time: rule?.time || "08:00",
+		days: rule?.days?.length ? [...rule.days] : [...WORKDAYS],
+		hours: rule?.hours && rule.hours > 0 ? rule.hours : 6,
+		at: rule?.at ? wallClock(rule.at, zone) : "",
+	};
+}
+
+// ruleOf is the rule a form stands for: the fields of its kind only.
+// A "once" time goes out without a zone, which the server reads as a
+// clock time of its own zone: what the person typed is what is meant.
+export function ruleOf(form: RuleForm): Rule {
+	switch (form.kind) {
+		case "weekdays":
+			return { kind: "weekdays", time: form.time, days: DAYS.map(([d]) => d).filter((d) => form.days.includes(d)) };
+		case "hours":
+			return { kind: "hours", hours: Math.round(form.hours) };
+		case "once":
+			return { kind: "once", at: form.at };
+	}
+	return { kind: "daily", time: form.time };
+}
+
+// ruleProblem says what the builder can see is missing, or "". What
+// else may be wrong with a rule the server says, in its own sentence.
+export function ruleProblem(form: RuleForm): string {
+	if ((form.kind === "daily" || form.kind === "weekdays") && !form.time) return "Choose a time.";
+	if (form.kind === "weekdays" && !form.days.length) return "Choose at least one day.";
+	if (form.kind === "hours" && !(form.hours >= 1)) return "Choose a number of hours, 1 or more.";
+	if (form.kind === "once" && !form.at) return "Choose a date and a time.";
+	return "";
+}
+
+// sameRule: does the form still say what the stored rule says? A rule
+// that is sent again plans the schedule anew and forgets its failures,
+// so an edit of the title must not send one.
+export function sameRule(rule: Rule, form: RuleForm, zone: string): boolean {
+	const now = ruleOf(form), was = ruleOf(formOf(rule, zone));
+	return rule.kind === now.kind && JSON.stringify(was) === JSON.stringify(now);
+}
+
+// changedFields is the body of a PUT: only what the editor changed.
+export function changedFields(old: Schedule, now: { title: string; prompt: string; form: RuleForm; keep: number; enabled: boolean }, zone: string): ScheduleFields {
+	const out: ScheduleFields = {};
+	if (now.title !== (old.title ?? "")) out.title = now.title;
+	if (now.prompt !== old.prompt) out.prompt = now.prompt;
+	if (!sameRule(old.rule, now.form, zone)) out.rule = ruleOf(now.form);
+	if (now.keep !== old.keep) out.keep = now.keep;
+	if (now.enabled !== old.enabled) out.enabled = now.enabled;
+	return out;
+}
+
+// scheduleName is what a task is called in a list and in the line of
+// its chats: its title, or the start of its prompt.
+export function scheduleName(s: { title?: string; prompt: string }): string {
+	const title = s.title?.trim();
+	if (title) return title;
+	const line = s.prompt.trim().split("\n")[0] ?? "";
+	return line.length > 60 ? `${line.slice(0, 60)}…` : line || "Task";
+}
+
+// disabledReason says why the server switched a task off, or "".
+export function disabledReason(by: string | undefined): string {
+	if (by === "failures") return "Switched off after three failures";
+	if (by === "done") return "Done";
+	return "";
+}
+
+const STATUS: Record<string, string> = { ok: "worked", failed: "failed", timeout: "timed out", skipped: "skipped" };
+
+// lastRunText: "Last run Fri 19 Dec, 07:30: worked". Why a run did not
+// work is the server's sentence (last_run.error), shown beside this.
+export function lastRunText(run: { at: string; status: string }, zone: string, locale?: string): string {
+	return `Last run ${whenText(run.at, zone, locale)}: ${STATUS[run.status] ?? run.status}`;
+}
+
+// nextRunText: "Next run Sat 20 Dec, 07:30 (Europe/Sofia)".
+export function nextRunText(iso: string, zone: string, locale?: string): string {
+	return `Next run ${whenText(iso, zone, locale)}${zone ? ` (${zone})` : ""}`;
+}

@@ -82,6 +82,15 @@ class SettingsStore {
   String? backgroundRetry() => _prefs.getString('queue_background');
   Future<void> setBackgroundRetry(String name) => _prefs.setString('queue_background', name);
 
+  /// "Check for new answers in the background": the chosen interval's
+  /// name, null while nothing was chosen (lib/notify/answers.dart).
+  String? notifyEvery() => _prefs.getString('notify_check');
+  Future<void> setNotifyEvery(String name) => _prefs.setString('notify_check', name);
+
+  /// "Show message text in notifications"; off unless switched on.
+  bool notifyText() => _prefs.getBool('notify_text') ?? false;
+  Future<void> setNotifyText(bool on) => _prefs.setBool('notify_text', on);
+
   /// The bot list as the server last sent it, so that the home screen
   /// has something to show when the app starts without a connection.
   String botsCache() => _prefs.getString('bots_cache') ?? '';

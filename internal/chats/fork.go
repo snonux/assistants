@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -20,8 +22,9 @@ type Branch struct {
 	Attachments []sessions.Attachment
 }
 
-// branchSuffix marks a branch's name.
-const branchSuffix = " (branch)"
+// branchRE finds the mark of a branch at the end of a name: " (branch)"
+// or " (branch 3)".
+var branchRE = regexp.MustCompile(` \(branch(?: (\d{1,6}))?\)$`)
 
 // Fork branches a chat at one of its user messages: a new chat with
 // the history before that message. The chat itself is not touched.
@@ -116,10 +119,17 @@ func branchName(sess *sessions.Session) string {
 	if name == "" {
 		name = Title(sess.Preview)
 	}
-	if strings.HasSuffix(name, branchSuffix) {
-		return name // a branch of a branch: one mark says it
+	m := branchRE.FindStringSubmatch(name)
+	if m == nil {
+		return name + " (branch)"
 	}
-	return name + branchSuffix
+	// A branch of a branch counts up, "X (branch 2)", instead of
+	// repeating the mark or leaving two chats with one name.
+	n := 1
+	if m[1] != "" {
+		n, _ = strconv.Atoi(m[1])
+	}
+	return fmt.Sprintf("%s (branch %d)", strings.TrimSuffix(name, m[0]), n+1)
 }
 
 // draftBranch makes a chat without a file, as Create does, that will
@@ -142,7 +152,7 @@ var forkWait = 15 * time.Second
 // forkFile runs pi's fork on a helper process and returns the id of the
 // session it made.
 func (m *Manager) forkFile(ctx context.Context, bot *bots.Bot, sess *sessions.Session, entryID, name string) (string, error) {
-	sp := profileSpawn(bot)
+	sp := m.profileSpawn(bot)
 	sp.SessionFile = sess.File
 	// The session's own model and thinking level, so that starting the
 	// helper is no change pi would record in the origin's file.

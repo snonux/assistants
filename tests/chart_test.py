@@ -150,6 +150,32 @@ class Chart(unittest.TestCase):
         # None of it is the agent container's business.
         self.assertNotIn('ASSISTANTS_', yaml.safe_dump(agent.get('env', [])))
 
+    def test_images_schedules_and_research(self):
+        def env(*sets):
+            _, c = containers(render(*sets))
+            return {e['name']: e.get('value') for e in c['server']['env']}, c['agent']
+        # By default: pictures with the built-in model and a daily cap,
+        # schedules in UTC, 25 sources for deep research.
+        server, agent = env()
+        self.assertEqual(server['ASSISTANTS_IMAGE_MODEL'], 'google/gemini-3.1-flash-lite-image')
+        self.assertEqual(server['ASSISTANTS_MAX_IMAGES'], '20')
+        self.assertEqual(server['ASSISTANTS_SCHEDULE_TIMEOUT_MINUTES'], '15')
+        self.assertEqual(server['ASSISTANTS_RESEARCH_SOURCES'], '25')
+        self.assertNotIn('ASSISTANTS_TZ', server)
+        # An empty model switches pictures off (the server reads an
+        # unset variable as its default, so "off" is said).
+        server, agent = env('images.model=', 'images.maxPerDay=3', 'timezone=Europe/Sofia',
+                            'schedules.timeoutMinutes=5', 'research.maxSources=6')
+        self.assertEqual(server['ASSISTANTS_IMAGE_MODEL'], 'off')
+        self.assertEqual(server['ASSISTANTS_MAX_IMAGES'], '3')
+        self.assertEqual(server['ASSISTANTS_TZ'], 'Europe/Sofia')
+        self.assertEqual(server['ASSISTANTS_SCHEDULE_TIMEOUT_MINUTES'], '5')
+        self.assertEqual(server['ASSISTANTS_RESEARCH_SOURCES'], '6')
+        # The agent container gets the zone for the bots' clock, and
+        # none of the server's settings: what a bot is offered reaches
+        # it through the runner, per pi process.
+        self.assertEqual(agent['env'], [{'name': 'TZ', 'value': 'Europe/Sofia'}])
+
     def test_digest_wins_over_tag(self):
         _, c = containers(render('image.digest=sha256:abc'))
         self.assertEqual(c['server']['image'], 'assistants@sha256:abc')

@@ -12,7 +12,7 @@ import '../file_viewer.dart';
 import 'markdown_view.dart';
 
 /// One answer: the tool line and the thinking, both folded, the
-/// pictures its tools made, then the text, the memory and source chips,
+/// pictures its tools made, then the text, the memory, source and file chips,
 /// and a quiet line with the model that wrote it, its speed and the
 /// speaker button.
 class AnswerTile extends ConsumerWidget {
@@ -38,7 +38,7 @@ class AnswerTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final a = answer;
-    final chips = _chips();
+    final chips = [..._chips(), if (ref.watch(level3Provider)) ..._fileChips(context, ref)];
     final images = [for (final row in a.tools) ...row.images];
     // Only with an engine on the phone, and for an answer with words.
     final speaker = readKey != null && a.text.trim().isNotEmpty && (ref.watch(ttsAvailableProvider).value ?? false);
@@ -71,6 +71,21 @@ class AnswerTile extends ConsumerWidget {
       ),
     );
   }
+
+  /// One chip per file the answer's tools wrote for the person
+  /// (`details.files`: a report, a draft), once the answer is complete.
+  /// A tap opens it in the file viewer, which renders Markdown.
+  List<Widget> _fileChips(BuildContext context, WidgetRef ref) => [
+        if (!answer.live)
+          for (final f in answer.files)
+            ActionChip(
+              avatar: const Icon(Icons.description_outlined, size: 16),
+              label: Text(f.name),
+              tooltip: 'Open ${f.name}',
+              onPressed: () => unawaited(
+                  openServerFile(context, ref, path: ApiClient.filesPath, query: {'path': f.path}, name: f.name)),
+            ),
+      ];
 
   /// What the answer left behind and where it read: one chip per memory
   /// file written and, once the answer is complete, per page read.

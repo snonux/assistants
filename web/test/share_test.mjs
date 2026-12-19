@@ -85,5 +85,5 @@ test("the share page's shell loads only its own scripts and styles", () => {
 		assert.ok(!/localStorage|sessionStorage|api\.js|same-origin/.test(src), file);
 	};
 	walk("share.js");
-	assert.deepEqual([...seen].sort(), ["dom.js", "md.js", "share.js", "sharepage.js", "speech.js", "svg.js"]);
+	assert.deepEqual([...seen].sort(), ["dom.js", "lightbox.js", "md.js", "share.js", "sharepage.js", "speech.js", "svg.js"]);
 });

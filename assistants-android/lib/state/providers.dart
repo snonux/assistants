@@ -14,11 +14,13 @@ import '../models/json.dart';
 import '../models/server_info.dart';
 import '../net/api.dart';
 import '../net/transport.dart';
+import '../notify/answers.dart';
 import '../offline/background.dart';
 import '../offline/queue.dart';
 import '../offline/runner.dart';
 import '../platform/image_prep.dart';
 import '../platform/network_watch.dart';
+import '../platform/notification_gate.dart';
 import '../platform/pickers.dart';
 import '../platform/share_intake.dart';
 import '../platform/speech.dart';
@@ -77,6 +79,13 @@ final readerProvider = Provider<Reader>((ref) {
 /// pictures of tools); false until it has said so.
 final level2Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level2 ?? false);
 
+/// The server has what API level 3 added (scheduled tasks, generated
+/// pictures, /deepresearch, the files a bot wrote).
+final level3Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level3 ?? false);
+
+/// The server can make pictures (level 3 and `images.enabled`).
+final picturesProvider = Provider<bool>((ref) => ref.watch(infoProvider).value?.canMakePictures ?? false);
+
 /// Share links are on at the server.
 final sharesProvider = Provider<bool>((ref) => ref.watch(infoProvider).value?.shares ?? false);
 
@@ -92,9 +101,84 @@ final networkWatchProvider = Provider<NetworkWatch>((ref) => const NoNetworkWatc
 /// [ChangeNotifier] the banner and the bubbles listen to.
 final queueProvider = Provider<PendingQueue>((ref) {
   final queue = PendingQueue(PrefsQueueStore(ref.watch(storeProvider).prefs), ref.watch(queueFilesProvider));
+  // What a chat was still sending when the app last died waits now: no
+  // screen of this start holds it.
+  unawaited(queue.adopt());
   ref.onDispose(queue.dispose);
   return queue;
 });
+
+/// Android's notifications, and the activity's side of them (the
+/// permission, a tapped notification). main() puts the real ones here.
+final notePlatformProvider = Provider<NotePlatform>((ref) => const NoNotes());
+final notificationGateProvider = Provider<NotificationGate>((ref) => const NoNotificationGate());
+
+/// What was notified and what is on screen of it (lib/notify).
+final answerNotifierProvider = Provider<AnswerNotifier>(
+    (ref) => AnswerNotifier(ref.watch(storeProvider).prefs, ref.watch(notePlatformProvider)));
+
+/// "Check for new answers in the background" and "Show message text in
+/// notifications", with whether the app may notify at all.
+class NotifySettings {
+  const NotifySettings({this.stored, this.allowed = false, this.showText = false});
+
+  /// The chosen interval's name; null: nothing chosen yet.
+  final String? stored;
+
+  /// Notifications are permitted (asked from the system at start and
+  /// whenever the app returns to the front).
+  final bool allowed;
+  final bool showText;
+
+  /// The interval that applies ([effectiveNotify]).
+  BackgroundRetry get every => effectiveNotify(stored, allowed: allowed);
+
+  NotifySettings copyWith({String? stored, bool? allowed, bool? showText}) => NotifySettings(
+      stored: stored ?? this.stored, allowed: allowed ?? this.allowed, showText: showText ?? this.showText);
+}
+
+class NotifySettingsNotifier extends Notifier<NotifySettings> {
+  @override
+  NotifySettings build() {
+    final store = ref.read(storeProvider);
+    unawaited(refresh());
+    // The person may have changed the permission in the system's settings.
+    ref.listen(foregroundProvider, (_, front) {
+      if (front) unawaited(refresh());
+    });
+    return NotifySettings(stored: store.notifyEvery(), showText: store.notifyText());
+  }
+
+  /// Asks the system whether the app may notify.
+  Future<void> refresh() async {
+    final allowed = await ref.read(notePlatformProvider).allowed();
+    if (ref.mounted && allowed != state.allowed) state = state.copyWith(allowed: allowed);
+  }
+
+  /// Chooses an interval. Switching it on asks for the permission
+  /// first (Android 13 and later): false when the person refused, and
+  /// the setting is Off then.
+  Future<bool> setEvery(BackgroundRetry value) async {
+    final store = ref.read(storeProvider);
+    var granted = true;
+    if (value != BackgroundRetry.off && !state.allowed) {
+      granted = await ref.read(notificationGateProvider).request();
+      if (!ref.mounted) return granted;
+    }
+    final chosen = granted ? value : BackgroundRetry.off;
+    await store.setNotifyEvery(chosen.name);
+    state = state.copyWith(stored: chosen.name, allowed: granted ? (value != BackgroundRetry.off || state.allowed) : false);
+    if (chosen == BackgroundRetry.off) await ref.read(answerNotifierProvider).reset();
+    return granted;
+  }
+
+  Future<void> setShowText(bool on) async {
+    await ref.read(storeProvider).setNotifyText(on);
+    state = state.copyWith(showText: on);
+  }
+}
+
+final notifySettingsProvider = NotifierProvider<NotifySettingsNotifier, NotifySettings>(NotifySettingsNotifier.new);
 
 /// "Retry queued messages in the background": hourly unless chosen
 /// otherwise; stored on the phone.
@@ -119,9 +203,14 @@ final queueRunnerProvider = Provider<QueueRunner>((ref) {
     api: () => ref.read(apiProvider),
     jobs: ref.watch(backgroundJobsProvider),
     setting: () => ref.read(backgroundRetryProvider),
+    notify: () => ref.read(notifySettingsProvider).every,
     lock: ref.watch(queueLockProvider),
     foreground: () => ref.read(foregroundProvider),
   );
+  // The job follows "Check for new answers" as well.
+  ref.listen(notifySettingsProvider, (before, now) {
+    if (before?.every != now.every) unawaited(runner.syncJob());
+  });
   // Back in front (the background job may have sent things meanwhile),
   // or a network came: try at once.
   ref.listen(foregroundProvider, (_, front) {
@@ -147,6 +236,8 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   Future<void> forget() async {
     // The queued messages were for that server's chats.
     await ref.read(queueProvider).clear();
+    // And so were the notifications and what was remembered of them.
+    await ref.read(answerNotifierProvider).reset();
     await ref.read(storeProvider).forget();
     state = null;
   }

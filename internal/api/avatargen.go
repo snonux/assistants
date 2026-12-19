@@ -1,0 +1,186 @@
+package api
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"errors"
+	"net/http"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/snonux/assistants/internal/bots"
+	"github.com/snonux/assistants/internal/llmproxy"
+)
+
+// A profile picture from a prompt. The owner asks, so the bot's own
+// "images" switch does not matter here; the picture is made on the
+// same path as the bots' (one model, one daily cap) and shown as a
+// preview first. Nothing is stored until the owner takes one.
+
+// Pictures makes pictures from prompts; the model proxy in production.
+type Pictures interface {
+	GenerateImage(ctx context.Context, prompt, aspect string) (data []byte, mime string, err error)
+	Images() llmproxy.ImageInfo
+}
+
+const (
+	// previewTTL is how long a generated avatar waits to be taken.
+	previewTTL = 15 * time.Minute
+	// maxPreviews bounds them, over all bots: "try again" a few times.
+	maxPreviews = 8
+)
+
+// preview is one generated avatar, already in the form it would be
+// stored in.
+type preview struct {
+	id, bot string
+	png     []byte
+	made    time.Time
+}
+
+// previews are kept in memory: they are worth nothing after a restart.
+type previews struct {
+	mu   sync.Mutex
+	list []preview // oldest first
+}
+
+// add keeps a preview and returns its id. Old ones, and the oldest over
+// the bound, go.
+func (p *previews) add(bot string, png []byte) string {
+	var b [16]byte
+	_, _ = rand.Read(b[:])
+	id := hex.EncodeToString(b[:])
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pruneLocked()
+	p.list = append(p.list, preview{id: id, bot: bot, png: png, made: time.Now()})
+	if len(p.list) > maxPreviews {
+		p.list = append([]preview(nil), p.list[len(p.list)-maxPreviews:]...)
+	}
+	return id
+}
+
+func (p *previews) pruneLocked() {
+	kept := p.list[:0]
+	for _, v := range p.list {
+		if time.Since(v.made) < previewTTL {
+			kept = append(kept, v)
+		}
+	}
+	p.list = kept
+}
+
+// get returns a preview of the bot, or nil.
+func (p *previews) get(bot, id string) []byte {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.pruneLocked()
+	for _, v := range p.list {
+		if v.id == id && v.bot == bot {
+			return v.png
+		}
+	}
+	return nil
+}
+
+func (s *Server) avatarGenRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/bots/{bot}/avatar/prompt", s.avatarPrompt)
+	mux.HandleFunc("POST /api/bots/{bot}/avatar/generate", s.generateAvatar)
+	mux.HandleFunc("GET /api/bots/{bot}/avatar/preview/{id}", s.avatarPreview)
+	mux.HandleFunc("POST /api/bots/{bot}/avatar/use", s.useAvatar)
+}
+
+// suggestedAvatarPrompt words a prompt for a bot's picture from its
+// name and the start of its persona. A fixed sentence, no model call:
+// the owner reads and changes it before anything is generated.
+func suggestedAvatarPrompt(b *bots.Bot) string {
+	prompt := `A profile picture for a personal assistant called "` + b.Name + `".`
+	if persona := clean(b.Persona, 400); persona != "" {
+		prompt += " Its character: " + strings.TrimRight(persona, ".") + "."
+	}
+	return prompt + " A friendly portrait or emblem, one subject in the centre, simple background, soft colours, no text or letters."
+}
+
+func (s *Server) avatarPrompt(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Bots.Get(r.PathValue("bot"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	writeJSON(w, map[string]string{"prompt": suggestedAvatarPrompt(b)})
+}
+
+// failImage answers an error of picture generation with its own code
+// and status, so a client can tell a spent cap from a refused prompt.
+func failImage(w http.ResponseWriter, err error) {
+	var ie *llmproxy.ImageError
+	if errors.As(err, &ie) {
+		failCode(w, ie.Status, ie.Code, ie.Message)
+		return
+	}
+	fail(w, http.StatusBadGateway, err)
+}
+
+func (s *Server) generateAvatar(w http.ResponseWriter, r *http.Request) {
+	b, err := s.Bots.Get(r.PathValue("bot"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	var body struct {
+		Prompt string `json:"prompt"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	if s.Pictures == nil || !s.Pictures.Images().Enabled {
+		failCode(w, http.StatusForbidden, "images_off", "Picture generation is switched off on this server.")
+		return
+	}
+	picture, _, err := s.Pictures.GenerateImage(r.Context(), body.Prompt, "square")
+	if err != nil {
+		failImage(w, err)
+		return
+	}
+	avatar, err := bots.AvatarPNG(picture)
+	if err != nil {
+		fail(w, http.StatusBadGateway, err)
+		return
+	}
+	writeJSON(w, map[string]string{"preview": s.previews.add(b.ID, avatar), "mime": "image/png"})
+}
+
+func (s *Server) avatarPreview(w http.ResponseWriter, r *http.Request) {
+	png := s.previews.get(r.PathValue("bot"), r.PathValue("id"))
+	if png == nil {
+		fail(w, http.StatusNotFound, bots.ErrNotFound)
+		return
+	}
+	w.Header().Set("Content-Type", "image/png")
+	w.Header().Set("Cache-Control", "private, max-age=900")
+	_, _ = w.Write(png)
+}
+
+// useAvatar stores a preview as the bot's avatar, through the path an
+// uploaded picture takes.
+func (s *Server) useAvatar(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Preview string `json:"preview"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	png := s.previews.get(r.PathValue("bot"), body.Preview)
+	if png == nil {
+		failCode(w, http.StatusNotFound, "not_found", "This preview is gone (they are kept for 15 minutes). Generate the picture again.")
+		return
+	}
+	b, err := s.Bots.SetAvatar(r.PathValue("bot"), png)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, b)
+}

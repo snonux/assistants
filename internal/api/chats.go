@@ -5,7 +5,6 @@ import (
 	"errors"
 	"io/fs"
 	"net/http"
-	"path"
 	"sort"
 	"strings"
 	"time"
@@ -174,26 +173,17 @@ func (s *Server) putThinking(w http.ResponseWriter, r *http.Request) {
 // trashDir is where a bot's deleted chats go, in the agent's home.
 func trashDir(botID string) string { return "trash/chats/" + botID }
 
-// deleteChat moves the session file to the home's trash. It keeps its
-// file name there, which is what restoreChat needs to put it back.
+// deleteChat moves the chat to the trash (see trashChat).
 func (s *Server) deleteChat(w http.ResponseWriter, r *http.Request) {
 	botID, chatID := r.PathValue("bot"), r.PathValue("chat")
 	if _, err := s.Chats.Open(botID, chatID); err != nil {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
-	s.Chats.Close(chatID)
-	file, err := s.Sessions.Find(botID, chatID)
-	if err == nil {
-		err = s.Home.Rename(file, trashDir(botID)+"/"+path.Base(file))
-	} else if errors.Is(err, sessions.ErrNotFound) {
-		err = nil // it never got a file
-	}
-	if err != nil {
+	if err := s.trashChat(botID, chatID); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	s.dropMarks(chatID)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

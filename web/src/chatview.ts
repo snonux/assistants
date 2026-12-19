@@ -9,7 +9,8 @@ import { LiveReader, speaker } from "./speak.js";
 import { ChatStream, type Dialog, type StreamEvents } from "./stream.js";
 import { sidebarToggle } from "./settings.js";
 // The words of a chat are in texts.ts: the other clients copy them.
-import { ASK_AGAIN, branchedFrom, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NO_ANSWER, PRINT_CHAT, readingConversation, RECONNECTING, SIM_HINT, switchChoices, switchTitle, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
+import { scheduleName } from "./schedules.js";
+import { ASK_AGAIN, branchedFrom, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NO_ANSWER, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
 import { answerText, carryOver, contextText, modelLabel, sameItem, Transcript, type Item } from "./transcript.js";
 import { setTitle } from "./unread.js";
 import { chatThinking, shared } from "./util.js";
@@ -20,7 +21,8 @@ export interface ChatHost {
 	refreshLists(): void; // the sidebar's bots and chats
 	showSidebar(): void;
 	// What the server can do: its API level (fork, export and read
-	// marks came with 2) and whether it makes public links.
+	// marks came with 2; schedules, file chips and deep research with 3)
+	// and whether it makes public links.
 	api: number;
 	shares: boolean;
 	chats: ChatInfo[]; // the chats of the bot in view, as the sidebar lists them
@@ -41,10 +43,14 @@ export interface Handover {
 // (yet): it cannot be forked at or shared.
 const NOT_SAVED = "This message is not saved yet. Try again in a moment.";
 
-const STARTERS: { label: string; text: string; photo?: boolean }[] = [
+// needs: the command a starter stands on, offered only once the bot's
+// command list is known to have it (deep research came with API level
+// 3 and wants a bot with web access).
+const STARTERS: { label: string; text: string; photo?: boolean; needs?: string }[] = [
 	{ label: "What can you do?", text: "What can you do?" },
 	{ label: "Remember something", text: "/remember " },
 	{ label: "Research a question", text: "/research " },
+	{ label: "Research a topic in depth", text: "/deepresearch ", needs: "deepresearch" },
 	{ label: "Calories of a meal", text: "/nutrition ", photo: true },
 ];
 
@@ -69,6 +75,8 @@ export class ChatView implements StreamEvents, ItemActions {
 	private banner = h("div", { class: "banner hidden", role: "status" });
 	// "Branched from …", for a chat that was forked off another.
 	private branchEl = h("div", { class: "branch-line hidden" });
+	// "From the scheduled task …", for a chat a task's run made.
+	private schedEl = h("div", { class: "branch-line sched-line hidden" });
 	private reader = new LiveReader(); // reads the answer in flight aloud, if the user wants that
 	private reading: Item | null = null; // the answer the reader is being fed
 	private unseen = false; // an answer arrived while the page was hidden: not read yet
@@ -97,6 +105,9 @@ export class ChatView implements StreamEvents, ItemActions {
 	private frame = 0;
 	private phaseText = "";
 	private simStatus = "";
+	// What the bot's own tools say they are doing ("Making a picture…",
+	// "Reading source 7 of 25: example.org"): the status key "assistants".
+	private toolStatus = "";
 	private runSince = 0;
 	private running = false;
 	private clock = 0;
@@ -125,7 +136,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		});
 		this.pill = h("button", { class: "new-pill hidden", type: "button", onclick: () => this.toBottom() }, "↓ New");
 		this.el = h("div", { class: "main-inner", style: "display:flex;flex-direction:column;flex:1;min-height:0" },
-			this.header(), this.banner, this.branchEl,
+			this.header(), this.banner, this.branchEl, this.schedEl,
 			h("div", { class: "messages-wrap" }, this.list, this.pill), this.statusEl, this.composer.el);
 		this.el.style.setProperty("--accent", bot.accent || "#4f6bed");
 		this.list.addEventListener("scroll", () => this.scrolled());
@@ -134,11 +145,18 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.drop();
 		document.addEventListener("visibilitychange", this.shown);
 		this.fillModels();
-		api.commands(bot.id).then((c) => (this.commands = withLocal(c)), () => {});
+		api.commands(bot.id).then((c) => this.gotCommands(c), () => {});
 		if (chatID) this.open(chatID);
 		else this.draw();
 		this.clock = window.setInterval(() => this.drawStatus(), 1000);
 		queueMicrotask(() => this.composer.focus());
+	}
+
+	// gotCommands: the bot's commands are known. A greeting on screen is
+	// drawn again: some of its suggestions depend on them.
+	private gotCommands(list: Command[]): void {
+		this.commands = withLocal(list);
+		if (!this.destroyed) this.list.querySelector(".welcome")?.replaceWith(this.welcome());
 	}
 
 	destroy(): void {
@@ -187,6 +205,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		}
 		items.push({ label: PRINT_CHAT, cls: "print-chat", run: () => this.print() });
 		if (this.chatID && this.host.shares) items.push({ label: SHARE_CHAT, cls: "share-chat", run: () => this.shareChat() });
+		if (this.host.api >= 3) items.push({ label: SCHEDULED_TASKS, cls: "schedules-link", run: () => this.host.navigate(`#/b/${this.bot.id}/schedules`) });
 		return items;
 	}
 
@@ -343,6 +362,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.connected = false;
 		this.banner.classList.add("hidden");
 		this.branchEl.classList.add("hidden");
+		this.schedEl.classList.add("hidden");
 		this.unseen = false;
 		this.subEl.textContent = "New chat";
 		setTitle(`${this.bot.name} · assistants`);
@@ -554,6 +574,12 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.host.navigate(`#/b/${this.bot.id}/memory/${encodeURIComponent(file)}`);
 	}
 
+	// openFile shows a file the bot wrote in the viewer of its files
+	// page. The path is the one of the home, as the tool's result gave it.
+	openFile(path: string): void {
+		this.host.navigate(`#/b/${this.bot.id}/files/${encodeURIComponent(path)}`);
+	}
+
 	// --- StreamEvents ---
 
 	changed(): void {
@@ -568,7 +594,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	runState(on: boolean, since?: number): void {
 		this.running = on;
 		this.runSince = on ? since ?? Date.now() : 0;
-		if (!on) this.simStatus = "";
+		if (!on) this.simStatus = this.toolStatus = "";
 		this.composer.setRunning(on);
 		this.drawStatus();
 	}
@@ -584,6 +610,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.subEl.textContent = chat.name || "New chat";
 		setTitle(`${chat.name || this.bot.name} · assistants`);
 		this.drawBranch(chat.forked_from);
+		this.drawScheduled(chat.scheduled_by);
 		// Opening a chat is reading it.
 		if (chat.unread) void this.seen().then(() => this.host.refreshLists());
 		// The level before the model: modelChanged draws both.
@@ -611,6 +638,26 @@ export class ChatView implements StreamEvents, ItemActions {
 		api.chat(this.bot.id, from).then((c) => show(c.name || "a chat"), () => show(null)).finally(() => {
 			if (!this.destroyed && this.chatID) this.branchEl.classList.remove("hidden");
 		});
+	}
+
+	// drawScheduled says that a task's run made this chat, with the
+	// task's name as a link to the page of the bot's tasks. The name is
+	// asked for; a task that is gone has none, and the line says so.
+	private drawScheduled(by: string | undefined): void {
+		this.schedEl.classList.add("hidden");
+		if (!by || this.host.api < 3) return;
+		const chat = this.chatID;
+		const show = (name: string) => {
+			if (this.destroyed || this.chatID !== chat) return; // the answer of a chat that was left
+			const full = scheduledBy(name);
+			clear(this.schedEl);
+			add(this.schedEl, full.slice(0, full.length - name.length), name ? h("a", { class: "sched-link", href: `#/b/${this.bot.id}/schedules` }, name) : null);
+			this.schedEl.classList.remove("hidden");
+		};
+		api.schedules(this.bot.id).then((list) => {
+			const task = (list.schedules ?? []).find((s) => s.id === by);
+			show(task ? scheduleName(task) : "");
+		}, () => {}); // not known just now: nothing is said
 	}
 
 	// seen tells the server that the newest answer of this chat was
@@ -677,6 +724,7 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	status(key: string, text: string): void {
 		if (key === "mac-studio-sim") this.simStatus = text;
+		if (key === "assistants") this.toolStatus = text;
 		this.drawStatus();
 	}
 
@@ -777,7 +825,9 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	private welcome(): HTMLElement {
 		const chips = h("div", { class: "chips" });
+		const known = (name: string) => this.commands.some((c) => c.name === name);
 		for (const s of STARTERS) {
+			if (s.needs && !(this.host.api >= 3 && this.bot.web && known(s.needs))) continue;
 			chips.appendChild(h("button", { class: "chip", type: "button", onclick: () => {
 				this.composer.insert(s.text);
 				if (s.photo) this.composer.camera();
@@ -797,6 +847,8 @@ export class ChatView implements StreamEvents, ItemActions {
 		// takes ("prefill ~24s"): say that instead of a bare spinner.
 		const prefill = /prefill\s*~?\s*(\d+)\s*s/i.exec(this.simStatus);
 		if (prefill && this.phaseText === THINKING) text = readingConversation(prefill[1]!);
+		// A tool that says what it is doing knows better than its name does.
+		if (this.toolStatus) text = this.toolStatus;
 		if (!text) return; // text is streaming: the cursor says enough
 		add(this.statusEl, h("span", { class: "spinner" }), text, secs >= 3 ? h("span", { class: "muted" }, `${Math.floor(secs / 60)}:${String(secs % 60).padStart(2, "0")}`) : null);
 		if (secs >= 30 && this.currentModel()?.simulated) {

@@ -16,19 +16,7 @@ import (
 // last of them only, and not while the run may still add to it. ""
 // for every other item.
 func answerMeta(items []Item, i int, running bool, models []client.Model) string {
-	if items[i].Kind != KindAssistant || !items[i].Done {
-		return ""
-	}
-	for j := i + 1; j < len(items); j++ {
-		if items[j].Kind == KindAssistant {
-			return "" // not the last of its answer
-		}
-		if delivered(items[j]) {
-			running = false // the answer ended before this message
-			break
-		}
-	}
-	if running {
+	if !answerEnd(items, i, running) {
 		return ""
 	}
 	var requests []Item
@@ -45,6 +33,25 @@ func answerMeta(items []Item, i int, running bool, models []client.Model) string
 		parts = append([]string{"Stopped"}, parts...) // the answer was cut off by the user
 	}
 	return strings.Join(parts, " · ")
+}
+
+// answerEnd reports whether item i is the last assistant item of an
+// answer that is complete: where the lines under an answer go (who
+// answered and how fast, the files it wrote). running says that the
+// run of the newest answer may still add to it.
+func answerEnd(items []Item, i int, running bool) bool {
+	if items[i].Kind != KindAssistant || !items[i].Done {
+		return false
+	}
+	for j := i + 1; j < len(items); j++ {
+		if items[j].Kind == KindAssistant {
+			return false // not the last of its answer
+		}
+		if delivered(items[j]) {
+			return true // the answer ended before this message
+		}
+	}
+	return !running
 }
 
 // delivered reports whether an item is a user message the model has

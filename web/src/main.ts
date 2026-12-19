@@ -4,9 +4,11 @@
 import { budgetLevel, budgetShare, budgetText } from "./budget.js";
 import { api, ApiError, setUnauthorizedHandler, type Bot, type ChatInfo, type Info, type Model, type SearchHit } from "./api.js";
 import { ChatView, type Handover } from "./chatview.js";
-import { add, clear, h, iconButton, relativeTime, toast } from "./dom.js";
+import { add, clear, h, icon, iconButton, relativeTime, toast } from "./dom.js";
 import { editorKeysSelect } from "./modalbind.js";
 import { botEditor, filesPage, libraryPage, memoryPage, sharesPage } from "./pages.js";
+import { schedulesPage } from "./schedpage.js";
+import { SCHEDULED_MARK, SCHEDULED_TASKS } from "./texts.js";
 import { avatar } from "./render.js";
 import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, syncSettings, themeSelect, toggleSidebar } from "./settings.js";
 import { isTextBox, shortcutOf, toggleShortcuts, type Action } from "./shortcuts.js";
@@ -40,6 +42,9 @@ const host = {
 	// A server from before the field is level 1: nothing of level 2 is offered.
 	get api() { return state.info?.api ?? 1; },
 	get shares() { return state.info?.shares === true; },
+	// Level 3: the server can make pictures (an image model and its key).
+	get images() { return state.info?.images?.enabled === true; },
+	get bots() { return state.bots; },
 	get chats() { return state.chats; },
 	openBranch(bot: string, chat: string, hand: Handover): void {
 		state.handover = { chat, hand };
@@ -176,10 +181,17 @@ function chatRow(bot: Bot, chat: ChatInfo): HTMLElement {
 		iconButton("edit", "Rename", (e) => { e.stopPropagation(); void renameChat(bot, chat); }),
 		iconButton("trash", "Delete", (e) => { e.stopPropagation(); void deleteChat(bot, chat); }));
 	const row = h("div", { class: `chat-row ${chat.id === state.chat ? "current" : ""} ${chat.unread ? "unread" : ""}`, role: "button", tabindex: 0, onclick: open },
-		h("div", { class: "grow" }, h("div", { class: "name" }, chat.name || "New chat"), snippet),
+		h("div", { class: "grow" }, h("div", { class: "name" }, scheduledMark(chat), chat.name || "New chat"), snippet),
 		h("span", { class: "row-time" }, relativeTime(chat.modified), unreadDot(chat.unread ? 1 : 0)), actions);
 	row.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === row) open(); });
 	return row;
+}
+
+// scheduledMark is the small clock before the name of a chat that a
+// scheduled task's run made.
+function scheduledMark(chat: ChatInfo): HTMLElement | null {
+	if (!chat.scheduled_by || host.api < 3) return null;
+	return h("span", { class: "scheduled-mark", title: SCHEDULED_MARK }, icon("clock", SCHEDULED_MARK));
 }
 
 async function renameChat(bot: Bot, chat: ChatInfo): Promise<void> {
@@ -213,6 +225,8 @@ function footer(): HTMLElement {
 	add(foot, h("label", { class: "row editor-keys" }, "Theme", h("span", { class: "grow" }), themeSelect()));
 	if (canSpeak()) foot.appendChild(speechRow());
 	if (host.shares) add(foot, h("div", { class: "row editor-keys" }, h("button", { class: "link shares-link", type: "button", onclick: () => host.navigate("#/shares") }, "Shared links")));
+	// The tasks of all bots; each bot's own are behind its chat menu.
+	if (host.api >= 3) add(foot, h("div", { class: "row editor-keys" }, h("button", { class: "link schedules-link", type: "button", onclick: () => host.navigate("#/schedules") }, SCHEDULED_TASKS)));
 	// A phone has no keys to list.
 	add(foot, h("div", { class: "row editor-keys only-wide" },
 		h("button", { class: "link shortcuts-link", type: "button", onclick: () => toggleShortcuts() }, "Keyboard shortcuts"), h("span", { class: "grow" }), h("kbd", {}, "?")));
@@ -296,6 +310,7 @@ function route(): void {
 	if (parts[0] === "new-bot") return pageRoute("", botEditor(null, host));
 	if (parts[0] === "library") return pageRoute("", libraryPage(host));
 	if (parts[0] === "shares" && host.shares) return pageRoute("", sharesPage(host));
+	if (parts[0] === "schedules" && host.api >= 3) return pageRoute("", schedulesPage(null, host));
 	if (!bot && parts[0] === "b" && parts[1] && !looked.has(parts[1])) {
 		// A bot this window has not heard of yet (made on another
 		// device a moment ago): ask once before giving up on the address.
@@ -307,7 +322,8 @@ function route(): void {
 	const sub = parts[2];
 	if (sub === "edit") return pageRoute(bot.id, botEditor(bot, host));
 	if (sub === "memory") return pageRoute(bot.id, memoryPage(bot, host, parts[3]));
-	if (sub === "files") return pageRoute(bot.id, filesPage(bot, host));
+	if (sub === "files") return pageRoute(bot.id, filesPage(bot, host, parts[3]));
+	if (sub === "schedules" && host.api >= 3) return pageRoute(bot.id, schedulesPage(bot, host));
 	if (sub === "c" && parts[3]) return chatRoute(bot, parts[3]);
 	if (sub === "new") return chatRoute(bot, null);
 	// The bot itself: continue the conversation if it is recent.

@@ -21,6 +21,7 @@ import (
 	"github.com/snonux/assistants/internal/chats"
 	"github.com/snonux/assistants/internal/llmproxy"
 	"github.com/snonux/assistants/internal/runner"
+	"github.com/snonux/assistants/internal/schedules"
 	"github.com/snonux/assistants/internal/sessions"
 	"github.com/snonux/assistants/internal/uploads"
 )
@@ -144,6 +145,12 @@ func newEnv(t *testing.T) *env {
 		Limits: llmproxy.Limits{Requests: 100}, Providers: map[string]bool{"ollama": true, "openrouter": false},
 		Web: os.DirFS(t.TempDir()), Scripts: os.DirFS(t.TempDir())}
 	manager.Vision = s.HasVision
+	store, err := schedules.Open(filepath.Join(config, "schedules.json"), time.UTC)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Not started: the tests ask for the runs they want.
+	s.Schedules = schedules.NewScheduler(store, s.ScheduleDeps(func(string) string { return "" }), time.Minute)
 	srv := httptest.NewServer(s.Handler())
 	t.Cleanup(srv.Close)
 	return &env{t: t, srv: srv, server: s, home: home, config: config}
@@ -224,7 +231,7 @@ func TestInfoSaysWhetherTheServerCanWork(t *testing.T) {
 		ResetsAt  time.Time `json:"resets_at"`
 	}
 	e.do("GET", "/api/info", nil, &info)
-	if info.API != 2 || !info.Ready || !info.Providers["ollama"] || info.Providers["openrouter"] ||
+	if info.API != 3 || !info.Ready || !info.Providers["ollama"] || info.Providers["openrouter"] ||
 		info.Limits["requests"] != 100 || info.Usage.Requests != 7 || !info.ResetsAt.After(time.Now()) {
 		t.Errorf("info: %+v", info)
 	}

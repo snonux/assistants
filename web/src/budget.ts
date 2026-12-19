@@ -10,6 +10,9 @@ export interface Budget {
 	// level 2); absent on an older server.
 	usage: { requests: number; tokens: number; cost_usd?: number };
 	limits: { requests: number; tokens: number; cost_usd?: number }; // 0: no cap
+	// The pictures made today (API level 3); shown only where the server
+	// can make any (enabled). limit 0: no cap.
+	images?: { enabled: boolean; used: number; limit: number };
 }
 
 // WARN_FROM: the share of a cap from which the line turns amber.
@@ -21,14 +24,17 @@ export function money(usd: number): string {
 }
 
 // budgetText: "Today: 212 of 3k requests · 4.1M of 30M tokens · $0.41
-// of $5"; a figure without a cap stands alone ("212 requests"), and
-// the money is only there when the server reports it.
+// of $5 · 3 of 20 pictures"; a figure without a cap stands alone ("212
+// requests"), the money is only there when the server reports it, and
+// the pictures only where it can make them. The pictures do not colour
+// the line (budgetShare): a day without more pictures stops no bot.
 export function budgetText(b: Budget): string {
 	const part = (used: number, limit: number, what: string) =>
 		limit > 0 ? `${shortCount(used)} of ${shortCount(limit)} ${what}` : `${shortCount(used)} ${what}`;
 	const parts = [part(b.usage.requests, b.limits.requests, "requests"), part(b.usage.tokens, b.limits.tokens, "tokens")];
 	const cost = b.usage.cost_usd, cap = b.limits.cost_usd ?? 0;
 	if (cost !== undefined) parts.push(cap > 0 ? `${money(cost)} of ${money(cap)}` : money(cost));
+	if (b.images?.enabled) parts.push(part(b.images.used, b.images.limit, "pictures"));
 	return `Today: ${parts.join(" · ")}`;
 }
 

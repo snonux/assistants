@@ -22,6 +22,7 @@ import (
 
 	"github.com/snonux/assistants/internal/bots"
 	"github.com/snonux/assistants/internal/client"
+	"github.com/snonux/assistants/internal/sessions"
 )
 
 func env(name, fallback string) string {
@@ -65,6 +66,7 @@ type run struct {
 	tools   []string // tools it called
 	errText string   // an error event, if one came
 	aborted bool
+	sent    []string // the user messages as the stream gave them
 }
 
 // talk opens a stream on a chat, sends one prompt and waits for the run
@@ -114,6 +116,10 @@ func collect(t *testing.T, s *client.Stream, onOpen func()) run {
 			}
 		case "tool_execution_start":
 			r.tools = append(r.tools, ev.ToolName)
+		case "message_end":
+			if sessions.Role(ev.Message) == "user" {
+				r.sent = append(r.sent, sessions.Text(ev.Message))
+			}
 		case "error":
 			r.errText = ev.Error
 			return r

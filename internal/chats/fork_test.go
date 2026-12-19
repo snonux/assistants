@@ -153,7 +153,8 @@ func TestForkRefusals(t *testing.T) {
 }
 
 func TestBranchName(t *testing.T) {
-	for name, want := range map[string]string{"Boats": "Boats (branch)", "Boats (branch)": "Boats (branch)"} {
+	for name, want := range map[string]string{"Boats": "Boats (branch)", "Boats (branch)": "Boats (branch 2)",
+		"Boats (branch 2)": "Boats (branch 3)", "Boats (branch 9)": "Boats (branch 10)", "(branch) of a river": "(branch) of a river (branch)"} {
 		if got := branchName(&sessions.Session{Info: sessions.Info{Name: name}}); got != want {
 			t.Errorf("%q: %q", name, got)
 		}

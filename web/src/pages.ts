@@ -2,22 +2,29 @@
 // prompts) and a bot's files.
 
 import { api, type Bot, type MemoryFile, type Model, type Resource } from "./api.js";
-import { add, clear, confirmDialog, h, icon, iconButton, toast } from "./dom.js";
+import { avatarDialog, GENERATE_PICTURE } from "./avatargen.js";
+import { add, clear, confirmDialog, download, h, icon, iconButton, saveBlob, toast } from "./dom.js";
+import { zoomable } from "./lightbox.js";
+import { renderMarkdown } from "./md.js";
 import { current, INDEX, indexLine, isConflict, precondition, updateIndex, withIndexLine, withoutIndexLine } from "./memory.js";
 import { attachModal } from "./modalbind.js";
 import { sharesList } from "./sharing.js";
 import { sidebarToggle } from "./settings.js";
 import { avatar } from "./render.js";
-import { THINKING_LEVELS, thinkingLabel } from "./texts.js";
+import { SCHEDULED_TASKS, THINKING_LEVELS, thinkingLabel } from "./texts.js";
 
 export interface PageHost {
 	models: Model[];
 	navigate(hash: string, replace?: boolean): void;
 	refreshLists(): void;
 	showSidebar(): void;
+	// What the server can do: its API level (schedules, pictures and
+	// file chips came with 3) and whether it can make pictures.
+	api: number;
+	images: boolean;
 }
 
-function page(title: string, host: PageHost, back?: string): { el: HTMLElement; body: HTMLElement } {
+export function page(title: string, host: PageHost, back?: string): { el: HTMLElement; body: HTMLElement } {
 	const body = h("div", { class: "page" });
 	const head = h("header", { class: "chat-head" },
 		sidebarToggle(),
@@ -26,7 +33,7 @@ function page(title: string, host: PageHost, back?: string): { el: HTMLElement; 
 	return { el: h("div", { style: "display:flex;flex-direction:column;flex:1;min-height:0" }, head, body), body };
 }
 
-function field(label: string, control: HTMLElement, help = ""): HTMLElement {
+export function field(label: string, control: HTMLElement, help = ""): HTMLElement {
 	const id = `f${Math.random().toString(36).slice(2)}`;
 	control.id = id;
 	return h("div", { class: "field" }, h("label", { for: id }, label), control, help ? h("div", { class: "help" }, help) : null);
@@ -77,6 +84,7 @@ export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
 
 	const web = h("input", { type: "checkbox" });
 	web.checked = draft.web !== false;
+	const images = imagesSwitch(draft, host);
 	const preset = h("select", {});
 	for (const p of PRESETS) preset.appendChild(h("option", { value: p.id }, p.label));
 	if (presetOf(draft.disabled_tools ?? []) === "custom") preset.appendChild(h("option", { value: "custom" }, "Custom"));
@@ -113,6 +121,7 @@ export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
 	const collect = (): Partial<Bot> => ({
 		name: name.value.trim(), persona: persona.value, model: model.value, thinking: thinking.value, web: web.checked, accent,
 		skills: [...chosen], disabled_tools: preset.value === "custom" ? draft.disabled_tools ?? [] : PRESETS.find((p) => p.id === preset.value)!.disabled,
+		...images.value(),
 	});
 	const save = h("button", { class: "primary", type: "button", onclick: async () => {
 		if (!name.value.trim()) { toast("The bot needs a name."); name.focus(); return; }
@@ -127,13 +136,28 @@ export function botEditor(bot: Bot | null, host: PageHost): HTMLElement {
 	if (bot) body.appendChild(avatarField(bot, host));
 	add(body, field("Name", name), h("div", { class: "field" }, h("label", {}, "Persona"), persona, counter),
 		h("div", { class: "field" }, h("label", {}, "Model"), model, modelHelp), thinkingField,
-		h("div", { class: "field" }, h("div", { class: "checks" }, h("label", {}, web, h("span", {}, h("b", {}, "Web access"), " It can search the web and read pages.")))),
+		h("div", { class: "field" }, h("div", { class: "checks" }, h("label", {}, web, h("span", {}, h("b", {}, "Web access"), " It can search the web and read pages.")), images.el)),
 		h("div", { class: "field" }, h("label", {}, "Tools"), preset, presetHelp),
 		h("div", { class: "field" }, h("div", { class: "label" }, "Skills"), skills),
 		h("div", { class: "field" }, h("div", { class: "label" }, "Colour"), swatches),
-		h("div", { class: "row" }, save, bot ? h("button", { type: "button", onclick: () => host.navigate(`#/b/${bot.id}/files`) }, "Files") : null));
+		h("div", { class: "row" }, save, bot ? h("button", { type: "button", onclick: () => host.navigate(`#/b/${bot.id}/files`) }, "Files") : null,
+			bot && host.api >= 3 ? h("button", { type: "button", class: "schedules-link", onclick: () => host.navigate(`#/b/${bot.id}/schedules`) }, SCHEDULED_TASKS) : null));
 	if (bot) body.appendChild(dangerZone(bot, host));
 	return el;
+}
+
+// imagesSwitch is "May generate pictures": the bot gets the tool that
+// makes them (API level 3; no switch before). Where the server cannot
+// make pictures the switch is shown but cannot be moved, with the
+// reason, and a save leaves the stored value as it is.
+function imagesSwitch(draft: Partial<Bot>, host: PageHost): { el: HTMLElement | null; value(): Partial<Bot> } {
+	if (host.api < 3) return { el: null, value: () => ({}) };
+	const box = h("input", { type: "checkbox", class: "bot-images", disabled: !host.images });
+	box.checked = draft.images === true;
+	const hint = host.images ? " It can make a picture when asked for one; each counts against the day's pictures."
+		: " This server makes no pictures: it has no image model, or no key for it.";
+	const el = h("label", { class: host.images ? "" : "muted" }, box, h("span", {}, h("b", {}, "May generate pictures"), h("span", { class: "bot-images-hint" }, hint)));
+	return { el, value: () => (host.images ? { images: box.checked } : {}) };
 }
 
 function describe(r: Resource): string {
@@ -160,14 +184,19 @@ function avatarField(bot: Bot, host: PageHost): HTMLElement {
 		const file = picker.files?.[0];
 		if (!file) return;
 		try {
-			const updated = await api.putAvatar(bot.id, await squareCrop(file));
-			bot.avatar_version = updated.avatar_version;
-			clear(holder);
-			holder.appendChild(avatar(bot, "big"));
-			host.refreshLists();
+			show(await api.putAvatar(bot.id, await squareCrop(file)));
 		} catch (err) { toast((err as Error).message); }
 	});
-	return h("div", { class: "field row" }, holder, h("button", { type: "button", onclick: () => picker.click() }, "Change picture"), picker);
+	const show = (updated: Bot) => {
+		bot.avatar_version = updated.avatar_version;
+		clear(holder);
+		holder.appendChild(avatar(bot, "big"));
+		host.refreshLists();
+	};
+	// A picture from a prompt, where the server can make pictures.
+	const generate = host.api >= 3 && host.images
+		? h("button", { type: "button", class: "avatar-gen-open", onclick: () => avatarDialog(bot, show) }, GENERATE_PICTURE) : null;
+	return h("div", { class: "field row" }, holder, h("button", { type: "button", onclick: () => picker.click() }, "Change picture"), generate, picker);
 }
 
 // squareCrop cuts the middle square out of a picture and scales it to
@@ -359,9 +388,13 @@ export function libraryPage(host: PageHost): HTMLElement {
 
 // --- a bot's files ---
 
-export function filesPage(bot: Bot, host: PageHost): HTMLElement {
+// filesPage lists what a bot has written, folder by folder, and shows
+// one file (open: its path in the agent's home, from the address or
+// from a file chip under an answer).
+export function filesPage(bot: Bot, host: PageHost, open?: string): HTMLElement {
 	const root = `bots/${bot.id}`;
 	const { el, body } = page(`${bot.name}'s files`, host, `#/b/${bot.id}/edit`);
+	const view = (path: string) => host.navigate(`#/b/${bot.id}/files/${encodeURIComponent(path)}`);
 	const show = async (path: string) => {
 		clear(body);
 		const rel = path.slice(root.length) || "/";
@@ -373,14 +406,61 @@ export function filesPage(bot: Bot, host: PageHost): HTMLElement {
 			for (const e of dir.entries.sort((a, b) => Number(b.dir) - Number(a.dir) || a.name.localeCompare(b.name))) {
 				const full = `${path}/${e.name}`;
 				if (e.dir) list.appendChild(h("button", { type: "button", onclick: () => void show(full) }, icon("folder"), e.name));
-				else list.appendChild(h("a", { href: api.fileURL(full), target: "_blank", rel: "noopener" }, icon("file"), h("span", { class: "grow" }, e.name), h("span", { class: "muted small" }, `${Math.ceil(e.size / 1024)} KB`)));
+				else list.appendChild(h("button", { type: "button", class: "file-open", onclick: () => view(full) }, icon("file"), h("span", { class: "grow" }, e.name), h("span", { class: "muted small" }, `${Math.ceil(e.size / 1024)} KB`)));
 			}
 			if (!dir.entries.length) list.appendChild(h("div", { class: "muted", style: "padding:.5rem" }, "Nothing here yet."));
 		} catch (err) { list.appendChild(h("div", { class: "card warn" }, (err as Error).message)); }
 		body.appendChild(list);
 	};
-	void show(root);
+	if (open) void fileView(body, open, () => host.navigate(`#/b/${bot.id}/files`));
+	else void show(root);
 	return el;
+}
+
+// VIEW_CAP: a file larger than this is offered as a download only.
+const VIEW_CAP = 2 * 1024 * 1024;
+const PICTURE = /\.(png|jpe?g|gif|webp)$/i;
+
+// fileView shows one file of the home: its name, a download, and what
+// is in it. Markdown is rendered (by md.ts, as an answer is: the text
+// is a bot's, so it becomes elements and text nodes, never markup), a
+// picture is shown, other text stays text, and what is neither (or too
+// large) is only offered as a download.
+async function fileView(body: HTMLElement, path: string, back: () => void): Promise<void> {
+	clear(body);
+	const name = path.split("/").pop() || path;
+	const content = h("div", { class: "file-content" }, h("span", { class: "spinner" }));
+	// Until the file is in memory the download is the server's address;
+	// after that the copy serves it: no second request.
+	let saveFile = () => download(api.fileURL(path), name);
+	const save = h("button", { type: "button", class: "file-download", onclick: () => saveFile() }, icon("download"), "Download");
+	add(body, h("div", { class: "row file-view-head" }, h("button", { type: "button", class: "file-back", onclick: back }, "All files"), h("b", { class: "grow file-name" }, name), save),
+		content);
+	if (PICTURE.test(name)) {
+		const img = h("img", { class: "file-picture", src: api.inlineImageURL(path), alt: name });
+		content.replaceChildren(zoomable(img, () => ({ src: img.src, alt: name, save: { url: api.fileURL(path), name } })));
+		return;
+	}
+	try {
+		const file = await api.file(path);
+		saveFile = () => saveBlob(file.blob, name);
+		const text = file.blob.size <= VIEW_CAP ? await file.blob.text() : null;
+		content.replaceChildren(fileBody(name, text));
+	} catch (err) {
+		content.replaceChildren(h("div", { class: "card warn" }, (err as Error).message));
+	}
+}
+
+// fileBody is the content of a file as the viewer shows it; text null:
+// too large to show.
+function fileBody(name: string, text: string | null): HTMLElement {
+	if (text === null || text.includes("\u0000")) return h("div", { class: "muted file-binary" }, "This file is not shown here. Download it to open it.");
+	if (/\.(md|markdown)$/i.test(name)) {
+		const md = h("div", { class: "md file-md" });
+		md.appendChild(renderMarkdown(text));
+		return md;
+	}
+	return h("pre", { class: "file-text" }, text);
 }
 
 // --- shared links ---

@@ -68,6 +68,12 @@ func (m *Model) renderItems(items []Item, upto, width int) string {
 			// Under the answer; alone when the item itself draws nothing.
 			text = strings.TrimLeft(strings.TrimRight(text, "\n")+"\n"+m.st.dim.Render(truncate("  "+meta, width-1)), "\n")
 		}
+		if answerEnd(items, i, m.tr.Running && i >= len(m.earlier)) {
+			// The files the answer wrote, one chip a line (filechips.go).
+			for _, f := range answerFiles(items, i) {
+				text = strings.TrimLeft(strings.TrimRight(text, "\n")+"\n"+m.st.dim.Render(truncate("  "+fileChip(f, m.botID), width-1)), "\n")
+			}
+		}
 		if i == marked && text != "" {
 			// Ctrl-X: a bar down the side of what is chosen.
 			text = m.st.accent.Render("▌") + strings.ReplaceAll(text, "\n", "\n"+m.st.accent.Render("▌"))

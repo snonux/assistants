@@ -82,9 +82,9 @@ void main() {
     });
 
     test('step 3: the API level is compared', () async {
-      final r = await checkServer(root, FakeServer());
+      final r = await checkServer(root, FakeServer()..info['api'] = appApiLevel);
       expect([r.ok, r.message], [true, 'Connected to assistants 0.1.0.']);
-      expect(levelMessage(const ServerInfo(api: 3, version: '0.9.0')), contains('server is newer'));
+      expect(levelMessage(const ServerInfo(api: appApiLevel + 1, version: '0.9.0')), contains('server is newer'));
       expect(levelMessage(const ServerInfo(api: 1)), contains('server is older'));
       expect(levelMessage(const ServerInfo(api: 1)), contains('is hidden'));
     });

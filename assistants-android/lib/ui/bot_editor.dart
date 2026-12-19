@@ -10,6 +10,7 @@ import '../net/api.dart';
 import '../state/providers.dart';
 import 'auth_image.dart';
 import 'avatar_crop.dart';
+import 'avatar_generate.dart';
 import 'bot_editor_fields.dart';
 import 'files_screen.dart';
 import 'model_picker.dart';
@@ -32,6 +33,9 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   late Bot _draft = widget.bot ?? newBot;
   late final _name = TextEditingController(text: _draft.name);
   Uint8List? _avatar;
+
+  /// [_avatar] is on the server already: it was generated there.
+  bool _avatarStored = false;
   bool _busy = false;
 
   bool get _isNew => widget.bot == null;
@@ -58,11 +62,14 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
     final name = _name.text.trim();
     if (name.isEmpty) return _snack('Give the bot a name');
     final profile = _draft.copyWith(name: name, model: _model).toProfile();
+    // A server before level 3 does not know the field.
+    if (!ref.read(level3Provider)) profile.remove('images');
     if (_model.isEmpty) profile.remove('model'); // the models did not load: the server picks its default
     await _run(() async {
       final saved = _isNew ? await _api.createBot(profile) : await _api.updateBot(_draft.id, profile);
+      // A generated picture is stored already ("Use"); a picked one goes now.
       final avatar = _avatar;
-      if (avatar != null) await _api.putAvatar(saved.id, avatar, 'image/png');
+      if (avatar != null && !_avatarStored) await _api.putAvatar(saved.id, avatar, 'image/png');
     });
   }
 
@@ -93,7 +100,25 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
     final picked = await ref.read(pickerProvider).avatar();
     if (picked == null || !mounted) return;
     final png = await cropAvatar(context, picked.bytes);
-    if (png != null) setState(() => _avatar = png);
+    if (png != null) {
+      setState(() {
+        _avatar = png;
+        _avatarStored = false;
+      });
+    }
+  }
+
+  /// "Generate picture…": the sheet stores the picture itself, so it is
+  /// the bot's avatar at once, whether or not the editor is saved.
+  Future<void> _generateAvatar() async {
+    final made = await generateAvatar(context, widget.bot!);
+    if (made == null || !mounted) return;
+    setState(() {
+      _avatar = made.png;
+      _avatarStored = true;
+      _draft = _draft.copyWith(avatarVersion: made.bot.avatarVersion);
+    });
+    unawaited(ref.read(botsProvider.notifier).refresh());
   }
 
   Future<void> _pickModel() async {
@@ -125,6 +150,7 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
           padding: const EdgeInsets.symmetric(vertical: 8),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         _avatarRow(),
+        _generateRow(),
         ..._personaAndModel(model),
         if (model?.reasoning ?? false)
           ThinkingPicker(value: _draft.thinking, onChanged: (v) => _set(_draft.copyWith(thinking: v))),
@@ -134,6 +160,11 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
           value: _draft.web,
           onChanged: (v) => _set(_draft.copyWith(web: v)),
         ),
+        if (ref.watch(level3Provider))
+          PicturesSwitch(
+              value: _draft.images,
+              available: ref.watch(picturesProvider),
+              onChanged: (v) => _set(_draft.copyWith(images: v))),
         ToolsPicker(disabled: _draft.disabledTools, onChanged: (d) => _set(_draft.copyWith(disabledTools: d))),
         _section('Skills'),
         SkillsList(selected: _draft.skills, onChanged: (s) => _set(_draft.copyWith(skills: s))),
@@ -194,6 +225,24 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
             decoration: const InputDecoration(labelText: 'Name'),
           ),
         ),
+      ]),
+    );
+  }
+
+  /// Under the avatar: a profile picture from a prompt, where the
+  /// server makes pictures. Only for a bot that exists (the server
+  /// stores the picture on the bot).
+  Widget _generateRow() {
+    if (!ref.watch(picturesProvider)) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 0, 16, 0),
+      child: Row(children: [
+        TextButton.icon(
+          onPressed: _isNew || _busy ? null : _generateAvatar,
+          icon: const Icon(Icons.auto_awesome_outlined),
+          label: const Text('Generate picture…'),
+        ),
+        if (_isNew) Expanded(child: Text('Save the bot first.', style: Theme.of(context).textTheme.bodySmall)),
       ]),
     );
   }

@@ -161,6 +161,16 @@ type Model struct {
 	// the open chat, by branch (swapBranchFiles).
 	parked map[string][]*attachment
 	tmpDir string // files handed to a picture viewer; removed at the end
+
+	// Level 3 of the API.
+	viewer *fileViewer // /view: a file the bot wrote, shown in the main column (filechips.go)
+	sched  *schedView  // /schedules: the list, and the runs waited for (schedules.go)
+	// scheduledBy is the task whose run made the open chat; schedTitles
+	// are the tasks' names by id, as far as a list has told them, and
+	// schedAsked the bots whose list was fetched for a name already.
+	scheduledBy string
+	schedTitles map[string]string
+	schedAsked  map[string]bool
 }
 
 // outgoing is a prompt that has not been acknowledged yet.

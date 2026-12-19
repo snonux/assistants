@@ -19,6 +19,7 @@ class ChatInfo {
     this.unread = false,
     this.lastAnswer,
     this.forkedFrom = '',
+    this.scheduledBy = '',
   });
 
   final String id;
@@ -51,6 +52,10 @@ class ChatInfo {
   /// That chat may be gone.
   final String forkedFrom;
 
+  /// The id of the schedule whose run made this chat (level 3); empty
+  /// for any other chat. That schedule may be gone.
+  final String scheduledBy;
+
   /// What the list shows as the title: the name, else the first message.
   String get title {
     if (name.isNotEmpty) return name;
@@ -74,6 +79,7 @@ class ChatInfo {
         unread: flag(j, 'unread'),
         lastAnswer: time(j, 'last_answer'),
         forkedFrom: str(j, 'forked_from'),
+        scheduledBy: str(j, 'scheduled_by'),
       );
 }
 
@@ -107,6 +113,7 @@ class ShareInfo {
     this.path = '',
     this.url = '',
     this.title = '',
+    this.botName = '',
     this.created,
     this.expires,
     this.messages = 0,
@@ -121,6 +128,10 @@ class ShareInfo {
   /// The whole address, when the server knows its public one; else empty.
   final String url;
   final String title;
+
+  /// Whose chat it is: the bot's name as it is now (level 3; empty
+  /// from an older server).
+  final String botName;
   final DateTime? created;
 
   /// Null for a share that stays until it is revoked.
@@ -133,6 +144,7 @@ class ShareInfo {
         path: str(j, 'path'),
         url: str(j, 'url'),
         title: str(j, 'title'),
+        botName: str(j, 'bot_name'),
         created: time(j, 'created'),
         expires: time(j, 'expires'),
         // The count; a server that lists the messages instead is counted.

@@ -82,8 +82,13 @@ func (s *Server) saveReadLocked() {
 	}
 }
 
-// marked returns a chat's info with Unread set from the marks.
+// marked returns a chat's info with what is not in its file: Unread,
+// from the marks, and the schedule that made it with its title of
+// then, if one did.
 func (s *Server) marked(info sessions.Info) sessions.Info {
+	if s.Schedules != nil {
+		info.ScheduledBy, info.ScheduledTitle = s.Schedules.Scheduled(info.ID)
+	}
 	s.LoadReadMarks()
 	s.read.mu.Lock()
 	defer s.read.mu.Unlock()

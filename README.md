@@ -80,7 +80,7 @@ kubectl create secret generic assistants-keys \
   --from-literal=ollama-api-key="$OLLAMA_API_KEY"
 
 helm install assistants deploy/helm/assistants \
-  --set image.repository=registry.example.org/assistants --set image.tag=0.4.0 \
+  --set image.repository=registry.example.org/assistants --set image.tag=0.4.1 \
   --set secret.existingSecret=assistants-keys \
   --set persistence.enabled=true \
   --set ingress.enabled=true --set 'ingress.hosts[0]=assistants.example.org'
@@ -117,7 +117,34 @@ your last message.
 picture, with its source, an SVG and a PNG download under it. It is
 drawn as an image, never as part of the page, and a document that is
 too large or declares entities stays code. Pictures a tool made in the
-bot's home appear under its tool line.
+bot's home appear under its tool line. A bot whose profile has "May
+generate pictures" on makes a picture when asked for one ("Made a
+picture", while it works "Making a picture…"); the switch cannot be
+moved on a server that makes no pictures. A click on any picture, a
+photo of a message, a generated one or an SVG, opens it large over the
+page (Esc or a click closes it; a button downloads the file, a JPEG as
+`.jpg`). Next to "Change picture" in the bot editor, "Generate
+picture…" makes a profile picture from a prompt, suggested from the
+bot's name and persona: Generate, look at the preview, try again or
+use it. The usage line counts the day's pictures ("3 of 20 pictures").
+
+*Scheduled tasks.* "Scheduled tasks" in a chat's menu (and in the bot
+editor) lists the bot's tasks; the same in the side panel's foot lists
+those of all bots. A task is a message the bot is sent daily at a
+time, on chosen days of the week, every N hours or once; clock times
+are in the server's time zone, which the page names. Each task shows
+its rule, the next run, how the last run went with a link to its chat,
+a switch, "Run now", Edit and Delete; one the server switched off says
+why ("Switched off after three failures", "Done"). Every run is a new
+chat: it has a small clock in the chat list and "From the scheduled
+task …" under its head.
+
+*Files and deep research.* A file the bot wrote for you (a report, a
+list) is a chip under its answer; it opens in the bot's files page,
+Markdown rendered, with a download. The files page opens every file
+that way. `/deepresearch <question>` (also a suggestion in an empty
+chat of a bot with web access) reads many pages and writes such a
+report; the status line says which source it is at.
 
 *Reading aloud.* Where the browser has speech synthesis, every answer
 has a speaker button (again, or Esc, stops it), and "Read answers
@@ -205,6 +232,11 @@ assistants memory Ada --new family --about "who is who"   # file + index line; -
 assistants bots list
 assistants bots create Chef --model provider/id --thinking low --tools noshell
 assistants bots edit Chef --persona   # in $EDITOR; also duplicate, delete, avatar
+assistants bots edit Chef --images    # the bot may make pictures (--no-images: not)
+assistants bots avatar Chef --generate "a friendly cook, flat colours"   # preview, then "Use this picture?"; --yes
+assistants schedules                  # the scheduled tasks of all bots (schedules Ada: one bot's; --json)
+assistants schedules add Ada --title "Morning news" --rule "daily 07:30" What happened overnight?
+assistants schedules run Ada "Morning news"   # run it now and wait; also on, off, rm (by id or title)
 assistants skills list                # and prompts: list, show, edit, rm
 assistants files bots                 # what the bots wrote; -o saves a file
 assistants chats Ada                  # • marks a chat with an answer you have not seen
@@ -274,6 +306,41 @@ chat, or watching the answer arrive, marks it read for all clients.
 `/usage` and the sidebar's usage line show the day's cost where the
 providers report it. All of this needs a server of 0.4.0; an older one
 is said to be too old.
+
+`/schedules` lists the open bot's scheduled tasks (`/schedules all`:
+every bot's): a prompt the bot gets at set times, each run a new chat
+that turns up unread, with a clock (`◷`) in the sidebar and in Ctrl-K
+and "From the scheduled task …" at its top. A row has the rule in the
+server's words, the next run in the server's time zone and how the
+last run went; Enter edits the task, `n` makes one, Space switches it
+on or off, `r` runs it now (the list is asked until the run is over),
+`d` deletes it and `o` opens the chat of the last run. The editor is a
+form like the bot's: title, prompt (a line, or Ctrl-E for `$EDITOR` and
+several lines), when, and how many result chats to keep. When is typed
+in words, `daily 07:30`, `weekdays mon,wed 07:30` (without days: Monday
+to Friday), `every 6 hours`, `once 2026-12-24 18:00`; what cannot be
+read is asked for again with the reason. `assistants schedules` takes
+the same words in `--rule`.
+
+A bot with "Pictures" on in `/bot` (`--images` on the command line)
+makes a picture when asked: the tool's line reads "Made a picture",
+with the picture under it for `/open` and `/save`, and `/usage` and the
+sidebar count the day's pictures. "Generate picture" in `/bot` makes a
+profile picture from a prompt: the server suggests one, Enter makes the
+picture, and then "Open preview" shows it in the desktop's viewer, "Try
+again" makes another and "Use" gives it to the bot. Both rows say so
+where the server makes no pictures.
+
+`/deepresearch <question>` is a command of the bots (it completes like
+the others): the status line follows the run ("Reading source 7 of 25:
+example.org") and the report it writes is a line under the answer,
+`▤ research/2026-12-19-heat-pumps.md`, as is every file a bot writes
+for you. `/view [n]` reads one in place of the chat, Markdown rendered
+as the answers are (`s` saves it, `e` opens it in `$EDITOR`, Esc
+closes; a file that is not Markdown goes to `$EDITOR`, as in `/files`),
+and `/save file [n] [path]` writes it into the directory the client
+runs in. `/shares` names the bot of each link. These need a server of
+0.4.1.
 
 In the chat, Ctrl-E or `/editor` writes the message in `$VISUAL` or
 `$EDITOR`. The message box has the same Vi or Helix keys as the web UI

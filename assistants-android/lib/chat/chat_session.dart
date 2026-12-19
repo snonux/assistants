@@ -109,9 +109,17 @@ class ChatSession extends ChangeNotifier {
   /// as the app lives.
   void Function(List<Outgoing> stranded)? onStranded;
 
+  /// A draft became a chat on the server: called with its id before
+  /// anything is sent into it.
+  void Function(String chat)? onChatCreated;
+
   /// The chat this one was branched from (`forked_from` of its info);
   /// empty for any other chat.
   String forkedFrom = '';
+
+  /// The schedule whose run made this chat (`scheduled_by`); empty
+  /// for any other chat.
+  String scheduledBy = '';
 
   final _signals = StreamController<SessionSignal>.broadcast();
   Stream<SessionSignal> get signals => _signals.stream;
@@ -166,6 +174,7 @@ class ChatSession extends ChangeNotifier {
     try {
       final chat = await api.createChat(botId);
       chatId = chat.id;
+      onChatCreated?.call(chat.id);
     } on ApiException catch (e) {
       link = LinkState.draft;
       // No server: the queue creates the chat when there is one again.
@@ -405,6 +414,7 @@ class ChatSession extends ChangeNotifier {
     final chat = ChatInfo.fromJson(obj(rec, 'chat'));
     final running = flag(rec, 'running');
     if (chat.forkedFrom.isNotEmpty) forkedFrom = chat.forkedFrom;
+    scheduledBy = chat.scheduledBy;
     transcript.loadHistory(objects(rec, 'entries'),
         running: running, model: str(rec, 'model'), thinking: chat.thinking, name: chat.name, runStarted: time(rec, 'run_started'));
     // The opening's seq is the last event sent so far; the run in

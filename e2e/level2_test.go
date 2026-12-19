@@ -109,10 +109,19 @@ func TestFork(t *testing.T) {
 	}
 	_, chat := ask(t, c, bot.ID, "The code word is walnut. Reply with: ok")
 	talk(t, c, bot.ID, chat, "What colour is this image? One word.", photo)
-	talk(t, c, bot.ID, chat, "/nutrition one small apple, answer in one line")
+	const typed = "/nutrition one small apple, answer in one line"
+	live := talk(t, c, bot.ID, chat, typed, photo)
 	users := userEntries(t, c, bot.ID, chat)
 	if len(users) != 3 {
 		t.Fatalf("user messages: %d", len(users))
+	}
+	// A prompt template is what was typed, in the stream and in the
+	// history alike, with its photo as data.
+	if len(live.sent) != 1 || live.sent[0] != typed {
+		t.Errorf("the template message in the stream: %q", live.sent)
+	}
+	if got := sessions.Text(users[2].Message); got != typed || len(sessions.Attachments(users[2].Message)) != 1 {
+		t.Errorf("the template message in the history: %q, %d files", got, len(sessions.Attachments(users[2].Message)))
 	}
 	before := entryIDs(t, c, bot.ID, chat)
 	base := "/api/bots/" + bot.ID + "/chats/" + chat
@@ -137,12 +146,17 @@ func TestFork(t *testing.T) {
 	wantContains(t, "the branch's answer", r.text, "red")
 	wantContains(t, "the branch's memory of its history", r.text, "walnut")
 
-	// At the template message: its text is what pi made of the template.
+	// At the template message: its text is the command, to send again.
 	var atTemplate fork
 	if code, body := call(t, "POST", base+"/fork", map[string]string{"entry": users[2].ID}, &atTemplate); code != 201 {
 		t.Fatalf("fork at the template message: %d %s", code, body)
 	}
-	wantContains(t, "the template message's text", atTemplate.Text, "one small apple")
+	if atTemplate.Text != typed || len(atTemplate.Attachments) != 1 || atTemplate.Attachments[0].ID != photo {
+		t.Errorf("fork at the template message: %+v", atTemplate)
+	}
+	if _, md, err := c.Export(bot.ID, chat, false); err != nil || !strings.Contains(string(md), typed) || strings.Contains(string(md), "Use the `nutrition` skill") {
+		t.Errorf("the export of the template message: %v\n%s", err, md)
+	}
 	if got := userEntries(t, c, bot.ID, atTemplate.Chat.ID); len(got) != 2 || len(sessions.Attachments(got[1].Message)) != 1 {
 		t.Errorf("the branch's history with the photo: %d user messages", len(got))
 	}

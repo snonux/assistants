@@ -8,6 +8,8 @@ import 'dart:typed_data';
 
 import 'package:assistants/net/endpoint.dart';
 import 'package:assistants/net/transport.dart';
+import 'package:assistants/notify/answers.dart';
+import 'package:assistants/platform/notification_gate.dart';
 import 'package:assistants/platform/pickers.dart';
 import 'package:assistants/platform/share_intake.dart';
 import 'package:assistants/platform/tts.dart';
@@ -58,6 +60,10 @@ class FakeSocket implements WireSocket {
 
 /// One chat on the fake server: settled entries, and the seq records of
 /// the run in flight (what a resume replays).
+/// A valid 1×1 PNG, for pictures the fake server hands out.
+final tinyPng = base64Decode(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==');
+
 class FakeChat {
   FakeChat(this.id, {this.name = ''});
   final String id;
@@ -77,6 +83,9 @@ class FakeChat {
   bool unread = false;
   DateTime? lastAnswer;
   String forkedFrom = '';
+
+  /// Level 3: the schedule whose run made the chat.
+  String scheduledBy = '';
 }
 
 class FakeServer implements Transport {
@@ -249,6 +258,7 @@ class FakeServer implements Transport {
     if (key == 'GET api/bots') return _json({'bots': [for (final b in bots) {...b, 'unread': _unreadOf(b['id'] as String).length}]});
     if (key == 'GET api/unread') return _json({'chats': _unreadList()});
     if (p.length >= 2 && p[1] == 'shares') return _shares(method, p.length > 2 ? p[2] : null, body);
+    if (key == 'GET api/schedules') return _scheduleList(null);
     if (key == 'POST api/bots') return _createBot(_decode(body));
     if (key == 'GET api/models') return _json({'models': models});
     if (key == 'GET api/settings' || key == 'PUT api/settings') return _settings(method, body);
@@ -447,6 +457,110 @@ class FakeServer implements Transport {
         return _json(_chatInfo(c), 201);
     }
     if (p.length >= 3 && p[1] == 'chats') return _chatRoute(method, bot, p[2], p.sublist(3).join('/'), body, url);
+    if (p.length >= 2 && p[1] == 'schedules') return _scheduleRoute(method, b, p.sublist(2), body);
+    if (p.length >= 3 && p[1] == 'avatar') return _avatarRoute(method, b, p.sublist(2), body);
+    return _notFound;
+  }
+
+  // ---- Level 3: schedules and generated profile pictures ---------------
+
+  /// The schedules as the server lists them, and the bodies of POST
+  /// and PUT, in order.
+  final schedules = <Json>[];
+  final scheduleWrites = <Json>[];
+  String timezone = 'Europe/Sofia';
+  String now = '2026-12-19T08:12:00+02:00';
+
+  /// POST …/run leaves the schedule running until the test ends it.
+  void finishRun(String id, {String status = 'ok', String chat = '', String error = ''}) {
+    final s = schedules.firstWhere((s) => s['id'] == id);
+    s['running'] = false;
+    s['last_run'] = {'at': '2026-12-19T06:12:00Z', 'status': status, if (chat.isNotEmpty) 'chat': chat, if (error.isNotEmpty) 'error': error};
+  }
+
+  Json addSchedule(String bot, String id, {String title = '', String prompt = 'p', Json? rule, String summary = 'Daily at 07:30'}) {
+    final s = <String, dynamic>{
+      'id': id,
+      'bot': bot,
+      'bot_name': bots.firstWhere((b) => b['id'] == bot)['name'],
+      'title': title,
+      'prompt': prompt,
+      'rule': rule ?? {'kind': 'daily', 'time': '07:30'},
+      'summary': summary,
+      'enabled': true,
+      'keep': 30,
+      'next_run': '2026-12-20T07:30:00+02:00',
+      'failures': 0,
+      'running': false,
+    };
+    schedules.add(s);
+    return s;
+  }
+
+  HttpReply _scheduleList(String? bot) => _json({
+        'schedules': [for (final s in schedules) if (bot == null || s['bot'] == bot) s],
+        'timezone': timezone,
+        'now': now,
+        'max_per_bot': 20,
+      });
+
+  /// A status and text for the next POST or PUT of a schedule.
+  (int, String)? scheduleError;
+
+  HttpReply _scheduleRoute(String method, Json bot, List<String> rest, Uint8List? body) {
+    if (rest.isEmpty && method == 'GET') return _scheduleList(bot['id'] as String);
+    if (scheduleError case (final status, final text)? when method == 'POST' || method == 'PUT') {
+      scheduleError = null;
+      return _json({'error': text, 'code': 'bad_request'}, status);
+    }
+    if (rest.isEmpty && method == 'POST') {
+      final fields = _decode(body);
+      scheduleWrites.add(fields);
+      final s = addSchedule(bot['id'] as String, 's${schedules.length + 1}')..addAll(fields);
+      return _json(s, 201);
+    }
+    final s = schedules.where((s) => s['id'] == rest.firstOrNull && s['bot'] == bot['id']).firstOrNull;
+    if (s == null) return _notFound;
+    switch ('$method ${rest.skip(1).join('/')}') {
+      case 'PUT ':
+        final fields = _decode(body);
+        scheduleWrites.add(fields);
+        s.addAll(fields);
+        if (fields['enabled'] == false) s.remove('next_run');
+        return _json(s);
+      case 'DELETE ':
+        schedules.remove(s);
+        return _json({'ok': true});
+      case 'POST run':
+        if (s['running'] == true) return _json({'error': 'already running', 'code': 'busy'}, 409);
+        s['running'] = true;
+        return _json(s, 202);
+    }
+    return _notFound;
+  }
+
+  /// The prompts of POST …/avatar/generate; an error to answer instead
+  /// (status, code, sentence); and the previews "used".
+  final avatarPrompts = <String>[];
+  (int, String, String)? avatarError;
+  final avatarUsed = <String>[];
+
+  HttpReply _avatarRoute(String method, Json bot, List<String> rest, Uint8List? body) {
+    switch ('$method ${rest.join('/')}') {
+      case 'GET prompt':
+        return _json({'prompt': 'A profile picture for a personal assistant called "${bot['name']}".'});
+      case 'POST generate':
+        if (avatarError case (final status, final code, final text)?) return _json({'error': text, 'code': code}, status);
+        avatarPrompts.add(_decode(body)['prompt'] as String);
+        return _json({'preview': 'p${avatarPrompts.length}', 'mime': 'image/png'});
+      case 'POST use':
+        final id = _decode(body)['preview'] as String;
+        if (id == 'gone') return _notFound;
+        avatarUsed.add(id);
+        bot['avatar_version'] = (bot['avatar_version'] as int) + 1;
+        return _json(bot);
+    }
+    if (method == 'GET' && rest.length == 2 && rest.first == 'preview') return HttpReply(200, tinyPng);
     return _notFound;
   }
 
@@ -557,6 +671,7 @@ class FakeServer implements Transport {
         'unread': c.unread,
         if (c.lastAnswer != null) 'last_answer': c.lastAnswer!.toIso8601String(),
         if (c.forkedFrom.isNotEmpty) 'forked_from': c.forkedFrom,
+        if (c.scheduledBy.isNotEmpty) 'scheduled_by': c.scheduledBy,
       };
 
   // ---- Stream -----------------------------------------------------------
@@ -874,4 +989,60 @@ class FakeTts implements SpeechOutput {
 
   @override
   set onInterrupted(void Function()? handler) => interrupted = handler;
+}
+
+/// Android's notifications, recorded: what is on screen by bot, every
+/// show in order, and whether the app may notify.
+class FakeNotes implements NotePlatform {
+  FakeNotes({this.permitted = false});
+  bool permitted;
+  bool inFront = false;
+  final shown = <String, AnswerNote>{};
+  final shows = <AnswerNote>[];
+  final cancels = <String>[];
+
+  @override
+  Future<void> show(AnswerNote note) async {
+    shown[note.bot] = note;
+    shows.add(note);
+  }
+
+  @override
+  Future<void> cancel(String bot) async {
+    shown.remove(bot);
+    cancels.add(bot);
+  }
+
+  @override
+  Future<void> cancelAll() async => shown.clear();
+
+  @override
+  Future<bool> allowed() async => permitted;
+
+  @override
+  Future<bool> foreground() async => inFront;
+}
+
+/// The permission question and tapped notifications. [grants] is what
+/// the person answers; granting makes [notes] permitted, as on a phone.
+class FakeGate implements NotificationGate {
+  FakeGate(this.notes, {this.grants = true});
+  final FakeNotes notes;
+  bool grants;
+  int asked = 0;
+  ChatTarget? start;
+  final controller = StreamController<ChatTarget>.broadcast();
+
+  @override
+  Future<bool> request() async {
+    asked++;
+    if (grants) notes.permitted = true;
+    return grants;
+  }
+
+  @override
+  Future<ChatTarget?> initial() async => start;
+
+  @override
+  Stream<ChatTarget> get taps => controller.stream;
 }

@@ -58,6 +58,10 @@ export function toolPhase(name: string): string {
 			return "Writing…";
 		case "read":
 			return "Reading a file…";
+		case "generate_image":
+			return "Making a picture…";
+		case "research_note":
+			return "Taking a note…";
 	}
 	return "Working…";
 }
@@ -97,6 +101,17 @@ export const UNDO = "Undo";
 // chat it came from, "" when that chat is gone.
 export function branchedFrom(name: string): string {
 	return name ? `Branched from ${name}` : "Branched from a chat that no longer exists";
+}
+
+// --- a chat a scheduled task made ---
+
+export const SCHEDULED_TASKS = "Scheduled tasks";
+export const SCHEDULED_MARK = "From a scheduled task"; // the clock in the chat list
+
+// scheduledBy is the quiet line under the head of such a chat; title is
+// the task's, "" when the task is gone.
+export function scheduledBy(title: string): string {
+	return title ? `From the scheduled task ${title}` : "From a scheduled task that no longer exists";
 }
 
 // --- the chat's menu ---

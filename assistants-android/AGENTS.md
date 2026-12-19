@@ -4,9 +4,11 @@ Flutter client for the assistants server in the repository root; same
 stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
 
 - `../docs/API.md` is the contract. Change the app and the server
-  together, and keep the doc in step. The app speaks API level 2
-  (`appApiLevel` in `lib/net/endpoint.dart`); what a level 1 server
-  lacks is hidden behind `level2Provider` and `info.shares`.
+  together, and keep the doc in step. The app speaks API level 3
+  (`appApiLevel` in `lib/net/endpoint.dart`); what an older server
+  lacks is hidden behind `level2Provider`, `level3Provider` and the
+  feature's own flag (`info.shares`, `picturesProvider` for
+  `info.images.enabled`).
 - An answer's SVG is untrusted: it goes through `inspectSvg` and
   `cleanSvg` (`lib/chat/svg.dart`) before `flutter_svg` sees it, and
   only as a string (never a network or file loader).
@@ -15,7 +17,16 @@ stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
   the queue only on its `ack`. The server takes an id once (it remembers
   them for 14 days, across restarts), so a resend needs no look into the
   chat's history; do not add one. Keep `lib/offline/` free of widgets:
-  the WorkManager isolate runs it.
+  the WorkManager isolate runs it. A message that is "Sending…" is held
+  in the queue as `PendingState.sending`, out of every view, and
+  becomes a queued one only by `adopt`.
+- Notifications (`lib/notify/`, no widgets either): one periodic job
+  for the queue and the check (`jobInterval`); never ask for
+  `POST_NOTIFICATIONS` at start, only when the setting is switched on;
+  no message text unless `notify_text` is on, and the lock screen never
+  shows any; a chat is announced once per `last_answer`. Showing goes
+  through `packages/answer_notify`, because `MainActivity`'s channels
+  do not exist in the background engine. No push service.
 - The server's password goes in `X-Assistants-Token` (the header keeps
   its old name; users only ever see "password"), never in `Authorization`: that
   header belongs to a reverse proxy's basic auth. No `Origin` is sent; the

@@ -1,7 +1,9 @@
 package org.buetow.assistants
 
 import android.content.Context
+import android.Manifest
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -41,6 +43,16 @@ import java.io.File
  * phone gets a network, so that queued messages are tried at once:
  * "watch" starts listening, "available" (to Dart) is the news.
  *
+ * A fourth (lib/platform/notification_gate.dart) is the activity's side
+ * of the "new answers" notifications (the notifications themselves are
+ * the answer_notify plugin's, which also works without an activity):
+ * - "request": asks for the permission to show notifications (Android
+ *   13 and later; granted without asking before); answers whether the
+ *   app has it;
+ * - "initial": the {"bot", "chat"} of the notification the app was
+ *   started by, once;
+ * - "open" (to Dart): the same for a tap while the app runs.
+ *
  * Shared files are copied into the cache, so Dart reads plain paths and
  * the other app's temporary grant to its content:// URI may lapse.
  */
@@ -51,6 +63,18 @@ class MainActivity : FlutterActivity() {
     private var focusRequest: Any? = null
     private var networkChannel: MethodChannel? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var notifyChannel: MethodChannel? = null
+    private var pendingOpen: Map<String, String>? = null
+
+    /**
+     * Dart has asked for "initial", so somebody listens for "open".
+     * Before that a tap is kept for "initial": Android hands a tap to an
+     * activity it has just recreated (the process was gone, the task was
+     * not) through onNewIntent, when the channel exists and Dart does
+     * not run yet, and a message sent then would reach nobody.
+     */
+    private var openListening = false
+    private var permissionResult: MethodChannel.Result? = null
 
     /** Losing the audio to another app, for good or for a moment, stops the reading. */
     private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
@@ -77,7 +101,54 @@ class MainActivity : FlutterActivity() {
                 }
             }
         }
+        notifyChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFY_CHANNEL).also {
+            it.setMethodCallHandler(::onNotifyCall)
+        }
         if (pending == null) pending = readShare(intent)
+        if (pendingOpen == null) pendingOpen = readOpen(intent)
+    }
+
+    private fun onNotifyCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "request" -> requestNotifications(result)
+            "initial" -> {
+                openListening = true
+                result.success(pendingOpen)
+                pendingOpen = null
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    /**
+     * The system's question, once per call. After a second "Don't
+     * allow" Android answers "denied" without asking again: the app
+     * then says where the permission can be given.
+     */
+    private fun requestNotifications(result: MethodChannel.Result) {
+        if (Build.VERSION.SDK_INT < 33 ||
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+        ) {
+            result.success(true)
+            return
+        }
+        permissionResult?.success(false) // a question still open is over
+        permissionResult = result
+        requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), NOTIFY_REQUEST)
+    }
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != NOTIFY_REQUEST) return
+        permissionResult?.success(grantResults.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        permissionResult = null
+    }
+
+    /** {"bot", "chat"} of a tapped notification's intent, or null. */
+    private fun readOpen(intent: Intent?): Map<String, String>? {
+        if (intent?.action != ACTION_OPEN) return null
+        val bot = intent.getStringExtra("bot") ?: return null
+        return mapOf("bot" to bot, "chat" to (intent.getStringExtra("chat") ?: ""))
     }
 
     /** Reports every network that becomes the default one, on the UI thread. */
@@ -201,6 +272,11 @@ class MainActivity : FlutterActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        readOpen(intent)?.let { open ->
+            val ch = notifyChannel
+            if (ch == null || !openListening) pendingOpen = open else ch.invokeMethod("open", open)
+            return
+        }
         val share = readShare(intent) ?: return
         val ch = channel
         if (ch == null) pending = share else ch.invokeMethod("shared", share)
@@ -280,6 +356,11 @@ class MainActivity : FlutterActivity() {
         private const val CHANNEL = "org.buetow.assistants/platform"
         private const val TTS_CHANNEL = "org.buetow.assistants/tts"
         private const val NETWORK_CHANNEL = "org.buetow.assistants/network"
+        private const val NOTIFY_CHANNEL = "org.buetow.assistants/notify_gate"
+        private const val NOTIFY_REQUEST = 4101
+
+        /** The action of a notification's intent (AnswerNotifyPlugin.ACTION_OPEN). */
+        private const val ACTION_OPEN = "org.buetow.assistants.OPEN_CHAT"
 
         /** The server's upload limit (25 MB) with a little slack. */
         private const val MAX_BYTES = 26L * 1024 * 1024

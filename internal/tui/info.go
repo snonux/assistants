@@ -110,7 +110,7 @@ func usageText(info *client.Info) string {
 		}
 		return shortCount(float64(used)) + " of " + shortCount(float64(limit))
 	}
-	text := fmt.Sprintf("Today: %s requests, %s tokens%s.", of(info.Usage.Requests, info.Limits.Requests), of(info.Usage.Tokens, info.Limits.Tokens), costText(info))
+	text := fmt.Sprintf("Today: %s requests, %s tokens%s%s.", of(info.Usage.Requests, info.Limits.Requests), of(info.Usage.Tokens, info.Limits.Tokens), costText(info), picturesPart(info))
 	if info.Limits.Requests <= 0 && info.Limits.Tokens <= 0 && info.Limits.CostUSD <= 0 {
 		return text + " No limit is set."
 	}
@@ -118,6 +118,15 @@ func usageText(info *client.Info) string {
 		text += " Resets at " + info.ResetsAt.Local().Format("15:04") + "."
 	}
 	return text
+}
+
+// picturesPart adds the day's pictures to /usage, on a server that
+// makes pictures: ", 3 of 20 pictures".
+func picturesPart(info *client.Info) string {
+	if pics := info.PicturesText(); pics != "" {
+		return ", " + pics
+	}
+	return ""
 }
 
 // serverState is what the status line always shows when the server

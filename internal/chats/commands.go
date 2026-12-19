@@ -132,6 +132,7 @@ func (c *Chat) PromptAs(ctx context.Context, clientID, text string, attachments 
 		// the prompt), so no agent_settled will come to clear the flag.
 		c.mu.Lock()
 		c.running, c.ring, c.ringBytes = false, nil, 0
+		c.runOverLocked()
 		c.mu.Unlock()
 	}
 	if err == nil && needName && disposition != pirpc.Handled {
@@ -236,6 +237,7 @@ func (c *Chat) beginLocked(aborts int, followUp bool) (behavior string, needName
 		// Marked before pi answers: its first events can arrive before
 		// the response does, and they belong in the ring.
 		c.running, c.runStart = true, time.Now()
+		c.over, c.died = make(chan struct{}), ""
 	}
 	c.prompted = true
 	c.lastUsed = time.Now()

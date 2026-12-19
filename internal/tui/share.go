@@ -127,7 +127,12 @@ func (m *Model) showShares(list []client.Share) {
 	byID := map[string]client.Share{}
 	for _, sh := range list {
 		byID[sh.ID] = sh
-		p.items = append(p.items, pickItem{label: truncate(first(oneLine(client.Printable(sh.Title)), "(no title)"), maxShareTitle), desc: shareDesc(sh), value: sh.ID})
+		label := truncate(first(oneLine(client.Printable(sh.Title)), "(no title)"), maxShareTitle)
+		if bot := oneLine(client.Printable(sh.BotName)); bot != "" {
+			// Whose chat it is: the list is of all bots (level 3).
+			label = truncate(bot, maxShareBot) + " / " + label
+		}
+		p.items = append(p.items, pickItem{label: label, desc: shareDesc(sh), value: sh.ID})
 	}
 	// The link is what tells two shares of one chat apart, and a row
 	// has no room for it beside title and dates (it was cut off, on a
@@ -158,6 +163,9 @@ func sharePtr(sh client.Share) *client.Share { return &sh }
 // maxShareTitle bounds a share's title in the list, so that the dates
 // after it stay on the row.
 const maxShareTitle = 36
+
+// maxShareBot bounds the bot's name in front of it.
+const maxShareBot = 14
 
 // shareDesc is the row's second half: when, how much, until when.
 // (The address is the picker's detail line.)

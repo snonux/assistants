@@ -219,7 +219,7 @@ func (m *Model) openChat(botID, chatID string) tea.Cmd {
 	m.botID, m.chatID = botID, chatID
 	m.tr = NewTranscript()
 	m.tr.Now = m.now
-	m.phase, m.thinking, m.unseen, m.forkedFrom = "", "", false, ""
+	m.phase, m.thinking, m.unseen, m.forkedFrom, m.scheduledBy = "", "", false, "", ""
 	m.outbox = map[string]outgoing{}
 	m.lastEv, m.epoch, m.attempt, m.abortWanted = 0, "", 0, false
 	m.running, m.starting, m.reconnecting, m.fatal = false, false, false, ""

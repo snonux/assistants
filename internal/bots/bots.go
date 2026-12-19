@@ -38,6 +38,7 @@ type Bot struct {
 	Model         string    `json:"model"` // "provider/id"
 	Thinking      string    `json:"thinking"`
 	Web           bool      `json:"web"`            // web_search and web_fetch
+	Images        bool      `json:"images"`         // generate_image, where the server has an image model
 	Skills        []string  `json:"skills"`         // enabled skill names
 	DisabledTools []string  `json:"disabled_tools"` // of read, bash, edit, write, grep, find, ls
 	Accent        string    `json:"accent"`         // "#rrggbb"

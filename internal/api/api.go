@@ -17,6 +17,7 @@ import (
 	"github.com/snonux/assistants/internal/chats"
 	"github.com/snonux/assistants/internal/llmproxy"
 	"github.com/snonux/assistants/internal/runner"
+	"github.com/snonux/assistants/internal/schedules"
 	"github.com/snonux/assistants/internal/sessions"
 	"github.com/snonux/assistants/internal/shares"
 	"github.com/snonux/assistants/internal/uploads"
@@ -55,6 +56,13 @@ type Server struct {
 	// for the links it hands out; empty when it does not know.
 	PublicURL string
 
+	// Schedules runs the bots' scheduled tasks.
+	Schedules *schedules.Scheduler
+	// Pictures makes pictures from prompts (the model proxy); nil when
+	// the server has no way to.
+	Pictures Pictures
+
+	previews  previews   // generated avatars nobody has taken yet; see avatargen.go
 	read      readState  // the read marks; see read.go
 	shareRate *auth.Rate // bounds the routes that need no password
 }
@@ -72,6 +80,8 @@ func (s *Server) Handler() http.Handler {
 	s.botRoutes(api)
 	s.chatRoutes(api)
 	s.resourceRoutes(api)
+	s.scheduleRoutes(api)
+	s.avatarGenRoutes(api)
 	api.HandleFunc("GET /api/info", s.info)
 	api.HandleFunc("POST /api/logout", func(w http.ResponseWriter, _ *http.Request) {
 		s.Auth.Logout(w)
@@ -138,10 +148,24 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 // meter.
 func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	now := time.Now().UTC()
+	images := llmproxy.ImageInfo{Limit: s.Limits.Images}
+	if s.Pictures != nil {
+		images = s.Pictures.Images()
+	}
+	zone := "UTC"
+	if s.Schedules != nil {
+		zone = s.Schedules.Location().String()
+	}
 	writeJSON(w, map[string]any{
 		"name": "assistants", "api": version.API, "version": version.Version,
-		"usage":     s.Usage(),
-		"limits":    map[string]any{"requests": s.Limits.Requests, "tokens": s.Limits.Tokens, "cost_usd": s.Limits.CostUSD},
+		"usage": s.Usage(),
+		"limits": map[string]any{"requests": s.Limits.Requests, "tokens": s.Limits.Tokens, "cost_usd": s.Limits.CostUSD,
+			"images": s.Limits.Images},
+		// Picture generation: whether the server has it, and how much
+		// of the day's pictures is used.
+		"images": images,
+		// The zone the clock times of schedules are in.
+		"timezone":  zone,
 		"resets_at": time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC),
 		"providers": s.Providers,
 		"ready":     s.Ready == nil || s.Ready(),
@@ -151,8 +175,11 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 
 func writeJSON(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
-	_ = json.NewEncoder(w).Encode(v)
+	writeJSONBody(w, v)
 }
+
+// writeJSONBody is for an answer whose status was written already.
+func writeJSONBody(w http.ResponseWriter, v any) { _ = json.NewEncoder(w).Encode(v) }
 
 // created201 answers 201 with the new thing. The content type is set
 // before the status: headers written after WriteHeader are lost, and

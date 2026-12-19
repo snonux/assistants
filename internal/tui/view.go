@@ -53,6 +53,9 @@ func (m *Model) layout() {
 	if m.mem != nil {
 		m.layoutMem() // the editor has the main column; the chat keeps its sizes under it
 	}
+	if m.viewer != nil {
+		m.layoutViewer() // and so has a file being read
+	}
 	m.ta.SetWidth(w)
 	m.ta.SetHeight(min(maxComposer, composerLines(m.ta.Value(), w-3)))
 	chrome := m.ta.Height() + 2 // status line and the rule above the composer
@@ -63,9 +66,14 @@ func (m *Model) layout() {
 	}
 	m.vp.Width, m.vp.Height = w, max(3, m.height-chrome)
 	if m.rend == nil || m.rendWidth != w {
-		m.rend, m.rendWidth = NewRenderer(w-2, GlamourStyle(os.Getenv("NO_COLOR") != "", m.opts.Dark)), w
+		m.rend, m.rendWidth = NewRenderer(w-2, m.glamourStyle()), w
 	}
 	m.refreshView(false)
+}
+
+// glamourStyle is the Markdown style for this terminal.
+func (m *Model) glamourStyle() string {
+	return GlamourStyle(os.Getenv("NO_COLOR") != "", m.opts.Dark)
 }
 
 // overlayLines is whatever is open between the transcript and the
@@ -165,6 +173,9 @@ func (m *Model) View() string {
 	if m.mem != nil {
 		col = m.memView()
 	}
+	if m.viewer != nil {
+		col = m.viewerView()
+	}
 	if !m.sidebarVisible() {
 		return col
 	}
@@ -208,7 +219,7 @@ func (m *Model) statusLine() string {
 		parts = append(parts, ctx)
 	}
 	for _, key := range sortedKeys(m.statuses) {
-		if !(folded && key == simStatusKey) {
+		if !(folded && key == simStatusKey) && !(phase != "" && key == toolStatusKey) {
 			parts = append(parts, m.statuses[key])
 		}
 	}
@@ -282,6 +293,11 @@ func (m *Model) statusRender(lead, name, rest string) string {
 // simStatusKey is the status key of the simulated models' pacing.
 const simStatusKey = "mac-studio-sim"
 
+// toolStatusKey is the status key of the bots' own tools: "Making a
+// picture…", and the progress of a deep research run ("Reading source
+// 7 of 25: example.org").
+const toolStatusKey = "assistants"
+
 // phaseText is what the bot is doing, with the run's clock: "Waking
 // up… 0:03", "Searching the web… 0:12", "Answering 0:42" while the
 // text streams. folded reports that a simulated model's "prefill ~24s"
@@ -297,6 +313,11 @@ func (m *Model) phaseText() (text string, folded bool) {
 	}
 	if !busy {
 		return text, folded // "Sending…": no run, no clock
+	}
+	if st := m.statuses[toolStatusKey]; st != "" {
+		// What the tool says of itself is more than the name of the tool
+		// tells ("Searching the web…"): it takes that place, with the clock.
+		text = st
 	}
 	if text == "" {
 		text = "Answering"

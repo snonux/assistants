@@ -105,12 +105,14 @@ func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	if rec.Chat.ForkedFrom != "" {
 		m.forkedFrom = rec.Chat.ForkedFrom
 	}
+	m.scheduledBy = rec.Chat.ScheduledBy
+	note := m.setScheduleNote() // under the branch note, should a chat ever have both
 	m.setBranchNote()
 	var seen tea.Cmd
 	if rec.Chat.Unread {
 		seen = m.markRead() // its newest answer is on screen now
 	}
-	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running), seen)
+	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running), seen, note)
 }
 
 // onResumed keeps what the screen has: the events after lastEv follow.

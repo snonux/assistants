@@ -66,12 +66,21 @@ const starters = [
   Starter('Calories of a meal', '/nutrition ', photo: true),
 ];
 
+/// "Research in depth": many sources, a report as a file, many minutes
+/// (docs/API.md, "Deep research"). Offered beside the others on a
+/// level 3 server, for a bot with web access.
+const deepResearchStarter = Starter('Research in depth', '/deepresearch ');
+
 /// An empty new chat: a greeting, the starters, and the camera.
 class DraftHint extends StatelessWidget {
-  const DraftHint({super.key, required this.botName, required this.onCamera, required this.onStarter});
+  const DraftHint(
+      {super.key, required this.botName, required this.onCamera, required this.onStarter, this.deepResearch = false});
   final String botName;
   final VoidCallback onCamera;
   final void Function(Starter) onStarter;
+
+  /// Offers [deepResearchStarter] too.
+  final bool deepResearch;
 
   @override
   Widget build(BuildContext context) => Center(
@@ -84,7 +93,8 @@ class DraftHint extends StatelessWidget {
                 textAlign: TextAlign.center),
             const SizedBox(height: 12),
             Wrap(alignment: WrapAlignment.center, spacing: 8, runSpacing: 4, children: [
-              for (final s in starters) ActionChip(label: Text(s.label), onPressed: () => onStarter(s)),
+              for (final s in [...starters, if (deepResearch) deepResearchStarter])
+                ActionChip(label: Text(s.label), onPressed: () => onStarter(s)),
             ]),
             const SizedBox(height: 8),
             OutlinedButton.icon(

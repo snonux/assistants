@@ -27,6 +27,27 @@ limits:
   dailyTokens: 30000000
   maxCostUSD: 5
 
+# Picture generation: the bots' generate_image tool (per bot: the
+# "images" switch in its profile) and "profile picture from a prompt".
+# model is an OpenRouter model with image output; it needs the
+# openrouter-api-key. Empty or "off": no picture generation.
+# maxPerDay caps the pictures of all bots together (0: no cap); they
+# also count against limits.maxCostUSD (about 3 cents each with the
+# default model).
+images:
+  model: google/gemini-3.1-flash-lite-image
+  maxPerDay: 20
+
+# Scheduled tasks: prompts the bots are sent at set times, each in a new
+# chat. Their clock times are in `timezone` below. timeoutMinutes is how
+# long one run may take before it is stopped.
+schedules:
+  timeoutMinutes: 15
+
+# /deepresearch: how many web searches and pages one run may use.
+research:
+  maxSources: 25
+
 # Share links: public, read-only copies of chats under /s/<random id>,
 # reachable without the password by whoever has the link. Off: no link
 # can be made and existing ones answer 404.
@@ -37,7 +58,8 @@ shares:
   enabled: true
   publicURL: ""
 
-# Time zone for the bots ("Europe/Sofia"); empty is UTC.
+# Time zone ("Europe/Sofia"); empty is UTC. The bots tell the date and
+# time in it, and the clock times of scheduled tasks are meant in it.
 timezone: ""
 
 # Extra environment for the server container (ASSISTANTS_MAX_PROCS, ...).

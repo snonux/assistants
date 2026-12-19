@@ -46,6 +46,10 @@ String toolPhase(String name, Json args) {
       return 'Searching the web…';
     case 'web_fetch':
       return 'Reading a page…';
+    case 'generate_image':
+      return 'Making a picture…';
+    case 'research_note':
+      return 'Taking a note…';
     case 'bash':
       return 'Running a command…';
     case 'read':

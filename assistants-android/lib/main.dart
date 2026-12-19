@@ -3,8 +3,10 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'notify/answers.dart';
 import 'offline/background.dart';
 import 'platform/network_watch.dart';
+import 'platform/notification_gate.dart';
 import 'state/providers.dart';
 import 'storage/store.dart';
 
@@ -25,6 +27,9 @@ Future<void> main() async {
       backgroundJobsProvider.overrideWithValue(WorkmanagerJobs()),
       queueLockProvider.overrideWithValue(queueLock),
       networkWatchProvider.overrideWithValue(AndroidNetworkWatch()),
+      // Notifications for new answers, and what a tap on one opens.
+      notePlatformProvider.overrideWithValue(const AndroidNotes()),
+      notificationGateProvider.overrideWithValue(AndroidNotificationGate()),
     ],
     child: const AssistantsApp(),
   ));

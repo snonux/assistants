@@ -7,6 +7,7 @@ import '../models/bot.dart';
 import '../models/catalog.dart';
 import '../models/chat.dart';
 import '../models/json.dart';
+import '../models/schedule.dart';
 import '../models/server_info.dart';
 import 'endpoint.dart';
 import 'multipart.dart';
@@ -184,6 +185,51 @@ class ApiClient {
 
   Future<void> putAvatar(String id, List<int> image, String mime) =>
       send('PUT', '${_bot(id)}/avatar', bytes: image, contentType: mime);
+
+  // A profile picture from a prompt (docs/API.md, "Pictures"); level 3,
+  // on a server with `images.enabled`, for a bot that exists.
+
+  /// A suggestion for the prompt box, made from the bot's name and
+  /// persona as they are stored.
+  Future<String> avatarPrompt(String id) async => str(await getJson('${_bot(id)}/avatar/prompt'), 'prompt');
+
+  /// Makes one picture (3 to 20 s; one of the day's cap) and answers
+  /// the id of its preview. Nothing is stored yet. The server's error
+  /// texts are whole sentences, fit to show.
+  Future<String> generateAvatar(String id, String prompt) async =>
+      str(_object(await send('POST', '${_bot(id)}/avatar/generate', json: {'prompt': prompt})), 'preview');
+
+  /// The preview as it would be stored (a 256×256 PNG); GET with [bytes].
+  String avatarPreviewPath(String id, String preview) => '${_bot(id)}/avatar/preview/${Uri.encodeComponent(preview)}';
+
+  /// Makes the preview the avatar; 404 when the server no longer has it.
+  Future<Bot> useAvatar(String id, String preview) async =>
+      Bot.fromJson(_object(await send('POST', '${_bot(id)}/avatar/use', json: {'preview': preview})));
+
+  // Schedules (docs/API.md, "Schedules"); level 3.
+
+  /// The schedules of [bot], or of all bots without one, oldest first.
+  Future<ScheduleList> schedules([String? bot]) async =>
+      ScheduleList.fromJson(await getJson(bot == null ? '/api/schedules' : '${_bot(bot)}/schedules'));
+
+  String _schedule(String bot, String id) => '${_bot(bot)}/schedules/${Uri.encodeComponent(id)}';
+
+  Future<Schedule> createSchedule(String bot, Json fields) async =>
+      Schedule.fromJson(_object(await send('POST', '${_bot(bot)}/schedules', json: fields)));
+
+  /// Changes the fields sent; the others stay. A new rule, or `enabled`
+  /// going to true, plans the schedule anew from now.
+  Future<Schedule> updateSchedule(String bot, String id, Json fields) async =>
+      Schedule.fromJson(_object(await send('PUT', _schedule(bot, id), json: fields)));
+
+  /// The chats its runs made stay.
+  Future<void> deleteSchedule(String bot, String id) => send('DELETE', _schedule(bot, id));
+
+  /// Runs it now, outside the plan. The answer does not wait for the
+  /// run: poll the list until `running` is false. Busy (409) when it
+  /// already runs or waits.
+  Future<Schedule> runSchedule(String bot, String id) async =>
+      Schedule.fromJson(_object(await send('POST', '${_schedule(bot, id)}/run')));
 
   Future<List<CommandInfo>> commands(String bot) async =>
       objects(await getJson('${_bot(bot)}/commands'), 'commands').map(CommandInfo.fromJson).toList();

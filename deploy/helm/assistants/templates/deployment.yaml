@@ -103,6 +103,21 @@ spec:
               value: {{ .Values.limits.dailyTokens | int64 | quote }}
             - name: ASSISTANTS_MAX_COST_USD
               value: {{ .Values.limits.maxCostUSD | quote }}
+            # Set also when empty: an unset variable is the built-in
+            # default model, an empty one switches pictures off.
+            - name: ASSISTANTS_IMAGE_MODEL
+              value: {{ .Values.images.model | default "off" | quote }}
+            - name: ASSISTANTS_MAX_IMAGES
+              value: {{ .Values.images.maxPerDay | int64 | quote }}
+            - name: ASSISTANTS_SCHEDULE_TIMEOUT_MINUTES
+              value: {{ .Values.schedules.timeoutMinutes | int64 | quote }}
+            - name: ASSISTANTS_RESEARCH_SOURCES
+              value: {{ .Values.research.maxSources | int64 | quote }}
+            {{- with .Values.timezone }}
+            # The zone the clock times of scheduled tasks are meant in.
+            - name: ASSISTANTS_TZ
+              value: {{ . | quote }}
+            {{- end }}
             {{- if not .Values.shares.enabled }}
             - name: ASSISTANTS_SHARES
               value: "off"

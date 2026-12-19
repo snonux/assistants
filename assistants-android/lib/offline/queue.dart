@@ -23,6 +23,10 @@ import '../models/catalog.dart';
 import '../models/json.dart';
 import '../net/api.dart';
 
+/// A held message whose screen has not let go of it for this long has
+/// lost its app: far longer than a prompt waits for its ack.
+const orphanAge = Duration(minutes: 2);
+
 /// Why a request did not work, as far as the queue cares.
 enum Failure {
   /// Nothing answered, or something in between did (no network, DNS,
@@ -79,6 +83,12 @@ enum PendingState {
 
   /// The server refused it for good; [PendingMessage.error] says why.
   refused,
+
+  /// On its way through an open chat, not acknowledged yet: kept here
+  /// only so that it survives the app being killed in that moment. The
+  /// chat's screen shows it ("Sending…") and removes it on the ack; the
+  /// queue's own views leave it out until it is adopted ([PendingQueue.adopt]).
+  sending,
 }
 
 class PendingMessage {
@@ -273,27 +283,34 @@ class PendingQueue extends ChangeNotifier {
   /// chat). The screen showing that draft opens the chat.
   final created = StreamController<(String, String)>.broadcast();
 
+  /// What the queue shows and sends: everything but the messages a
+  /// chat's screen still has on their way ([PendingState.sending]).
+  Iterable<PendingMessage> get _queued => _items.where((m) => m.state != PendingState.sending);
+
   /// Oldest first.
-  List<PendingMessage> get items => List.unmodifiable(_items);
-  bool get isEmpty => _items.isEmpty;
-  int get length => _items.length;
+  List<PendingMessage> get items => List.unmodifiable(_queued);
+  bool get isEmpty => _queued.isEmpty;
+  int get length => _queued.length;
+
+  /// How many are held for a chat's screen; not part of the queue yet.
+  int get held => _items.length - length;
 
   /// Those that a retry would send.
   int get waiting => _items.where((m) => m.state == PendingState.waiting).length;
 
   List<PendingMessage> forChat(String bot, String chat) {
     final key = chat.isNotEmpty ? chat : 'new:$bot';
-    return [for (final m in _items) if (m.bot == bot && m.chatKey == key) m];
+    return [for (final m in _queued) if (m.bot == bot && m.chatKey == key) m];
   }
 
-  bool hasBot(String bot) => _items.any((m) => m.bot == bot);
-  bool hasChat(String chat) => _items.any((m) => m.chat == chat);
+  bool hasBot(String bot) => _queued.any((m) => m.bot == bot);
+  bool hasChat(String chat) => _queued.any((m) => m.chat == chat);
 
   /// The chats in the order of their first message, each with its
   /// messages in order.
   List<List<PendingMessage>> get byChat {
     final chats = <String, List<PendingMessage>>{};
-    for (final m in _items) {
+    for (final m in _queued) {
       chats.putIfAbsent('${m.bot}/${m.chatKey}', () => []).add(m);
     }
     return chats.values.toList();
@@ -333,6 +350,12 @@ class PendingQueue extends ChangeNotifier {
     String model = '',
     String thinking = '',
   }) async {
+    // Held already while it was on its way: it is that message, with
+    // the same client_id, that waits from now on.
+    if (id != null && _items.any((m) => m.id == id)) {
+      await adopt(ids: {id});
+      return _items.firstWhere((m) => m.id == id);
+    }
     final m = PendingMessage(
         id: id, bot: bot, chat: chat, text: text, followUp: followUp, model: model, thinking: thinking);
     m.files = [
@@ -344,6 +367,72 @@ class PendingQueue extends ChangeNotifier {
     _items.add(m);
     await save();
     return m;
+  }
+
+  /// Keeps a message that an open chat is sending right now, until its
+  /// ack ([release]). Its files are on the server already. Nothing is
+  /// shown for it and no retry sends it, unless the app dies first: the
+  /// next start (or the background job, after [orphanAge]) adopts it.
+  Future<void> hold({
+    required String id,
+    required String bot,
+    String chat = '',
+    required String text,
+    bool followUp = false,
+    List<QueuedFile> attachments = const [],
+    String model = '',
+    String thinking = '',
+  }) async {
+    if (_items.any((m) => m.id == id)) return;
+    _items.add(PendingMessage(
+      id: id,
+      bot: bot,
+      chat: chat,
+      text: text,
+      followUp: followUp,
+      model: model,
+      thinking: thinking,
+      state: PendingState.sending,
+      files: [for (final f in attachments) PendingFile(name: f.name, mime: f.mime, uploaded: f.uploaded)],
+    ));
+    await save();
+  }
+
+  /// The server acknowledged (or refused) a held message: it is the
+  /// chat's from here on. One that was adopted meanwhile stays queued.
+  Future<void> release(String id) async {
+    final before = _items.length;
+    _items.removeWhere((m) => m.id == id && m.state == PendingState.sending);
+    if (_items.length != before) await save();
+  }
+
+  /// The held messages of a bot's new chat belong to [chat], which the
+  /// session just created: a later resend must go there, not into
+  /// another new chat.
+  Future<void> bindHeld(String bot, String chat) async {
+    final mine = _items.where((m) => m.state == PendingState.sending && m.bot == bot && m.chat.isEmpty).toList();
+    if (mine.isEmpty) return;
+    for (final m in mine) {
+      m.chat = chat;
+    }
+    await save();
+  }
+
+  /// Held messages become the queue's own: those named by [ids], or
+  /// all (the app just started: no screen holds anything), or those
+  /// older than [olderThan] (the background job, which cannot know
+  /// whether a screen is alive). True when any was adopted.
+  Future<bool> adopt({Set<String>? ids, Duration? olderThan, DateTime? now}) async {
+    final limit = olderThan == null ? null : (now ?? DateTime.now()).subtract(olderThan);
+    var any = false;
+    for (final m in _items.where((m) => m.state == PendingState.sending)) {
+      if (ids != null && !ids.contains(m.id)) continue;
+      if (limit != null && m.created.isAfter(limit)) continue;
+      m.state = PendingState.waiting;
+      any = true;
+    }
+    if (any) await save();
+    return any;
   }
 
   Future<void> remove(String id) async {
@@ -369,7 +458,7 @@ class PendingQueue extends ChangeNotifier {
   }
 
   Future<void> retryAll() async {
-    _items.forEach(_again);
+    _queued.forEach(_again);
     await save();
   }
 
@@ -380,7 +469,7 @@ class PendingQueue extends ChangeNotifier {
 
   /// The bot's new chat exists now: its queued messages are that chat's.
   Future<void> assignChat(String bot, String chat) async {
-    for (final m in _items.where((m) => m.bot == bot && m.chat.isEmpty)) {
+    for (final m in _queued.where((m) => m.bot == bot && m.chat.isEmpty)) {
       m.chat = chat;
     }
     await save();

@@ -1,4 +1,4 @@
-# assistants API, level 2
+# assistants API, level 3
 
 One API for the web UI, the Android app and the terminal client. JSON
 everywhere.
@@ -6,12 +6,15 @@ everywhere.
 `GET /api/info` says what the client talks to and whether it can work:
 
 ```json
-{"name":"assistants","api":2,"version":"0.4.0",
+{"name":"assistants","api":3,"version":"0.4.1",
  "ready":true,
- "providers":{"ollama":true,"openrouter":false},
- "usage":{"day":"2026-12-18","requests":212,"tokens":4100000,"cost_usd":0.41},
- "limits":{"requests":3000,"tokens":30000000,"cost_usd":5},
- "resets_at":"2026-12-19T00:00:00Z"}
+ "providers":{"ollama":true,"openrouter":true},
+ "usage":{"day":"2026-12-18","requests":212,"tokens":4100000,"cost_usd":0.41,"images":3},
+ "limits":{"requests":3000,"tokens":30000000,"cost_usd":5,"images":20},
+ "resets_at":"2026-12-19T00:00:00Z",
+ "shares":true,
+ "images":{"enabled":true,"model":"google/gemini-3.1-flash-lite-image","used":3,"limit":20},
+ "timezone":"Europe/Sofia"}
 ```
 
 `GET /healthz` answers `ok` without credentials: the server is up
@@ -27,6 +30,18 @@ of 0 is no cap).
 names none, the listed price times an estimate of its tokens is
 counted instead. `limits.cost_usd` stops the models that are billed
 per request (OpenRouter's) when it is reached; the others go on.
+Level 3 added: scheduled tasks ([Schedules](#schedules)), generated
+pictures and profile pictures from a prompt ([Pictures](#pictures)),
+`/deepresearch` and `details.files` ([Deep research](#deep-research-and-files-the-bot-wrote)),
+`images` on a bot, `scheduled_by` and `scheduled_title` on a chat, `bot_name` on a share, and
+in this answer `images`, `timezone`, `usage.images` and `limits.images`.
+`images` says whether the server can make pictures (`enabled`: it has
+an image model and the key for it), with which `model`, and how many
+it made today (`used`, the same number as `usage.images`) of how many
+it may (`limit`, the same as `limits.images`; 0: no cap). A usage line
+shows "3 of 20 pictures" from it. The count starts again at
+`resets_at`. `timezone` is the IANA name of the zone the clock times of
+schedules are meant in.
 `ready` is false until the starter bot exists (a fresh install needs a
 few seconds). With no provider `true`, no bot can answer. A limit of 0
 means no cap.
@@ -57,7 +72,13 @@ flight), `conflict` (409: a memory file changed under an editor),
 of one message over 30 MB together), `spawn_failed` (the agent container
 does not answer), `not_image` (415: `inline=image` on a file that is
 not a picture), `shares_off` (403), `stopped`, `process_died`,
-`failed`. Wrong passwords
+`failed`, and from picture generation `images_off` (403: the server
+makes no pictures), `image_limit` (429: the day's pictures are used
+up), `cost_limit` (429: the day's money is spent), `budget` (429: the
+day's requests are used up), `refused` (422: the image model made no
+picture for this prompt), `upstream` (502: the image service failed;
+try again). For all of these the `error` text is a whole sentence that
+says when to try again, fit to show as it is. Wrong passwords
 are throttled per source: after ten in a row the next guesses are
 refused with 401 for a few seconds each, the right one too. The 401 of a
 reverse proxy's basic auth has no JSON body and a `WWW-Authenticate`
@@ -65,8 +86,13 @@ header: that is how a client tells the two doors apart.
 
 ## Bots
 
-A bot: `{"id","name","persona","model","thinking","web","skills":[…],"disabled_tools":[…],"accent":"#rrggbb","created","avatar_version"}`.
+A bot: `{"id","name","persona","model","thinking","web","images","skills":[…],"disabled_tools":[…],"accent":"#rrggbb","created","avatar_version"}`.
 `model` is `provider/id`. `thinking` is `off|minimal|low|medium|high`.
+`web` gives the bot `web_search` and `web_fetch` (and with them
+`/deepresearch`). `images` (default false) gives it the
+`generate_image` tool; it has an effect only where `/api/info` says
+`images.enabled`, so show the switch disabled otherwise. Both are set
+with `POST` and `PATCH` like every other field.
 
 | Route | |
 |---|---|
@@ -75,10 +101,12 @@ A bot: `{"id","name","persona","model","thinking","web","skills":[…],"disabled
 | `POST /api/bots` | create; only `name` is required |
 | `GET /api/bots/{bot}` | one bot |
 | `PATCH /api/bots/{bot}` | change the fields sent |
-| `DELETE /api/bots/{bot}` | move the bot, its chats and memory to the trash |
+| `DELETE /api/bots/{bot}` | move the bot, its chats and memory to the trash; its schedules are deleted |
 | `POST /api/bots/{bot}/duplicate` | copy profile and avatar (not chats or memory) |
 | `GET /api/bots/{bot}/avatar` | PNG, or the logo SVG for a bot without a picture (`avatar_version` 0: a client may draw the initial on `accent` instead); `ETag` is `avatar_version` |
 | `PUT /api/bots/{bot}/avatar` | body: a PNG, JPEG, GIF or WebP up to 8 MB; stored as 256×256 PNG |
+| `GET /api/bots/{bot}/avatar/prompt`, `POST …/avatar/generate`, `GET …/avatar/preview/{id}`, `POST …/avatar/use` | a profile picture from a prompt: see [Pictures](#pictures) |
+| `GET /api/bots/{bot}/schedules` and the routes under it | see [Schedules](#schedules) |
 | `GET /api/bots/{bot}/memory` | `{"files":[{"name":"MEMORY.md","content":"…","version":"…"},{"name":"memory/x.md",…}]}` |
 | `PUT /api/bots/{bot}/memory` | `{"name","content","if"}` → `{"ok":true,"version":"…"}`; an empty topic file is deleted. `if` is the `version` the editor loaded (`"new"` for a file it believes does not exist): the bot writes these files too, and when the file has changed since, the answer is 409 `conflict` and nothing is written. Reload, show both texts, save again; `?force` (or no `if`) overwrites. |
 | `GET /api/bots/{bot}/search?q=` | `{"hits":[{"chat_id","chat_name","entry_id","role","when","snippet"}]}` |
@@ -90,12 +118,17 @@ is switched (`PUT …/model` or `/model`).
 
 ## Chats
 
-A chat is a pi session. Info: `{"id","name","created","modified","preview","last_preview","last_role","messages","model","thinking","unread","last_answer","forked_from"}`;
+A chat is a pi session. Info: `{"id","name","created","modified","preview","last_preview","last_role","messages","model","thinking","unread","last_answer","forked_from","scheduled_by","scheduled_title"}`;
 in lists also `running` and `run_started`. `last_answer` is the time of
 the newest assistant message (absent: none yet); `unread` is true when
 that is later than what was marked read (see below). `forked_from` is
 the id of the chat this one was branched from (absent otherwise; that
-chat may be gone). `thinking` is the level
+chat may be gone). `scheduled_by` is the id of the schedule whose run
+made this chat (absent otherwise; that schedule may be gone): label
+such a chat as scheduled. `scheduled_title` is the title that schedule
+had when the run started; it is kept with the chat, so it is still
+there after the schedule was renamed or deleted (absent when the
+schedule had no title, and for chats made by a server before 0.4.1). `thinking` is the level
 chosen last in this chat with `/thinking` (absent: the bot's own).
 
 A chat appears in the list with its first message. Clients keep "new
@@ -120,7 +153,8 @@ chat" as a draft of their own and create the chat when the user sends.
 
 **Branching.** Editing an earlier message never rewrites a chat: the
 client asks for a fork at that message, gets a new chat (named after
-the old one with " (branch)") and the old text and files, opens it with
+the old one with " (branch)"; a branch of a branch counts up:
+"Boats (branch 2)", "Boats (branch 3)") and the old text and files, opens it with
 them in the composer, and the user sends as usual. The old chat stays
 as it was. Entry ids are in the history only, not in events: a client
 that watched the message arrive loads `…/messages` first. To ask an
@@ -132,8 +166,10 @@ message, and it has no `forked_from` (nothing was copied). Until then
 it is a draft exactly like the answer of `POST …/chats`: its stream
 opens (with an empty history) and `…/messages` answers, no 404.
 The `text` of a message that was sent as a prompt template
-(`/nutrition an apple`) is the expanded text, as the chat shows it:
-the command that made it is not kept. A branch starts as read.
+(`/nutrition an apple`) is that command again, as the history shows it
+(see [Prompt templates in the history](#prompt-templates-in-the-history)):
+"edit and branch" gives the person what they typed. A branch starts as
+read.
 
 **Unread.** The server keeps one read mark per chat (there is one
 person). A client that shows a chat's newest answer calls `…/read`;
@@ -199,11 +235,14 @@ What the figures are worth:
   of the simulated machine, not of the provider behind it.
 
 - Image blocks carry no data: `{"type":"image","mimeType":"…","omitted":true}`.
-  Nothing else of a tool's result is changed: its `details` (for
-  example `details.images`, `[{"path","name"}]`, the pictures a tool
-  left in the home) pass through as the tool gave them, in the history
-  (the `toolResult` message) and in events (`tool_execution_end`'s
-  `result.details`) alike.
+  Nothing else of a tool's result is changed: its `details` pass
+  through as the tool gave them, in the history (the `toolResult`
+  message) and in events (`tool_execution_end`'s `result.details`)
+  alike. Two fields of `details` are a contract with the clients:
+  `images`, `[{"path","name"}]`, the pictures a tool left in the home
+  (see [Pictures](#pictures)), and `files`, `[{"path","name"}]`, the
+  files a tool wrote there (see
+  [Deep research](#deep-research-and-files-the-bot-wrote)).
 - A user message has its files as `"attachments":[{"id","name","kind"}]`
   (`kind`: `image`, `document`, `file`) and no image blocks. Load one
   with `GET /api/uploads/{id}`.
@@ -250,8 +289,9 @@ upgrades to a websocket. The server sends, in order:
      so far; `message_end` carries the whole message.
    - `message_start` and `message_end` of a **user** message carry
      `"client_id"` when its sender gave one. Match a pending bubble by
-     it, not by text: a prompt template arrives expanded, and
-     attachments are moved out of the text into `attachments`.
+     it, not by text: attachments are moved out of the text into
+     `attachments`, and a prompt template comes back as the command
+     only as far as the server can recognise it (below).
    - `queue_update` is `{"steering":["text",…],"followUp":["text",…]}`:
      the messages still waiting.
    - `extension_ui_request` is `{"id","method",…}`. Dialogs (`select`
@@ -290,7 +330,7 @@ The client sends:
 
 | Message | |
 |---|---|
-| `{"type":"prompt","client_id":"uuid","text":"…","attachments":["id",…],"follow_up":false}` | A message. While a run is in flight it is queued and steers the run (delivered after the current tool calls), or waits for the run's end with `follow_up: true`. The same `client_id` sent again (after a lost connection, or hours later by a client that queued it while the server was away) is acked again, not run again: the server remembers delivered ids for 14 days, across restarts. An `error` with the `client_id` means the prompt was not taken and may be sent again. |
+| `{"type":"prompt","client_id":"uuid","text":"…","attachments":["id",…],"follow_up":false}` | A message. While a run is in flight it is queued and steers the run (delivered after the current tool calls), or waits for the run's end with `follow_up: true`. The same `client_id` sent again to the same chat (after a lost connection, or hours later by a client that queued it while the server was away) is acked again, not run again: the server remembers delivered ids per chat for 14 days, across restarts. The id is not looked up across chats: the same id in another chat is a new prompt. An `error` with the `client_id` means the prompt was not taken and may be sent again. |
 | `{"type":"abort"}` | Stop: the run ends and the queue is cleared. A prompt of this chat that is still on its way is cancelled (`code: stopped`). |
 | `{"type":"dialog","id":"…","value":"…"}` | answer an `extension_ui_request` of method `select`, `input` or `editor`; `"confirmed":bool` for `confirm`; `"cancelled":true` to dismiss |
 | `{"type":"ping"}` | |
@@ -304,13 +344,257 @@ Slash commands are prompts. `/compact`, `/model provider/id`,
 the server (`builtin`); `/new` is the client's
 (a new draft), and so is `/clear` (delete the current chat, which moves
 it to the trash, then a new draft; offer `restore` as undo). Everything else in the command list is a prompt template
-(`/remember`, `/memory`, `/bots`, `/nutrition`, `/research`), a skill
+(`/remember`, `/memory`, `/bots`, `/nutrition`, `/research`,
+`/deepresearch`), a skill
 (`/skill:name`) or an extension command (`/macsim`).
 
 A status line comes as `extension_ui_request` with `method: "setStatus"`,
 `statusKey` and `statusText` (empty: cleared). The simulated models
 report their pacing there (key `mac-studio-sim`), for example
-`prefill ~24s`.
+`prefill ~24s`. The bots' own tools report under the key `assistants`:
+`Making a picture…` while `generate_image` runs, and the progress of a
+deep research run (`Searching source 3 of 25: heat pump cost`,
+`Reading source 7 of 25: example.org`).
+
+A status is **cleared** by the same event without a text: `statusText`
+is absent (treat an empty string the same). The key `assistants` is
+cleared when the tool call that set it ends (`web_search`, `web_fetch`
+and `generate_image` clear it before their `tool_execution_end`,
+whether they succeeded or failed), and once more when a deep research
+run ends: it never stands while the model writes. The key
+`mac-studio-sim` is set and cleared by the simulated model as it
+goes. The server passes these events on and adds none of its own: a
+client that joins a run gets them with the run's other events, in
+order, and ends with the status that stands. A status whose process
+died is never cleared by an event, so drop every status at the end of
+a run (`agent_settled`, a fatal `error`) as well, and show a status
+where the "is answering" state is shown.
+
+### Prompt templates in the history
+
+pi expands a prompt template before the text enters the chat, so the
+session holds the template's text with the arguments in it. The server
+gives such a user message back as it was typed, `/deepresearch why is
+the sky blue` or `/nutrition`: in the history (`GET …/chats/{chat}`),
+in the stream (`message_start` and `message_end` of the user message),
+in `text` of `…/fork`, in the export and in shares, so that all of
+them agree with what a client showed while it was sent. The shape of
+a message does not change, only its text; attachments sent with the
+command are in `attachments` as always.
+
+A message is recognised when its text is exactly a template's body
+with the arguments in the placeholders' place (`$@`, `$ARGUMENTS`,
+`$1`…; the templates are the ones `GET /api/prompts` lists, read as
+they are now). Three limits follow. A template that was edited or
+deleted since the message was sent no longer matches: that message
+keeps its expanded text. The arguments come back as pi joined them:
+single spaces where the person typed several or a line break, and
+without the quotes around a quoted argument. And a template with a
+default or a slice (`${1:-x}`, `${@:2}`) or with next to no text of
+its own is never recognised.
+
+## Schedules
+
+A schedule sends a bot a prompt at set times. Every run starts a **new
+chat** of that bot, named after the schedule's `title` (or the start of
+its prompt) and the time of the run, "Morning news · 19 Dec 07:30". The
+chat is an ordinary chat: it appears in the lists with its first
+message, becomes unread with its answer (`unread`, `GET /api/unread`,
+the bot's `unread` count), and carries `scheduled_by`, the schedule's
+id. That is how results reach the person; there is no other
+notification. Only these routes make or change a schedule: a bot has no
+tool for it.
+
+```json
+{"id":"9f2c41d07a6be385","bot":"<bot id>","bot_name":"News",
+ "title":"Morning news","prompt":"What happened overnight? Five headlines.",
+ "rule":{"kind":"daily","time":"07:30"},
+ "summary":"Daily at 07:30",
+ "enabled":true,"keep":30,"created":"2026-12-19T06:12:00Z",
+ "next_run":"2026-12-20T07:30:00+02:00",
+ "last_run":{"at":"2026-12-19T05:30:02Z","status":"ok","chat":"<chat id>"},
+ "failures":0,"running":false}
+```
+
+| Field | |
+|---|---|
+| `title` | optional, up to 80 characters; names the chats of the runs |
+| `prompt` | what the bot is asked each time, up to 8000 characters. It is sent like a typed message, so it may be a slash command of the bot (`/deepresearch …`, `/nutrition …`) |
+| `rule` | when it runs, see below. Always a JSON object, in requests and answers: a client that lets the person type "daily 07:30" makes the object itself, and a string is a 400 |
+| `summary` | the rule in words, made by the server, for a list: "Daily at 07:30", "Weekdays at 08:00", "Mon, Fri at 18:05", "Every 6 hours", "Once on 24 Dec 2026 at 18:00" |
+| `enabled` | on or off. The server switches a schedule off itself in two cases and says so in `disabled_by`: `"failures"` (three runs in a row failed) or `"done"` (a `once` rule has run, or its time was missed) |
+| `keep` | how many result chats of this schedule are kept, 1 to 500, default 30. After a run, older ones go to the trash (as `DELETE` on the chat does). A result chat the person wrote in is theirs and is never removed: when its turn comes it is kept, and from then on it is not counted and no longer carries `scheduled_by` |
+| `next_run` | the next planned run; absent while the schedule is off |
+| `last_run` | absent before the first. `status` is `ok`, `failed` (the prompt was not taken, the assistant's process died, the model's request failed, or the server restarted during the run), `timeout` (no answer within the run timeout, 15 minutes by default: the run was stopped) or `skipped` (not started: a daily cap of the server was reached, or the time was missed by a day or more). `chat` is the chat the run made (absent when it did not get that far; the chat may have been deleted since). `error` says why, in words, for every status but `ok` |
+| `failures` | failed and timed-out runs in a row; an `ok` run sets it to 0, a `skipped` one leaves it |
+| `running` | a run of this schedule is in flight or waits for its turn (runs are made one at a time, over all bots) |
+
+**Rules.** `kind` is one of:
+
+| Rule | Runs |
+|---|---|
+| `{"kind":"daily","time":"07:30"}` | every day at that clock time |
+| `{"kind":"weekdays","time":"07:30","days":["mon","tue","wed","thu","fri"]}` | on those days of the week at that clock time; `days` are some of `mon tue wed thu fri sat sun`, at least one |
+| `{"kind":"hours","hours":6}` | every N hours, N from 1 to 744, counted from when the schedule was made, last given a new rule, or last switched on |
+| `{"kind":"once","at":"2026-12-24T18:00:00+02:00"}` | one time, then the schedule is off with `disabled_by: "done"` |
+
+Clock times are in the server's time zone, which every list answer
+names (`timezone`, also in `/api/info`). They hold across a change of
+the clocks: "07:30" stays 07:30; a time the clocks skip in spring runs
+an hour later that one night, a time that comes twice in autumn runs
+once. The server answers rules in the spelling above and forgives
+others on the way in: `"7:30"` and `"7.30"` for the time, `"Monday"`
+or `"MON"` for a day, and for `at` a time without a zone
+(`"2026-12-24T18:00"`, `"2026-12-24 18:00"`), which is then a clock time
+of the server's zone. That is all the forgiving there is: spellings
+inside the object. Fields of another kind are dropped. A `once` time
+that is already past is refused ("That time is already past: pick a
+later one."). In answers `at` is always RFC 3339 with the offset of
+the server's zone at that moment (`"2026-12-24T18:00:00+02:00"`),
+whatever offset or spelling it was sent with.
+
+The `error` text of a 400 on these routes is a whole sentence that
+names the fix ("Time is a clock time like "07:30"."), fit to show as
+it is. The same holds for the errors of the avatar routes ("The avatar
+is not a PNG, JPEG, GIF or WebP image.") and of picture generation.
+
+A run starts within about 20 seconds after its time. Runs that fall
+together are made one after the other.
+
+| Route | |
+|---|---|
+| `GET /api/bots/{bot}/schedules` | `{"schedules":[…],"timezone":"Europe/Sofia","now":"2026-12-19T08:12:00+02:00","max_per_bot":20}`, oldest first. `now` is the server's time in that zone, for a client whose own clock or zone differs |
+| `GET /api/schedules` | the same for all bots (each schedule has `bot` and `bot_name`) |
+| `POST /api/bots/{bot}/schedules` | `{"title","prompt","rule","enabled","keep"}` → 201 with the schedule. `prompt` and `rule` are required; `enabled` defaults to true, `keep` to 30. 400 `bad_request` with a sentence that names the fix for a rule that cannot be read, and for the 21st schedule of a bot |
+| `PUT /api/bots/{bot}/schedules/{id}` | the fields to change, same names → the schedule. A field that is not sent stays. A `rule` that differs from the stored one, or `enabled` going from false to true, plans the schedule anew from now and sets `failures` to 0; other edits leave `next_run` and `failures` as they are. That includes a `rule` equal to the stored one (after the spellings above are evened out) and `enabled: true` on a schedule that is on: a client may send the whole form back. `{"enabled":false}` switches it off |
+| `DELETE /api/bots/{bot}/schedules/{id}` | `{"ok":true}`. The chats its runs made stay |
+| `POST /api/bots/{bot}/schedules/{id}/run` | run it now, on or off, outside the plan (`next_run` does not move) → 202 with the schedule, `running: true`. The answer does not wait for the run: poll the list until `running` is false and read `last_run`. 409 `busy` when it is already running or waiting |
+
+An unknown schedule, or one of another bot, is 404 `not_found`.
+
+What the server guarantees: a run that had started when the server
+stopped is recorded as `failed` and never made again; after the server
+was away, a schedule runs at most once for all the times it missed,
+and not at all for a time missed by 24 hours or more (`skipped`); a
+run counts against the day's caps like any chat, and at a cap it is
+`skipped` rather than started.
+
+## Pictures
+
+**The bots' tool.** A bot with `images: true`, on a server whose
+`/api/info` says `images.enabled`, has the tool `generate_image`. In
+the stream and the history it looks like any tool call:
+
+- the call (`toolcall_*`, `tool_execution_start`): name
+  `generate_image`, arguments `{"prompt":"…","aspect":"square"}`.
+  `aspect` is optional, one of `square`, `landscape` (4:3), `portrait`
+  (3:4), `wide` (16:9), `tall` (9:16);
+- the result (`tool_execution_end`'s `result`, the `toolResult`
+  message): text for the model only, and
+  `"details":{"images":[{"path":"bots/<bot id>/images/2026-12-19-a-red-bicycle.jpg","name":"2026-12-19-a-red-bicycle.jpg"}]}`.
+
+`path` is relative to the agent's home, as `GET /api/files?path=` takes
+it. A client shows every entry of `details.images` as a picture under
+the tool call, from `GET /api/files?path=<path>&inline=image` (the
+picture is a JPEG, sometimes a PNG, usually under 1 MB and 1024
+pixels on its longer side or a little more; the file's ending follows
+its type), with `GET /api/files?path=<path>` as its download. The
+file stays in the bot's home, in `images/`. The model's answer after
+it is one sentence about the picture and does not repeat the path:
+clients need not look for one in the text.
+
+A refusal is a failed tool call (`isError: true`) whose text says what
+happened in plain words ("No picture was made. The daily limit of 20
+pictures is used up. New pictures can be made again after midnight UTC
+(in 5 h 12 min). …"); the model passes it on. While the picture is
+being made (3 to 20 seconds) the status line `assistants` says
+`Making a picture…`.
+
+Pictures are capped per day over all bots together (`images.limit`)
+and count against the day's money (`limits.cost_usd`); both start
+again at `resets_at`.
+
+**A profile picture from a prompt.** For the owner, in the bot editor;
+it works whether the bot's own `images` is on or off, uses the same
+model and counts against the same caps. Only for a bot that exists:
+create the bot first.
+
+| Route | |
+|---|---|
+| `GET /api/bots/{bot}/avatar/prompt` | `{"prompt":"A profile picture for a personal assistant called \"Ada\". Its character: … A friendly portrait or emblem, …"}`: a suggestion made from the bot's name and persona as they are stored (no model is asked), to prefill the prompt box |
+| `POST /api/bots/{bot}/avatar/generate` | `{"prompt":"…"}` (up to 4000 characters) → `{"preview":"<id>","mime":"image/png"}`. Takes 3 to 20 seconds; allow two minutes. Nothing is stored yet. "Try again" is the same call again; each call is one picture of the day's cap |
+| `GET /api/bots/{bot}/avatar/preview/{id}` | the picture as it would be stored: a 256×256 PNG (the centre square of what was generated). Needs the credentials like every route. 404 once it is gone |
+| `POST /api/bots/{bot}/avatar/use` | `{"preview":"<id>"}` → the bot, with a new `avatar_version`: the preview is now the avatar, exactly as `PUT …/avatar` would have stored it. 404 `not_found` for a preview that is gone |
+
+Previews are kept in the server's memory for 15 minutes, at most 8 at
+a time over all bots (the oldest go first), and are lost when the
+server restarts: a client that gets 404 on `use` asks to generate
+again. Errors of `generate`: 403 `images_off`, 429 `image_limit`,
+`cost_limit` or `budget`, 422 `refused`, 502 `upstream`, 400
+`bad_request` (an empty or too long prompt); the `error` text is fit to
+show. Offer the feature only when `/api/info` says `images.enabled`.
+
+## Deep research, and files the bot wrote
+
+`/deepresearch <question>` is a prompt template like `/research`: the
+client sends it as a prompt, and it needs a bot with `web`. The run
+that follows plans sub-questions, searches, reads pages, takes a note
+after each, writes a report and answers with a short summary that
+names the report. It can take many minutes. What a client sees:
+
+- tool calls: `web_search` (`{"query"}`), `web_fetch` (`{"url"}`, and
+  optionally `"max_chars"`), `research_note` (`{"text"}`: the bot's own
+  note on the page it just read; show it like any tool call), and at
+  the end `write` (`{"path","content"}`) for the report;
+- the status line `assistants`: `Searching source 3 of 25: …` and
+  `Reading source 7 of 25: example.org`, each for as long as that
+  tool call runs. A run may use a fixed number
+  of sources (25 unless the server says otherwise; every search and
+  every page counts); when they are used up, the tools answer "Source
+  limit reached: write the report now." and the run goes on to the
+  report. The report must rest on pages that were read: until three
+  were fetched (fewer when the cap is under six: half of it), the
+  `write` of the report is a failed tool call ("You have read 0 pages.
+  Read at least 3 before the report: …") and the run goes on reading.
+  A page that could not be fetched is a failed `web_fetch` and no
+  source; the result of one that was read has
+  `"details":{"url":"…","source":3}`, its number in the report;
+- two files in the bot's home: `bots/<bot id>/research/<topic>-notes.md`
+  (the notes, with the address of every page read) and
+  `bots/<bot id>/research/<date>-<topic>.md` (the report, in Markdown,
+  ending with "## Sources", the numbered list of the pages that were
+  read). That section is always there and always written by the
+  server's extension from the pages really fetched, whatever the model
+  wrote; when fewer pages could be read than a report needs, it ends
+  with a line that says so ("Only 1 source could be read.").
+
+**Files the bot wrote (`details.files`).** The result of every
+successful `write` or `edit` tool call on a file in the agent's home
+carries `"details":{…,"files":[{"path":"bots/<bot id>/research/2026-12-19-heat-pumps.md","name":"2026-12-19-heat-pumps.md"}]}`,
+in the stream (`tool_execution_end`'s `result.details`) and in the
+history (the `toolResult` message) alike. `path` is relative to the
+home, as for `details.images`. Files of the bot's memory (`MEMORY.md`,
+`memory/…`) are left out: clients show those in their own way. This is
+not special to deep research: any file a bot writes for the person
+(a draft, a list, a report) arrives this way.
+
+A client shows these as **file chips under the answer** of the run,
+next to the source chips: one chip per distinct `path` among the tool
+results of that answer (a file written twice is one chip), labelled
+with `name`, opening the client's file viewer on
+`GET /api/files?path=<path>` (a Markdown file is shown as text or
+rendered, as the file browser does). The notes file of a deep research
+run appears among them only if the bot used `write` or `edit` on it;
+normally it does not.
+
+The summary of a deep research run names the report in its text, as
+the path relative to the bot's own directory
+(`research/2026-12-19-heat-pumps.md`). Clients do not have to find
+that in the text: the chip is the link. A client that wants the name
+in the text to be a link as well may make one where the text holds,
+verbatim, the `name` of a `details.files` entry of the same answer or
+that entry's `path` without its `bots/<bot id>/` prefix; nothing else
+in an answer is turned into a file link.
 
 ## Shares
 
@@ -318,7 +602,10 @@ A share is a public, read-only copy of a chat or of some of its
 messages, behind a link nobody can guess. It is a snapshot: what is
 said in the chat later is not in it, and deleting the chat does not
 remove it. Info:
-`{"id","path","url","title","created","expires","bot","chat","messages","photos"}`.
+`{"id","path","url","title","created","expires","bot","bot_name","chat","messages","photos"}`.
+`bot_name` is the bot's name as it is now (as it was when the share was
+made, for a bot that is gone), so that a list over all bots can say
+whose chat a share is.
 `path` is `/s/<id>`; `url` is the whole address when the server knows
 its public one (`ASSISTANTS_PUBLIC_URL`), otherwise absent: the client
 then puts `path` behind the address it talks to itself. `expires` is

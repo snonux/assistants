@@ -1,0 +1,121 @@
+package chats
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/snonux/assistants/internal/sessions"
+)
+
+// Wait follows a run without being a subscriber.
+func TestWait(t *testing.T) {
+	m, _, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	if err := c.Wait(context.Background()); err != nil {
+		t.Fatalf("an idle chat: %v", err)
+	}
+	if _, err := c.Prompt(context.Background(), "hold", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	short, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	if err := c.Wait(short); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("a run in flight: %v", err)
+	}
+	if n := len(c.subs); n != 0 {
+		t.Fatalf("Wait left %d subscribers: dialogs would wait for them", n)
+	}
+	done := make(chan error, 1)
+	go func() { done <- c.Wait(context.Background()) }()
+	if _, err := c.Prompt(context.Background(), "release", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("after the run settled: %v", err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("Wait did not return when the run settled")
+	}
+}
+
+func TestWaitSeesADeadProcess(t *testing.T) {
+	m, _, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	if _, err := c.Prompt(context.Background(), "die", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := c.Wait(ctx); err == nil || !strings.Contains(err.Error(), "stopped unexpectedly") {
+		t.Errorf("err = %v", err)
+	}
+}
+
+// A run that takes too long is stopped, and the chat's id is known.
+func TestRunOnceStopsAtTheDeadline(t *testing.T) {
+	m, sp, bot := setup(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	var early string
+	id, err := m.RunOnce(ctx, bot.ID, "Morning news", "hold", func(chat string) { early = chat })
+	if !errors.Is(err, context.DeadlineExceeded) || id == "" || early != id {
+		t.Fatalf("id %q, err %v", id, err)
+	}
+	c, _ := m.Open(bot.ID, id)
+	if running, _ := c.Running(); running {
+		t.Error("the run was not stopped")
+	}
+	if pending := m.Pending(bot.ID, nil); len(pending) != 1 || pending[0].Name != "Morning news" {
+		t.Errorf("the chat is not listed under the run's name: %+v", pending)
+	}
+	_ = sp.procs[0].Close()
+	<-sp.procs[0].exited
+	if !slices.Contains(sp.procs[0].seen, "abort") {
+		t.Errorf("no abort reached pi: %v", sp.procs[0].seen)
+	}
+}
+
+func TestAnswerError(t *testing.T) {
+	entry := func(msg string) sessions.Entry {
+		return sessions.Entry{Type: "message", Message: json.RawMessage(msg)}
+	}
+	user := entry(`{"role":"user","content":"hi"}`)
+	good := entry(`{"role":"assistant","stopReason":"stop","content":[]}`)
+	bad := entry(`{"role":"assistant","stopReason":"error","errorMessage":"429 the daily budget is used up"}`)
+	for name, c := range map[string]struct {
+		entries []sessions.Entry
+		want    string
+	}{
+		"answered":        {[]sessions.Entry{user, good}, ""},
+		"no answer":       {[]sessions.Entry{user}, "gave no answer"},
+		"failed":          {[]sessions.Entry{user, bad}, "429 the daily budget"},
+		"failed, retried": {[]sessions.Entry{user, bad, good}, ""},
+	} {
+		err := AnswerError(&sessions.Session{Entries: c.entries})
+		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+// A bot gets the picture tool only when its profile allows it and the
+// server can make pictures.
+func TestSpawnCarriesTheImageSwitch(t *testing.T) {
+	m, _, bot := setup(t)
+	m.ResearchSources = 6
+	for _, c := range []struct{ profile, server, want bool }{
+		{false, false, false}, {true, false, false}, {false, true, false}, {true, true, true},
+	} {
+		bot.Images, m.Images = c.profile, c.server
+		if sp := m.profileSpawn(bot); sp.Images != c.want || sp.ResearchSources != 6 {
+			t.Errorf("profile %v, server %v: %+v", c.profile, c.server, sp)
+		}
+	}
+}

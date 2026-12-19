@@ -63,6 +63,7 @@ class Bot {
     this.model = '',
     this.thinking = 'off',
     this.web = false,
+    this.images = false,
     this.skills = const [],
     this.disabledTools = const [],
     this.accent = '#5b8def',
@@ -85,6 +86,10 @@ class Bot {
   final String model;
   final String thinking;
   final bool web;
+
+  /// "May generate pictures": the bot has the tool `generate_image`
+  /// (level 3). It only has an effect where the server makes pictures.
+  final bool images;
   final List<String> skills;
   final List<String> disabledTools;
 
@@ -123,6 +128,7 @@ class Bot {
         model: str(j, 'model'),
         thinking: str(j, 'thinking', 'off'),
         web: flag(j, 'web'),
+        images: flag(j, 'images'),
         skills: strings(j, 'skills'),
         disabledTools: strings(j, 'disabled_tools'),
         accent: str(j, 'accent', '#5b8def'),
@@ -144,6 +150,7 @@ class Bot {
         'model': model,
         'thinking': thinking,
         'web': web,
+        'images': images,
         'skills': skills,
         'disabled_tools': disabledTools,
         'accent': accent,
@@ -155,9 +162,11 @@ class Bot {
     String? model,
     String? thinking,
     bool? web,
+    bool? images,
     List<String>? skills,
     List<String>? disabledTools,
     String? accent,
+    int? avatarVersion,
   }) =>
       Bot(
         id: id,
@@ -166,11 +175,12 @@ class Bot {
         model: model ?? this.model,
         thinking: thinking ?? this.thinking,
         web: web ?? this.web,
+        images: images ?? this.images,
         skills: skills ?? this.skills,
         disabledTools: disabledTools ?? this.disabledTools,
         accent: accent ?? this.accent,
         created: created,
-        avatarVersion: avatarVersion,
+        avatarVersion: avatarVersion ?? this.avatarVersion,
         chats: chats,
         running: running,
         lastActive: lastActive,

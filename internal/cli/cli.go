@@ -41,7 +41,15 @@ const usage = `assistants: talk to your bots from the terminal
   assistants bots show <bot> [chat-id]
   assistants bots create <name> | edit <bot> | duplicate <bot> | delete <bot> | avatar <bot> <picture>
       --persona ($EDITOR), --persona-file, --model, --thinking, --web=false,
+      --images | --no-images (the bot may make pictures),
       --skills a,b, --tools full|noshell|chat, --accent '#rrggbb'; edit also --name
+  assistants bots avatar <bot> --generate ["prompt"] [--yes]
+                                     a profile picture from a prompt: shows a preview and asks
+  assistants schedules [bot] [--json]   the scheduled tasks (all bots without a name)
+  assistants schedules add <bot> --rule "daily 07:30" [--title T] [--keep N] [--disabled] <prompt…>
+      rules: "daily 07:30", "weekdays mon,wed 07:30", "every 6 hours",
+      "once 2026-12-24 18:00"; clock times are in the server's time zone
+  assistants schedules run|on|off|rm <bot> <id>   run it now (and wait), switch it, delete it
   assistants skills  list | show <name> | edit <name> | rm <name>
   assistants prompts list | show <name> | edit <name> | rm <name>
   assistants files [path] [-o file]  list the agent's home, or download a file
@@ -85,6 +93,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = runFiles(args, stdout, stderr)
 	case "chats", "unread", "fork", "export", "share", "shares":
 		err = runLevel2(cmd, args, stdout, stderr)
+	case "schedules":
+		err = runSchedules(args, stdout, stderr)
 	case "memory":
 		err = runMemory(args, stdin, stdout, stderr)
 	case "bots":

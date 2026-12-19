@@ -30,6 +30,7 @@ type shareInfo struct {
 	Created  time.Time  `json:"created"`
 	Expires  *time.Time `json:"expires,omitempty"`
 	Bot      string     `json:"bot"`
+	BotName  string     `json:"bot_name"` // for a list over all bots
 	Chat     string     `json:"chat"`
 	Messages int        `json:"messages"` // how many
 	Photos   bool       `json:"photos"`   // pictures were copied into it
@@ -37,7 +38,12 @@ type shareInfo struct {
 
 func (s *Server) shareInfo(sh *shares.Share) shareInfo {
 	info := shareInfo{ID: sh.ID, Path: "/s/" + sh.ID, Title: sh.Title, Created: sh.Created, Expires: sh.Expires,
-		Bot: sh.Bot, Chat: sh.Chat, Messages: len(sh.Messages), Photos: sh.Photos > 0}
+		Bot: sh.Bot, BotName: sh.BotName, Chat: sh.Chat, Messages: len(sh.Messages), Photos: sh.Photos > 0}
+	// The bot's name as it is now; the snapshot's (which the public
+	// page shows) for a bot that is gone.
+	if b, err := s.Bots.Get(sh.Bot); err == nil {
+		info.BotName = b.Name
+	}
 	if s.PublicURL != "" {
 		info.URL = strings.TrimRight(s.PublicURL, "/") + info.Path
 	}

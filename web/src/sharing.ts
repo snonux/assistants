@@ -156,7 +156,8 @@ function shareCard(s: Share, reload: () => void): HTMLElement {
 	};
 	return h("div", { class: "card share-card" },
 		h("b", { class: "share-card-title" }, s.title || "Untitled"),
-		h("div", { class: "small muted" }, `Created ${made} · ${expiryText(s.expires)}`),
+		// Whose chat it is, where the server says (API level 3): the list is over all bots.
+		h("div", { class: "small muted" }, s.bot_name ? h("span", { class: "share-card-bot" }, `${s.bot_name} · `) : null, `Created ${made} · ${expiryText(s.expires)}`),
 		h("a", { class: "share-card-link small", href: link, target: "_blank", rel: "noopener noreferrer" }, link),
 		h("div", { class: "row end" },
 			h("button", { type: "button", class: "share-copy", onclick: () => copyText(link) }, "Copy link"),

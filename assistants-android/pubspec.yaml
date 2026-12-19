@@ -4,7 +4,7 @@ publish_to: 'none'
 
 # versionName+build number. The release tag is android-v<versionName>; the
 # build number must grow with every release (F-Droid serves the highest).
-version: 0.4.0+3
+version: 0.4.1+4
 
 environment:
   sdk: ^3.13.4
@@ -64,6 +64,12 @@ dependencies:
   # path_provider: the app's private directory, where the files of
   # queued messages wait for their upload (BSD-3, Flutter team).
   path_provider: ^2.1.7
+  # answer_notify: this repository's own few lines over Android's
+  # NotificationManager (packages/answer_notify), for "new answers".
+  # A plugin so that the background job's engine has it; no dependency
+  # of its own (same licence as the app).
+  answer_notify:
+    path: packages/answer_notify
 
 dev_dependencies:
   flutter_test:

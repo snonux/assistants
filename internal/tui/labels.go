@@ -44,6 +44,12 @@ func ToolLabel(name string, rawArgs json.RawMessage) string {
 		} else {
 			label = map[string]string{"write": "Wrote ", "edit": "Edited "}[name] + filePath
 		}
+	case "generate_image":
+		// The picture itself is the row under it (▣ name · /open); the
+		// prompt is the model's own wording and adds nothing to read.
+		label = "Made a picture"
+	case "research_note":
+		label = "Took a note: " + firstLine(str("text"))
 	case "read":
 		label = "Read " + filePath
 	case "grep", "find", "ls":

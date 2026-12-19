@@ -17,6 +17,7 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+	_ "time/tzdata" // ASSISTANTS_TZ must resolve whatever the image ships
 
 	"github.com/snonux/assistants/internal/api"
 	"github.com/snonux/assistants/internal/auth"
@@ -24,6 +25,7 @@ import (
 	"github.com/snonux/assistants/internal/chats"
 	"github.com/snonux/assistants/internal/llmproxy"
 	"github.com/snonux/assistants/internal/runner"
+	"github.com/snonux/assistants/internal/schedules"
 	"github.com/snonux/assistants/internal/sessions"
 	"github.com/snonux/assistants/internal/shares"
 	"github.com/snonux/assistants/internal/skeleton"
@@ -77,6 +79,15 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+	if srv.Schedules, err = newScheduler(config, srv, proxy); err != nil {
+		return err
+	}
+	return serve(srv, manager, proxy, proxyListen)
+}
+
+// serve runs the two listeners and the background work until a signal
+// or a listener's error, then lets the chats finish.
+func serve(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, proxyListen string) error {
 	// Set once the runner answers and the starter bot exists; clients
 	// show "setting up" until then.
 	ready := &atomic.Bool{}
@@ -88,9 +99,20 @@ func Run() error {
 	errc := make(chan error, 2)
 	go func() { errc <- proxySrv.ListenAndServe() }()
 	go func() { errc <- apiSrv.ListenAndServe() }()
-	go seed(srv.Bots, starterModel(srv.Providers), ready)
+	ctx, stop := context.WithCancel(context.Background())
+	defer stop()
+	go func() {
+		seed(srv.Bots, starterModel(srv.Providers), ready)
+		// Only now: a run needs the runner, and one that is due at the
+		// very start must not fail because the other container is
+		// still coming up.
+		srv.Schedules.Start(ctx, scheduleInterval)
+	}()
 	go sweep(manager, srv.Shares)
 	log.Printf("assistantsd: API on %s, LLM proxy on %s", apiSrv.Addr, proxySrv.Addr)
+	if model := proxy.Images().Model; model != "" {
+		log.Printf("assistantsd: pictures are made with %s", model)
+	}
 
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, syscall.SIGTERM, syscall.SIGINT)
@@ -102,9 +124,9 @@ func Run() error {
 	// pi processes get their stdin closed, which is how pi is asked to
 	// finish writing its session file.
 	manager.Shutdown()
-	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	_ = apiSrv.Shutdown(ctx)
+	_ = apiSrv.Shutdown(shutdown)
 	return nil
 }
 
@@ -115,7 +137,57 @@ func dailyLimits() llmproxy.Limits {
 		Requests: envInt("ASSISTANTS_DAILY_REQUESTS", 3000),
 		Tokens:   envInt("ASSISTANTS_DAILY_TOKENS", 30_000_000),
 		CostUSD:  envFloat("ASSISTANTS_MAX_COST_USD", 5),
+		Images:   envInt("ASSISTANTS_MAX_IMAGES", 20),
 	}
+}
+
+// DefaultImageModel makes the bots' pictures unless ASSISTANTS_IMAGE_MODEL
+// names another OpenRouter model: the cheapest one that made good
+// pictures when this was written (about 3 cents and 4 seconds each).
+const DefaultImageModel = "google/gemini-3.1-flash-lite-image"
+
+// imageModel is the configured image model; "" when pictures are
+// switched off (the variable set to nothing, or to "off").
+func imageModel() string {
+	model, set := os.LookupEnv("ASSISTANTS_IMAGE_MODEL")
+	if !set {
+		return DefaultImageModel
+	}
+	if model = strings.TrimSpace(model); strings.EqualFold(model, "off") {
+		return ""
+	}
+	return model
+}
+
+// scheduleInterval is how often the scheduler looks for due tasks.
+// Clock times are to the minute, so a run starts within half of one.
+const scheduleInterval = 20 * time.Second
+
+// newScheduler opens the schedules on the config volume (which the bots
+// cannot write: only the owner makes tasks) and wires them to the chats.
+// ASSISTANTS_TZ is the zone their clock times are meant in.
+func newScheduler(config string, srv *api.Server, proxy *llmproxy.Proxy) (*schedules.Scheduler, error) {
+	name := env("ASSISTANTS_TZ", "UTC")
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return nil, fmt.Errorf("ASSISTANTS_TZ: %q is not a time zone like Europe/Sofia: %w", name, err)
+	}
+	store, err := schedules.Open(filepath.Join(config, "schedules.json"), loc)
+	if err != nil {
+		return nil, err
+	}
+	// A run counts against the day's caps like any chat; at a cap it is
+	// skipped instead of started and failed. The money cap only stops
+	// the models that are billed per request.
+	budget := func(botID string) string {
+		bot, err := srv.Bots.Get(botID)
+		if err != nil {
+			return ""
+		}
+		return proxy.Budget(strings.HasPrefix(bot.Model, "openrouter/"))
+	}
+	timeout := time.Duration(envInt("ASSISTANTS_SCHEDULE_TIMEOUT_MINUTES", 15)) * time.Minute
+	return schedules.NewScheduler(store, srv.ScheduleDeps(budget), timeout), nil
 }
 
 func newProxy(config, listen string, limits llmproxy.Limits) (*llmproxy.Proxy, error) {
@@ -133,6 +205,7 @@ func newProxy(config, listen string, limits llmproxy.Limits) (*llmproxy.Proxy, e
 		// loopback address (see llmproxy/guard.go).
 		ModelsFile: filepath.Join(config, "pi", "models.json"),
 		Hosts:      llmproxy.Hosts(listen),
+		ImageModel: imageModel(),
 	}
 	if cfg.OpenRouterKey == "" && cfg.OllamaKey == "" {
 		log.Print("assistantsd: neither OPENROUTER_API_KEY nor OLLAMA_API_KEY is set: the bots cannot answer")
@@ -153,16 +226,26 @@ func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.L
 		return nil, nil, err
 	}
 	sessionStore := sessions.NewStore(root)
+	// A message sent as "/nutrition" is given to the clients as typed,
+	// not as the template text pi made of it: from the same files pi
+	// expands with.
+	sessions.UseTemplates(filepath.Join(config, "prompts"))
 	// The path the bots see the home at; the same in both containers
 	// unless a local run says otherwise.
 	uploadStore := uploads.NewStore(root, rc, env("ASSISTANTS_AGENT_HOME", home))
 	manager := chats.NewManager(chats.RunnerSpawner{Client: rc}, botStore, sessionStore, uploadStore.Attach)
 	manager.Acks = chats.OpenAckLog(filepath.Join(config, "state", "acks.json"))
 	manager.MaxProcs = int(envInt("ASSISTANTS_MAX_PROCS", 5))
+	// What the bots are offered, decided here and passed to the
+	// extension through the runner: the picture tool only where the
+	// server can make pictures, and the source cap of /deepresearch.
+	manager.Images = proxy.Images().Enabled
+	manager.ResearchSources = int(min(max(envInt("ASSISTANTS_RESEARCH_SOURCES", 25), 1), 200))
 	srv := &api.Server{
 		Auth: auth.New(token), Bots: botStore, Sessions: sessionStore, Chats: manager, Uploads: uploadStore,
 		Home: rc, HomeRoot: root, Config: config, Usage: proxy.Usage, Web: web.Static(), Scripts: web.Scripts(),
 		Limits:    limits,
+		Pictures:  proxy,
 		PublicURL: os.Getenv("ASSISTANTS_PUBLIC_URL"),
 		Providers: map[string]bool{"ollama": os.Getenv("OLLAMA_API_KEY") != "", "openrouter": os.Getenv("OPENROUTER_API_KEY") != ""},
 	}

@@ -36,6 +36,10 @@ func (m *Model) botField(b client.BotSummary, field string) tea.Cmd {
 			func(level string) tea.Cmd { return save(map[string]any{"thinking": level}) }))
 	case "web":
 		return save(map[string]any{"web": !b.Web})
+	case "images":
+		return save(map[string]any{"images": !b.Images})
+	case "avatar":
+		return m.avatarPrompt(b.ID)
 	case "skills":
 		return m.botSkills(b.ID, 0)
 	case "tools":

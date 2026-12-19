@@ -2,8 +2,8 @@
 /// mark per chat. This file is everything the app knows about them,
 /// apart from the lists that draw `unread` of a bot or chat: marking a
 /// chat read, and asking which chats are unread. No Flutter here, so a
-/// background worker can use [fetchUnread] as it is (notifications come
-/// with a later release; nothing runs in the background for this yet).
+/// background worker can use [fetchUnread] as it is: its notifications
+/// are lib/notify/answers.dart.
 library;
 
 import '../models/bot.dart';

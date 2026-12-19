@@ -23,6 +23,7 @@ class Node_ {
 	addEventListener(name, fn) { (this.listeners[name] ??= []).push(fn); }
 	// click runs the listeners a test wants to fire.
 	click() { for (const fn of this.listeners.click ?? []) fn({ preventDefault() {}, stopPropagation() {} }); }
+	get tagName() { return this.tag.toUpperCase(); }
 	get childNodes() { return this.children; }
 	get childElementCount() { return this.children.filter((c) => c.tag !== "#text").length; }
 	set textContent(v) { this.children = [text(v)]; }

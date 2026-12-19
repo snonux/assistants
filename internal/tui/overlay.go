@@ -57,7 +57,7 @@ func (m *Model) switchEntries() []switchEntry {
 		out = append(out, switchEntry{label: b.Name, bot: b.ID, chat: m.continueChat(b), isBot: true, running: b.Running > 0, unread: b.Unread > 0})
 		out = append(out, switchEntry{label: b.Name + " / New chat", bot: b.ID, newChat: true})
 		for _, c := range m.chats[b.ID] {
-			out = append(out, switchEntry{label: b.Name + " / " + chatTitle(c), bot: b.ID, chat: c.ID, running: c.Running, unread: c.Unread && c.ID != m.chatID})
+			out = append(out, switchEntry{label: b.Name + " / " + clockMark(c) + chatTitle(c), bot: b.ID, chat: c.ID, running: c.Running, unread: c.Unread && c.ID != m.chatID})
 		}
 	}
 	return out
@@ -424,12 +424,15 @@ var helpLines = []string{
 	"↑ (empty message box) or /edit: edit your last message in a branch, a new chat that ends before it; the old chat stays",
 	"in Ctrl-X: e edits any of your messages in a branch, r asks again (an older question in a branch), s shares, v reads aloud",
 	"/speak reads the last answer aloud · /speak on|off: every new answer · Esc stops the reading (speak_command in config.toml, else spd-say or espeak-ng)",
-	"▣ pictures: /open [n] shows one (an SVG needs rsvg-convert) · /save [n] [path] writes it; n counts from the top, default the last · Ctrl-O shows an SVG's source",
+	"▣ pictures (a bot with Pictures on makes them when asked): /open [n] shows one (an SVG needs rsvg-convert) · /save [n] [path] writes it; n counts from the top, default the last · Ctrl-O shows an SVG's source",
+	"▤ files an answer wrote (a /deepresearch report): /view [n] reads one here, Markdown rendered (there: s saves, e $EDITOR, Esc closes) · /save file [n] [path] writes it",
+	"/schedules [all]: tasks a bot gets at set times (Enter edit, n new, Space on/off, r run now, d delete, o open the last result); each run is a new chat, ◷ in the lists",
+	"  when: daily 07:30 · weekdays mon,wed 07:30 · every 6 hours · once 2026-12-24 18:00, in the server's time zone",
 	"/export [--tools] [path]: the chat as Markdown · /share [chat] [--days N] [--photos]: a public link to the last answer and its question, or the whole chat · /shares lists and revokes",
 	"• in the lists: an answer you have not seen",
 	"Alt-M or /model: pick a model · /model <id> · /thinking <off|minimal|low|medium|high> (or /effort)",
-	"/bot edit this bot · /bot new <name> | duplicate | delete | avatar <picture>",
-	"/skills · /prompts · /files [path] · /usage (requests, tokens, cost)",
+	"/bot edit this bot (there: Pictures on/off, Generate picture: a profile picture from a prompt) · /bot new <name> | duplicate | delete | avatar <picture>",
+	"/skills · /prompts · /files [path] · /usage (requests, tokens, cost, pictures)",
 	"/mem [topic]: the bot's memory files (n new topic, d delete); Enter edits one here with the same keys",
 	"  as the message box: Enter is a line break, Ctrl-S saves, Ctrl-E $EDITOR, Esc closes (in normal mode)",
 	"/keys vi|helix|standard: modal editing of the message (Esc leaves insert mode;",

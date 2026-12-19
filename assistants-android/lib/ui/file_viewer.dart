@@ -1,6 +1,7 @@
 /// Opening a file of the server: a sent attachment, or a file of the
-/// agent's home. A picture is shown full screen, text is shown as text,
-/// both with "Share" and "Save"; anything else goes straight to the system's "save
+/// agent's home. A picture is shown full screen, text is shown as text
+/// (a Markdown file rendered, with its source one tap away),
+/// all with "Share" and "Save"; anything else goes straight to the system's "save
 /// as". The bytes come through the API client, since they need the
 /// password.
 library;
@@ -17,6 +18,7 @@ import '../platform/pickers.dart';
 import '../platform/share_intake.dart';
 import '../state/providers.dart';
 import 'auth_image.dart';
+import 'chat/markdown_view.dart';
 
 /// Text files larger than this are saved, not shown.
 const textViewLimit = 1024 * 1024;
@@ -75,8 +77,13 @@ Future<void> shareBytes(ShareChannel channel, ScaffoldMessengerState messenger, 
   }
 }
 
+/// Whether [name] is a Markdown file by its ending.
+bool isMarkdownName(String name) => RegExp(r'\.(md|markdown)$', caseSensitive: false).hasMatch(name);
+
 /// One file on screen: a picture to zoom, or text to read and select.
-class FileView extends ConsumerWidget {
+/// A Markdown file (a bot's report) is rendered like an answer; the
+/// button in the bar switches to its source and back.
+class FileView extends ConsumerStatefulWidget {
   const FileView({super.key, required this.name, required this.bytes, required this.mime, this.text});
   final String name;
   final Uint8List bytes;
@@ -86,10 +93,24 @@ class FileView extends ConsumerWidget {
   final String? text;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final text = this.text;
+  ConsumerState<FileView> createState() => _FileViewState();
+}
+
+class _FileViewState extends ConsumerState<FileView> {
+  late final bool _markdown = widget.text != null && isMarkdownName(widget.name);
+  bool _source = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final name = widget.name, bytes = widget.bytes, mime = widget.mime;
     return Scaffold(
       appBar: AppBar(title: Text(name), actions: [
+        if (_markdown)
+          IconButton(
+            tooltip: _source ? 'Show rendered' : 'Show source',
+            icon: Icon(_source ? Icons.article_outlined : Icons.code),
+            onPressed: () => setState(() => _source = !_source),
+          ),
         IconButton(
           tooltip: 'Share',
           icon: const Icon(Icons.share_outlined),
@@ -103,19 +124,28 @@ class FileView extends ConsumerWidget {
               unawaited(saveFile(ref.read(saverProvider), ScaffoldMessenger.of(context), name, bytes, mime)),
         ),
       ]),
-      body: text == null
-          ? InteractiveViewer(
-              maxScale: 8,
-              child: Center(
-                child: Image.memory(bytes,
-                    semanticLabel: name,
-                    errorBuilder: (_, _, _) => const Text('This picture cannot be shown. Save it to open it elsewhere.')),
-              ),
-            )
-          : SingleChildScrollView(
-              padding: const EdgeInsets.all(12),
-              child: SelectableText(text.isEmpty ? '(empty)' : text, style: const TextStyle(fontFamily: 'monospace')),
-            ),
+      body: _body(),
+    );
+  }
+
+  Widget _body() {
+    final text = widget.text;
+    if (text == null) {
+      return InteractiveViewer(
+        maxScale: 8,
+        child: Center(
+          child: Image.memory(widget.bytes,
+              semanticLabel: widget.name,
+              errorBuilder: (_, _, _) => const Text('This picture cannot be shown. Save it to open it elsewhere.')),
+        ),
+      );
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(12),
+      child: _markdown && !_source && text.isNotEmpty
+          // Selectable as a whole, like the plain text below.
+          ? SelectionArea(child: MarkdownView(text))
+          : SelectableText(text.isEmpty ? '(empty)' : text, style: const TextStyle(fontFamily: 'monospace')),
     );
   }
 }

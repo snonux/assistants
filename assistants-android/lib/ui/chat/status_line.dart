@@ -48,7 +48,11 @@ class _StatusLineState extends State<StatusLine> {
     _keepTicking(busy);
     if (!busy) return const SizedBox.shrink();
     final phase = s.phase;
-    final label = phase.label(widget.botName);
+    // What a tool says about its own progress is more exact than the
+    // phase's words ("Searching source 3 of 25: …" for "Searching the
+    // web…"); it stands while a tool runs and the server reports it.
+    final reported = s.transcript.running ? s.transcript.toolStatus : '';
+    final label = reported.isNotEmpty ? reported : phase.label(widget.botName);
     final elapsed = clock.now().difference(s.phaseSince);
     final time = elapsed >= elapsedAfter ? ' · ${elapsed.inSeconds} s' : '';
     final style = Theme.of(context).textTheme.bodySmall;

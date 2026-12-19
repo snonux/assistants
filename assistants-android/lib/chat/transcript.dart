@@ -84,6 +84,9 @@ class ToolRun {
   DateTime? ended;
 }
 
+/// The status key of the bots' own tools.
+const toolStatusKey = 'assistants';
+
 class Transcript {
   /// [now] defaults to package:clock, which widget tests move.
   Transcript({DateTime Function()? now}) : _now = now ?? clock.now;
@@ -129,6 +132,14 @@ class Transcript {
 
   /// Extension status lines by key (setStatus).
   final statuses = <String, String>{};
+
+  /// What the bots' own tools report while they work (the status key
+  /// `assistants`, docs/API.md): "Making a picture…", "Reading source
+  /// 7 of 25: example.org". Empty when nothing is reported, and
+  /// between tool calls: the server leaves the last line standing until
+  /// the next tool or the end of the run, and "Reading source 2 of 25"
+  /// would be wrong while the model thinks about what it read.
+  String get toolStatus => phase.kind == PhaseKind.tool ? statuses[toolStatusKey] ?? '' : '';
 
   void _phase(Phase p) {
     if (p.kind != phase.kind || p.tool != phase.tool || p.seconds != phase.seconds || p.attempt != phase.attempt) {

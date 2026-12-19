@@ -128,3 +128,23 @@ func TestFileOps(t *testing.T) {
 		t.Error("wrote through an escaping symlink")
 	}
 }
+
+// What a bot is offered reaches the extension as variables of pi's
+// environment, set per process from the spawn request and from nothing
+// else.
+func TestEnvSwitches(t *testing.T) {
+	s := &Server{Home: "/home/agent", Config: "/config", Proxy: "http://127.0.0.1:8081"}
+	plain := strings.Join(s.env(&Spawn{Bot: bot, Web: true}), "\n")
+	if strings.Contains(plain, "ASSISTANTS_IMAGES") || strings.Contains(plain, "ASSISTANTS_RESEARCH_SOURCES") || !strings.Contains(plain, "ASSISTANTS_WEB=1") {
+		t.Errorf("a plain spawn: %s", plain)
+	}
+	full := strings.Join(s.env(&Spawn{Bot: bot, Images: true, ResearchSources: 6}), "\n")
+	for _, want := range []string{"ASSISTANTS_IMAGES=1", "ASSISTANTS_RESEARCH_SOURCES=6", "ASSISTANTS_WEB=0"} {
+		if !strings.Contains(full, want) {
+			t.Errorf("no %s in: %s", want, full)
+		}
+	}
+	if err := (&Spawn{Bot: bot, SessionID: bot, Model: "m", ResearchSources: 100000}).Validate(); err == nil {
+		t.Error("an absurd source limit was accepted")
+	}
+}

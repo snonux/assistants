@@ -5,11 +5,12 @@ contact list, chats that stream in as the bot writes, photos and files as
 attachments, sharing from other apps, and dictation. Flutter, with
 Riverpod for state, like [webterm-android](https://github.com/snonux/webterm).
 
-It speaks the API in [`docs/API.md`](../docs/API.md), level 2, and nothing
-else: REST for bots, chats, memory, models and uploads, and one websocket
-per open chat. On a level 1 server what that server does not have
-(branching, unread marks, export, share links, pictures made by tools) is
-hidden.
+It speaks the API in [`docs/API.md`](../docs/API.md), level 3, and nothing
+else: REST for bots, chats, memory, models, schedules and uploads, and
+one websocket per open chat. What an older server does not have is
+hidden: on a level 2 server scheduled tasks, generated pictures, deep
+research and file chips; on a level 1 server also branching, unread
+marks, export, share links and pictures made by tools.
 
 ## What it does
 
@@ -134,14 +135,68 @@ hidden.
   shares or saves the chat, with tool details if wanted.
 - **Unread.** Chats with an answer you have not seen are bold with a dot,
   bots show how many. An answer counts as seen when it settles while its
-  chat is open in front. The app does no background work for this.
+  chat is open in front.
+- **Notifications.** An answer that arrives while the app is closed (a
+  scheduled task's result, an answer that finished after you left) can
+  be announced; see [Notifications](#notifications).
+- **Scheduled tasks.** "Scheduled tasks" in a chat's menu (that bot's)
+  and in the settings (all bots): each task with its title, the rule in
+  the server's words, the next run on the server's clock (the time zone
+  is named), the last run with a link to its chat, a switch, and "Run
+  now" (the list is asked every 3 s until the run is over), "Edit" and
+  "Delete" in its menu. A task the server switched off says why. The
+  editor has a title, the prompt, the rule (daily at, weekdays with day
+  chips at, every N hours, once at a date and time) and how many result
+  chats to keep. A chat a run made has a clock in the chat list and
+  "From the scheduled task …" on top.
+- **Pictures a bot makes.** The bot editor's switch "May generate
+  pictures" (not movable, with the reason, where the server makes
+  none). The tool line reads "Made a picture" and the picture stands
+  under it; a tap shows it full screen with Share and Save. The usage
+  line counts the day's pictures. "Generate picture…" under the avatar
+  makes a profile picture from a prompt (the server suggests one):
+  Generate, a preview, "Try again", "Use". What the server refuses (the
+  day's pictures are used up) is shown in its words.
+- **Deep research.** "Research in depth" among the suggestions of an
+  empty chat puts `/deepresearch ` into the message box (bots with web
+  access). While it runs the status line says what the tools report
+  ("Reading source 7 of 25: example.org"). Files an answer wrote
+  (`details.files`, the report) are chips under it and open in the file
+  viewer, which renders Markdown and can show the source, share and
+  save.
 - **Offline.** A message sent while the server cannot be reached waits on
   the phone and is sent later; see [Offline](#offline).
 - Light and dark follow the system. Icon buttons have TalkBack labels.
 
-The app shows no notifications and keeps no background service. Its only
-background work is the retry of messages that could not be sent, and only
-while there are such messages.
+The app keeps no background service and nothing is pushed to it. Its
+background work is one periodic job: the retry of messages that could
+not be sent (only while there are such messages) and, if switched on,
+the check for new answers.
+
+## Notifications
+
+Settings → "Check for new answers in the background": Off, every 15 min,
+hourly, every 6 hours. The job asks the server `GET /api/unread` at about
+that interval, while the app is not on screen. Android may delay
+background work to save battery, so a notification can come later than
+chosen; there is no push service (that would need Google's, or a server
+of its own).
+
+- One notification per bot with unread chats: "Coach: 2 new answers".
+  The text of the newest answer is added only with "Show message text
+  in notifications" (off by default), and never on a locked screen
+  (the notification is private; the lock screen shows "New answers").
+- A tap opens the chat, or the bot's chat list when several chats have
+  news.
+- Nothing is announced twice: the app remembers, per chat, the time of
+  the answer it announced. A notification goes away when its chat is
+  read, here or on another device (at the next check).
+- **The permission** (Android 13 and later) is asked when the check is
+  switched on, not when the app starts. Until it is given the setting
+  shows Off; if it is refused, it stays Off and says where to allow it.
+  On Android 12 and earlier, where no permission is needed, the check
+  is hourly until changed.
+- "Sign out" clears the notifications and what was remembered.
 
 ## Offline
 
@@ -167,8 +222,9 @@ error, as before.
 - **When they are sent.** With the app open: when it starts or returns
   to the front, when the phone gets a network, when a chat reconnects,
   and otherwise after 5 s, 15 s, 60 s, then every 5 min. With the app
-  closed: by a periodic WorkManager job that needs a network, exists
-  only while something waits, sends each chat's messages until the
+  closed: by a periodic WorkManager job (the same one that checks for
+  new answers) that needs a network, retries only while something
+  waits, sends each chat's messages until the
   server has acknowledged them (it does not wait for the answers) and
   shows no notification; the answers are there, marked unread, when the
   app is opened. Settings → "Retry queued messages in the background":
@@ -181,6 +237,10 @@ error, as before.
   again. (A server older than API level 2 remembers ids in memory only;
   there a message can run twice if the server restarts between taking
   it and the acknowledgement reaching the phone.)
+- **A message on its way** ("Sending…") is kept in the queue too, unseen,
+  until the server has acknowledged it: if the app is closed or killed
+  in that moment, the next start (or the background job, two minutes
+  later) sends it again under its `client_id`.
 - **What you can read offline.** The bot list of the last successful
   load is shown when the app starts without a connection, and a chat
   that is open stays on screen as it is. Chats are not stored on the
@@ -256,11 +316,13 @@ unsent texts. A refused password is reported in the server's own words.
 | `lib/net/` | Endpoint and auth headers, the HTTP/websocket transport, the REST client, the three-step server check. |
 | `lib/chat/` | The chat engine: pi messages, the events reducer (`transcript.dart`, used for history and live events alike), the view grouping and tool labels, the outbox, the stream session with reconnect and heartbeat (`chat_session.dart`), the composer's uploads. |
 | `lib/models/` | The API's JSON as Dart types, read leniently. |
-| `lib/offline/` | The offline queue (`queue.dart`), what sends it (`sender.dart`), the retries with the app open (`runner.dart`) and closed (`background.dart`). No widgets. |
+| `lib/offline/` | The offline queue (`queue.dart`), what sends it (`sender.dart`), the retries with the app open (`runner.dart`) and closed (`background.dart`, the one periodic job, which also checks for new answers). No widgets. |
+| `lib/notify/` | What is announced for which unread chats, and what was announced already (`answers.dart`). No widgets: the background job runs it. |
+| `packages/answer_notify/` | The app's own small plugin over Android's `NotificationManager` (show, cancel, "may I", "is the app on screen"). A plugin and not a channel of `MainActivity`, because the background job's Flutter engine has no activity. |
 | `lib/platform/` | File, gallery and camera pickers, image downscaling, the share sheet, speech and text-to-speech channels, the network listener. |
 | `lib/state/`, `lib/storage/` | Riverpod providers; preferences and the keystore. |
-| `lib/ui/` | Setup, home, chat (`lib/ui/chat/`), bot editor, memory, the library, the file browser and viewer, share sheet. |
-| `android/.../MainActivity.kt` | The app's platform channels: shares in and out (text, and files through its own `FileProvider`), whether a speech recogniser and a text-to-speech engine exist, audio focus while reading, and "the phone has a network again". |
+| `lib/ui/` | Setup, home, chat (`lib/ui/chat/`), bot editor, scheduled tasks and their editor, memory, the library, the file browser and viewer, share sheet. |
+| `android/.../MainActivity.kt` | The app's platform channels: shares in and out (text, and files through its own `FileProvider`), whether a speech recogniser and a text-to-speech engine exist, audio focus while reading, "the phone has a network again", the notification permission and tapped notifications. |
 | `test/` | Unit tests (reducer, protocol, session) and widget tests on a scripted fake server (`test/fakes.dart`, `test/harness.dart`). |
 | `test_e2e/` | The client code over real sockets against a running server. |
 | `tool/make_icon.py` | Draws the launcher icons from `../assets/logo.svg`. |
@@ -308,9 +370,17 @@ Besides the pickers and storage plugins: `flutter_svg` (MIT, pure Dart)
 draws SVG answers; `flutter_tts` (MIT) talks to the phone's own
 text-to-speech engine through `android.speech.tts`; `workmanager` (MIT)
 wraps `androidx.work` (Apache-2.0, part of AndroidX) for the background
-retry of the offline queue; `path_provider` (BSD-3) finds the app's
-private directory. Sharing and the network listener need no plugin: they
-are a few lines in `MainActivity.kt`.
+retry of the offline queue and the check for new answers;
+`path_provider` (BSD-3) finds the app's private directory. Sharing and
+the network listener need no plugin: they are a few lines in
+`MainActivity.kt`. Notifications need none from outside either:
+`packages/answer_notify` is part of this repository (under its
+licence) and uses only `android.app.NotificationManager`; no Play
+services, no Firebase messaging.
+
+Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `RECORD_AUDIO`
+(dictation, asked when used) and `POST_NOTIFICATIONS` (asked when the
+check for new answers is switched on).
 
 ## Release
 

@@ -1,0 +1,287 @@
+/// Scheduled tasks (docs/API.md, "Schedules"): a prompt a bot is sent
+/// at set times; every run is a new chat. The JSON as Dart types, and
+/// the words the list shows. No Flutter here.
+library;
+
+import 'json.dart';
+
+/// The days of a `weekdays` rule, in the server's spelling and order.
+const weekdayIds = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+const weekdayLabels = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+const workdays = ['mon', 'tue', 'wed', 'thu', 'fri'];
+
+const _months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/// The limits the server checks (API.md); the editor says them first.
+const scheduleTitleLimit = 80;
+const schedulePromptLimit = 8000;
+const scheduleKeepDefault = 30;
+const scheduleKeepMax = 500;
+const scheduleHoursMax = 744;
+
+enum RuleKind {
+  daily('Daily'),
+  weekdays('Weekdays'),
+  hours('Every N hours'),
+  once('Once');
+
+  const RuleKind(this.label);
+  final String label;
+
+  static RuleKind named(String name) => values.where((k) => k.name == name).firstOrNull ?? daily;
+}
+
+String _two(int n) => n.toString().padLeft(2, '0');
+
+/// When a schedule runs. Only the fields of its [kind] count; the
+/// others keep what the editor last showed, so switching the kind back
+/// and forth loses nothing.
+class ScheduleRule {
+  const ScheduleRule({
+    this.kind = RuleKind.daily,
+    this.time = '07:30',
+    this.days = workdays,
+    this.hours = 6,
+    this.at = '',
+  });
+
+  final RuleKind kind;
+
+  /// "HH:MM", a clock time of the server's zone (daily, weekdays).
+  final String time;
+
+  /// Some of [weekdayIds] (weekdays).
+  final List<String> days;
+
+  /// Every N hours, 1 to [scheduleHoursMax].
+  final int hours;
+
+  /// Once: "YYYY-MM-DDTHH:MM", a clock time of the server's zone. What
+  /// the server answers (with seconds and an offset) is cut to that.
+  final String at;
+
+  int get hour => int.tryParse(time.split(':').first) ?? 0;
+  int get minute => int.tryParse(time.split(':').elementAtOrNull(1) ?? '') ?? 0;
+
+  /// The date and clock time of [at] as written; null when unset.
+  DateTime? get atClock => at.length < 16 ? null : DateTime.tryParse('${at.substring(0, 16)}:00');
+
+  static String clock(int hour, int minute) => '${_two(hour)}:${_two(minute)}';
+
+  /// [t]'s fields as a `once` time without a zone, which the server
+  /// reads as a clock time of its own zone.
+  static String clockAt(DateTime t) => '${t.year}-${_two(t.month)}-${_two(t.day)}T${_two(t.hour)}:${_two(t.minute)}';
+
+  factory ScheduleRule.fromJson(Json j) {
+    final at = str(j, 'at').replaceFirst(' ', 'T');
+    final hours = integer(j, 'hours', 6);
+    final days = strings(j, 'days').where(weekdayIds.contains).toList();
+    return ScheduleRule(
+      kind: RuleKind.named(str(j, 'kind')),
+      time: str(j, 'time', '07:30'),
+      days: days.isEmpty ? workdays : days,
+      hours: hours < 1 ? 6 : hours,
+      at: at.length >= 16 ? at.substring(0, 16) : '',
+    );
+  }
+
+  /// As POST and PUT take it: the fields of the kind, no others.
+  Json toJson() => switch (kind) {
+        RuleKind.daily => {'kind': 'daily', 'time': time},
+        // In the week's order, whatever order the chips were tapped in.
+        RuleKind.weekdays => {'kind': 'weekdays', 'time': time, 'days': [for (final d in weekdayIds) if (days.contains(d)) d]},
+        RuleKind.hours => {'kind': 'hours', 'hours': hours},
+        RuleKind.once => {'kind': 'once', 'at': at},
+      };
+
+  /// What is wrong with the rule, for the editor; null when it can be
+  /// sent. [now] is the server's clock (a `once` time must be ahead).
+  String? problem({DateTime? now}) => switch (kind) {
+        RuleKind.weekdays when days.isEmpty => 'Pick at least one day.',
+        RuleKind.hours when hours < 1 || hours > scheduleHoursMax => 'Every 1 to $scheduleHoursMax hours.',
+        RuleKind.once when atClock == null => 'Pick a date and a time.',
+        RuleKind.once when now != null && !atClock!.isAfter(now) => 'That time is already past.',
+        _ => null,
+      };
+
+  ScheduleRule copyWith({RuleKind? kind, String? time, List<String>? days, int? hours, String? at}) => ScheduleRule(
+        kind: kind ?? this.kind,
+        time: time ?? this.time,
+        days: days ?? this.days,
+        hours: hours ?? this.hours,
+        at: at ?? this.at,
+      );
+}
+
+/// `last_run` of a schedule.
+class LastRun {
+  const LastRun({this.at, this.status = '', this.chat = '', this.error = ''});
+  final DateTime? at;
+
+  /// ok, failed, timeout or skipped.
+  final String status;
+
+  /// The chat the run made; empty when it did not get that far. The
+  /// chat may have been deleted since.
+  final String chat;
+
+  /// Why, in the server's words, for every status but ok.
+  final String error;
+
+  bool get ok => status == 'ok';
+
+  /// The status as the list says it.
+  String get label => switch (status) {
+        'ok' => 'ok',
+        'failed' => 'failed',
+        'timeout' => 'timed out',
+        'skipped' => 'skipped',
+        _ => status,
+      };
+
+  factory LastRun.fromJson(Json j) =>
+      LastRun(at: time(j, 'at'), status: str(j, 'status'), chat: str(j, 'chat'), error: str(j, 'error'));
+}
+
+class Schedule {
+  const Schedule({
+    this.id = '',
+    this.bot = '',
+    this.botName = '',
+    this.title = '',
+    this.prompt = '',
+    this.rule = const ScheduleRule(),
+    this.summary = '',
+    this.enabled = true,
+    this.disabledBy = '',
+    this.keep = scheduleKeepDefault,
+    this.nextRun,
+    this.lastRun,
+    this.failures = 0,
+    this.running = false,
+  });
+
+  final String id;
+  final String bot;
+  final String botName;
+  final String title;
+  final String prompt;
+  final ScheduleRule rule;
+
+  /// The rule in words, made by the server ("Daily at 07:30").
+  final String summary;
+  final bool enabled;
+
+  /// Why the server switched it off itself: "failures" or "done".
+  final String disabledBy;
+  final int keep;
+
+  /// Absent while the schedule is off.
+  final DateTime? nextRun;
+  final LastRun? lastRun;
+  final int failures;
+
+  /// A run is in flight or waits for its turn.
+  final bool running;
+
+  /// What names it in a list: the title, else the start of the prompt.
+  String get name {
+    if (title.trim().isNotEmpty) return title.trim();
+    final line = prompt.trim().split('\n').first;
+    return line.length > 60 ? '${line.substring(0, 60)}…' : line;
+  }
+
+  /// Why it is off, when the server switched it off; empty otherwise.
+  String get disabledReason => switch (disabledBy) {
+        _ when enabled => '',
+        'failures' => 'Switched off after three failed runs in a row.',
+        'done' => rule.kind == RuleKind.once && lastRun == null ? 'Its time was missed.' : 'It has run.',
+        _ => '',
+      };
+
+  factory Schedule.fromJson(Json j) => Schedule(
+        id: str(j, 'id'),
+        bot: str(j, 'bot'),
+        botName: str(j, 'bot_name'),
+        title: str(j, 'title'),
+        prompt: str(j, 'prompt'),
+        rule: ScheduleRule.fromJson(obj(j, 'rule')),
+        summary: str(j, 'summary'),
+        enabled: flag(j, 'enabled', true),
+        disabledBy: str(j, 'disabled_by'),
+        keep: integer(j, 'keep', scheduleKeepDefault),
+        nextRun: time(j, 'next_run'),
+        lastRun: j['last_run'] is Json ? LastRun.fromJson(obj(j, 'last_run')) : null,
+        failures: integer(j, 'failures'),
+        running: flag(j, 'running'),
+      );
+
+  /// What the editor sends: POST takes all of it, PUT the same names.
+  Json toFields() => {'title': title.trim(), 'prompt': prompt.trim(), 'rule': rule.toJson(), 'keep': keep};
+
+  Schedule copyWith({String? bot, String? botName, String? title, String? prompt, ScheduleRule? rule, int? keep, bool? enabled}) =>
+      Schedule(
+        id: id,
+        bot: bot ?? this.bot,
+        botName: botName ?? this.botName,
+        title: title ?? this.title,
+        prompt: prompt ?? this.prompt,
+        rule: rule ?? this.rule,
+        summary: summary,
+        enabled: enabled ?? this.enabled,
+        disabledBy: disabledBy,
+        keep: keep ?? this.keep,
+        nextRun: nextRun,
+        lastRun: lastRun,
+        failures: failures,
+        running: running,
+      );
+}
+
+/// A list answer: the schedules, and the server's clock and zone, in
+/// which the rules' times are meant.
+class ScheduleList {
+  const ScheduleList({this.schedules = const [], this.timezone = '', this.offset = Duration.zero, this.now, this.maxPerBot = 20});
+  final List<Schedule> schedules;
+
+  /// The IANA name of the server's zone, shown beside every time.
+  final String timezone;
+
+  /// That zone's distance from UTC right now, read from `now`.
+  final Duration offset;
+
+  /// The server's time, as an instant.
+  final DateTime? now;
+  final int maxPerBot;
+
+  /// [t] on the server's clock: a DateTime whose fields are the date
+  /// and time a clock there shows (its own zone means nothing).
+  DateTime clock(DateTime t) => t.toUtc().add(offset);
+
+  /// The server's clock now; the phone's (moved to that zone) when the
+  /// answer named none.
+  DateTime get clockNow => clock(now ?? DateTime.now());
+
+  /// "Sat 20 Dec 07:30", on the server's clock.
+  String when(DateTime? t) {
+    if (t == null) return '';
+    final c = clock(t);
+    return '${weekdayLabels[c.weekday - 1]} ${c.day} ${_months[c.month - 1]} ${_two(c.hour)}:${_two(c.minute)}';
+  }
+
+  factory ScheduleList.fromJson(Json j) => ScheduleList(
+        schedules: objects(j, 'schedules').map(Schedule.fromJson).toList(),
+        timezone: str(j, 'timezone'),
+        offset: zoneOffset(str(j, 'now')),
+        now: time(j, 'now'),
+        maxPerBot: integer(j, 'max_per_bot', 20),
+      );
+}
+
+/// The offset an RFC 3339 time ends in ("+02:00", "-0330", "Z").
+Duration zoneOffset(String rfc3339) {
+  final m = RegExp(r'([+-])(\d{2}):?(\d{2})$').firstMatch(rfc3339);
+  if (m == null) return Duration.zero;
+  final d = Duration(hours: int.parse(m.group(2)!), minutes: int.parse(m.group(3)!));
+  return m.group(1) == '-' ? -d : d;
+}

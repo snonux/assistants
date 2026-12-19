@@ -18,6 +18,15 @@ export interface ToolCall {
 	// Pictures the tool made in the bot's home (the result's
 	// details.images), shown under the call.
 	images?: HomeImage[];
+	// Files the tool wrote there (the result's details.files, API level
+	// 3), offered as chips under the answer.
+	files?: HomeFile[];
+}
+
+// A file a tool wrote in the agent's home.
+export interface HomeFile {
+	path: string; // in the agent's home, for GET /api/files
+	name: string;
 }
 
 export interface HomeImage {
@@ -39,6 +48,41 @@ export function imagesOf(details: unknown): HomeImage[] {
 		if (!i || typeof i.path !== "string" || !i.path) continue;
 		out.push({ path: i.path, name: typeof i.name === "string" && i.name ? i.name : i.path.split("/").pop() || "picture" });
 		if (out.length === MAX_IMAGES) break;
+	}
+	return out;
+}
+
+// MAX_FILES: how many file chips one tool call may add.
+const MAX_FILES = 20;
+
+// filesOf reads details.files of a tool result, [{path, name}], with
+// the same distrust as imagesOf.
+export function filesOf(details: unknown): HomeFile[] {
+	const list = (details as { files?: unknown } | null | undefined)?.files;
+	if (!Array.isArray(list)) return [];
+	const out: HomeFile[] = [];
+	for (const f of list as { path?: unknown; name?: unknown }[]) {
+		if (!f || typeof f.path !== "string" || !f.path) continue;
+		out.push({ path: f.path, name: typeof f.name === "string" && f.name ? f.name : f.path.split("/").pop() || "file" });
+		if (out.length === MAX_FILES) break;
+	}
+	return out;
+}
+
+// answerFiles are the files an answer's tools wrote, one per distinct
+// path in the order they were first written (a report written and then
+// edited is one chip). Only finished calls count: a file is offered
+// when it is there.
+export function answerFiles(item: Item): HomeFile[] {
+	const seen = new Set<string>();
+	const out: HomeFile[] = [];
+	for (const p of item.parts) {
+		if (p.kind !== "tool" || p.call.state !== "done") continue;
+		for (const f of p.call.files ?? []) {
+			if (seen.has(f.path)) continue;
+			seen.add(f.path);
+			out.push(f);
+		}
 	}
 	return out;
 }
@@ -293,6 +337,8 @@ export class Transcript {
 		call.output = output;
 		const images = imagesOf(details);
 		if (images.length) call.images = images;
+		const files = filesOf(details);
+		if (files.length) call.files = files;
 		call.ended ??= Date.now();
 		this.version++;
 	}
@@ -549,6 +595,10 @@ export function toolLabel(call: ToolCall): ToolLabel {
 			if (mem) return { verb: "Remembered", detail: mem, group: "memory", memory: mem };
 			return { verb: call.name === "write" ? "Wrote" : "Edited", detail: path, group: "file" };
 		}
+		case "generate_image":
+			return { verb: call.state === "error" ? "Made no picture" : "Made a picture", detail: str(a.prompt), group: "picture" };
+		case "research_note":
+			return { verb: "Took a note", detail: str(a.text), group: "note" };
 		case "grep":
 		case "find":
 		case "ls":
@@ -572,6 +622,8 @@ export function summarise(calls: ToolCall[]): string {
 	if (n("bots")) parts.push("asked the other bots");
 	if (n("file")) parts.push(`used ${n("file")} file${n("file") > 1 ? "s" : ""}`);
 	if (n("command")) parts.push(`ran ${n("command")} command${n("command") > 1 ? "s" : ""}`);
+	if (n("picture")) parts.push(n("picture") > 1 ? `made ${n("picture")} pictures` : "made a picture");
+	if (n("note")) parts.push(`took ${n("note")} note${n("note") > 1 ? "s" : ""}`);
 	if (n("other")) parts.push(`used ${n("other")} tool${n("other") > 1 ? "s" : ""}`);
 	const line = parts.join(" · ");
 	return line.charAt(0).toUpperCase() + line.slice(1);

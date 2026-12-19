@@ -26,7 +26,9 @@ var localCommands = []popupItem{
 	{label: "/editor", desc: "Write the message in $EDITOR (same as Ctrl-E)"},
 	{label: "/speak", desc: "Read the last answer aloud; on|off for every new answer", insert: "/speak "},
 	{label: "/open", desc: "Show a picture of this chat in the viewer: /open [n]", insert: "/open "},
-	{label: "/save", desc: "Write a picture of this chat to a file: /save [n] [path]", insert: "/save "},
+	{label: "/save", desc: "Write a picture of this chat to a file: /save [n] [path]; a file the bot wrote: /save file [n] [path]", insert: "/save "},
+	{label: "/view", desc: "Read a file an answer wrote (▤), Markdown rendered: /view [n]", insert: "/view "},
+	{label: "/schedules", desc: "Tasks the bot gets at set times: list, new, edit, run now; /schedules all for every bot", insert: "/schedules "},
 	{label: "/export", desc: "Save this chat as Markdown: /export [--tools] [path]", insert: "/export "},
 	{label: "/share", desc: "A public link to the last answer, or /share chat [--days N] [--photos]", insert: "/share "},
 	{label: "/shares", desc: "List the public links; revoke one"},
@@ -46,7 +48,7 @@ var localCommands = []popupItem{
 	{label: "/prompts", desc: "List and edit the prompts (the slash commands)"},
 	{label: "/mem", desc: "The bot's memory files: read, edit, new, delete", insert: "/mem "},
 	{label: "/files", desc: "Browse what the bots have written", insert: "/files "},
-	{label: "/usage", desc: "Today's requests, tokens and cost against the limits"},
+	{label: "/usage", desc: "Today's requests, tokens, cost and pictures against the limits"},
 }
 
 // updatePopup recomputes the autocomplete lines from the composer.
