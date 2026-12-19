@@ -69,6 +69,14 @@ type Backend interface {
 	GenerateAvatar(botID, prompt string) (preview string, err error)
 	AvatarPreview(botID, preview string) ([]byte, error)
 	UseAvatar(botID, preview string) (*bots.Bot, error)
+	// Level 4 of the API: a temporary chat, and a file uploaded for one
+	// (chatID "" is an ordinary upload).
+	CreateTemporaryChat(botID string) (*client.ChatInfo, error)
+	// … and the open ones of all bots, to go back to or to end: the
+	// way out when the server has too many.
+	TemporaryChats() (*client.TemporaryList, error)
+	EndTemporaryChats() (int, error)
+	UploadFileFor(chatID, path string) (*client.Upload, error)
 	// Open connects to a chat's stream; since and epoch resume it.
 	Open(ctx context.Context, botID, chatID string, since int64, epoch string) (Conn, error)
 }

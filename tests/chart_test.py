@@ -176,6 +176,26 @@ class Chart(unittest.TestCase):
         # it through the runner, per pi process.
         self.assertEqual(agent['env'], [{'name': 'TZ', 'value': 'Europe/Sofia'}])
 
+    def test_temporary_chats_get_a_memory_scratch(self):
+        pod, c = containers(render())
+        volumes = {v['name']: v for v in pod['volumes']}
+        # Memory, bounded: nothing of a temporary chat on a node's disk.
+        self.assertEqual(volumes['temp']['emptyDir'], {'medium': 'Memory', 'sizeLimit': '512Mi'})
+        mounts = {n: {m['name']: m for m in c[n]['volumeMounts']} for n in c}
+        # One writer, as for every volume: the agent side; the server reads.
+        self.assertEqual(mounts['agent']['temp'], {'name': 'temp', 'mountPath': '/run/assistants-temp'})
+        self.assertIs(mounts['server']['temp']['readOnly'], True)
+        self.assertEqual(mounts['server']['temp']['mountPath'], '/run/assistants-temp')
+        env = {e['name']: e.get('value') for e in c['server']['env']}
+        self.assertEqual(env['ASSISTANTS_TEMP_TTL_MINUTES'], '60')
+        self.assertEqual(env['ASSISTANTS_TEMP_MAX_CHATS'], '5')
+        pod, c = containers(render('temporary.enabled=false', 'temporary.ttlMinutes=15'))
+        self.assertNotIn('temp', {v['name'] for v in pod['volumes']})
+        for name in ('server', 'agent'):
+            self.assertNotIn('temp', {m['name'] for m in c[name]['volumeMounts']})
+        env = {e['name']: e.get('value') for e in c['server']['env']}
+        self.assertEqual(env['ASSISTANTS_TEMP_TTL_MINUTES'], '15')
+
     def test_digest_wins_over_tag(self):
         _, c = containers(render('image.digest=sha256:abc'))
         self.assertEqual(c['server']['image'], 'assistants@sha256:abc')

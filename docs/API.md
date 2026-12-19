@@ -1,4 +1,4 @@
-# assistants API, level 3
+# assistants API, level 4
 
 One API for the web UI, the Android app and the terminal client. JSON
 everywhere.
@@ -6,13 +6,14 @@ everywhere.
 `GET /api/info` says what the client talks to and whether it can work:
 
 ```json
-{"name":"assistants","api":3,"version":"0.4.1",
+{"name":"assistants","api":4,"version":"0.4.2",
  "ready":true,
  "providers":{"ollama":true,"openrouter":true},
  "usage":{"day":"2026-12-18","requests":212,"tokens":4100000,"cost_usd":0.41,"images":3},
  "limits":{"requests":3000,"tokens":30000000,"cost_usd":5,"images":20},
  "resets_at":"2026-12-19T00:00:00Z",
  "shares":true,
+ "temporary":true,
  "images":{"enabled":true,"model":"google/gemini-3.1-flash-lite-image","used":3,"limit":20},
  "timezone":"Europe/Sofia"}
 ```
@@ -42,6 +43,18 @@ it may (`limit`, the same as `limits.images`; 0: no cap). A usage line
 shows "3 of 20 pictures" from it. The count starts again at
 `resets_at`. `timezone` is the IANA name of the zone the clock times of
 schedules are meant in.
+Level 4 added: temporary chats ([Temporary chats](#temporary-chats)):
+`temporary` in this answer, `{"temporary":true}` on `POST …/chats`,
+`temporary` and `expires` on a chat, `?chat=` on `POST /api/uploads`,
+the stream event `expires`, `message` on a `closed` notice with the
+reasons `expired` and `lost`, and the error codes `temporary`,
+`temporary_off`, `temporary_limit` and `temporary_ended`, and the
+routes `GET` and `DELETE /api/temporary`. `temporary` here says whether
+a temporary chat can be made right now. While it is false the answer
+also has `temporary_reason`, the sentence a create would be refused
+with (403 `temporary_off`), and it is absent otherwise: a client shows
+its "New temporary chat" entry disabled, with that sentence, and asks
+the server nothing.
 `ready` is false until the starter bot exists (a fresh install needs a
 few seconds). With no provider `true`, no bot can answer. A limit of 0
 means no cap.
@@ -77,7 +90,14 @@ makes no pictures), `image_limit` (429: the day's pictures are used
 up), `cost_limit` (429: the day's money is spent), `budget` (429: the
 day's requests are used up), `refused` (422: the image model made no
 picture for this prompt), `upstream` (502: the image service failed;
-try again). For all of these the `error` text is a whole sentence that
+try again), and from temporary chats `temporary` (409: this is not
+done with a temporary chat: share, fork, restore), `temporary_off`
+(403: the server makes none right now), `temporary_limit` (429: too
+many are open) and `temporary_ended` (404: the id was a temporary chat
+that is over). A 403 is not always the password's: `temporary_off`,
+`shares_off` and `images_off` share the status with refused
+credentials (`auth`), so a client looks at `code` before it asks for
+the password again. For all of these the `error` text is a whole sentence that
 says when to try again, fit to show as it is. Wrong passwords
 are throttled per source: after ten in a row the next guesses are
 refused with 401 for a few seconds each, the right one too. The 401 of a
@@ -118,7 +138,7 @@ is switched (`PUT …/model` or `/model`).
 
 ## Chats
 
-A chat is a pi session. Info: `{"id","name","created","modified","preview","last_preview","last_role","messages","model","thinking","unread","last_answer","forked_from","scheduled_by","scheduled_title"}`;
+A chat is a pi session. Info: `{"id","name","created","modified","preview","last_preview","last_role","messages","model","thinking","unread","last_answer","forked_from","scheduled_by","scheduled_title","temporary","expires"}`;
 in lists also `running` and `run_started`. `last_answer` is the time of
 the newest assistant message (absent: none yet); `unread` is true when
 that is later than what was marked read (see below). `forked_from` is
@@ -130,6 +150,9 @@ had when the run started; it is kept with the chat, so it is still
 there after the schedule was renamed or deleted (absent when the
 schedule had no title, and for chats made by a server before 0.4.1). `thinking` is the level
 chosen last in this chat with `/thinking` (absent: the bot's own).
+`temporary` is true for a temporary chat and absent otherwise;
+`expires` (only with it) is when that chat ends unless something is
+said in it before (see [Temporary chats](#temporary-chats)).
 
 A chat appears in the list with its first message. Clients keep "new
 chat" as a draft of their own and create the chat when the user sends.
@@ -137,11 +160,11 @@ chat" as a draft of their own and create the chat when the user sends.
 | Route | |
 |---|---|
 | `GET /api/bots/{bot}/chats` | `{"chats":[…]}`, newest first |
-| `POST /api/bots/{bot}/chats` | create an empty chat, returns its info |
+| `POST /api/bots/{bot}/chats` | create an empty chat, returns its info (201). The body is optional; `{"temporary":true}` makes a [temporary chat](#temporary-chats) |
 | `GET /api/bots/{bot}/chats/{chat}` | info; 404 `not_found` for a chat that is unknown or in the trash (so a `forked_from` can be checked before it is offered as a link) |
 | `PATCH /api/bots/{bot}/chats/{chat}` | `{"name"}` |
-| `DELETE /api/bots/{bot}/chats/{chat}` | move to the trash |
-| `POST /api/bots/{bot}/chats/{chat}/restore` | take it back out (undo) |
+| `DELETE /api/bots/{bot}/chats/{chat}` | move to the trash. A temporary chat is ended and removed instead: there is no trash for it |
+| `POST /api/bots/{bot}/chats/{chat}/restore` | take it back out (undo). 409 `temporary` for a temporary chat that lives, 404 for one that has ended |
 | `GET /api/bots/{bot}/chats/{chat}/messages` | info plus `"entries"` |
 | `PUT /api/bots/{bot}/chats/{chat}/model` | `{"model":"provider/id"}`; 409 while answering, 400 for a model not written that way |
 | `PUT /api/bots/{bot}/chats/{chat}/thinking` | `{"thinking":"off|minimal|low|medium|high"}`: how much the model reasons in this chat from the next message on (the bot's profile keeps its own level, which new chats start with); 409 while answering, 400 for another word |
@@ -181,6 +204,166 @@ its mark; a restored chat comes back as read. A chat that has no
 answer yet is never unread.
 `GET /api/bots` carries `"unread"` per bot, the number of its unread
 chats.
+
+### Temporary chats
+
+A temporary chat is a chat that is not kept: "Temporary chat" in a
+client, with the line **"Not saved on this server. Still sent to the
+model provider."** shown for as long as it is open. It is a chat of a
+bot like any other while it lives: the same stream, prompts, history,
+model and thinking switches, slash commands, attachments, stop. The
+differences are all in this section.
+
+**Making one.** `POST /api/bots/{bot}/chats` with `{"temporary":true}`
+answers 201 with the chat's info, `"temporary":true` and `"expires"`.
+Unlike an ordinary new chat, which a client keeps as a draft of its own
+until the first message, a temporary chat is made on the server when
+the person chooses "New temporary chat": its id is needed for the
+uploads, and its time runs from then. The create is refused with
+
+- 403 `temporary_off` when the server makes none: it has no memory-only
+  scratch space, it is still starting, or it is recording model
+  requests for debugging (`ASSISTANTS_DEBUG_REQUESTS`), which would
+  write the conversation to a disk. The `error` says which, in a
+  sentence fit to show. `/api/info` has `"temporary":false` and the
+  same sentence as `temporary_reason` then. The status is the one of
+  refused credentials: tell them apart by `code`;
+- 429 `temporary_limit` when 5 (the server's setting) are open already:
+  "There are already 5 temporary chats. Close one of them first." The
+  limit is global: it counts the open temporary chats of all bots
+  together, on all devices, not per bot. A client offers "End the other
+  temporary chats" with this answer (see the list below).
+
+**Its name.** A temporary chat is called "Temporary chat" until it is
+renamed with `PATCH`. It is not titled after its first message as
+other chats are: the name is shown where the conversation is not (the
+list below, an app bar, a window title), and a title made from what
+was said would carry the conversation there.
+
+**The open ones.** A temporary chat is reached by its id only, and a
+client keeps that id in memory; a tab that crashed or an app that was
+killed has lost it, while the chat lives on until its time is up and
+counts against the limit. Two routes, the owner's like every route,
+are the way back:
+
+| Route | |
+|---|---|
+| `GET /api/temporary` | `{"chats":[{"bot","bot_name","id","name","created","expires","running"}],"limit":5}`: the open temporary chats of all bots, oldest first, and how many may be open at once. Nothing of what was said is in it: no preview, no count of messages, and the `name` is "Temporary chat" unless the person renamed it. `running` is true while the bot answers in it. On a server that makes none: no chats, `limit` 0 |
+| `DELETE /api/temporary` | end all of them, each as its own `DELETE` would (open streams get `closed` with `deleted`) → `{"ok":true,"ended":2}`, the number that were open |
+
+Looking at the list moves no chat's end. A chat from the list is
+opened like any chat by `bot` and `id`: the server serves its history
+for as long as it lives. A client shows the list when a create answers
+429 (by bot and `expires`, with "End" per row, "Open" and "End all")
+and offers a quiet way to it whenever a chat is in it (a menu entry,
+"2 temporary chats open"). This list is the one exception to "keep the
+id in memory and nowhere else": it is asked for anew each time and
+never stored.
+
+**What it is not in.** `GET …/chats` never lists it, with or without
+messages. It is not found by `GET …/search`, never `unread` (its
+`unread` is always false, and `POST …/read` on it answers the info and
+keeps no mark), not in `GET /api/unread`, and it does not count in the
+bot's `chats`, `running` and `unread` or change its `last_preview`,
+`last_role`, `last_chat` and `last_active`. A client reaches it by the
+id it was given, or by the list of the open ones above, and by nothing
+else: it keeps that id itself (in memory; do not write a temporary
+chat into a local list of recent chats, an offline cache or a
+notification).
+
+**What works.** `GET …/chats/{chat}` and `…/messages` (the info has
+`temporary` and `expires`), the stream (its opening's `chat` has both
+as well, and a reload or a second device gets the whole history as for
+any chat), `PATCH` (rename), `PUT …/model`, `PUT …/thinking`,
+`GET …/commands`, and `GET …/export?format=md`: the Markdown copy goes
+to the person, who may keep by hand what the server does not.
+
+**What is refused**, each with 409 `temporary` and a sentence:
+`POST /api/shares` for it ("A temporary chat cannot be shared: a share
+is a copy that is kept. Export it as Markdown to keep it yourself."),
+`POST …/fork` ("A temporary chat cannot be branched: a branch would be
+a chat that is kept.") and `POST …/restore`. Do not offer share, "edit
+and branch" or "ask again" in a temporary chat. A scheduled task never
+runs in one.
+
+**Attachments.** A file for a temporary chat is uploaded with
+`POST /api/uploads?chat=<chat id>`. It is stored with the chat and
+removed with it; `GET /api/uploads/{id}` serves it while the chat
+lives, with `Cache-Control: no-store` (do not keep it in a cache on
+disk either), and answers 404 afterwards. The parameter is for
+temporary chats only and strict: with an id that is not a live
+temporary chat the upload is refused with 404 ("This temporary chat
+has ended."; `temporary_ended` for an id the server remembers as one,
+`not_found` otherwise), never stored elsewhere; an upload for an
+ordinary chat is sent without it, as before. A prompt in a temporary
+chat takes only attachments uploaded for that chat (others: an `error`
+notice, "attachment … is not a file of this temporary chat: upload it
+with ?chat=…"), and an ordinary chat does not find a temporary chat's
+upload. The uploads of one temporary chat may be 25 MB together; more
+is 413 `too_large` ("this temporary chat has no room for another file
+(25 MB together)").
+
+**Memory.** The bot reads its memory in a temporary chat and cannot
+write it there with its file tools: a `write` or `edit` on `MEMORY.md`
+or `memory/…` is a failed tool call whose text says so, and the bot is
+told at the start that the chat is temporary. Asked to remember
+something, it answers that it cannot in a temporary chat. (What the
+bot does with its shell is not fenced; see `docs/design.md`.) Files it
+writes because the person asked for a file, and pictures it makes, are
+kept in its home as always and arrive in `details.files` and
+`details.images`.
+
+**How it ends.** Three ways, and after each of them nothing of the
+chat is left on the server:
+
+- `DELETE …/chats/{chat}`: at once. No trash, no undo. The same
+  happens to all of them with `DELETE /api/temporary`, and to a bot's
+  when the bot is deleted (`DELETE /api/bots/{bot}`): closed with
+  `deleted`, the scratch removed, out of the list of the open ones.
+- Nothing was said in it for the server's time to live (60 minutes
+  unless set otherwise). `expires` is that moment. It moves when a
+  message is sent, when an answer is complete, when a file is uploaded
+  for the chat and when its name, model or thinking level is changed;
+  it does not move because a client looks at the chat or keeps its
+  stream open. While the bot is answering the chat does not end.
+  Whenever the moment moves, the stream says so with the event
+  `{"type":"expires","expires":"2026-12-19T11:42:07Z"}`.
+- The server stops or restarts: every temporary chat is gone with it.
+
+A client that has the stream open gets `{"type":"closed","reason":"…",
+"message":"…"}`: `deleted` ("This temporary chat has ended."),
+`expired` ("This temporary chat has ended: nothing was said in it for
+60 minutes.") or `lost` ("This temporary chat has ended: its scratch
+space was lost.", after the agent container was restarted). Show the
+`message`, keep what is on the screen readable if the client wishes,
+and take the composer away; do not reconnect. From then on every route
+of the chat answers 404 with the code `temporary_ended` and the `error`
+"This temporary chat has ended." for as long as the server remembers
+that the id was one (the last 64 that ended, until it restarts), and
+404 `not_found` with the usual "Not found. It may have been deleted."
+afterwards, as for any id it does not know. The stream's upgrade is
+refused in the same way: the failed upgrade is an ordinary HTTP answer
+with status 404 whose body is that JSON, `{"error":"This temporary
+chat has ended.","code":"temporary_ended"}`, so a client that can read
+the body of a refused upgrade has the sentence, and one that cannot (a
+browser's `WebSocket`) asks `GET …/chats/{chat}` for it. On
+`temporary_ended` a client shows the ended state, not "this chat no
+longer exists", also when it comes back to the id after a reload; for
+a chat it knows to be temporary it treats a plain 404 as the end as
+well. A prompt that was on its way gets an `error` notice with that
+sentence and the code `temporary_ended`.
+
+**`/clear` and `/new`.** `/clear` in a temporary chat is the client's,
+as in any chat: `DELETE` the chat, then make a new temporary chat
+(`POST` with `{"temporary":true}`) and open it. There is nothing to
+restore, so no undo is offered. `/new` leaves the temporary chat open
+and starts an ordinary draft.
+
+**What the name promises**, for the line a client shows: the
+conversation is not written to the server's disks, is in no list, and
+is removed when the chat ends. It is still sent to the model provider
+with every message, as in any chat, and to the web search when the bot
+searches. It is not hidden from the bot's own tools while it lives.
 
 An entry: `{"id","type","timestamp","message"}`. `type` is `message`
 (the `message` is a pi message: role `user`, `assistant`, `toolResult`,
@@ -310,6 +493,7 @@ upgrades to a websocket. The server sends, in order:
    | `{"type":"thinking_changed","thinking":"high"}` | after `/thinking`, `/effort` or `PUT …/thinking`; show it as a quiet note |
    | `{"type":"queue_cleared","steering":[…],"followUp":[…]}` | stop removed these queued messages; their author puts them back in the composer |
    | `{"type":"dialog_closed","id":"…"}` | another client answered this dialog |
+   | `{"type":"expires","expires":"<RFC 3339 time>"}` | in a temporary chat only: the moment it ends has moved (a message, an answer, an upload, a switch); replace what the opening's `chat.expires` said |
    | `{"type":"error","code":"process_died","fatal":true,"message":"…","detail":"…"}` | the assistant's process died; the chat works again with the next prompt, the answer in flight is lost |
 
 3. **Notices** for this client only, without `seq`. An ack and the
@@ -323,6 +507,7 @@ upgrades to a websocket. The server sends, in order:
    | `{"type":"pong"}` | answer to a client's `ping` |
    | `{"type":"closed","reason":"lagging"}` | the client fell too far behind: reconnect with `since` |
    | `{"type":"closed","reason":"deleted"}` | the chat was deleted |
+   | `{"type":"closed","reason":"expired","message":"This temporary chat has ended: …"}` | a temporary chat ended: `expired` (nothing was said for its time to live), `lost` (its scratch space is gone), or `deleted`, which then has a `message` too. Show the `message`; the chat answers 404 from now on |
 
 Remember the last `seq` and the `epoch` and pass both to reconnect.
 
@@ -343,7 +528,8 @@ Slash commands are prompts. `/compact`, `/model provider/id`,
 `/thinking level` (also spelled `/effort`) and `/name title` are run by
 the server (`builtin`); `/new` is the client's
 (a new draft), and so is `/clear` (delete the current chat, which moves
-it to the trash, then a new draft; offer `restore` as undo). Everything else in the command list is a prompt template
+it to the trash, then a new draft; offer `restore` as undo; in a
+temporary chat: delete it, then a new temporary chat, no undo). Everything else in the command list is a prompt template
 (`/remember`, `/memory`, `/bots`, `/nutrition`, `/research`,
 `/deepresearch`), a skill
 (`/skill:name`) or an extension command (`/macsim`).
@@ -652,8 +838,8 @@ link answers 404).
 
 | Route | |
 |---|---|
-| `POST /api/uploads` | multipart field `file`, up to 25 MB (more: 413 `too_large`) → `{"id","name","kind","mime","size"}`; `kind` is `image`, `text`, `document` (PDF, docx, …: converted to text for the bot; `"extracted":false` when no text was found, usually a scan) or `file` |
-| `GET /api/uploads/{id}` | the file: an image with its type, anything else as a download; immutable |
+| `POST /api/uploads` | multipart field `file`, up to 25 MB (more: 413 `too_large`) → 201 `{"id","name","kind","mime","size"}`. With `?chat=<id>` the file is for that [temporary chat](#temporary-chats) and kept with it (404 when the id is not a live temporary chat: `temporary_ended` or `not_found`); `kind` is `image`, `text`, `document` (PDF, docx, …: converted to text for the bot; `"extracted":false` when no text was found, usually a scan) or `file` |
+| `GET /api/uploads/{id}` | the file: an image with its type, anything else as a download; immutable (a temporary chat's: `no-store`, and 404 once the chat has ended) |
 | `GET /api/models` | `{"models":[{"id","name","provider","vision","reasoning","simulated","available","reason","context_window","web_builtin"}]}`. A model without `vision` gets no image: the bot is told it cannot see it, so warn before sending. `available: false`: the server has no key for the provider. `simulated`: paced like a Mac Studio, slow on purpose. |
 | `GET /api/settings` | `{"editor_keys":"standard","sidebar_hidden":false,"theme":"system"}`: the person's preferences, kept on the server so that they follow to every client, browser and address |
 | `PUT /api/settings` | the fields to change, for example `{"editor_keys":"vi"}` → the settings as they are now; a field that is not sent stays. 400 for an `editor_keys` that is not `standard`, `vi` or `helix` |

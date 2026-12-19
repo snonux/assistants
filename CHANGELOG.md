@@ -1,5 +1,136 @@
 # Changelog
 
+## 0.4.2
+
+- Server, API level 4 (`/api/info` says `"api": 4`): **temporary
+  chats**, chats that are not kept.
+  `POST /api/bots/{bot}/chats {"temporary":true}` makes one; its info
+  has `temporary` and `expires`. It is in no chat list, search, unread
+  list or bot preview, cannot be shared, branched or restored (409
+  `temporary`), can be exported as Markdown, and ends on `DELETE`, when
+  nothing was said in it for `ASSISTANTS_TEMP_TTL_MINUTES` (default 60;
+  chart: `temporary.ttlMinutes`) and with the server. Its session file
+  and the uploads sent with `POST /api/uploads?chat=<id>` live on a
+  memory-only scratch volume and are removed with it. The stream has
+  the event `expires` and ends with `closed` and a `message` to show
+  ("This temporary chat has ended."). In it the bot cannot write its
+  memory with `write` or `edit`, and says so. At most
+  `ASSISTANTS_TEMP_MAX_CHATS` (5; chart: `temporary.maxChats`) at a
+  time; none while `ASSISTANTS_DEBUG_REQUESTS` is set or without the
+  scratch (403 `temporary_off`; `/api/info` has `temporary`, and
+  while it is false `temporary_reason`, the sentence of that 403, so a
+  client says it on its disabled entry without asking). The limit is
+  global, over all bots and devices. `GET /api/temporary` lists the
+  open ones (`bot`, `bot_name`, `id`, `name`, `created`, `expires`,
+  `running`, and `limit`; nothing of what was said) and
+  `DELETE /api/temporary` ends them all, so that a chat whose id a
+  client lost (a crashed tab, a killed app) can be opened again or
+  ended instead of holding the limit until its time is up. A temporary
+  chat is named "Temporary chat" until it is renamed: no title is made
+  from its first message, which would carry the conversation into that
+  list and into app bars. The 404 for an id the server remembers as an
+  ended temporary chat has the code `temporary_ended` (REST routes,
+  the stream's refused upgrade, whose body is that JSON, and the
+  `error` notice of a late prompt); an unknown id stays `not_found`.
+  Deleting a bot ends its temporary chats (closed `deleted`, scratch
+  removed), also one made while the delete was under way.
+- Deployment: a new volume, mounted at `/run/assistants-temp` in both
+  containers (read-only in the server). The chart adds it as an
+  emptyDir of medium Memory (`temporary.scratchSize`, 512Mi, counted
+  against the agent container's memory; `temporary.enabled: false`
+  leaves it out); `just run` makes a tmpfs volume. A pod without it
+  runs as before, without temporary chats: the server makes none on a
+  scratch that is not memory. `ASSISTANTS_TEMP` names the directory.
+- Web: "New temporary chat" beside the + of a bot's chats, in the
+  chat's menu and on Ctrl+Shift+L (greyed while the server makes none,
+  with the server's `temporary_reason` as its tooltip; a click then
+  shows that sentence without asking the server). When a create
+  answers 429 `temporary_limit`, the dialog "Temporary chats" lists
+  the open ones by bot and time left, with "Open" and "End" per row
+  and "End all"; the chat menu has "Temporary chats…" for it whenever
+  any are open (asked at a few moments, never on a timer, never
+  stored). The chat is made on the
+  server at once. Its view has a dashed head and the line "Temporary
+  chat · Not saved on this server. Still sent to the model provider."
+  with the time left, kept current by the stream's `expires`, and "End
+  now" (asks first). No share, no edit-and-branch, "Ask again" only on
+  the last question; export and print stay. Files go up with
+  `?chat=<id>`. `/clear` ends it and opens a new one, without Undo. On
+  `closed` (deleted, expired, lost), on any 404 of a chat known as
+  temporary and on 404 `temporary_ended` of any chat (a reload on the
+  address of one that is over) the server's sentence replaces the
+  message box, with "New temporary chat" and
+  "Back to chats", and nothing reconnects. The browser stores nothing
+  of it: no draft text, no id outside the address. The line "From the
+  scheduled task …" takes the title from the chat's `scheduled_title`.
+- Android app 0.4.2 (API level 4): "New temporary chat" in the chat
+  menu and the chat drawer (disabled, with the server's
+  `temporary_reason` as its second line, while `/api/info` has
+  `temporary: false`). When a create answers 429 `temporary_limit`,
+  the sheet "Temporary chats" lists the open ones of all bots by bot
+  and time left, with "Open" and "End" per row and "End all". A banner with
+  the promise, the live time to the end and "End now"; the end
+  (`closed`, or any 404) takes the composer away and offers a new
+  temporary chat or Back. The id is kept in memory only; the drawer row "N temporary
+  chats open" (the count from `GET /api/temporary` when the drawer
+  opens, never stored) opens that sheet, so chats an app that was
+  killed left behind are reachable again. 404 `temporary_ended` shows
+  the end also for a chat opened by its id alone; no draft,
+  no read mark, no entry in the offline queue: without a server a
+  message fails in place ("Not sent: the server is not reachable.
+  Temporary chats are not queued.") with Retry and Delete. Uploads go
+  with `?chat=`. No share link, edit-and-branch or ask-again in it.
+  `/clear` deletes it and opens a new one, without Undo. Back asks
+  "End the temporary chat?". The setting "Hide temporary chats from
+  screenshots and the app switcher" (on by default) sets
+  `FLAG_SECURE` while one is on screen. The "From the scheduled task …"
+  line uses the chat's `scheduled_title`.
+- Terminal client (API level 4): `/temp`, and Ctrl-T in Ctrl-K, open
+  a temporary chat, made on the server at once. A line at the top for
+  as long as it is open: "Temporary chat · not saved on this server,
+  still sent to the model provider · ends in 58 min" (the time from the
+  stream's `expires`), and `◌ Temporary` in the status line. It is not
+  in the sidebar or in Ctrl-K and not in the state file: not the last
+  chat, not a draft; the text of its message box is kept in memory
+  only (Ctrl-E writes it under `/dev/shm` where there is one). `/end`
+  ends it after a y/N question; `/clear` ends it and opens a new one,
+  without undo; `/export` works. `/share` and `/edit` answer with the
+  server's 409 sentence without asking it; Up offers no edit, Ctrl-X
+  offers neither `e` nor `s`, and `r` only for the last question.
+  Attachments go up with `?chat=`; files attached before are sent
+  again for the chat, and its own are never carried into another
+  chat. Opening another chat over it leaves it open on the server
+  (`/temp` goes back, with its text and files). On `closed` (deleted,
+  expired, lost), on a 404 of its stream or of an upload, and on 404
+  `temporary_ended` for a chat opened by its id alone, the
+  server's sentence is shown, nothing more can be sent ("/temp for a
+  new temporary chat, Ctrl-K for your chats") and nothing reconnects.
+  Quitting with one open asks "End the temporary chat? It is lost when
+  you quit." and deletes it. `assistants ask --temp` asks in a
+  temporary chat and deletes it afterwards, also on an error and on
+  Ctrl-C; with `-c` it is a usage error; `--json` has
+  `"temporary":true`; nothing is written for `-c last`. 403
+  `temporary_off` and 429 `temporary_limit` are shown as the server
+  words them (and exit 1, not 3); while `/api/info` says why the
+  server makes none, `/temp` and `ask --temp` say that sentence
+  without a request. The 429 comes with the way on: `/temp list` shows
+  the open temporary chats of all bots and devices (Enter opens one, `d`
+  ends it, `D` ends all, each after a y/N question) and `/temp end-all`
+  ends them. A server before 0.4.2 is told so and
+  not asked. The "From the scheduled task …" line uses the chat's
+  `scheduled_title`.
+- Go client: `CreateTemporaryChat`, `TemporaryChats`,
+  `EndTemporaryChats`, `IsTemporaryEnded`, `IsTemporaryLimit`,
+  `Info.TemporaryOff`, `UploadFileFor` and
+  `UploadBytesFor`, `Info.Temporary`, the `expires` event, and a
+  stream's `closed` notice as a typed `*ClosedError` with the reason
+  and the server's message (an ordinary chat's reads as before). A
+  refused stream keeps the server's sentence instead of "websocket
+  refused".
+- What "temporary" does not mean is in `docs/design.md`: the
+  conversation still goes to the model provider, the bot's shell is
+  not fenced, and files the bot writes on request stay.
+
 ## 0.4.1
 
 - Server, API level 3 (`/api/info` says `"api": 3`):

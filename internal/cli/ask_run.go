@@ -107,14 +107,37 @@ func (r *askRun) note(format string, args ...any) {
 func (r *askRun) run() (err error) {
 	r.started = time.Now()
 	defer func() { r.finish(err) }()
+	// Registered after finish, so it runs before it: the result that is
+	// printed knows whether the temporary chat could be ended. It runs
+	// on every way out, an error and Ctrl-C included.
+	defer func() { err = r.endTemp(err) }()
 	if err = r.prepare(); err != nil {
 		return err
 	}
-	if err = r.converse(); err == nil && r.res.ChatID != "" {
+	if err = r.converse(); err == nil && r.res.ChatID != "" && !r.o.temp {
 		// Whoever ran ask has the answer in front of them: without this
 		// every scripted question would show up as an unread chat. An
 		// older server has no such route; nothing depends on it.
 		_, _ = r.c.MarkRead(r.botID, r.res.ChatID, time.Time{})
+	}
+	return err
+}
+
+// endTemp deletes the temporary chat of `ask --temp`. A chat that is
+// gone already (it ended by itself) is what was wanted. A delete that
+// fails is the command's failure when nothing else was: the promise
+// was "deleted afterwards".
+func (r *askRun) endTemp(err error) error {
+	if !r.o.temp || r.res.ChatID == "" {
+		return err
+	}
+	derr := r.c.DeleteChat(r.botID, r.res.ChatID)
+	if derr == nil || client.IsNotFound(derr) {
+		return err
+	}
+	fmt.Fprintln(r.stderr, "assistants: the temporary chat could not be ended on the server (it ends by itself when nothing is said in it):", client.Printable(derr.Error()))
+	if err == nil {
+		return derr
 	}
 	return err
 }
@@ -151,16 +174,8 @@ func (r *askRun) prepare() error {
 	if err != nil {
 		return err
 	}
-	r.res.ChatID = chatID
-	updateState(func(s *lastState) {
-		if s.Ask == nil {
-			s.Ask = map[string]string{}
-		}
-		s.Ask[bot.ID] = chatID
-	})
-	if !r.o.quiet {
-		fmt.Fprintf(r.stderr, "chat %s\n", chatID)
-	}
+	r.res.ChatID, r.res.Temporary = chatID, r.o.temp
+	r.remember(bot.ID, chatID)
 	if r.o.name != "" {
 		if err := r.c.RenameChat(bot.ID, chatID, r.o.name); err != nil {
 			return fmt.Errorf("naming the chat: %w", err)
@@ -174,9 +189,73 @@ func (r *askRun) prepare() error {
 	return r.upload()
 }
 
+// remember keeps the chat for `ask -c last` and names it on stderr. A
+// temporary chat is neither written to the state file nor named by an
+// id that is good for nothing afterwards.
+func (r *askRun) remember(botID, chatID string) {
+	if r.o.temp {
+		if !r.o.quiet {
+			fmt.Fprintln(r.stderr, "temporary chat: not saved on this server, still sent to the model provider; deleted afterwards")
+		}
+		return
+	}
+	updateState(func(s *lastState) {
+		if s.Ask == nil {
+			s.Ask = map[string]string{}
+		}
+		s.Ask[botID] = chatID
+	})
+	if !r.o.quiet {
+		fmt.Fprintf(r.stderr, "chat %s\n", chatID)
+	}
+}
+
+// newTempChat makes the temporary chat of --temp. A server before
+// level 4 is not asked: it would make an ordinary chat, which is kept.
+// A server that makes none right now said why with its info: that
+// sentence is the answer, without a create that could only be refused
+// with the same words. A refused create (429 temporary_limit) is a
+// sentence too, and gets the way to the chats that are in the way.
+func (r *askRun) newTempChat(botID string) (string, error) {
+	info, err := r.c.Info()
+	if err != nil {
+		return "", err
+	}
+	if !info.Supports(4) {
+		return "", client.ErrTooOld4
+	}
+	if off := info.TemporaryOff(); off != "" {
+		return "", &client.Error{Status: 403, Code: "temporary_off", Message: off}
+	}
+	chat, err := r.c.CreateTemporaryChat(botID)
+	var refused *client.Error
+	if client.IsTemporaryLimit(err) && errors.As(err, &refused) {
+		limit := *refused
+		limit.Message += " In `assistants chat`, /temp list shows them and /temp end-all ends them."
+		return "", &limit
+	}
+	if err != nil {
+		return "", err
+	}
+	return chat.ID, nil
+}
+
+// scope is the temporary chat the attachments are uploaded for; "" for
+// an ordinary upload.
+func (r *askRun) scope() string {
+	if r.o.temp {
+		return r.res.ChatID
+	}
+	return ""
+}
+
 // resolveChat turns -c into a chat id: none makes a new chat, "last"
 // the one this bot's last ask used (a new chat if there is none yet).
+// --temp makes a temporary chat.
 func (r *askRun) resolveChat(botID string) (string, error) {
+	if r.o.temp {
+		return r.newTempChat(botID)
+	}
 	chat := r.o.chat
 	if chat == "last" {
 		chat = loadState().Ask[botID]
@@ -193,14 +272,14 @@ func (r *askRun) resolveChat(botID string) (string, error) {
 
 func (r *askRun) upload() error {
 	for _, file := range r.o.files {
-		up, err := r.c.UploadFile(file)
+		up, err := r.c.UploadFileFor(r.scope(), file)
 		if err != nil {
 			return fmt.Errorf("%s: %w", file, err)
 		}
 		r.attachments = append(r.attachments, up.ID)
 	}
 	if r.o.stdin != "" {
-		up, err := r.c.UploadBytes("stdin.txt", []byte(r.o.stdin))
+		up, err := r.c.UploadBytesFor(r.scope(), "stdin.txt", []byte(r.o.stdin))
 		if err != nil {
 			return fmt.Errorf("uploading the piped text: %w", err)
 		}

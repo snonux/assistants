@@ -71,6 +71,8 @@ const ICONS: Record<string, string> = {
 	share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5.5" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4.1M8.2 13.2l7.6 4.1"/>',
 	download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
 	clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
+	// A clock in a dashed ring: a chat that is not kept.
+	temp: '<circle cx="12" cy="12" r="9" stroke-dasharray="2.6 3"/><path d="M12 7.5V12l3 2"/>',
 	mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
 };
 
@@ -122,6 +124,9 @@ export interface MenuItem {
 	label: string;
 	cls: string;
 	run(): void;
+	// off: the entry is drawn as switched off and says why (its title);
+	// choosing it still runs, to say so where a title is not seen.
+	off?: string;
 }
 
 // menuButton is a button that opens a small list of actions under it.
@@ -147,7 +152,13 @@ export function menuButton(label: string, cls: string, items: () => MenuItem[]):
 	const open = () => {
 		menu = h("div", { class: "menu", role: "menu" });
 		for (const item of items()) {
-			menu.appendChild(h("button", { type: "button", role: "menuitem", class: item.cls, onclick: () => { close(); item.run(); } }, item.label));
+			const entry = h("button", { type: "button", role: "menuitem", class: item.cls, onclick: () => { close(); item.run(); } }, item.label);
+			if (item.off) {
+				entry.classList.add("off");
+				entry.title = item.off;
+				entry.setAttribute("aria-disabled", "true");
+			}
+			menu.appendChild(entry);
 		}
 		wrap.appendChild(menu);
 		button.setAttribute("aria-expanded", "true");

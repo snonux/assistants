@@ -333,6 +333,9 @@ class _TranscriptListState extends State<TranscriptList> {
         state: o.state,
         error: o.error,
         onRetry: () => session.retry(o),
+        // A temporary chat's failed message cannot wait in the queue:
+        // it is sent again or dropped here.
+        onDelete: session.temporary ? () => session.discard(o) : null,
       );
 
   /// A message that waits for the server, with what can be done about it.

@@ -40,6 +40,15 @@ type fakeServer struct {
 	lastDialog map[string]any
 	creates    int
 	authFail   int // answer this status on /api/bots when non-zero
+	// temporary chats (level 4)
+	api         int      // what /api/info says; 0: level 4
+	temps       int      // temporary chats made
+	tempRefuse  int      // answer a temporary create with this status …
+	tempError   string   // … and this JSON body
+	tempOff     string   // /api/info: temporary false, with this reason
+	deleted     []string // chats deleted
+	deleteFail  int      // answer DELETE with this status when non-zero
+	uploadChats []string // the ?chat= of each upload
 }
 
 // fakeConn writes records of one websocket.
@@ -87,11 +96,48 @@ func newFakeServer(t *testing.T) *fakeServer {
 		}
 		io.WriteString(w, `{"bots":[{"id":"bot-1","name":"Ada","model":"p/m"}]}`)
 	})
+	mux.HandleFunc("GET /api/info", func(w http.ResponseWriter, r *http.Request) {
+		api := f.api
+		if api == 0 {
+			api = 4
+		}
+		info := map[string]any{"name": "assistants", "api": api, "temporary": f.tempOff == ""}
+		if f.tempOff != "" {
+			info["temporary_reason"] = f.tempOff
+		}
+		json.NewEncoder(w).Encode(info)
+	})
 	mux.HandleFunc("POST /api/bots/{bot}/chats", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Temporary bool `json:"temporary"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body) // the body is optional
 		f.mu.Lock()
-		f.creates++
-		f.mu.Unlock()
-		io.WriteString(w, `{"id":"chat-1","name":"","messages":0}`)
+		defer f.mu.Unlock()
+		if !body.Temporary {
+			f.creates++
+			io.WriteString(w, `{"id":"chat-1","name":"","messages":0}`)
+			return
+		}
+		if f.tempRefuse != 0 {
+			w.WriteHeader(f.tempRefuse)
+			io.WriteString(w, f.tempError)
+			return
+		}
+		f.temps++
+		w.WriteHeader(201)
+		io.WriteString(w, `{"id":"temp-1","name":"","messages":0,"temporary":true,"expires":"2026-12-19T11:42:07Z"}`)
+	})
+	mux.HandleFunc("DELETE /api/bots/{bot}/chats/{chat}", func(w http.ResponseWriter, r *http.Request) {
+		f.mu.Lock()
+		defer f.mu.Unlock()
+		if f.deleteFail != 0 {
+			w.WriteHeader(f.deleteFail)
+			io.WriteString(w, `{"error":"the server is on fire","code":"internal"}`)
+			return
+		}
+		f.deleted = append(f.deleted, r.PathValue("chat"))
+		io.WriteString(w, `{"ok":true}`)
 	})
 	mux.HandleFunc("PUT /api/bots/{bot}/chats/{chat}/model", func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]string
@@ -118,6 +164,7 @@ func newFakeServer(t *testing.T) *fakeServer {
 		data, _ := io.ReadAll(file)
 		f.mu.Lock()
 		f.uploads = append(f.uploads, hdr.Filename+"="+string(data))
+		f.uploadChats = append(f.uploadChats, r.URL.Query().Get("chat"))
 		n := len(f.uploads)
 		f.mu.Unlock()
 		json.NewEncoder(w).Encode(map[string]any{"id": "up-" + string(rune('0'+n)), "name": hdr.Filename, "kind": "text"})

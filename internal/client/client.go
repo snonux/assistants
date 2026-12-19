@@ -171,6 +171,11 @@ type Info struct {
 		Used    int64  `json:"used"`
 		Limit   int64  `json:"limit"` // 0: no cap
 	} `json:"images"`
+	// Temporary: a temporary chat can be made right now (level 4). While
+	// it is false TemporaryReason says why, in the sentence a create
+	// would be refused with; see TemporaryOff.
+	Temporary       bool   `json:"temporary"`
+	TemporaryReason string `json:"temporary_reason"`
 	// Timezone is the IANA name of the zone the clock times of
 	// schedules are meant in (level 3).
 	Timezone string `json:"timezone"`

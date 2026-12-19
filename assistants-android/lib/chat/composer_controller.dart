@@ -89,6 +89,14 @@ class ComposerController extends ChangeNotifier {
   /// Shrinks an image before upload; tests pass the file through.
   final Future<PickedFile> Function(PickedFile) prepare;
 
+  /// The temporary chat the files are for (`?chat=` of the upload:
+  /// stored with that chat, removed with it); empty for any other chat.
+  String uploadChat = '';
+
+  /// Hears what the server refused of an upload (a 404 with
+  /// [uploadChat] set: that temporary chat has ended).
+  void Function(ApiException e)? onRefused;
+
   final text = TextEditingController();
   final attachments = <DraftAttachment>[];
   bool _disposed = false;
@@ -115,13 +123,14 @@ class ComposerController extends ChangeNotifier {
       return _changed();
     }
     try {
-      a.uploaded = await api.upload(a.file.name, a.file.bytes, a.file.mime, onProgress: (sent, total) {
+      a.uploaded = await api.upload(a.file.name, a.file.bytes, a.file.mime, chat: uploadChat, onProgress: (sent, total) {
         a.progress = total == 0 ? 1 : sent / total;
         _changed();
       });
     } on ApiException catch (e) {
       a.error = e.message;
       a.unreachable = classify(e) == Failure.unreachable;
+      if (!_disposed) onRefused?.call(e);
     }
     _changed();
   }

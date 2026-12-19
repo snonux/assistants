@@ -348,6 +348,12 @@ func (m *Model) setScheduleNote() tea.Cmd {
 	if m.scheduledBy == "" {
 		return nil
 	}
+	if m.scheduledTitle != "" {
+		// The chat's own info names the task as it was called when the
+		// run started: no list is needed, and a deleted task has a name.
+		m.tr.NoticeFirst(scheduledKey, "From the scheduled task "+m.scheduledTitle)
+		return nil
+	}
 	title, known := m.schedTitles[m.scheduledBy]
 	if known {
 		m.tr.NoticeFirst(scheduledKey, "From the scheduled task "+title)
@@ -369,7 +375,7 @@ func (m *Model) setScheduleNote() tea.Cmd {
 		}
 		return func() tea.Cmd {
 			m.rememberTitles(list)
-			if gen == m.gen && m.schedTitles[m.scheduledBy] != "" {
+			if gen == m.gen && m.scheduledTitle == "" && m.schedTitles[m.scheduledBy] != "" {
 				m.tr.NoticeFirst(scheduledKey, "From the scheduled task "+m.schedTitles[m.scheduledBy])
 				m.refreshView(false)
 			}

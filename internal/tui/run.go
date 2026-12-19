@@ -25,9 +25,14 @@ func Run(opts Options) error {
 	}
 	// The mouse stays off so the terminal's own text selection works.
 	p := tea.NewProgram(New(opts), tea.WithAltScreen())
-	_, err := p.Run()
+	final, err := p.Run()
 	if err != nil {
 		return fmt.Errorf("terminal: %w", err)
+	}
+	if m, ok := final.(*Model); ok && m.quitErr != nil {
+		// Said after the screen is gone: the promise of the quit question
+		// was not kept, and the user should know what is left.
+		return fmt.Errorf("the temporary chat could not be ended on the server (it ends by itself when nothing is said in it): %s", errText(m.quitErr))
 	}
 	return nil
 }

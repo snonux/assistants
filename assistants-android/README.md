@@ -5,10 +5,11 @@ contact list, chats that stream in as the bot writes, photos and files as
 attachments, sharing from other apps, and dictation. Flutter, with
 Riverpod for state, like [webterm-android](https://github.com/snonux/webterm).
 
-It speaks the API in [`docs/API.md`](../docs/API.md), level 3, and nothing
+It speaks the API in [`docs/API.md`](../docs/API.md), level 4, and nothing
 else: REST for bots, chats, memory, models, schedules and uploads, and
 one websocket per open chat. What an older server does not have is
-hidden: on a level 2 server scheduled tasks, generated pictures, deep
+hidden: on a level 3 server temporary chats; on a level 2 server also
+scheduled tasks, generated pictures, deep
 research and file chips; on a level 1 server also branching, unread
 marks, export, share links and pictures made by tools.
 
@@ -164,6 +165,31 @@ marks, export, share links and pictures made by tools.
   (`details.files`, the report) are chips under it and open in the file
   viewer, which renders Markdown and can show the source, share and
   save.
+- **Temporary chats.** "New temporary chat" in a chat's menu and in
+  the chat list makes a chat that the server does not keep (API level
+  4). A banner says so for as long as it is open ("Not saved on this
+  server. Still sent to the model provider."), with the time it has
+  left and "End now". The app keeps nothing of it either: its id lives
+  in memory only, its unsent text is not stored, its
+  messages never enter the offline queue (without a server they fail
+  with Retry and Delete), its files are uploaded for that chat alone,
+  and no notification stands for it. It has no share link, no "Edit"
+  and no "Ask again"; sharing a text and "Export as Markdown" stay
+  (an export that is shared passes through the app's cache as a file,
+  like every shared file). Back asks whether to end it or keep it
+  open. The chat list has the row "N temporary chats open" while the
+  server has any (asked for when the list opens, never stored): a
+  sheet with all of them, of every bot, with "Open", "End" and "End
+  all", so that one left open by an app that was killed is reachable
+  again. The same sheet opens when the server refuses a new one
+  because too many are open. While the server makes none, the entry
+  is disabled and shows the server's reason. A chat that has ended
+  says so ("This temporary chat has ended."), also when it is opened
+  again by its id. "Hide temporary chats from screenshots and the app switcher"
+  (Settings, on by default) sets Android's `FLAG_SECURE` while one is
+  on screen. The copies the pickers make of a chosen file or photo in
+  the app's cache are removed as soon as they are read (for every
+  chat).
 - **Offline.** A message sent while the server cannot be reached waits on
   the phone and is sent later; see [Offline](#offline).
 - Light and dark follow the system. Icon buttons have TalkBack labels.

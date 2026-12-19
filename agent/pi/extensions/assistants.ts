@@ -23,6 +23,9 @@
 //      sources, a report that exists before the run may end).
 //   6. It names the files the write and edit tools changed in
 //      details.files, so the clients can offer them to open.
+//   7. In a temporary chat it refuses write and edit on the bot's
+//      memory and tells the model that nothing is to be remembered
+//      there. (bash is not fenced: that part is asked for, not held.)
 //
 // The logic without pi in it is in assistants-lib.ts, with tests.
 import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
@@ -39,8 +42,11 @@ import {
 	imageFailed,
 	imageFile,
 	IMAGE_TYPES,
+	isMemoryPath,
 	Research,
 	sourceLimit,
+	TEMPORARY_REFUSAL,
+	TEMPORARY_RULE,
 	WEB_CAP,
 } from "./assistants-lib.ts";
 
@@ -56,6 +62,9 @@ const IMAGES = process.env.ASSISTANTS_IMAGES === "1";
 const HOME = process.env.ASSISTANTS_HOME ?? process.env.HOME ?? "";
 // How many web calls a /deepresearch run may make (the server's setting).
 const SOURCES = sourceLimit(process.env.ASSISTANTS_RESEARCH_SOURCES);
+// "1": this chat is a temporary one (the runner says so; see
+// registerTemporary).
+const TEMPORARY = process.env.ASSISTANTS_TEMPORARY === "1";
 // The key of this extension's status line in the clients.
 const STATUS = "assistants";
 
@@ -374,6 +383,21 @@ function registerFileDetails(pi: ExtensionAPI): void {
 	});
 }
 
+// ---- Temporary chats -----------------------------------------------------
+
+// registerTemporary keeps the file tools off the bot's memory in a
+// temporary chat: a write or edit there is refused before it runs, with
+// a sentence the model can pass on. Reading stays: the bot is the same
+// bot, and knows what it knows.
+function registerTemporary(pi: ExtensionAPI): void {
+	pi.on("tool_call", async (event, ctx) => {
+		if (event.toolName !== "write" && event.toolName !== "edit") return;
+		const given = (event.input as { path?: unknown }).path;
+		if (!isMemoryPath(HOME, ctx.cwd, given)) return;
+		return { block: true, reason: TEMPORARY_REFUSAL };
+	});
+}
+
 function today(): string {
 	return new Date().toLocaleDateString("en-GB", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 }
@@ -386,6 +410,7 @@ export default function (pi: ExtensionAPI) {
 	}
 	if (IMAGES) registerImageTool(pi);
 	registerFileDetails(pi);
+	if (TEMPORARY) registerTemporary(pi);
 
 	pi.on("before_agent_start", async (event, ctx) => {
 		const options = event.systemPromptOptions;
@@ -412,5 +437,7 @@ export default function (pi: ExtensionAPI) {
 		// The steps of a deep research run, with its file names, for as
 		// long as it lasts.
 		options.sections.deep_research = WEB ? startResearch(pi) : null;
+		// Last, and only in a temporary chat: nothing is remembered.
+		options.sections.temporary = TEMPORARY ? TEMPORARY_RULE : null;
 	});
 }

@@ -39,6 +39,9 @@ func (m *Manager) Fork(ctx context.Context, botID, chatID, entryID string) (*Bra
 	if err != nil {
 		return nil, err
 	}
+	if m.Temporary(botID, chatID) != nil {
+		return nil, ErrTemporary // a branch would be a kept copy
+	}
 	sess, err := m.sessions.Read(botID, chatID)
 	if err != nil {
 		return nil, err

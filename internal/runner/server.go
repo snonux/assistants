@@ -25,12 +25,18 @@ type Server struct {
 	Home    string // the agent's home, read-write here
 	Config  string // the config volume, read-only here
 	Scratch string // where the per-process pi agent dirs are made
-	PiBin   string // "pi"
-	Proxy   string // URL of the LLM proxy, passed to the extension
+	// Temp is the scratch of the temporary chats: one directory per
+	// chat, with its session file and its uploads. It is meant to be a
+	// memory-only volume, so that nothing of such a chat outlives the
+	// pod. Empty: this runner starts no temporary chats.
+	Temp  string
+	PiBin string // "pi"
+	Proxy string // URL of the LLM proxy, passed to the extension
 	// Grace is how long pi gets to exit after its stdin closed.
 	Grace time.Duration
 
-	root *os.Root
+	root     *os.Root
+	tempRoot *os.Root // nil without Temp
 }
 
 // Serve accepts connections until the listener closes.
@@ -41,6 +47,17 @@ func (s *Server) Serve(l net.Listener) error {
 	}
 	s.root = root
 	defer root.Close()
+	if s.Temp != "" {
+		// What is left of the chats of a runner that ran before this one
+		// belongs to nobody: their processes are gone.
+		if err := s.WipeTemp(); err != nil {
+			return err
+		}
+		if s.tempRoot, err = os.OpenRoot(s.Temp); err != nil {
+			return err
+		}
+		defer s.tempRoot.Close()
+	}
 	for {
 		conn, err := l.Accept()
 		if err != nil {
@@ -78,20 +95,34 @@ func reply(w io.Writer, err error) {
 	_, _ = w.Write(append(line, '\n'))
 }
 
+// place is where a file operation happens: the home, or the scratch
+// directory of one temporary chat.
+type place struct {
+	root *os.Root
+	dir  string // the same directory as a path, for the converters
+}
+
 // fileOp changes the home on the server's behalf. The server mounts the
 // home read-only, so the files keep one owner, the agent, and the server
 // holds no write access a planted symlink could abuse.
 func (s *Server) fileOp(req *Request, body io.Reader) error {
+	switch {
+	case req.Op == "temp_wipe":
+		return s.WipeTemp()
+	case req.Temp != "":
+		return s.tempOp(req, body)
+	}
 	if err := validPath(req.Path); err != nil {
 		return err
 	}
+	home := place{s.root, s.Home}
 	switch req.Op {
 	case "mkdir":
 		return s.root.MkdirAll(req.Path, 0o755)
 	case "remove":
 		return s.root.RemoveAll(req.Path)
 	case "write":
-		return s.write(req.Path, io.LimitReader(body, req.Size), req.Size)
+		return home.write(req.Path, io.LimitReader(body, req.Size), req.Size)
 	case "rename":
 		if err := validPath(req.To); err != nil {
 			return err
@@ -104,21 +135,83 @@ func (s *Server) fileOp(req *Request, body io.Reader) error {
 		if err := validPath(req.To); err != nil {
 			return err
 		}
-		return s.convert(req.Path, req.To)
+		return home.convert(req.Path, req.To)
 	}
 	return fmt.Errorf("unknown op %q", req.Op)
 }
 
+// tempOp is a file operation in the scratch of a temporary chat: its
+// uploads are written and converted there, and the whole directory is
+// removed when the chat ends. Nothing else is offered: no rename out of
+// the scratch, and no path the server could aim elsewhere.
+func (s *Server) tempOp(req *Request, body io.Reader) error {
+	if s.tempRoot == nil {
+		return errors.New("this runner has no scratch for temporary chats")
+	}
+	if !idRE.MatchString(req.Temp) {
+		return errors.New("bad temporary chat id")
+	}
+	if req.Op == "temp_remove" {
+		return s.tempRoot.RemoveAll(req.Temp)
+	}
+	if err := validPath(req.Path); err != nil {
+		return err
+	}
+	// 0750 like the home: the agent, and the server through its group.
+	if err := s.tempRoot.MkdirAll(req.Temp, 0o750); err != nil {
+		return err
+	}
+	root, err := s.tempRoot.OpenRoot(req.Temp)
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	chat := place{root, filepath.Join(s.Temp, req.Temp)}
+	switch req.Op {
+	case "write":
+		return chat.write(req.Path, io.LimitReader(body, req.Size), req.Size)
+	case "convert":
+		if err := validPath(req.To); err != nil {
+			return err
+		}
+		return chat.convert(req.Path, req.To)
+	}
+	return fmt.Errorf("unknown op %q for a temporary chat", req.Op)
+}
+
+// WipeTemp empties the scratch of the temporary chats: at the runner's
+// start, and when a server that starts asks for it. A chat that is
+// temporary must not be found again by whoever comes next.
+func (s *Server) WipeTemp() error {
+	if s.Temp == "" {
+		return nil
+	}
+	// The directory itself stays: it is a mount point.
+	if err := os.MkdirAll(s.Temp, 0o750); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(s.Temp)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(s.Temp, e.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // write stores a file through a temporary name, so a reader never sees
 // half of an upload or of a memory file.
-func (s *Server) write(name string, body io.Reader, size int64) error {
-	if err := s.root.MkdirAll(path.Dir(name), 0o755); err != nil {
+func (p place) write(name string, body io.Reader, size int64) error {
+	if err := p.root.MkdirAll(path.Dir(name), 0o755); err != nil {
 		return err
 	}
 	// A name of its own for every request: two writes to one path at
 	// the same time must not share a temporary file.
 	tmp := name + ".tmp-" + strconv.FormatUint(rand.Uint64(), 36)
-	f, err := s.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
+	f, err := p.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o644)
 	if err != nil {
 		return err
 	}
@@ -130,21 +223,21 @@ func (s *Server) write(name string, body io.Reader, size int64) error {
 		err = fmt.Errorf("short write: %d of %d bytes", n, size)
 	}
 	if err != nil {
-		_ = s.root.Remove(tmp)
+		_ = p.root.Remove(tmp)
 		return err
 	}
-	return s.root.Rename(tmp, name)
+	return p.root.Rename(tmp, name)
 }
 
 // convert turns an uploaded document into text the bot can read. The
 // parsers (poppler, pandoc) run here, in the container without secrets,
 // because a document from outside is exactly what parsers get exploited
 // with.
-func (s *Server) convert(from, to string) error {
-	if _, err := s.root.Stat(from); err != nil {
+func (p place) convert(from, to string) error {
+	if _, err := p.root.Stat(from); err != nil {
 		return err
 	}
-	if err := s.root.MkdirAll(path.Dir(to), 0o755); err != nil {
+	if err := p.root.MkdirAll(path.Dir(to), 0o755); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
@@ -160,7 +253,7 @@ func (s *Server) convert(from, to string) error {
 	default:
 		return fmt.Errorf("no converter for %s", path.Ext(from))
 	}
-	cmd.Dir = s.Home
+	cmd.Dir = p.dir
 	if out, err := cmd.CombinedOutput(); err != nil {
 		return fmt.Errorf("%s: %v: %s", cmd.Path, err, tail(out, 300))
 	}
@@ -281,8 +374,8 @@ func (s *Server) agentDir() (string, error) {
 // as instructions or code.
 func (s *Server) command(sp *Spawn, agentDir string) (*exec.Cmd, error) {
 	botDir := filepath.Join(s.Home, "bots", sp.Bot)
-	sessions := filepath.Join(botDir, "sessions")
-	if err := os.MkdirAll(sessions, 0o755); err != nil {
+	sessions, err := s.sessionDir(sp, botDir)
+	if err != nil {
 		return nil, err
 	}
 	ext := filepath.Join(s.Config, "pi", "extensions")
@@ -315,6 +408,22 @@ func (s *Server) command(sp *Spawn, agentDir string) (*exec.Cmd, error) {
 	return cmd, nil
 }
 
+// sessionDir is where pi keeps the chat's session file: the bot's
+// sessions directory, or for a temporary chat a directory of its own in
+// the scratch. The working directory stays the bot's either way: a
+// temporary chat is the same bot, with its persona and its memory to
+// read.
+func (s *Server) sessionDir(sp *Spawn, botDir string) (string, error) {
+	dir, mode := filepath.Join(botDir, "sessions"), os.FileMode(0o755)
+	if sp.Temp {
+		if s.tempRoot == nil {
+			return "", errors.New("this runner has no scratch for temporary chats")
+		}
+		dir, mode = filepath.Join(s.Temp, sp.SessionID, "session"), 0o750
+	}
+	return dir, os.MkdirAll(dir, mode)
+}
+
 // env is pi's whole environment: nothing is inherited, so a variable
 // that reaches the runner by mistake does not reach a bot's bash.
 func (s *Server) env(sp *Spawn) []string {
@@ -339,6 +448,11 @@ func (s *Server) env(sp *Spawn) []string {
 	// offered, not what it may do: the caps are the proxy's.
 	if sp.Images {
 		env = append(env, "ASSISTANTS_IMAGES=1")
+	}
+	if sp.Temp {
+		// The extension then refuses to write the bot's memory and tells
+		// the model why.
+		env = append(env, "ASSISTANTS_TEMPORARY=1")
 	}
 	if sp.ResearchSources > 0 {
 		env = append(env, "ASSISTANTS_RESEARCH_SOURCES="+strconv.Itoa(sp.ResearchSources))

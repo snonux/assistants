@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -103,7 +104,15 @@ type fakeBackend struct {
 	puts              []client.Settings
 	fakeLevel2        // fork, read marks, export, pictures, shares (level2_test.go)
 	fakeAdmin         // the routes of the bot form, the library, files and memory (parity_test.go)
-	fakeLevel3        // schedules, the profile picture from a prompt (parity_helpers_test.go)
+	// temporary chats (level4_test.go)
+	temps         int
+	tempErr       error // CreateTemporaryChat fails with it
+	tempExpires   time.Time
+	tempUploads   []string // "chat:path" of the uploads with ?chat=
+	tempUploadErr error
+	tempList      []client.TemporaryChat // GET /api/temporary
+	tempEndAlls   int                    // DELETE /api/temporary
+	fakeLevel3                           // schedules, the profile picture from a prompt (parity_helpers_test.go)
 }
 
 func (b *fakeBackend) Settings() (client.Settings, error) { return b.settings, nil }
@@ -138,6 +147,12 @@ func (b *fakeBackend) DeleteChat(bot, chat string) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.deleted = append(b.deleted, bot+"/"+chat)
+	for i, t := range b.tempList {
+		if t.ID == chat {
+			b.tempList = append(b.tempList[:i:i], b.tempList[i+1:]...)
+			break
+		}
+	}
 	return nil
 }
 func (b *fakeBackend) RestoreChat(bot, chat string) error {
@@ -162,6 +177,43 @@ func (b *fakeBackend) UploadFile(p string) (*client.Upload, error) {
 		return b.upload, b.uploadErr
 	}
 	return &client.Upload{ID: "up1", Name: filepath.Base(p), Kind: "text"}, b.uploadErr
+}
+func (b *fakeBackend) UploadFileFor(chat, p string) (*client.Upload, error) {
+	if chat == "" {
+		return b.UploadFile(p)
+	}
+	b.mu.Lock()
+	b.tempUploads = append(b.tempUploads, chat+":"+p)
+	err := b.tempUploadErr
+	b.mu.Unlock()
+	if err != nil {
+		return nil, err
+	}
+	return &client.Upload{ID: "tup1", Name: filepath.Base(p), Kind: "text"}, nil
+}
+func (b *fakeBackend) CreateTemporaryChat(bot string) (*client.ChatInfo, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.tempErr != nil {
+		return nil, b.tempErr
+	}
+	b.temps++
+	exp := b.tempExpires
+	info := &client.ChatInfo{}
+	info.ID, info.Temporary, info.Expires = "temp-"+strconv.Itoa(b.temps), true, &exp
+	return info, nil
+}
+func (b *fakeBackend) TemporaryChats() (*client.TemporaryList, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return &client.TemporaryList{Chats: append([]client.TemporaryChat{}, b.tempList...), Limit: 5}, nil
+}
+func (b *fakeBackend) EndTemporaryChats() (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	n := len(b.tempList)
+	b.tempList, b.tempEndAlls = nil, b.tempEndAlls+1
+	return n, nil
 }
 func (b *fakeBackend) Open(_ context.Context, bot, chat string, since int64, epoch string) (Conn, error) {
 	b.mu.Lock()

@@ -1,8 +1,8 @@
 // One chat on screen: header, transcript, status line, composer.
 
-import { api, type Attachment, type Bot, type ChatInfo, type Command, type Model, type Upload } from "./api.js";
+import { api, ApiError, type Attachment, type Bot, type ChatInfo, type Command, type Model, type Upload } from "./api.js";
 import { Composer } from "./composer.js";
-import { add, chooseDialog, clear, h, iconButton, menuButton, saveBlob, toast, type MenuItem } from "./dom.js";
+import { add, chooseDialog, clear, confirmDialog, h, icon, iconButton, menuButton, saveBlob, toast, type MenuItem } from "./dom.js";
 import { avatar, carryNodes, dropItem, safeItem, signature, type ItemActions } from "./render.js";
 import { SHARE_CHAT, shareDialog } from "./sharing.js";
 import { LiveReader, speaker } from "./speak.js";
@@ -10,7 +10,9 @@ import { ChatStream, type Dialog, type StreamEvents } from "./stream.js";
 import { sidebarToggle } from "./settings.js";
 // The words of a chat are in texts.ts: the other clients copy them.
 import { scheduleName } from "./schedules.js";
-import { ASK_AGAIN, branchedFrom, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NO_ANSWER, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
+import { countTemporary } from "./templist.js";
+import { isEndedError, isTemporary, noteTemporary, openTemporary, temporaryExpires } from "./temp.js";
+import { ASK_AGAIN, branchedFrom, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NEW_TEMP_CHAT, NO_ANSWER, TEMP_LIST, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, TEMP_BACK, TEMP_CHAT, TEMP_END_NOW, TEMP_END_TEXT, TEMP_END_TITLE, TEMP_ENDED, TEMP_LINE, tempExpires, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
 import { answerText, carryOver, contextText, modelLabel, sameItem, Transcript, type Item } from "./transcript.js";
 import { setTitle } from "./unread.js";
 import { chatThinking, shared } from "./util.js";
@@ -29,6 +31,15 @@ export interface ChatHost {
 	// openBranch opens a chat that was just forked off and hands it the
 	// message it was forked at.
 	openBranch(bot: string, chat: string, hand: Handover): void;
+	// newTemporary makes a temporary chat of the bot on the server and
+	// opens it (API level 4). false, after telling the user the
+	// server's reason, when none was made.
+	newTemporary(bot: string): Promise<boolean>;
+	// temporaryOff: why no temporary chat can be made right now, in the
+	// server's sentence; "" when one can.
+	temporaryOff: string;
+	// temporaryChats opens the list of the open temporary chats.
+	temporaryChats(): void;
 }
 
 // Handover is the message a branch starts with: put into the message
@@ -77,6 +88,15 @@ export class ChatView implements StreamEvents, ItemActions {
 	private branchEl = h("div", { class: "branch-line hidden" });
 	// "From the scheduled task …", for a chat a task's run made.
 	private schedEl = h("div", { class: "branch-line sched-line hidden" });
+	// A temporary chat (API level 4): the line that says what it is, when
+	// it ends and the button that ends it; and, once it has ended, what
+	// takes the composer's place. See setTemporary and ended.
+	private temporary = false;
+	private endsAt = ""; // when it ends unless something is said in it
+	private over = false; // it has ended: what is on screen stays, nothing is sent
+	private tempEl = h("div", { class: "temp-banner hidden", role: "note" });
+	private expiresEl = h("span", { class: "temp-expires" });
+	private endedEl = h("div", { class: "temp-ended hidden", role: "status" });
 	private reader = new LiveReader(); // reads the answer in flight aloud, if the user wants that
 	private reading: Item | null = null; // the answer the reader is being fed
 	private unseen = false; // an answer arrived while the page was hidden: not read yet
@@ -131,13 +151,15 @@ export class ChatView implements StreamEvents, ItemActions {
 			switchModel: (id) => void this.pickModel(id),
 			commands: () => this.commands,
 			models: () => host.models,
-			draftKey: () => `draft:${this.chatID ?? `new:${bot.id}`}`,
+			draftKey: () => this.draftKey(),
+			uploadChat: () => (this.temporary && this.chatID ? this.chatID : ""),
+			uploadFailed: (err) => void this.lost(err),
 			editLast: () => this.editLast(),
 		});
 		this.pill = h("button", { class: "new-pill hidden", type: "button", onclick: () => this.toBottom() }, "↓ New");
 		this.el = h("div", { class: "main-inner", style: "display:flex;flex-direction:column;flex:1;min-height:0" },
-			this.header(), this.banner, this.branchEl, this.schedEl,
-			h("div", { class: "messages-wrap" }, this.list, this.pill), this.statusEl, this.composer.el);
+			this.header(), this.tempEl, this.banner, this.branchEl, this.schedEl,
+			h("div", { class: "messages-wrap" }, this.list, this.pill), this.statusEl, this.composer.el, this.endedEl);
 		this.el.style.setProperty("--accent", bot.accent || "#4f6bed");
 		this.list.addEventListener("scroll", () => this.scrolled());
 		this.list.addEventListener("touchstart", () => (this.touching = true), { passive: true });
@@ -146,9 +168,12 @@ export class ChatView implements StreamEvents, ItemActions {
 		document.addEventListener("visibilitychange", this.shown);
 		this.fillModels();
 		api.commands(bot.id).then((c) => this.gotCommands(c), () => {});
+		// A temporary chat this page made is one from the first moment,
+		// not only once its stream has opened.
+		if (chatID && isTemporary(chatID)) this.setTemporary(temporaryExpires(chatID));
 		if (chatID) this.open(chatID);
 		else this.draw();
-		this.clock = window.setInterval(() => this.drawStatus(), 1000);
+		this.clock = window.setInterval(() => { this.drawStatus(); this.drawExpiry(); }, 1000);
 		queueMicrotask(() => this.composer.focus());
 	}
 
@@ -196,15 +221,24 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	// menu: what can be done with the chat as a whole. Export and
 	// sharing need the chat on the server (and a server that can);
-	// printing needs only what is on screen.
+	// printing needs only what is on screen. A temporary chat is never
+	// shared (a share is a copy that is kept); its export stays, for as
+	// long as it lives: that is how the person keeps what the server does not.
 	private menu(): MenuItem[] {
 		const items: MenuItem[] = [];
-		if (this.chatID && this.host.api >= 2) {
+		if (this.chatID && this.host.api >= 2 && !this.over) {
 			items.push({ label: EXPORT_MD, cls: "export-md", run: () => void this.exportMarkdown(false) });
 			items.push({ label: EXPORT_MD_TOOLS, cls: "export-md-tools", run: () => void this.exportMarkdown(true) });
 		}
 		items.push({ label: PRINT_CHAT, cls: "print-chat", run: () => this.print() });
-		if (this.chatID && this.host.shares) items.push({ label: SHARE_CHAT, cls: "share-chat", run: () => this.shareChat() });
+		if (this.chatID && this.host.shares && !this.temporary) items.push({ label: SHARE_CHAT, cls: "share-chat", run: () => this.shareChat() });
+		if (this.host.api >= 4) {
+			void countTemporary(); // for the next time the menu opens: no timer asks
+			items.push({ label: NEW_TEMP_CHAT, cls: "new-temp-chat", off: this.host.temporaryOff, run: () => void this.host.newTemporary(this.bot.id) });
+			// Only while any are open: this one, or what the server said
+			// when it was last asked (one left behind by a page that died).
+			if ((this.temporary && !this.over) || openTemporary() > 0) items.push({ label: TEMP_LIST, cls: "temp-list", run: () => this.host.temporaryChats() });
+		}
 		if (this.host.api >= 3) items.push({ label: SCHEDULED_TASKS, cls: "schedules-link", run: () => this.host.navigate(`#/b/${this.bot.id}/schedules`) });
 		return items;
 	}
@@ -216,7 +250,7 @@ export class ChatView implements StreamEvents, ItemActions {
 			const file = await api.exportChat(this.bot.id, this.chatID, tools);
 			saveBlob(file.blob, file.name || `${(this.subEl.textContent || "chat").replace(/[\\/:*?"<>|]+/g, " ").trim() || "chat"}.md`);
 		} catch (err) {
-			toast((err as Error).message);
+			this.failed(err);
 		}
 	}
 
@@ -263,10 +297,12 @@ export class ChatView implements StreamEvents, ItemActions {
 	// pickModel: the user chose another model. In a conversation that
 	// has begun this is a question with two answers: the new model
 	// reads on from here, or it begins with an empty context. A chat
-	// without messages just takes the model.
+	// without messages just takes the model. So does a temporary chat:
+	// a fresh start there would be an ordinary chat, one that is kept;
+	// /clear is its way to an empty context.
 	private async pickModel(id: string): Promise<void> {
 		if (id === this.model) return;
-		if (!this.stream || this.stream.transcript.items.length === 0) return this.setModel(id);
+		if (!this.stream || this.stream.transcript.items.length === 0 || this.temporary) return this.setModel(id);
 		this.modelSelect.value = this.model; // not switched until the question is answered
 		const name = this.modelName(id);
 		const choice = await chooseDialog(switchTitle(name), "", switchChoices(name));
@@ -290,7 +326,7 @@ export class ChatView implements StreamEvents, ItemActions {
 			this.modelSelect.value = before;
 			this.drawThinking();
 			this.composer.refresh();
-			toast((err as Error).message);
+			this.failed(err);
 		}
 	}
 
@@ -314,7 +350,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		} catch (err) {
 			this.thinking = before;
 			this.drawThinking();
-			toast((err as Error).message); // answering just now, most likely: the server says so
+			this.failed(err); // answering just now, most likely: the server says so
 		}
 	}
 
@@ -363,6 +399,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.banner.classList.add("hidden");
 		this.branchEl.classList.add("hidden");
 		this.schedEl.classList.add("hidden");
+		this.leaveTemporary();
 		this.unseen = false;
 		this.subEl.textContent = "New chat";
 		setTitle(`${this.bot.name} · assistants`);
@@ -374,10 +411,12 @@ export class ChatView implements StreamEvents, ItemActions {
 	// clearConversation is /clear: the conversation goes to the trash
 	// and a new one begins, so the bot starts without the old context
 	// (its memory files stay). Undo takes the conversation out of the
-	// trash and opens it again.
+	// trash and opens it again. A temporary chat has no trash: see
+	// clearTemporary.
 	private async clearConversation(): Promise<void> {
 		const bot = this.bot.id, chat = this.chatID;
 		if (!chat) return this.toDraft(); // a draft: only what is carried on screen goes
+		if (this.temporary) return this.clearTemporary(chat);
 		this.clearing = true;
 		try {
 			await api.deleteChat(bot, chat);
@@ -410,7 +449,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	private open(chatID: string): void {
 		this.stream?.close(); // never two streams feeding one view
 		this.chatID = chatID;
-		this.stream = new ChatStream(this.bot.id, chatID, this);
+		this.stream = new ChatStream(this.bot.id, chatID, this, isTemporary(chatID));
 	}
 
 	// create makes the draft a chat. Shared: a second message sent while
@@ -446,6 +485,7 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	// post is send with the attachments as a message carries them.
 	private async post(text: string, attachments: Attachment[], followUp: boolean): Promise<void> {
+		if (this.over) return; // a temporary chat that has ended takes nothing
 		if (!this.stream && !(await this.create())) {
 			this.composer.insert(text);
 			return;
@@ -469,6 +509,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	}
 
 	retry(item: Item): void {
+		if (this.over) return;
 		this.discard(item);
 		this.follow = true;
 		this.stream?.prompt(item.text, item.attachments);
@@ -486,11 +527,19 @@ export class ChatView implements StreamEvents, ItemActions {
 		else void this.post(item.text, item.attachments, false);
 	}
 
+	// canAskAgain: an older question is asked again in a branch, and a
+	// temporary chat has none (a branch would be a chat that is kept):
+	// there only the last question can be asked again, at the end.
+	canAskAgain(item: Item): boolean {
+		return !this.temporary || (!this.over && item === this.lastQuestion());
+	}
+
 	// canBranch: can the chat be forked at this message? It must be a
 	// confirmed message of the chat that is open (not one carried over
-	// from an earlier conversation), on a server that forks.
+	// from an earlier conversation), on a server that forks, and not a
+	// temporary chat, which the server refuses to fork.
 	canBranch(item: Item): boolean {
-		return this.host.api >= 2 && this.chatID !== null && item.state === undefined && this.stream?.transcript.items.includes(item) === true;
+		return this.host.api >= 2 && !this.temporary && this.chatID !== null && item.state === undefined && this.stream?.transcript.items.includes(item) === true;
 	}
 
 	// edit opens a branch of the chat that ends before the message, with
@@ -544,8 +593,9 @@ export class ChatView implements StreamEvents, ItemActions {
 		}
 	}
 
+	// canShare: never in a temporary chat: a share is a copy that is kept.
 	canShare(item: Item): boolean {
-		return this.host.shares && this.chatID !== null && item.state === undefined && this.stream?.transcript.items.includes(item) === true;
+		return this.host.shares && !this.temporary && this.chatID !== null && item.state === undefined && this.stream?.transcript.items.includes(item) === true;
 	}
 
 	// share offers a public link to an answer, with the question it answers.
@@ -610,7 +660,11 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.subEl.textContent = chat.name || "New chat";
 		setTitle(`${chat.name || this.bot.name} · assistants`);
 		this.drawBranch(chat.forked_from);
-		this.drawScheduled(chat.scheduled_by);
+		this.drawScheduled(chat.scheduled_by, chat.scheduled_title);
+		if (chat.temporary) {
+			noteTemporary(chat);
+			this.setTemporary(chat.expires ?? "");
+		}
 		// Opening a chat is reading it.
 		if (chat.unread) void this.seen().then(() => this.host.refreshLists());
 		// The level before the model: modelChanged draws both.
@@ -641,9 +695,12 @@ export class ChatView implements StreamEvents, ItemActions {
 	}
 
 	// drawScheduled says that a task's run made this chat, with the
-	// task's name as a link to the page of the bot's tasks. The name is
-	// asked for; a task that is gone has none, and the line says so.
-	private drawScheduled(by: string | undefined): void {
+	// task's name as a link to the page of the bot's tasks. The chat's
+	// info has the name (scheduled_title) while the task exists; where
+	// it has none (an older server, a task without a title, a task that
+	// is gone) the tasks are asked, and a task that is gone has no name:
+	// the line says so.
+	private drawScheduled(by: string | undefined, title = ""): void {
 		this.schedEl.classList.add("hidden");
 		if (!by || this.host.api < 3) return;
 		const chat = this.chatID;
@@ -654,6 +711,7 @@ export class ChatView implements StreamEvents, ItemActions {
 			add(this.schedEl, full.slice(0, full.length - name.length), name ? h("a", { class: "sched-link", href: `#/b/${this.bot.id}/schedules` }, name) : null);
 			this.schedEl.classList.remove("hidden");
 		};
+		if (title) return show(title);
 		api.schedules(this.bot.id).then((list) => {
 			const task = (list.schedules ?? []).find((s) => s.id === by);
 			show(task ? scheduleName(task) : "");
@@ -664,7 +722,8 @@ export class ChatView implements StreamEvents, ItemActions {
 	// read: it is on a page that is in view. With the page hidden it
 	// is only noted, and told when the page is looked at again (shown).
 	private async seen(): Promise<void> {
-		if (this.host.api < 2 || !this.chatID) return;
+		// A temporary chat is never unread: the server keeps no mark for it.
+		if (this.host.api < 2 || !this.chatID || this.temporary) return;
 		if (document.visibilityState !== "visible") {
 			this.unseen = true;
 			return;
@@ -736,6 +795,147 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.toDraft();
 	}
 
+	// --- a temporary chat ---
+
+	// draftKey: where the composer keeps unsent text across a reload. A
+	// temporary chat's is kept nowhere: nothing of it is to outlive the page.
+	private draftKey(): string | null {
+		if (this.temporary || isTemporary(this.chatID)) return null;
+		return `draft:${this.chatID ?? `new:${this.bot.id}`}`;
+	}
+
+	// setTemporary: this chat is a temporary one. The line under the
+	// head says so for as long as it is open, and the head is drawn
+	// with a dashed border (the class). A chat that turns out to be
+	// temporary only with its stream's opening (a reload, another
+	// device's address) may have had a few keys stored meanwhile: gone.
+	private setTemporary(expires: string): void {
+		this.temporary = true;
+		this.endsAt = expires;
+		this.el.classList.add("temporary");
+		if (this.chatID) localStorage.removeItem(`draft:${this.chatID}`);
+		if (!this.tempEl.firstChild) {
+			// The icon inside the text: on a narrow screen it wraps with it.
+			add(this.tempEl, h("span", { class: "temp-text" }, icon("temp"), h("b", {}, TEMP_CHAT), ` · ${TEMP_LINE}`), this.expiresEl,
+				h("button", { class: "link temp-end", type: "button", onclick: () => void this.endNow() }, TEMP_END_NOW));
+		}
+		this.tempEl.classList.toggle("hidden", this.over);
+		this.drawExpiry();
+	}
+
+	// leaveTemporary: the view goes on as an ordinary draft.
+	private leaveTemporary(): void {
+		this.temporary = this.over = false;
+		this.endsAt = "";
+		this.el.classList.remove("temporary");
+		this.tempEl.classList.add("hidden");
+		this.endedEl.classList.add("hidden");
+		this.composer.el.classList.remove("hidden");
+		this.modelSelect.disabled = this.thinkingSelect.disabled = false;
+	}
+
+	// expires (StreamEvents): the moment the chat ends has moved.
+	expires(when: string): void {
+		if (this.chatID) noteTemporary({ id: this.chatID, expires: when });
+		this.endsAt = when;
+		this.drawExpiry();
+	}
+
+	// drawExpiry writes how long the chat still has, every second with
+	// the status line. Nothing while the bot answers: the chat does not
+	// end then, and the moment moves when the answer is complete.
+	private drawExpiry(): void {
+		if (!this.temporary || this.over) return;
+		const text = this.running ? "" : tempExpires(this.endsAt, Date.now());
+		if (this.expiresEl.textContent !== text) this.expiresEl.textContent = text;
+	}
+
+	// endNow is the button of the line: the chat is removed from the
+	// server at once, after a question, because nothing brings it back.
+	private async endNow(): Promise<void> {
+		const chat = this.chatID;
+		if (!chat || !(await confirmDialog(TEMP_END_TITLE, TEMP_END_TEXT, TEMP_END_NOW))) return;
+		if (this.destroyed || this.chatID !== chat || this.over) return; // it ended or was left meanwhile
+		try {
+			await api.deleteChat(this.bot.id, chat);
+		} catch (err) {
+			return this.failed(err);
+		}
+		this.ended(TEMP_ENDED); // unless the stream's notice was quicker
+	}
+
+	// clearTemporary is /clear in a temporary chat: it is ended, and a
+	// new temporary chat opens. Nothing can be restored, so no undo is
+	// offered. If no new one can be made, the server's reason is shown
+	// (by the host) and this view shows the end of the old one.
+	private async clearTemporary(chat: string): Promise<void> {
+		this.clearing = true; // the "closed" notice of this delete is ours
+		try {
+			await api.deleteChat(this.bot.id, chat);
+		} catch (err) {
+			// 404: it had ended already, which is what was asked for.
+			if (!(err instanceof ApiError && err.status === 404)) {
+				this.clearing = false;
+				return toast((err as Error).message);
+			}
+		}
+		if (await this.host.newTemporary(this.bot.id)) return; // the new chat's view takes over
+		this.clearing = false;
+		if (!this.destroyed) this.ended(TEMP_ENDED);
+	}
+
+	// lost: was this failure the end of the temporary chat? Any 404 on
+	// one is (it expired, was ended on another device, or the server
+	// restarted); the view then shows the end and says true.
+	private lost(err: unknown): boolean {
+		if (!(err instanceof ApiError) || err.status !== 404) return false;
+		// Of a chat not known to be temporary only the server's code says
+		// that it was one.
+		if (!this.temporary && !isEndedError(err)) return false;
+		this.ended(err.message);
+		return true;
+	}
+
+	// failed shows why a request was refused, in the server's words (a
+	// 409 "temporary" sentence as it is), or the end of a temporary chat.
+	private failed(err: unknown): void {
+		if (!this.lost(err)) toast((err as Error).message);
+	}
+
+	// ended (StreamEvents, and every 404): the temporary chat is over.
+	// The server's sentence is shown where the composer was, with the
+	// ways on; what was said stays readable, and nothing reconnects.
+	ended(message: string): void {
+		if (this.clearing || this.over || this.destroyed) return; // /clear says so itself
+		// Not known to be temporary until now (a reload on the address of
+		// one that is over): it is marked as one, without its live banner.
+		if (!this.temporary) this.setTemporary("");
+		this.over = true;
+		this.stream?.close(); // kept: its transcript is what stays on screen
+		this.connected = false;
+		this.runState(false);
+		this.phase("");
+		speaker.stop();
+		this.banner.classList.add("hidden");
+		this.tempEl.classList.add("hidden");
+		this.composer.el.classList.add("hidden");
+		this.modelSelect.disabled = this.thinkingSelect.disabled = true;
+		clear(this.endedEl);
+		add(this.endedEl, h("p", { class: "temp-ended-text" }, message || TEMP_ENDED), h("div", { class: "row" },
+			h("button", { class: "primary temp-again", type: "button", onclick: () => void this.host.newTemporary(this.bot.id) }, NEW_TEMP_CHAT),
+			h("button", { class: "temp-back", type: "button", onclick: () => this.back() }, TEMP_BACK)));
+		this.endedEl.classList.remove("hidden");
+		void countTemporary(); // one fewer is open: the menu's entry follows
+		this.changed(); // the messages lose what can no longer be done with them
+	}
+
+	// back is "Back to chats" after the end: the view becomes a new,
+	// ordinary draft of the bot, and on a phone the list of chats shows.
+	private back(): void {
+		this.toDraft();
+		this.host.showSidebar();
+	}
+
 	// settled: the answer is complete. It is read if the page is in
 	// view; the lists are asked for after the mark, so that the chat
 	// does not show up as unread for one round.
@@ -794,9 +994,14 @@ export class ChatView implements StreamEvents, ItemActions {
 	// should be at index n is put there unless it already is.
 	private place(items: Item[]): void {
 		const keep = new Set<string>();
+		// What a message offers depends, in a temporary chat, on more
+		// than the message: whether it is the last question (ask again),
+		// and whether the chat has ended. Both are part of what is drawn.
+		const last = this.temporary && !this.over ? this.lastQuestion() : undefined;
+		const mark = this.temporary ? (this.over ? "|over" : "|temp") : "";
 		items.forEach((item, n) => {
 			keep.add(item.key);
-			const sig = signature(item);
+			const sig = signature(item) + mark + (item === last ? "|last" : "");
 			let d = this.drawn.get(item.key);
 			if (!d || d.sig !== sig) {
 				// safeItem: one item that cannot be drawn must not stop

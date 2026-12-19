@@ -234,10 +234,10 @@ func TestScheduleFormEditsSaveAtOnce(t *testing.T) {
 	d.key("enter")
 	d.wantView("Keep is a number from 1 to 500.", "Edit the task")
 	// A refusal of the server leaves the form open under its sentence.
-	d.be.failWith = &client.Error{Status: 400, Message: "that time is already past: pick a later one", Code: "bad_request"}
+	d.be.failWith = &client.Error{Status: 400, Message: "That time is already past: pick a later one.", Code: "bad_request"}
 	d.key("down")
 	d.key("enter") // Enabled
-	d.wantView("save: that time is already past: pick a later one", "Edit the task Morning news")
+	d.wantView("save: That time is already past: pick a later one.", "Edit the task Morning news")
 	d.key("esc") // back to the list, not to the chat
 	d.wantView("Scheduled tasks of Ada")
 }

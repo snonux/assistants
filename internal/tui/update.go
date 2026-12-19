@@ -26,7 +26,9 @@ const idleLimit = 60 * time.Second
 // its old height: the frame was short and the screen's foot blank.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	model, cmd := m.update(msg)
-	if len(m.overlayLines()) != m.overlayRows {
+	// The banner of a temporary chat wraps differently as its countdown
+	// gets shorter.
+	if len(m.overlayLines()) != m.overlayRows || len(m.bannerLines()) != m.bannerRows {
 		m.layout()
 	}
 	return model, cmd
@@ -209,8 +211,15 @@ func (m *Model) pickInitial() (botID, chatID string, err error) {
 }
 
 // openChat switches to a chat ("" for a draft) and connects to it.
-func (m *Model) openChat(botID, chatID string) tea.Cmd {
+func (m *Model) openChat(botID, chatID string) tea.Cmd { return m.open(botID, chatID, nil) }
+
+// open is openChat, and with temp set the opening of that temporary
+// chat: nothing of it goes into the saved state.
+func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	m.saveDraftNow() // the composer's text stays with the chat that is left
+	parked := m.parkTemp(temp)
+	m.temp = temp
+	m.ta.Placeholder = textComposer // a temporary chat that ended had its own
 	m.swapDraft(botID, chatID)
 	m.swapBranchFiles(chatID) // an edited message's files stay with its branch too
 	m.closeConn()
@@ -219,21 +228,24 @@ func (m *Model) openChat(botID, chatID string) tea.Cmd {
 	m.botID, m.chatID = botID, chatID
 	m.tr = NewTranscript()
 	m.tr.Now = m.now
-	m.phase, m.thinking, m.unseen, m.forkedFrom, m.scheduledBy = "", "", false, "", ""
+	m.phase, m.thinking, m.unseen, m.forkedFrom, m.scheduledBy, m.scheduledTitle = "", "", false, "", "", ""
 	m.outbox = map[string]outgoing{}
 	m.lastEv, m.epoch, m.attempt, m.abortWanted = 0, "", 0, false
 	m.running, m.starting, m.reconnecting, m.fatal = false, false, false, ""
 	m.chatModel, m.draftSent, m.notify, m.reveal = "", false, "", ""
 	m.statuses = map[string]string{}
 	m.mode = modeChat
-	if m.opts.SaveLast != nil {
+	if m.opts.SaveLast != nil && temp == nil {
 		m.opts.SaveLast(botID, chatID)
 	}
 	m.layout()
 	m.refreshView(true)
-	cmds := []tea.Cmd{m.loadChats(botID), m.loadCommands(botID)}
+	cmds := []tea.Cmd{m.loadChats(botID), m.loadCommands(botID), m.rescopeFiles()}
 	if chatID != "" {
 		cmds = append(cmds, m.dial())
+	}
+	if parked {
+		cmds = append(cmds, m.setNotify(textTempLeft, 2*noticeTime))
 	}
 	return tea.Batch(cmds...)
 }
@@ -294,6 +306,11 @@ func (m *Model) connLost(err error) tea.Cmd {
 		case 401, 403:
 			return m.authLost()
 		case 404:
+			// A temporary chat that ended is shown as ended: no
+			// reconnect, and not a new chat in its place.
+			if cmd, was := m.tempGone(apiErr); was {
+				return cmd
+			}
 			return m.chatGone(textChatGone)
 		}
 	}

@@ -256,6 +256,15 @@ func (m *Model) askLines() []string {
 type confirmer struct {
 	question, detail string
 	onYes            func() tea.Cmd
+	// strict: only y is yes. For what cannot be undone (ending a
+	// temporary chat), Enter is not an answer.
+	strict bool
+}
+
+// openConfirmStrict is openConfirm for a y/N question.
+func (m *Model) openConfirmStrict(question, detail string, onYes func() tea.Cmd) {
+	m.openConfirm(question, detail, onYes)
+	m.confirm.strict = true
 }
 
 func (m *Model) openConfirm(question, detail string, onYes func() tea.Cmd) {
@@ -266,7 +275,7 @@ func (m *Model) openConfirm(question, detail string, onYes func() tea.Cmd) {
 func (m *Model) confirmKey(msg tea.KeyMsg) tea.Cmd {
 	c := m.confirm
 	m.closeOverlay()
-	if k := strings.ToLower(msg.String()); k == "y" || k == "enter" {
+	if k := strings.ToLower(msg.String()); k == "y" || (k == "enter" && !c.strict) {
 		return c.onYes()
 	}
 	return nil

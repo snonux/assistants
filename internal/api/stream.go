@@ -150,8 +150,14 @@ func pump(conn *websocket.Conn, sub *chats.Sub, out <-chan any, done <-chan stru
 		select {
 		case ev, ok := <-sub.C:
 			if !ok {
-				// "lagging": reconnect and resume. "deleted": the chat is gone.
-				_ = wsWrite(conn, map[string]any{"type": "closed", "reason": sub.Reason})
+				// "lagging": reconnect and resume. "deleted": the chat is
+				// gone; a temporary chat also ends "expired" or "lost",
+				// and comes with a sentence to show.
+				closed := map[string]any{"type": "closed", "reason": sub.Reason}
+				if sub.Message != "" {
+					closed["message"] = sub.Message
+				}
+				_ = wsWrite(conn, closed)
 				return
 			}
 			err = wsWrite(conn, ev)

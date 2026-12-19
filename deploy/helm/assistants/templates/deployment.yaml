@@ -113,6 +113,10 @@ spec:
               value: {{ .Values.schedules.timeoutMinutes | int64 | quote }}
             - name: ASSISTANTS_RESEARCH_SOURCES
               value: {{ .Values.research.maxSources | int64 | quote }}
+            - name: ASSISTANTS_TEMP_TTL_MINUTES
+              value: {{ .Values.temporary.ttlMinutes | quote }}
+            - name: ASSISTANTS_TEMP_MAX_CHATS
+              value: {{ .Values.temporary.maxChats | int64 | quote }}
             {{- with .Values.timezone }}
             # The zone the clock times of scheduled tasks are meant in.
             - name: ASSISTANTS_TZ
@@ -135,6 +139,9 @@ spec:
             - {name: home, mountPath: /home/agent, readOnly: true}
             - {name: config, mountPath: /config}
             - {name: run, mountPath: /run/assistants}
+            {{- if .Values.temporary.enabled }}
+            - {name: temp, mountPath: /run/assistants-temp, readOnly: true}
+            {{- end }}
             - {name: server-tmp, mountPath: /tmp}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
@@ -168,6 +175,9 @@ spec:
             - {name: home, mountPath: /home/agent}
             - {name: config, mountPath: /config, readOnly: true}
             - {name: run, mountPath: /run/assistants}
+            {{- if .Values.temporary.enabled }}
+            - {name: temp, mountPath: /run/assistants-temp}
+            {{- end }}
             - {name: agent-tmp, mountPath: /tmp}
       volumes:
         {{- include "assistants.volume" (list . "home") | nindent 8 }}
@@ -175,6 +185,15 @@ spec:
         # The runner's unix socket: the one channel between the containers.
         - name: run
           emptyDir: {}
+        {{- if .Values.temporary.enabled }}
+        # The scratch of the temporary chats: memory, so that nothing of
+        # them reaches a disk of the node, and gone with the pod. What
+        # is in it counts against the agent container's memory limit.
+        - name: temp
+          emptyDir:
+            medium: Memory
+            sizeLimit: {{ .Values.temporary.scratchSize | quote }}
+        {{- end }}
         - name: server-tmp
           emptyDir: {}
         - name: agent-tmp

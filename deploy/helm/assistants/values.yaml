@@ -48,6 +48,20 @@ schedules:
 research:
   maxSources: 25
 
+# Temporary chats: chats that are not saved. Their session files and
+# uploads live in a memory-only volume (an emptyDir of medium Memory)
+# that both containers mount, are removed when a chat is closed or
+# nothing was said in it for ttlMinutes, and are gone with the pod.
+# scratchSize bounds that volume; its content counts against the agent
+# container's memory limit (resources.agent). maxChats is how many may
+# be open at once. enabled: false leaves the volume out, and the server
+# then offers no temporary chats.
+temporary:
+  enabled: true
+  ttlMinutes: 60
+  maxChats: 5
+  scratchSize: 512Mi
+
 # Share links: public, read-only copies of chats under /s/<random id>,
 # reachable without the password by whoever has the link. Off: no link
 # can be made and existing ones answer 404.

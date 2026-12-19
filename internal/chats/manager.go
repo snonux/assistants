@@ -69,9 +69,12 @@ type Manager struct {
 	// ResearchSources is the source cap of a /deepresearch run, passed
 	// to the extension; 0 is its default.
 	ResearchSources int
+	// Temp is set where temporary chats can be kept (see temp.go).
+	Temp *Temp
 
 	mu    sync.Mutex
 	chats map[string]*Chat // by chat id
+	ended []string         // ids of temporary chats that are over, newest last
 }
 
 // NewManager wires a manager. attach may be nil when there are no uploads.
@@ -109,6 +112,9 @@ func (m *Manager) Open(botID, chatID string) (*Chat, error) {
 		}
 		return c, nil
 	}
+	if m.Ended(chatID) {
+		return nil, ErrTempEnded
+	}
 	if _, err := m.sessions.Find(botID, chatID); err != nil {
 		return nil, err
 	}
@@ -118,6 +124,12 @@ func (m *Manager) Open(botID, chatID string) (*Chat, error) {
 func (m *Manager) get(botID, chatID string, fresh bool) *Chat {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	return m.newChatLocked(botID, chatID, fresh)
+}
+
+// newChatLocked returns the chat with this id, making it when the map
+// has none.
+func (m *Manager) newChatLocked(botID, chatID string, fresh bool) *Chat {
 	if c := m.chats[chatID]; c != nil {
 		return c
 	}
@@ -137,8 +149,20 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 	}
 	m.evict(c)
 	sp := m.profileSpawn(bot)
-	file, err := m.sessions.Find(c.BotID, c.ID)
+	if c.Temp {
+		// The runner keeps the file under the chat's id in its scratch.
+		sp.Temp, sp.SessionID = true, c.ID
+	}
+	store := m.storeOf(c)
+	file, err := store.Find(c.BotID, c.ID)
 	if err != nil {
+		if c.Temp && c.hasAnswer() {
+			// It had a file. The scratch was emptied under it (the agent
+			// container started anew): starting pi now would give a chat
+			// that has silently forgotten everything.
+			go m.end(c.ID, "lost")
+			return nil, ErrTempEnded
+		}
 		sp.SessionID = c.ID // no file yet: a chat without an answer so far
 		if c.presetModel != "" {
 			sp.Model = c.presetModel // set when the chat was made, never changed
@@ -148,14 +172,39 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 	sp.SessionFile = path.Base(file)
 	// An existing chat keeps the model it was last using; the profile's
 	// model is for new chats.
-	if info, err := m.sessions.List(c.BotID); err == nil {
-		for _, in := range info {
-			if in.ID == c.ID && validModel(in.Model) {
-				sp.Model = in.Model
-			}
-		}
+	if model := lastModel(store, c); model != "" {
+		sp.Model = model
 	}
 	return sp, nil
+}
+
+// storeOf is where a chat's session file is read from: the bots' home,
+// or the scratch for a temporary chat.
+func (m *Manager) storeOf(c *Chat) *sessions.Store {
+	if c.Temp {
+		return m.Temp.Sessions
+	}
+	return m.sessions
+}
+
+// lastModel is the model a chat's session file names last, "" when it
+// names none. The list is cached per file; the scratch has no list (and
+// no cache: nothing of a temporary chat is kept in memory), so a
+// temporary chat's file is read.
+func lastModel(store *sessions.Store, c *Chat) string {
+	if c.Temp {
+		if sess, err := store.Read(c.BotID, c.ID); err == nil && validModel(sess.Model) {
+			return sess.Model
+		}
+		return ""
+	}
+	infos, _ := store.List(c.BotID)
+	for _, in := range infos {
+		if in.ID == c.ID && validModel(in.Model) {
+			return in.Model
+		}
+	}
+	return ""
 }
 
 // profileSpawn is the part of a pi invocation that comes from the bot's
@@ -247,29 +296,47 @@ var closeWait = 25 * time.Second
 // detached. It returns when pi has exited (or closeWait is over): the
 // caller moves the chat's files to the trash next, and a pi that is
 // still shutting down would write its session file again, into a
-// directory it re-creates where the deleted one was.
-func (m *Manager) Close(chatID string) {
+// directory it re-creates where the deleted one was. A temporary chat
+// has no trash: what was stored for it is removed here.
+func (m *Manager) Close(chatID string) { m.end(chatID, "deleted") }
+
+// end is Close with the reason the chat's clients are given: "deleted",
+// or for a temporary chat also "expired" and "lost".
+func (m *Manager) end(chatID, reason string) {
 	m.mu.Lock()
 	c := m.chats[chatID]
 	delete(m.chats, chatID)
+	if c != nil && c.Temp {
+		m.noteEndedLocked(chatID)
+	}
 	m.mu.Unlock()
 	if c == nil {
 		return
 	}
-	rpc := c.detach()
-	if rpc == nil {
-		return
+	message := ""
+	if c.Temp {
+		message = m.endMessage(reason)
 	}
-	select {
-	case <-rpc.Done():
-	case <-time.After(closeWait):
-		log.Printf("chats: pi of deleted chat %s did not exit in %s", chatID, closeWait)
+	if rpc := c.detach(reason, message); rpc != nil {
+		select {
+		case <-rpc.Done():
+		case <-time.After(closeWait):
+			log.Printf("chats: pi of deleted chat %s did not exit in %s", chatID, closeWait)
+		}
+	}
+	if c.Temp {
+		m.removeTemp(chatID) // after pi: it would write its file again
+		// And once more: a pi that was stopped a moment before the end
+		// (idle, or a profile edit) is not waited for above, and may
+		// still be writing on its way out.
+		time.AfterFunc(closeWait+5*time.Second, func() { m.removeTemp(chatID) })
 	}
 }
 
-// detach marks the chat as gone, stops its pi and lets its clients go.
-// It returns the pi that is on its way out, if there was one.
-func (c *Chat) detach() *pirpc.Client {
+// detach marks the chat as gone, stops its pi and lets its clients go,
+// with the reason and, for a temporary chat, a sentence to show. It
+// returns the pi that is on its way out, if there was one.
+func (c *Chat) detach(reason, message string) *pirpc.Client {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gone = true // a start in progress, or a handler that still holds the chat, must not bring pi back
@@ -286,7 +353,7 @@ func (c *Chat) detach() *pirpc.Client {
 	c.stopLocked()
 	for sub := range c.subs {
 		delete(c.subs, sub)
-		sub.Reason = "deleted"
+		sub.Reason, sub.Message = reason, message
 		close(sub.C)
 	}
 	return rpc
@@ -312,7 +379,8 @@ func (m *Manager) Pending(botID string, onDisk []sessions.Info) []sessions.Info 
 	}
 	var out []sessions.Info
 	for _, c := range m.snapshot() {
-		if c.BotID != botID || have[c.ID] {
+		// A temporary chat is in no list, with or without a message.
+		if c.BotID != botID || have[c.ID] || c.Temp {
 			continue
 		}
 		c.mu.Lock()
@@ -373,13 +441,15 @@ func (c *Chat) quietLocked(idle time.Duration) bool {
 // again under both locks (the manager's first, as in Open): a client
 // that opened the chat in between has touched it, and it stays. Else
 // that client would hold a Chat the map no longer knows, and the next
-// one would get a second Chat for the same session.
+// one would get a second Chat for the same session. A temporary chat is
+// never forgotten: the map is the only place it is known, and its idle
+// process is stopped like any other and started again from its file.
 func (m *Manager) forget(c *Chat) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if c.proc == nil && c.quietLocked(m.IdleAfter) && m.chats[c.ID] == c {
+	if !c.Temp && c.proc == nil && c.quietLocked(m.IdleAfter) && m.chats[c.ID] == c {
 		delete(m.chats, c.ID)
 	}
 }

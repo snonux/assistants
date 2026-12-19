@@ -16,7 +16,8 @@ the chat, that "?" lists the keyboard shortcuts and they work, and that
 /thinking leaves its note, and what API level 3 brought: a scheduled task
 made with the rule builder and run, the picture switch and the profile
 picture dialog, the picture viewer, the offer of deep research and the
-chip of a file the bot wrote. Needs google-chrome (or $CHROME). Talks to a
+chip of a file the bot wrote, and what level 4 brought: a temporary chat
+that is marked, stored nowhere in the browser, cleared and ended. Needs google-chrome (or $CHROME). Talks to a
 real model. With E2E_PICTURES=1 it also generates two pictures (a few
 cents, and two of the day's pictures).
 """
@@ -722,6 +723,240 @@ def written_file(cdp, bot):
     cdp.wait('!!document.querySelector(".file-list")', 'the list of files', 20)
 
 
+TEMP_BANNER = 'document.querySelector(".temp-banner:not(.hidden)")'
+TEMP_LINE = 'Temporary chat · Not saved on this server. Still sent to the model provider.'
+
+
+def stored(needle):
+    """An expression: does this browser's storage hold the text, as a key or a value?"""
+    return ('Object.entries(localStorage).concat(Object.entries(sessionStorage)).some(([k, v]) => (k + "\\n" + v).includes(%s))'
+            % json.dumps(needle))
+
+
+def forgive_404(cdp, since):
+    """Drops the browser's log lines of answers this check asked for: a temporary chat that ended answers 404."""
+    cdp.errors[since:] = [e for e in cdp.errors[since:] if '404' not in e]
+
+
+def temporary_opened(cdp, before=''):
+    """Waits for a temporary chat other than `before` on screen; returns its id."""
+    cdp.wait('!!%s && /\\/c\\/[^\\/]+$/.test(location.hash) && !location.hash.endsWith("/c/" + %s) && !!document.querySelector(".welcome")'
+             % (TEMP_BANNER, json.dumps(before)), 'a new temporary chat', 20)
+    return chat_id(cdp)
+
+
+def temporary_chat(cdp, bot):
+    """Level 4: a temporary chat is made at once, marked, kept nowhere in this browser, and ends."""
+    new_chat(cdp, bot)
+    first = temporary_made(cdp, bot)
+    temporary_talk(cdp, bot, first)
+    second = temporary_cleared(cdp, bot, first)
+    temporary_ended(cdp, bot, second)
+    temporary_list(cdp, bot)
+
+
+def temp_rows(cdp):
+    """The ids of the rows in the dialog of the open temporary chats."""
+    return cdp.js('[...document.querySelectorAll("dialog.temp-list-dialog[open] .temp-row")].map(r => r.dataset.chat).join()')
+
+
+def open_temp_ids(cdp):
+    """The ids of the temporary chats that are open on the server."""
+    return [c['id'] for c in api(cdp, 'GET', '/api/temporary')['chats']]
+
+
+def temporary_list(cdp, bot):
+    """The open temporary chats are listed and ended together; one that has ended says so after a reload."""
+    dialog = 'document.querySelector("dialog.temp-list-dialog[open]")'
+    try:
+        api(cdp, 'DELETE', '/api/temporary')  # what the checks before left open
+        made = [api(cdp, 'POST', '/api/bots/%s/chats' % bot['id'], {'temporary': True})['id'] for _ in range(2)]
+        info = api(cdp, 'GET', '/api/temporary')
+        check(sorted(c['id'] for c in info['chats']) == sorted(made) and info['limit'] >= 2
+              and all(c['bot_name'] == bot['name'] and c['name'] == 'Temporary chat' for c in info['chats']),
+              'the server lists the open temporary chats, by bot and without a title from the conversation')
+        # The page hears of them when it loads, and its menu offers the list.
+        cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
+        cdp.call('Page.reload')
+        cdp.wait('!!document.querySelector(".chat-menu-button")', 'the chat view after a reload', 30)
+        temporary_menu(cdp, True)
+        cdp.click('.menu .temp-list')
+        cdp.wait('!!%s && %s.querySelectorAll(".temp-row").length === 2' % (dialog, dialog), 'the dialog of the open temporary chats', 10)
+        check(sorted(temp_rows(cdp).split(',')) == sorted(made), 'the dialog lists them')
+        check(cdp.js('[...%s.querySelectorAll(".temp-row")].every(r => r.querySelector(".name").textContent === %s'
+                     ' && /^ends in (59|60) min$/.test(r.querySelector(".temp-row-ends").textContent)'
+                     ' && !!r.querySelector(".temp-row-open") && !!r.querySelector(".temp-row-end"))' % (dialog, json.dumps(bot['name']))),
+              'each row names the bot and when it ends, with "Open" and "End"')
+        # One row's "End" ends that chat only.
+        cdp.click('dialog.temp-list-dialog .temp-row[data-chat="%s"] .temp-row-end' % made[0])
+        cdp.wait('%s.querySelectorAll(".temp-row").length === 1' % dialog, 'the list after one was ended', 10)
+        check(open_temp_ids(cdp) == [made[1]], '"End" on a row ends that chat on the server')
+        # "Open" shows the chat: the server serves it by its id while it lives.
+        cdp.click('dialog.temp-list-dialog .temp-row-open')
+        cdp.wait('!%s && location.hash.endsWith("/c/" + %s) && !!%s' % (dialog, json.dumps(made[1]), TEMP_BANNER), 'the chat opened from the list', 20)
+        check(not cdp.js(stored(made[1])), 'the list leaves nothing in the browser\'s storage')
+        temporary_end_all(cdp, bot, made[1])
+        temporary_reloaded_ended(cdp, bot, made[1])
+    finally:
+        api(cdp, 'DELETE', '/api/temporary')  # the limit is free for whatever runs next
+
+
+def temporary_menu(cdp, offered):
+    """Opens the chat menu until it does (or does not) offer the list of the open temporary chats.
+
+    The menu draws what the page last heard from the server and asks again as it opens: a second look is the fresh one."""
+    want = '!!document.querySelector(".menu .temp-list")' if offered else '!document.querySelector(".menu .temp-list")'
+    for attempt in range(5):
+        if cdp.js('!document.querySelector(".menu")'):
+            cdp.click('.chat-menu-button')
+        cdp.wait('!!document.querySelector(".menu .print-chat")', 'the chat menu', 5)
+        if cdp.js(want):
+            break
+        cdp.click('.chat-menu-button')  # closed; asked again on the next opening
+        time.sleep(1)
+    check(cdp.js(want), 'the chat menu %s "Temporary chats…"' % ('offers' if offered else 'no longer offers'))
+    if not offered:
+        cdp.click('.chat-menu-button')
+
+
+def temporary_end_all(cdp, bot, chat):
+    """"End all" from the dialog ends every open one; the open chat's view shows its end."""
+    dialog = 'document.querySelector("dialog.temp-list-dialog[open]")'
+    ended = 'document.querySelector(".temp-ended:not(.hidden)")'
+    api(cdp, 'POST', '/api/bots/%s/chats' % bot['id'], {'temporary': True})  # a second one, known to no page
+    temporary_menu(cdp, True)
+    cdp.click('.menu .temp-list')
+    cdp.wait('!!%s && %s.querySelectorAll(".temp-row").length === 2' % (dialog, dialog), 'the dialog with both', 10)
+    cdp.click('dialog.temp-list-dialog .temp-end-all')
+    cdp.wait('!!%s.querySelector(".temp-list-empty")' % dialog, 'the empty list after "End all"', 20)
+    check(open_temp_ids(cdp) == [], '"End all" ends every temporary chat on the server')
+    check(cdp.js('%s.querySelector(".temp-end-all").disabled' % dialog), 'with none open there is nothing to end')
+    cdp.click('dialog.temp-list-dialog .temp-list-close')
+    cdp.wait('!%s && !!%s' % (dialog, ended), 'the open chat shown as ended', 20)
+    check(chat_id(cdp) == chat and 'This temporary chat has ended.' in cdp.js(ended + '.innerText'), 'the chat that was open says that it has ended')
+    temporary_menu(cdp, False)
+
+
+def temporary_reloaded_ended(cdp, bot, chat):
+    """A reload on the address of an ended temporary chat shows the end, not "This chat no longer exists"."""
+    ended = 'document.querySelector(".temp-ended:not(.hidden)")'
+    since = len(cdp.errors)
+    answer = cdp.js('fetch("/api/bots/%s/chats/%s").then(r => r.json())' % (bot['id'], chat))
+    check(answer.get('code') == 'temporary_ended', 'the server answers 404 temporary_ended for it')
+    cdp.call('Page.reload')
+    cdp.wait('!!%s' % ended, 'the ended state after a reload', 30)
+    check('This temporary chat has ended.' in cdp.js(ended + '.innerText')
+          and cdp.js('document.querySelector(".composer").classList.contains("hidden") && !!document.querySelector(".temp-again")')
+          and cdp.js('![...document.querySelectorAll(".toast")].some(t => t.textContent.includes("no longer exists"))')
+          and chat_id(cdp) == chat,
+          'a reload on an ended temporary chat shows the ended state, not "This chat no longer exists"')
+    # The refused stream and the question that followed it are 404s the browser logs.
+    cdp.errors[since:] = [e for e in cdp.errors[since:] if '404' not in e and 'WebSocket' not in e]
+    cdp.click('.temp-back')
+    cdp.wait('!%s' % ended, 'back to the chats', 10)
+
+
+def temporary_made(cdp, bot):
+    """The sidebar's button makes one on the server; the line, the mark and the expiry show."""
+    check(cdp.js('document.querySelector(".side-title .new-temp").getAttribute("aria-label")') == 'New temporary chat'
+          and not cdp.js('document.querySelector(".side-title .new-temp").hasAttribute("aria-disabled")'),
+          'the sidebar offers "New temporary chat"')
+    cdp.click('.side-title .new-temp')
+    chat = temporary_opened(cdp)
+    check(text_of(cdp, '.temp-banner .temp-text') == TEMP_LINE, 'a temporary chat says what it is for as long as it is open')
+    cdp.wait('/^Ends after (59|60) min without activity$/.test(document.querySelector(".temp-expires").textContent)', 'when it ends', 10)
+    check(cdp.js('!!document.querySelector(".main-inner.temporary .chat-head") && !!document.querySelector(".temp-banner svg")'
+                 ' && getComputedStyle(document.querySelector(".chat-head")).borderBottomStyle === "dashed"'),
+          'the chat view is marked: a dashed head and an icon')
+    info = api(cdp, 'GET', '/api/bots/%s/chats/%s' % (bot['id'], chat))
+    check(info.get('temporary') is True and bool(info.get('expires')), 'it was made on the server at once, not as a draft of the page')
+    check(not cdp.js(listed(bot, chat)) and cdp.js('!document.querySelector(".chat-row.current")'), 'it is in no list of chats')
+    cdp.js('document.querySelector(".composer textarea").focus()')
+    cdp.type('pistachio draft')
+    check(not cdp.js(stored(chat)) and not cdp.js(stored('pistachio draft')), 'neither its id nor its draft text is in the browser\'s storage')
+    cdp.js('{ const t = document.querySelector(".composer textarea"); t.value = ""; t.dispatchEvent(new Event("input")) }')
+    # A file goes up for this chat (?chat=), so the server keeps it with the chat.
+    cdp.js('{ const d = new DataTransfer(); d.items.add(new File(["a note"], "note.txt", {type: "text/plain"}));'
+           ' const i = document.querySelector(".composer input[type=file]"); i.files = d.files; i.dispatchEvent(new Event("change")) }')
+    cdp.wait('!!document.querySelector(".tray .file-chip") && !document.querySelector(".tray .spinner")', 'the upload', 20)
+    check(cdp.js('!document.querySelector(".tray .file-chip.bad")')
+          and cdp.js('performance.getEntriesByType("resource").some(e => e.name.endsWith("/api/uploads?chat=" + %s))' % json.dumps(chat)),
+          'a file for it is uploaded with ?chat=<id>')
+    cdp.js('{ document.querySelector(".tray .file-chip button:last-child").click() }')
+    return chat
+
+
+def temporary_talk(cdp, bot, chat):
+    """It answers like any chat; share and branch are not offered, export is; a reload shows it again."""
+    say(cdp, 'pistachio')
+    say(cdp, 'cashew')
+    check(chat_id(cdp) == chat, 'the conversation stays in the temporary chat')
+    check(cdp.js('!document.querySelector(".share-answer") && !document.querySelector(".edit-message")'), 'no share and no edit-and-branch in it')
+    check(cdp.js('[...document.querySelectorAll(".msg.user")].map(m => !!m.querySelector(".ask-again")).join()') == 'false,true',
+          'only the last question can be asked again')
+    cdp.click('.chat-menu-button')
+    cdp.wait('!!document.querySelector(".menu .print-chat")', 'the chat menu', 5)
+    check(cdp.js('!!document.querySelector(".menu .export-md") && !document.querySelector(".menu .share-chat")'
+                 ' && !!document.querySelector(".menu .new-temp-chat")'), 'its menu exports and prints, and does not share')
+    cdp.click('.chat-menu-button')
+    cdp.call('Page.reload')
+    cdp.wait('!!%s && document.querySelectorAll(".msg.assistant .md").length >= 2' % TEMP_BANNER, 'the temporary chat after a reload', 30)
+    check('pistachio' in answers(cdp) and not cdp.js(stored(chat)) and not cdp.js(listed(bot, chat)),
+          'a reload shows it again from its address, and still nothing of it is stored or listed')
+    check(cdp.js('!document.title.startsWith("(")'), 'it is not counted as unread in the title')
+
+
+def temporary_cleared(cdp, bot, old):
+    """/clear ends it and opens a new temporary chat, without an undo; so does the key."""
+    send(cdp, '/clear ')
+    second = temporary_opened(cdp, old)
+    check(cdp.js('![...document.querySelectorAll(".toast button")].some(b => b.textContent === "Undo")'), '/clear in it offers no undo')
+    since = len(cdp.errors)
+    gone = cdp.js('fetch("/api/bots/%s/chats/%s").then(r => r.status)' % (bot['id'], old))
+    forgive_404(cdp, since)
+    check(gone == 404, '/clear removed the old temporary chat from the server')
+    press(cdp, 'document.querySelector(".composer textarea")', key='L', ctrlKey=True, shiftKey=True)
+    third = temporary_opened(cdp, second)
+    cdp.js('{ document.activeElement.blur() }')
+    press(cdp, 'document.body', key='?', shiftKey=True)
+    cdp.wait('!!document.querySelector("dialog.shortcuts[open]")', 'the list of shortcuts', 5)
+    check('Ctrl+Shift+L' in cdp.js('document.querySelector("dialog.shortcuts").innerText'), 'Ctrl+Shift+L starts a temporary chat, and "?" lists it')
+    cdp.js('{ document.querySelector("dialog.shortcuts").close() }')
+    api(cdp, 'DELETE', '/api/bots/%s/chats/%s' % (bot['id'], second))  # left behind by the key: ended here
+    return third
+
+
+def temporary_ended(cdp, bot, chat):
+    """"End now" asks, then ends; an end from elsewhere is shown with the server's sentence; both offer the ways on."""
+    ended = 'document.querySelector(".temp-ended:not(.hidden)")'
+    cdp.click('.temp-end')
+    cdp.wait('!!document.querySelector("dialog.confirm[open] .danger")', 'the question before the end', 5)
+    check(cdp.js('!%s' % ended), '"End now" asks first')
+    cdp.click('dialog.confirm .danger')
+    cdp.wait('!!%s' % ended, 'the ended chat', 20)
+    check('This temporary chat has ended.' in cdp.js(ended + '.innerText'), 'the end is said in the server\'s sentence')
+    check(cdp.js('document.querySelector(".composer").classList.contains("hidden") && !%s'
+                 ' && !!document.querySelector(".temp-again") && !!document.querySelector(".temp-back")' % TEMP_BANNER),
+          'the composer is gone; "New temporary chat" and "Back to chats" are offered')
+    since = len(cdp.errors)
+    gone = cdp.js('fetch("/api/bots/%s/chats/%s").then(r => r.status)' % (bot['id'], chat))
+    forgive_404(cdp, since)
+    check(gone == 404, 'the ended chat is gone from the server')
+    cdp.click('.temp-again')
+    other = temporary_opened(cdp, chat)
+    check(cdp.js('!%s && !document.querySelector(".composer").classList.contains("hidden")' % ended), '"New temporary chat" opens the next one')
+    # Ended somewhere else (another device, the time to live): the stream says so.
+    api(cdp, 'DELETE', '/api/bots/%s/chats/%s' % (bot['id'], other))
+    cdp.wait('!!%s && %s.innerText.includes("This temporary chat has ended")' % (ended, ended), 'the end that came over the stream', 20)
+    time.sleep(3)  # long enough for a reconnect to have been tried
+    check(cdp.js('!document.querySelector(".banner:not(.hidden)")'), 'an ended chat is not reconnected to')
+    forgive_404(cdp, since)
+    cdp.click('.temp-back')
+    cdp.wait('location.hash.endsWith("/new") && !document.querySelector(".main-inner.temporary")'
+             ' && !document.querySelector(".composer").classList.contains("hidden")', 'an ordinary new chat', 10)
+    check(cdp.js('!%s' % ended), '"Back to chats" leaves the ended chat for an ordinary draft')
+
+
 def pages(cdp, bot):
     cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/memory' % bot['id'])
     cdp.wait('!!document.querySelector(".page .card")', 'the memory page')
@@ -771,11 +1006,15 @@ def main():
             read_while_writing(cdp, bot)
             branch_share_svg(cdp, bot, base)
             pages(cdp, bot)
-            if api(cdp, 'GET', '/api/info').get('api', 1) >= 3:
+            info = api(cdp, 'GET', '/api/info')
+            if info.get('api', 1) >= 3:
                 scheduled_tasks(cdp, bot)
                 deep_research_offer(cdp, bot)
                 written_file(cdp, bot)
                 pictures(cdp, bot)
+            # Level 4, and a server that makes temporary chats right now.
+            if info.get('api', 1) >= 4 and info.get('temporary'):
+                temporary_chat(cdp, bot)
             phone(cdp, bot)
             # Taken before the bot is deleted: the page's next refresh of
             # that bot's chats answers 404, which the browser logs.

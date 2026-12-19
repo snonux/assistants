@@ -25,17 +25,24 @@ image:
 # the API keys taken from this shell's environment (OLLAMA_API_KEY,
 # OPENROUTER_API_KEY). Only the server container gets them. Never
 # publish this port.
+# The scratch of the temporary chats is a tmpfs volume, as it is a
+# memory-medium emptyDir in the chart: the server makes no temporary
+# chats on a disk. ASSISTANTS_TEMP_TTL_MINUTES is passed on when it is
+# set here (a fraction for a test: 0.5).
 run: image
     -podman pod rm -f assistants-dev
+    podman volume exists assistants-dev-temp || podman volume create --opt type=tmpfs --opt device=tmpfs \
+        --opt o=size=512m,mode=0750,uid=1000,gid=1000 assistants-dev-temp
     podman pod create --name assistants-dev -p 127.0.0.1:{{PORT}}:8080
     podman run -d --pod assistants-dev --name assistants-dev-agent --user 1000 \
         -v assistants-dev-home:/home/agent -v assistants-dev-config:/config:ro \
-        -v assistants-dev-run:/run/assistants \
+        -v assistants-dev-run:/run/assistants -v assistants-dev-temp:/run/assistants-temp \
         {{IMAGE}} tini -- assistants-runner
     podman run -d --pod assistants-dev --name assistants-dev-server --user 1001 --group-add 1000 \
         -v assistants-dev-home:/home/agent:ro -v assistants-dev-config:/config \
-        -v assistants-dev-run:/run/assistants \
+        -v assistants-dev-run:/run/assistants -v assistants-dev-temp:/run/assistants-temp:ro \
         -e ASSISTANTS_PASSWORD={{DEV_TOKEN}} -e OLLAMA_API_KEY -e OPENROUTER_API_KEY \
+        -e ASSISTANTS_TEMP_TTL_MINUTES \
         {{IMAGE}} assistantsd
     @echo "open http://127.0.0.1:{{PORT}}/  (password: {{DEV_TOKEN}})"
 
@@ -44,7 +51,7 @@ stop:
 
 # Stop the pod and delete its volumes (bots, chats, memory).
 clean: stop
-    -podman volume rm assistants-dev-home assistants-dev-config assistants-dev-run
+    -podman volume rm assistants-dev-home assistants-dev-config assistants-dev-run assistants-dev-temp
 
 # Unit tests, the web type check, the chart tests and helm lint. The
 # logo is embedded in two places (go:embed cannot reach assets/); cmp

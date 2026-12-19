@@ -52,7 +52,9 @@ func exitCode(err error) int {
 	case errors.Is(err, errNotSignedIn):
 		return exitAuth
 	case errors.As(err, &apiErr):
-		if apiErr.Status == 401 || apiErr.Status == 403 {
+		// IsAuth, not the bare status: 403 temporary_off is the server
+		// making no temporary chats, not a refused password.
+		if client.IsAuth(err) {
 			return exitAuth
 		}
 		return exitError

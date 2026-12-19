@@ -188,8 +188,10 @@ func TestHelpWrapsAndScrollsOnASmallScreen(t *testing.T) {
 	}
 	d.wantView("for the rest")
 	d.wantNotView("Ctrl-C twice quits")
-	d.key("pgdown")
-	d.key("pgdown")
+	// As many pages as the help has grown to; its end is reached.
+	for i := 0; i < 5 && !strings.Contains(d.view(), "Ctrl-C twice quits"); i++ {
+		d.key("pgdown")
+	}
 	d.wantView("Ctrl-C twice quits")
 	d.key("x")
 	if d.m.mode != modeChat {

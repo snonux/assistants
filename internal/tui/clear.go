@@ -32,6 +32,9 @@ type (
 // earlier context. The bot's memory files are not touched. A draft has
 // nothing to delete: it only resets.
 func (m *Model) clearChat() tea.Cmd {
+	if m.temp != nil {
+		return m.clearTemp() // ends it and opens a new temporary chat; no undo
+	}
 	if m.chatID == "" {
 		// Nothing on the server to delete. What a "start fresh" left on
 		// screen goes, silently, as in the web UI.

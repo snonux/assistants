@@ -24,6 +24,9 @@ func (s *Server) forkChat(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("entry is the id of the message to branch at"))
 		return
 	}
+	if s.refuseTemporary(w, r.PathValue("bot"), r.PathValue("chat"), "A temporary chat cannot be branched: a branch would be a chat that is kept.") {
+		return
+	}
 	// A helper pi is started for the fork: the time of a start and three
 	// commands, bounded like every call that waits for the agent side.
 	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)

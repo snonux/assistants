@@ -2,6 +2,7 @@
 /// camera. An interface so widget tests can hand in files directly.
 library;
 
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -59,7 +60,7 @@ class DevicePicker implements AttachmentPicker {
   Future<List<PickedFile>> files() async {
     final picked = await FilePicker.pickFiles();
     return [
-      for (final f in picked) await _read(f.name, f.readAsBytes()),
+      for (final f in picked) await _read(f.name, f.readAsBytes(), f.path),
     ];
   }
 
@@ -69,7 +70,7 @@ class DevicePicker implements AttachmentPicker {
   Future<List<PickedFile>> gallery() async {
     final picked = await ImagePicker().pickMultiImage(
         maxWidth: photoMaxSide.toDouble(), maxHeight: photoMaxSide.toDouble(), imageQuality: photoQuality);
-    return [for (final x in picked) await _read(x.name, x.readAsBytes())];
+    return [for (final x in picked) await _read(x.name, x.readAsBytes(), x.path)];
   }
 
   @override
@@ -79,17 +80,59 @@ class DevicePicker implements AttachmentPicker {
         maxWidth: photoMaxSide.toDouble(),
         maxHeight: photoMaxSide.toDouble(),
         imageQuality: photoQuality);
-    return x == null ? null : _read(x.name, x.readAsBytes());
+    return x == null ? null : _read(x.name, x.readAsBytes(), x.path);
   }
 
   @override
   Future<PickedFile?> avatar() async {
     final x = await ImagePicker().pickImage(source: ImageSource.gallery);
-    return x == null ? null : _read(x.name, x.readAsBytes());
+    return x == null ? null : _read(x.name, x.readAsBytes(), x.path);
   }
 
-  Future<PickedFile> _read(String name, Future<Uint8List> bytes) async {
+  /// The file's bytes, in memory from here on. The pickers hand out
+  /// copies in the app's cache directory; those are removed once read,
+  /// so that a picked file (a temporary chat's, above all) does not
+  /// stay on the phone a second time.
+  Future<PickedFile> _read(String name, Future<Uint8List> bytes, String? path) async {
     final data = await bytes;
+    if (path != null) await dropPickerCopy(path);
     return PickedFile(name, data, mimeOf(name, data));
+  }
+}
+
+/// image_picker's name for the downscaled copy it writes beside the
+/// original's own copy.
+const _scaled = 'scaled_';
+
+/// Whether [path] is a copy in this app's own cache directory (the
+/// internal one, or the one under `Android/data` on shared storage):
+/// the only files the app may remove after reading them. Anything
+/// else is the person's own file.
+bool isPickerCopy(String path) {
+  final own = path.startsWith('/data/user/') || path.startsWith('/data/data/') || path.contains('/Android/data/');
+  return own && path.split('/').contains('cache');
+}
+
+/// Removes a picker's copy at [path], and only that ([mine] decides;
+/// tests pass their own directory). image_picker also keeps the
+/// picture it scaled, in a directory of its own next to the `scaled_`
+/// file; that goes too. Best effort: a file that cannot be removed is
+/// Android's to clear with the cache.
+Future<void> dropPickerCopy(String path, {bool Function(String path) mine = isPickerCopy}) async {
+  if (!mine(path)) return;
+  try {
+    final file = File(path);
+    final name = path.split('/').last;
+    if (await file.exists()) await file.delete();
+    if (!name.startsWith(_scaled)) return;
+    final original = name.substring(_scaled.length);
+    await for (final dir in file.parent.list()) {
+      final copy = File('${dir.path}/$original');
+      if (dir is! Directory || !await copy.exists()) continue;
+      await copy.delete();
+      if (await dir.list().isEmpty) await dir.delete();
+    }
+  } on FileSystemException {
+    // Left for the system's cache cleaning.
   }
 }

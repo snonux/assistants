@@ -9,6 +9,7 @@ import '../../chat/composer_controller.dart';
 import '../../chat/messages.dart';
 import '../../chat/outbox.dart';
 import '../../chat/reader.dart';
+import '../../chat/temporary.dart';
 import '../../chat/transcript.dart';
 import '../../chat/unread.dart';
 import '../../chat/view.dart';
@@ -17,6 +18,7 @@ import '../../models/catalog.dart';
 import '../../net/api.dart';
 import '../../offline/queue.dart';
 import '../../platform/pickers.dart';
+import '../../platform/screen_privacy.dart';
 import '../../platform/share_intake.dart';
 import '../../state/providers.dart';
 import '../auth_image.dart';
@@ -37,6 +39,7 @@ import 'export_sheet.dart';
 import 'extension_dialogs.dart';
 import 'share_link.dart';
 import 'status_line.dart';
+import 'temporary.dart';
 import 'transcript_list.dart';
 
 /// One chat with a bot over the stream; without [chatId] a new draft
@@ -54,6 +57,8 @@ class ChatScreen extends ConsumerStatefulWidget {
     this.compose,
     this.forkedFrom = '',
     this.showChats = false,
+    this.temporary = false,
+    this.expires,
   });
   final String botId;
   final String? chatId;
@@ -81,6 +86,12 @@ class ChatScreen extends ConsumerStatefulWidget {
   /// notification about several chats lands here.
   final bool showChats;
 
+  /// A temporary chat ([chatId] is its id, known to this app alone),
+  /// and when it ends as far as is known. Nothing of it is written to
+  /// the phone: no draft, no queued message, no read mark.
+  final bool temporary;
+  final DateTime? expires;
+
   /// Content shared from another app, put into the composer.
   final SharedContent? shared;
 
@@ -90,7 +101,14 @@ class ChatScreen extends ConsumerStatefulWidget {
 
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   late final ApiClient _api = ref.read(apiProvider)!;
-  late final ChatSession session = ChatSession(api: _api, botId: widget.botId, chatId: widget.chatId);
+  late final ChatSession session = ChatSession(
+      api: _api, botId: widget.botId, chatId: widget.chatId, temporary: widget.temporary, expires: widget.expires);
+
+  /// The temporary chats in memory, and the window's FLAG_SECURE: held
+  /// from the start, since dispose() may not ask for them.
+  late final TempChats _temps = ref.read(tempChatsProvider);
+  late final ScreenPrivacy _privacy = ref.read(screenPrivacyProvider);
+  bool _hidden = false;
   late final ComposerController composer = ComposerController(_api, prepare: ref.read(prepareProvider));
   StreamSubscription<SessionSignal>? _signals;
   late String _reveal = widget.reveal;
@@ -129,12 +147,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     composer.text.addListener(_rebuild);
     _signals = session.signals.listen(_signal);
     session.start();
-    _restoreDraft();
+    _initTemporary();
+    // A temporary chat's unsent text is never stored.
+    if (!widget.temporary) _restoreDraft();
     _fillShared(widget.shared);
     _fillCompose(widget.compose);
     _reader; // held from the start: dispose() may not ask for it
     _queue.addListener(_rebuildOnly);
-    session.onStranded = _stranded;
+    // A temporary chat has no queue: its session fails what cannot go out.
+    session.onStranded = widget.temporary ? null : _stranded;
     _created = _queue.created.stream.listen(_draftCreated);
     HardwareKeyboard.instance.addHandler(_escape);
     unawaited(ref.read(speechProvider).available().then((ok) {
@@ -151,6 +172,87 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (widget.showChats) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _scaffold.currentState?.openEndDrawer());
     }
+  }
+
+  /// A temporary chat: its files are uploaded for it alone (`?chat=`),
+  /// and the window is hidden from screenshots and the app switcher
+  /// while it is on screen, unless the setting says otherwise.
+  void _initTemporary() {
+    _temps; // held from the start
+    if (!widget.temporary) return;
+    composer.uploadChat = widget.chatId ?? '';
+    composer.onRefused = _tempGone;
+    if (!ref.read(hideTemporaryProvider)) return;
+    _hidden = true;
+    unawaited(_privacy.acquire());
+  }
+
+  /// A 404 on any route of a temporary chat is its end: true when [e]
+  /// was that, and the screen now shows the end.
+  bool _tempGone(ApiException e) {
+    // By its code also where this screen did not know the chat to be
+    // a temporary one.
+    if (e.temporaryEnded) session.temporary = true;
+    if (!session.temporary || e.kind != ApiFailure.notFound) return false;
+    session.end(e.message);
+    return true;
+  }
+
+  /// The list of open temporary chats follows this one: its end as the
+  /// stream reports it, and its removal once it has ended.
+  void _followTemporary() {
+    final chat = session.chatId;
+    if (!session.temporary || chat == null) return;
+    session.ended == null ? _temps.keep(widget.botId, chat, session.expires) : _temps.forget(chat);
+  }
+
+  /// "End now" of the banner, after a question: the chat is deleted on
+  /// the server (no trash for it) and the screen shows its end.
+  Future<void> _endNow() async {
+    if (!await confirmEndNow(context) || !mounted) return;
+    if (await _deleteTemporary()) session.end();
+  }
+
+  /// Deletes the temporary chat; true when it is gone (also when it
+  /// already was). Anything else is shown and leaves it open.
+  Future<bool> _deleteTemporary() async {
+    try {
+      await _api.deleteChat(widget.botId, session.chatId!);
+    } on ApiException catch (e) {
+      if (e.kind == ApiFailure.notFound) return true;
+      if (mounted) _snack(errorText(e));
+      return false;
+    }
+    _temps.forget(session.chatId!);
+    return true;
+  }
+
+  /// Back out of a temporary chat that lives: end it, or keep it open
+  /// (reachable from the bot's chat drawer while the app runs).
+  Future<void> _leaveTemporary() async {
+    final end = await askEndOnLeave(context);
+    if (end == null || !mounted) return;
+    if (end && !await _deleteTemporary()) return;
+    if (mounted) Navigator.of(context).pop();
+  }
+
+  /// "/clear" in a temporary chat: it is deleted and a new temporary
+  /// chat opens. Nothing can be restored, so no Undo is offered.
+  Future<void> _clearTemporary() async {
+    if (!await _deleteTemporary() || !mounted) return;
+    await openTemporaryChat(context, ref, widget.botId, replace: true);
+    // No new one (the server's sentence was shown): this one has ended.
+    if (mounted) session.end();
+  }
+
+  void _newTemporary() => unawaited(openTemporaryChat(context, ref, widget.botId,
+      replace: true, current: session.temporary && session.ended == null ? session.chatId : null));
+
+  /// "Open" on a row of the open temporary chats (the drawer's list).
+  void _openTemporary(TempChat c) {
+    if (c.id == session.chatId) return Navigator.of(context).pop();
+    unawaited(Navigator.of(context).pushReplacement(MaterialPageRoute<void>(
+        builder: (_) => ChatScreen(botId: c.bot, chatId: c.id, temporary: true, expires: c.expires))));
   }
 
   /// A branched message goes into the composer with its files (they are
@@ -180,6 +282,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // The stream connected: the server is there, so the queue goes out.
     if (session.isOpen && !_wasOpen && _queue.waiting > 0) unawaited(ref.read(queueRunnerProvider).tryNow());
     _wasOpen = session.isOpen;
+    _followTemporary();
     _holdSending();
     _markRead();
     _readLive();
@@ -194,6 +297,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// takes only once. Here the outbox is compared with what is held:
   /// new ones are stored, acknowledged (or refused) ones are let go.
   void _holdSending() {
+    // Not a temporary chat's: its prompts are never written to the phone.
+    if (session.temporary) return;
     final sending = {
       for (final o in session.outbox)
         if (o.state == SendState.sending) o.clientId: o,
@@ -220,6 +325,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// once. A task that is gone leaves the line without a name.
   void _askSchedule() {
     final id = session.scheduledBy;
+    // The chat carries the title itself (`scheduled_title`): no need to ask.
+    if (session.scheduledTitle.isNotEmpty) return;
     if (id.isEmpty || id == _scheduleAsked || !ref.read(level3Provider)) return;
     _scheduleAsked = id;
     unawaited(_api.schedules(widget.botId).then<void>((list) {
@@ -230,6 +337,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   void _markRead() {
     final chat = session.chatId;
+    // A temporary chat is never unread, and no notification stands for it.
+    if (session.temporary) return;
     if (chat == null || !session.isOpen || !ref.read(level2Provider) || !ref.read(foregroundProvider)) return;
     final answers = session.transcript.messages.where((m) => m.role == 'assistant').length;
     // Read here: its notification, if there is one, has done its work.
@@ -312,6 +421,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // listeners are being torn down with it.
     final reader = _reader;
     scheduleMicrotask(reader.stop);
+    if (_hidden) unawaited(_privacy.release());
     unawaited(_signals?.cancel());
     session.dispose();
     composer.dispose();
@@ -363,9 +473,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// stream: earlier ones of this chat wait there (the order holds), or
   /// the chat's connection is down.
   bool get _offline =>
-      _pending.isNotEmpty ||
-      session.link == LinkState.reconnecting ||
-      (session.chatId == null && _queue.unreachable && !_queue.isEmpty);
+      !session.temporary &&
+      (_pending.isNotEmpty ||
+          session.link == LinkState.reconnecting ||
+          (session.chatId == null && _queue.unreachable && !_queue.isEmpty));
 
   Future<void> _enqueue(String text, bool followUp) async {
     final files = composer.forQueue();
@@ -423,7 +534,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       case RestoreText(:final text):
         composer.restore(text);
       case ChatGone(:final message):
-        _snack(message);
+        // A temporary chat's end is on the screen itself.
+        if (!session.temporary) _snack(message);
       case ShowEffect(:final effect):
         _effect(effect);
     }
@@ -469,6 +581,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final attachments = await composer.uploads();
     if (!mounted) return;
     // No server for the upload: the message waits, with its files.
+    // Not a temporary chat's: it has no queue, and its files stay off the phone.
+    if (attachments == null && composer.stranded && session.temporary) return _snack(temporaryNotQueued);
     if (attachments == null && composer.stranded) return _enqueue(text, followUp);
     if (attachments == null) return _snack('An attachment did not upload. Retry or remove it.');
     composer.clear();
@@ -483,8 +597,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     session.abort();
   }
 
-  /// Branching needs a chat on a server that can (level 2).
-  bool get _canBranch => session.chatId != null && ref.read(level2Provider);
+  /// Branching needs a chat on a server that can (level 2), and one
+  /// that is kept: a branch of a temporary chat would be a kept chat,
+  /// which the server refuses (409 `temporary`).
+  bool get _canBranch => session.chatId != null && ref.read(level2Provider) && !session.temporary;
+
+  /// Share links are on, for a chat that is kept (a share is a copy
+  /// that is kept: 409 `temporary` otherwise).
+  bool get _canShare => session.chatId != null && ref.read(sharesProvider) && !session.temporary;
 
   /// The last message of the user, for the Up arrow in the empty box.
   Msg? get _lastUser => session.transcript.messages.where((m) => m.role == 'user').lastOrNull;
@@ -494,7 +614,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         subject: session.transcript.name,
         onEdit: _canBranch ? (m) => unawaited(branchAt(context, ref, session, m)) : null,
         onAskAgain: _canBranch ? (m) => unawaited(branchAt(context, ref, session, m, send: true)) : null,
-        onShareLink: session.chatId != null && ref.read(sharesProvider) ? _shareAnswer : null,
+        onShareLink: _canShare ? _shareAnswer : null,
       );
 
   String get _shareTitle => session.transcript.name.isNotEmpty ? session.transcript.name : _bot.name;
@@ -524,6 +644,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   Future<void> _clear() async {
     final chat = session.chatId;
     if (chat == null) return widget.earlier == null ? null : _newChat();
+    if (session.temporary) return _clearTemporary();
     final api = _api, bot = widget.botId;
     final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
@@ -571,6 +692,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     try {
       await _api.setChatThinking(widget.botId, chat, level);
     } on ApiException catch (e) {
+      if (_tempGone(e)) return;
       _snack(e.kind == ApiFailure.busy ? 'The chat is answering. Change the thinking level when it is done.' : e.message);
     }
   }
@@ -598,6 +720,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       await _api.setChatModel(widget.botId, chat, m.id);
       setState(() => session.transcript.model = m.id);
     } on ApiException catch (e) {
+      if (_tempGone(e)) return;
       _snack(e.kind == ApiFailure.busy ? 'The chat is answering. Switch the model when it is done.' : e.message);
     }
   }
@@ -643,27 +766,46 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     ref.watch(botsProvider);
     final bot = _bot;
     final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
-    return Scaffold(
-      key: _scaffold,
-      appBar: _appBar(bot, models),
-      endDrawer: ChatListDrawer(
-          botId: widget.botId,
-          currentChat: session.chatId,
-          onOpen: _openOther,
-          onOpenHit: (chat, entry) => _openOther(chat, entry: entry),
-          onNew: _newChat),
-      body: Column(children: [
-        LinkBanner(session),
-        const QueueBanner(),
-        Expanded(child: _transcript(bot, models)),
+    final ended = session.ended;
+    // A temporary chat that lives is not left by accident: back asks.
+    final asks = session.temporary && ended == null;
+    return PopScope(
+      canPop: !asks,
+      onPopInvokedWithResult: (didPop, _) => didPop ? null : unawaited(_leaveTemporary()),
+      child: Scaffold(
+        key: _scaffold,
+        appBar: _appBar(bot, models),
+        endDrawer: ChatListDrawer(
+            botId: widget.botId,
+            currentChat: session.chatId,
+            onOpen: _openOther,
+            onOpenHit: (chat, entry) => _openOther(chat, entry: entry),
+            onNew: _newChat,
+            onNewTemporary: _newTemporary,
+            onOpenTemporary: _openTemporary),
+        body: Column(children: [
+          if (asks) TempBanner(session: session, onEnd: () => unawaited(_endNow())),
+          // The end of a temporary chat stands where the composer was.
+          if (ended == null) LinkBanner(session),
+          const QueueBanner(),
+          Expanded(child: _transcript(bot, models)),
+          if (ended == null) ..._inputs(bot, models),
+          if (ended != null)
+            TempEnded(message: ended, onNew: _newTemporary, onBack: () => Navigator.of(context).pop()),
+        ]),
+      ),
+    );
+  }
+
+  /// What a chat that lives has under its conversation: the status, the
+  /// composer and what belongs to it.
+  List<Widget> _inputs(Bot bot, List<ModelInfo> models) => [
         StatusLine(session: session, botName: bot.name, onStop: _stop),
         VisionWarning(composer: composer, models: models, modelId: _modelId, onSwitch: _setModel),
         CommandSuggestions(botId: widget.botId, text: composer.text.text, onPick: _pickCommand),
         AttachmentChips(controller: composer, onEstimateCalories: () => _send(command: '/nutrition')),
         _composer(),
-      ]),
-    );
-  }
+      ];
 
   /// The conversation, with this chat's waiting messages at its end.
   Widget _transcript(Bot bot, List<ModelInfo> models) => TranscriptList(
@@ -691,7 +833,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// it was branched from, or which scheduled task made it.
   Widget? _header(Bot bot) {
     if (session.scheduledBy.isNotEmpty && ref.watch(level3Provider)) {
-      return ScheduledLine(name: _scheduleName, onOpen: () => openSchedules(context, bot: bot));
+      // The title kept with the chat, else the task's name as it is now.
+      final name = session.scheduledTitle.isNotEmpty ? session.scheduledTitle : _scheduleName;
+      return ScheduledLine(name: name, onOpen: () => openSchedules(context, bot: bot));
     }
     if (_forkedFrom.isEmpty || _branchName == '') return null;
     return BranchedLine(
@@ -707,7 +851,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       onMic: _speech ? _mic : null,
       listening: _listening,
       keySet: ref.watch(editorKeysProvider),
-      onEditLast: ref.watch(level2Provider) && session.chatId != null && _lastUser != null
+      onEditLast: ref.watch(level2Provider) && _canBranch && _lastUser != null
           ? () => unawaited(branchAt(context, ref, session, _lastUser!))
           : null,
     );
@@ -732,20 +876,16 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // buttons leave the bot's name a few letters: the model and the new
     // chat then move into the menu.
     final narrow = MediaQuery.sizeOf(context).width < narrowChatBar;
+    final temporary = session.temporary;
+    final scheme = Theme.of(context).colorScheme;
     return AppBar(
+      // A temporary chat's bar is one quiet block with its banner, in
+      // the light and the dark theme alike, and names itself.
+      backgroundColor: temporary ? scheme.surfaceContainerHighest : null,
+      surfaceTintColor: temporary ? Colors.transparent : null,
       bottom: context_.isEmpty ? null : ContextLine(context_),
       titleSpacing: 0,
-      title: Row(children: [
-        BotAvatar(bot, radius: 16),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text(bot.name, maxLines: 1, overflow: TextOverflow.ellipsis),
-            Text(name.isNotEmpty ? name : (model?.label ?? _modelId),
-                maxLines: 1, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
-          ]),
-        ),
-      ]),
+      title: _barTitle(bot, name.isNotEmpty ? name : (model?.label ?? _modelId)),
       actions: [
         if (!narrow)
           IconButton(tooltip: 'Model: ${model?.label ?? _modelId}', icon: const Icon(Icons.tune), onPressed: _pickModel),
@@ -759,28 +899,57 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
+  /// The bot's face and name, and under it the chat's name or model; a
+  /// temporary chat has its mark in front of that line.
+  Widget _barTitle(Bot bot, String line) {
+    final small = Theme.of(context).textTheme.bodySmall;
+    return Row(children: [
+      BotAvatar(bot, radius: 16),
+      const SizedBox(width: 10),
+      Expanded(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(bot.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+          Row(children: [
+            if (session.temporary)
+              Padding(
+                padding: const EdgeInsets.only(right: 4),
+                child: Icon(temporaryIcon, size: 14, color: small?.color, semanticLabel: 'Temporary chat'),
+              ),
+            Flexible(child: Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
+          ]),
+        ]),
+      ),
+    ]);
+  }
+
   /// The chat's menu; with [narrow] also what the bar has no room for.
   Widget _menu(Bot bot, {required bool narrow, required String model}) => PopupMenuButton<String>(
         tooltip: 'More',
         onSelected: (v) => switch (v) {
           'model' => unawaited(_pickModel()),
           'new' => _newChat(),
+          'temporary' => _newTemporary(),
           'memory' => openMemory(context, bot),
           'clear' => unawaited(_clear()),
           'thinking' => unawaited(_pickThinking()),
-          'export' => unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!)),
+          'export' =>
+            unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!, onError: _tempGone)),
           'share' => _shareChat(),
           'schedules' => openSchedules(context, bot: bot),
           _ => openBotEditor(context, bot: bot),
         },
         itemBuilder: (_) => [
           if (narrow) const PopupMenuItem(value: 'new', child: Text('New chat')),
+          // Only where the server knows them (level 4).
+          // Disabled, with the server's reason, while it makes none.
+          if (ref.read(level4Provider))
+            PopupMenuItem(value: 'temporary', enabled: ref.read(temporaryProvider), child: const NewTemporaryLabel()),
           if (narrow) PopupMenuItem(value: 'model', child: Text('Model: $model')),
           PopupMenuItem(value: 'clear', enabled: session.chatId != null, child: const Text('Clear conversation')),
           const PopupMenuItem(value: 'thinking', child: Text('Thinking level')),
           if (session.chatId != null && ref.read(level2Provider))
             const PopupMenuItem(value: 'export', child: Text('Export as Markdown')),
-          if (session.chatId != null && ref.read(sharesProvider))
+          if (_canShare)
             const PopupMenuItem(value: 'share', child: Text('Share chat as link…')),
           const PopupMenuItem(value: 'memory', child: Text('Memory')),
           if (ref.read(level3Provider)) const PopupMenuItem(value: 'schedules', child: Text('Scheduled tasks')),

@@ -52,6 +52,10 @@ useradd --no-create-home --uid 1001 --shell /sbin/nologin assistantsd
 chmod 0750 /home/agent
 # Mount points with their owners; a fresh volume takes them over.
 install -d -o agent -g agent /run/assistants
+# The scratch of the temporary chats: the pod mounts a memory-only
+# volume here. Without one the server makes no temporary chats (this
+# directory is on a disk, and it checks).
+install -d -o agent -g agent -m 0750 /run/assistants-temp
 install -d -o assistantsd -g assistantsd /config
 EOS
 

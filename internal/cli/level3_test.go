@@ -74,7 +74,7 @@ func newLevel3Server(t *testing.T) *level3Server {
 		b := body("create", r)
 		if rule, _ := b["rule"].(map[string]any); rule["kind"] == "once" && strings.HasPrefix(rule["at"].(string), "2020") {
 			w.WriteHeader(400)
-			io.WriteString(w, `{"error":"that time is already past: pick a later one","code":"bad_request"}`)
+			io.WriteString(w, `{"error":"That time is already past: pick a later one.","code":"bad_request"}`)
 			return
 		}
 		w.WriteHeader(201)
@@ -209,7 +209,7 @@ func TestSchedulesAddConvertsTheRule(t *testing.T) {
 		}
 	}
 	// What only the server can know is its sentence, as it is.
-	if _, errOut, code := run("schedules", "add", "Ada", "--rule", "once 2020-01-01 10:00", "late"); code != exitError || !strings.Contains(errOut, "that time is already past: pick a later one") {
+	if _, errOut, code := run("schedules", "add", "Ada", "--rule", "once 2020-01-01 10:00", "late"); code != exitError || !strings.Contains(errOut, "That time is already past: pick a later one.") {
 		t.Errorf("past: %q (%d)", errOut, code)
 	}
 }

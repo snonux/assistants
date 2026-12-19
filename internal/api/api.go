@@ -38,11 +38,14 @@ type Server struct {
 	Sessions *sessions.Store
 	Chats    *chats.Manager
 	Uploads  *uploads.Store
-	Home     Home
-	HomeRoot *os.Root              // the agent's home, read-only
-	Config   string                // the config volume
-	Usage    func() llmproxy.Usage // today's LLM usage
-	Limits   llmproxy.Limits       // the daily caps
+	// TempUploads keeps the files of temporary chats; nil when the
+	// server has no scratch for them.
+	TempUploads *uploads.Scratch
+	Home        Home
+	HomeRoot    *os.Root              // the agent's home, read-only
+	Config      string                // the config volume
+	Usage       func() llmproxy.Usage // today's LLM usage
+	Limits      llmproxy.Limits       // the daily caps
 	// Providers says which LLM providers have a key: "ollama", "openrouter".
 	Providers map[string]bool
 	// Ready reports that the runner answers and the starter bot exists.
@@ -79,6 +82,7 @@ func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	s.botRoutes(api)
 	s.chatRoutes(api)
+	s.tempRoutes(api)
 	s.resourceRoutes(api)
 	s.scheduleRoutes(api)
 	s.avatarGenRoutes(api)
@@ -156,7 +160,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	if s.Schedules != nil {
 		zone = s.Schedules.Location().String()
 	}
-	writeJSON(w, map[string]any{
+	answer := map[string]any{
 		"name": "assistants", "api": version.API, "version": version.Version,
 		"usage": s.Usage(),
 		"limits": map[string]any{"requests": s.Limits.Requests, "tokens": s.Limits.Tokens, "cost_usd": s.Limits.CostUSD,
@@ -170,7 +174,15 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 		"providers": s.Providers,
 		"ready":     s.Ready == nil || s.Ready(),
 		"shares":    s.Shares != nil,
-	})
+		// Whether a temporary chat can be made right now.
+		"temporary": s.Chats.TempOff() == "",
+	}
+	if reason := s.Chats.TempOff(); reason != "" {
+		// Why not, in the sentence a create would be refused with: a
+		// client shows it on its disabled entry without asking.
+		answer["temporary_reason"] = reason
+	}
+	writeJSON(w, answer)
 }
 
 func writeJSON(w http.ResponseWriter, v any) {
@@ -192,13 +204,16 @@ func created201(w http.ResponseWriter, v any) {
 
 // fail answers with an error: {"error": text for a person, "code": a
 // stable word for a program}. Not-found errors of the stores map to
-// 404, a busy chat to 409; the status given is for everything else.
+// 404, a busy chat to 409, what is too large to 413; the status given
+// is for everything else.
 func fail(w http.ResponseWriter, status int, err error) {
 	switch errorCode(err, "") {
-	case "not_found":
+	case "not_found", temporaryEnded:
 		status = http.StatusNotFound
 	case "busy":
 		status = http.StatusConflict
+	case "too_large":
+		status = http.StatusRequestEntityTooLarge
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
@@ -209,6 +224,10 @@ func fail(w http.ResponseWriter, status int, err error) {
 // for the cases they know: not_found, busy, stopped, spawn_failed.
 func errorCode(err error, fallback string) string {
 	switch {
+	case errors.Is(err, chats.ErrTempEnded):
+		// Before not_found, which it also is: a client that comes back
+		// to the id shows the end, not "this chat no longer exists".
+		return temporaryEnded
 	case errors.Is(err, bots.ErrNotFound), errors.Is(err, sessions.ErrNotFound), errors.Is(err, fs.ErrNotExist):
 		return "not_found"
 	case chats.ErrBusy(err):
@@ -217,7 +236,7 @@ func errorCode(err error, fallback string) string {
 		return "stopped"
 	case errors.Is(err, runner.ErrUnreachable):
 		return "spawn_failed"
-	case errors.Is(err, uploads.ErrTooLarge), errors.Is(err, shares.ErrTooLarge):
+	case errors.Is(err, uploads.ErrTooLarge), errors.Is(err, shares.ErrTooLarge), errors.Is(err, uploads.ErrScratchFull):
 		return "too_large"
 	}
 	return fallback
@@ -243,7 +262,12 @@ func statusCode(status int) string {
 // are for logs.
 func userMessage(err error) string {
 	switch errorCode(err, "") {
+	case temporaryEnded:
+		return temporaryEndedText
 	case "not_found":
+		if errors.Is(err, errNoTempChat) {
+			return temporaryEndedText
+		}
 		return "Not found. It may have been deleted."
 	case "spawn_failed":
 		return "The assistant could not be started. Try again in a moment."

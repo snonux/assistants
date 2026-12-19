@@ -53,7 +53,7 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, err)
 		return
 	}
-	up, err := s.Uploads.Save(header.Filename, data)
+	up, err := s.saveUpload(r.URL.Query().Get("chat"), header.Filename, data)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return
@@ -65,13 +65,17 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 // other file as a download. Uploads never change, so clients may keep
 // them.
 func (s *Server) getUpload(w http.ResponseWriter, r *http.Request) {
-	up, data, err := s.Uploads.Open(r.PathValue("id"))
+	up, data, temporary, err := s.openUpload(r.PathValue("id"))
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
 	h := w.Header()
 	h.Set("Cache-Control", "private, max-age=31536000, immutable")
+	if temporary {
+		// A file of a temporary chat must not outlive it in a cache.
+		h.Set("Cache-Control", "no-store")
+	}
 	h.Set("Content-Type", "application/octet-stream")
 	if up.Kind == "image" {
 		h.Set("Content-Type", up.Mime) // one of four image types, by content

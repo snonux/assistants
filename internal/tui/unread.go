@@ -17,8 +17,10 @@ type readMsg struct{ err error }
 // markRead tells the server that the open chat has been seen up to
 // now, and clears the dot here without waiting for the next list.
 func (m *Model) markRead() tea.Cmd {
-	if !m.info.Supports(2) || m.chatID == "" {
-		return nil // an older server has no marks: nothing to say, and no error to show
+	if !m.info.Supports(2) || m.chatID == "" || m.temp != nil {
+		// An older server has no marks: nothing to say, and no error to
+		// show. A temporary chat is never unread.
+		return nil
 	}
 	bot, chat, be := m.botID, m.chatID, m.be
 	for i := range m.chats[bot] {

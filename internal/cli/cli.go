@@ -26,6 +26,9 @@ const usage = `assistants: talk to your bots from the terminal
       --quiet       no progress or chat id on stderr
       --timeout 2m  stop the run after this long
       --speak       read the answer aloud when it is complete (speak_command)
+      --temp        ask in a temporary chat: not saved on the server (still
+                    sent to the model provider) and deleted afterwards,
+                    also on an error or Ctrl-C; not together with -c
       Piped text alone is the prompt; next to a prompt it is attached as
       stdin.txt:  git diff | assistants ask "explain this"
       Exit codes: 0 ok, 1 failed, 2 usage, 3 auth, 4 server unreachable,

@@ -178,3 +178,46 @@ func TestSearchOffsetsSurviveLowering(t *testing.T) {
 		t.Errorf("hit: %v %q", ok, hit.Snippet)
 	}
 }
+
+// The scratch of the temporary chats: a chat is found by its id in a
+// directory of its own, and is never listed or searched.
+func TestScratchStoreFindsAndNeverLists(t *testing.T) {
+	dir := t.TempDir()
+	sdir := filepath.Join(dir, chat, "session")
+	if err := os.MkdirAll(sdir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile("testdata/session.jsonl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(sdir, "2026-12-18T18-24-10-313Z_"+chat+".jsonl"), data, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	s := NewScratchStore(root)
+	sess, err := s.Read(bot, chat)
+	if err != nil || sess.ID != chat || len(sess.Entries) == 0 {
+		t.Fatalf("read: %v %+v", err, sess)
+	}
+	if list, err := s.List(bot); err != nil || len(list) != 0 {
+		t.Errorf("list: %v %v", list, err)
+	}
+	if hits, err := s.Search(bot, "e", 10); err != nil || len(hits) != 0 {
+		t.Errorf("search: %v %v", hits, err)
+	}
+	if len(s.cache) != 0 {
+		t.Errorf("the scratch store kept %d chats in memory", len(s.cache))
+	}
+	if _, err := s.Read(bot, "99999999-9999-4999-8999-999999999999"); err != ErrNotFound {
+		t.Errorf("another chat: %v", err)
+	}
+	// The home's layout means nothing here.
+	if _, err := NewStore(root).Read(bot, chat); err != ErrNotFound {
+		t.Errorf("an ordinary store read the scratch: %v", err)
+	}
+}

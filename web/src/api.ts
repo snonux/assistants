@@ -46,6 +46,10 @@ export interface ChatInfo {
 	forked_from?: string; // the chat this one was branched from; it may be gone
 	// API level 3:
 	scheduled_by?: string; // the schedule whose run made this chat; it may be gone
+	scheduled_title?: string; // that schedule's title, while it exists
+	// API level 4: a chat that is not kept (see temp.ts).
+	temporary?: boolean;
+	expires?: string; // only with temporary: when it ends unless something is said before
 }
 
 // When a schedule runs (see "Schedules" in docs/API.md). Only the
@@ -262,6 +266,22 @@ export interface Info {
 	// the day's it has made (limit 0: no cap).
 	images?: { enabled: boolean; model?: string; used: number; limit: number };
 	timezone?: string; // the zone the clock times of schedules are meant in
+	// API level 4: whether a temporary chat can be made right now, and
+	// while not, the sentence a create would be refused with.
+	temporary?: boolean;
+	temporary_reason?: string;
+}
+
+// An open temporary chat as GET /api/temporary lists it: nothing of
+// what was said in it.
+export interface TempChat {
+	bot: string;
+	bot_name: string;
+	id: string;
+	name: string;
+	created: string;
+	expires: string;
+	running: boolean;
 }
 
 // The preferences the server keeps, so that they are the same in every
@@ -374,6 +394,13 @@ export const api = {
 	chats: async (bot: string) => (await request<{ chats: ChatInfo[] }>("GET", `/api/bots/${bot}/chats`)).chats,
 	chat: (bot: string, chat: string) => request<ChatInfo>("GET", `/api/bots/${bot}/chats/${chat}`),
 	createChat: (bot: string) => request<ChatInfo>("POST", `/api/bots/${bot}/chats`),
+	// API level 4: a chat that is not kept, made on the server at once
+	// (403 temporary_off, 429 temporary_limit: the error is a sentence).
+	createTemporary: (bot: string) => request<ChatInfo>("POST", `/api/bots/${bot}/chats`, { temporary: true }),
+	// The open temporary chats of all bots, and ending all of them: the
+	// way back to one whose id a page lost (see templist.ts).
+	temporaryChats: () => request<{ chats: TempChat[]; limit: number }>("GET", "/api/temporary"),
+	endTemporaryChats: () => request<{ ok: boolean; ended: number }>("DELETE", "/api/temporary"),
 	renameChat: (bot: string, chat: string, name: string) => request<void>("PATCH", `/api/bots/${bot}/chats/${chat}`, { name }),
 	deleteChat: (bot: string, chat: string) => request<void>("DELETE", `/api/bots/${bot}/chats/${chat}`),
 	setModel: (bot: string, chat: string, model: string) => request<void>("PUT", `/api/bots/${bot}/chats/${chat}/model`, { model }),
@@ -412,10 +439,13 @@ export const api = {
 	settings: () => request<Settings>("GET", "/api/settings"),
 	// Only the fields sent are changed; the answer is all of them.
 	putSettings: (fields: Partial<Settings>) => request<Settings>("PUT", "/api/settings", fields),
-	upload: (file: File) => {
+	// chat: the temporary chat the file is for (level 4). It is then
+	// kept with that chat and removed with it; an ordinary chat's file
+	// is sent without it.
+	upload: (file: File, chat = "") => {
 		const form = new FormData();
 		form.append("file", file, file.name || "pasted.png");
-		return request<Upload>("POST", "/api/uploads", undefined, form);
+		return request<Upload>("POST", `/api/uploads${chat ? `?chat=${enc(chat)}` : ""}`, undefined, form);
 	},
 	files: (path: string) => request<{ path: string; entries: FileEntry[] }>("GET", `/api/files?path=${enc(path)}`),
 	fileURL: (path: string) => `/api/files?path=${enc(path)}`,

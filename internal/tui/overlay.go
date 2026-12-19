@@ -133,6 +133,15 @@ func (m *Model) switcherKey(msg tea.KeyMsg) tea.Cmd {
 			return m.openChat(e.bot, chat)
 		}
 		return nil
+	case "ctrl+t":
+		// A new temporary chat with the bot of the chosen row.
+		bot := m.botID
+		if m.switcher.sel < len(list) {
+			bot = list[m.switcher.sel].bot
+		}
+		m.mode = modeChat
+		m.layout()
+		return m.tempCommand(bot)
 	case "ctrl+r", "ctrl+d":
 		if m.switcher.sel < len(list) {
 			cmd, _ := m.switcherAdmin(msg.String(), list[m.switcher.sel])
@@ -166,7 +175,11 @@ func (m *Model) switcherLines() []string {
 	if len(list) == 0 {
 		lines = append(lines, m.st.dim.Render("  nothing matches"))
 	}
-	return append(lines, m.st.dim.Render(truncate("Enter opens · on a chat: Ctrl-R renames, Ctrl-D deletes · Esc", m.mainWidth())))
+	// Wrapped, not cut: on 80 columns the end of the row was lost.
+	for _, row := range wrapHanging("Enter opens · Ctrl-T new temporary chat · on a chat: Ctrl-R renames, Ctrl-D deletes · Esc", max(20, m.mainWidth()-1)) {
+		lines = append(lines, m.st.dim.Render(row))
+	}
+	return lines
 }
 
 // ---- Ctrl-R: search in the bot's chats ----
@@ -430,6 +443,9 @@ var helpLines = []string{
 	"  when: daily 07:30 · weekdays mon,wed 07:30 · every 6 hours · once 2026-12-24 18:00, in the server's time zone",
 	"/export [--tools] [path]: the chat as Markdown · /share [chat] [--days N] [--photos]: a public link to the last answer and its question, or the whole chat · /shares lists and revokes",
 	"• in the lists: an answer you have not seen",
+	"/temp (in Ctrl-K: Ctrl-T): a temporary chat, not saved on this server (still sent to the model provider), in no list here or anywhere, not in this client's saved state; it ends with /end, after an hour in which nothing is said, or when you quit",
+	"  /temp list: the temporary chats that are open on the server, also those of another device or of a client that died (Enter opens, d ends one, D all) · /temp end-all ends them all",
+	"  in it: /export works, /clear ends it and opens another (no undo); no /share, no editing in a branch (↑, /edit, e); files are attached for it alone",
 	"Alt-M or /model: pick a model · /model <id> · /thinking <off|minimal|low|medium|high> (or /effort)",
 	"/bot edit this bot (there: Pictures on/off, Generate picture: a profile picture from a prompt) · /bot new <name> | duplicate | delete | avatar <picture>",
 	"/skills · /prompts · /files [path] · /usage (requests, tokens, cost, pictures)",
@@ -489,7 +505,7 @@ func wrapHanging(line string, width int) []string {
 // helpRoom is how many rows of help fit above the composer while the
 // transcript keeps its minimum of three.
 func (m *Model) helpRoom() int {
-	return max(3, m.height-m.ta.Height()-2-3-1)
+	return max(3, m.height-m.ta.Height()-2-3-1-m.bannerRows)
 }
 
 // helpKey scrolls a help that does not fit; any other key closes it.

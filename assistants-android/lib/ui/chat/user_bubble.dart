@@ -20,6 +20,7 @@ class UserBubble extends StatelessWidget {
     this.state,
     this.error = '',
     this.onRetry,
+    this.onDelete,
     this.onLongPress,
     this.localFiles = const [],
     this.footer,
@@ -30,6 +31,10 @@ class UserBubble extends StatelessWidget {
   final SendState? state;
   final String error;
   final VoidCallback? onRetry;
+
+  /// "Delete" beside Retry under a message that failed: for one that
+  /// has no queue to go to (a temporary chat's).
+  final VoidCallback? onDelete;
   final VoidCallback? onLongPress;
 
   /// The names of files that are still on the phone (a message that
@@ -69,7 +74,7 @@ class UserBubble extends StatelessWidget {
               ]),
             ),
           ),
-          if (state != null) _StateLine(state: state!, error: error, onRetry: onRetry),
+          if (state != null) _StateLine(state: state!, error: error, onRetry: onRetry, onDelete: onDelete),
           ?footer,
         ]),
       ),
@@ -78,10 +83,11 @@ class UserBubble extends StatelessWidget {
 }
 
 class _StateLine extends StatelessWidget {
-  const _StateLine({required this.state, required this.error, this.onRetry});
+  const _StateLine({required this.state, required this.error, this.onRetry, this.onDelete});
   final SendState state;
   final String error;
   final VoidCallback? onRetry;
+  final VoidCallback? onDelete;
 
   @override
   Widget build(BuildContext context) {
@@ -97,6 +103,7 @@ class _StateLine extends StatelessWidget {
         return Row(mainAxisSize: MainAxisSize.min, children: [
           Flexible(child: Text('Not sent: $error', style: style?.copyWith(color: Theme.of(context).colorScheme.error))),
           TextButton(onPressed: onRetry, child: const Text('Retry')),
+          if (onDelete != null) TextButton(onPressed: onDelete, child: const Text('Delete')),
         ]);
     }
   }

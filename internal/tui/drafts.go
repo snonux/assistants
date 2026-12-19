@@ -33,6 +33,13 @@ func (m *Model) saveDraftNow() {
 // swapDraft is called when another chat opens: the text of the chat
 // that is left was saved by the caller; this loads the new chat's.
 func (m *Model) swapDraft(botID, chatID string) {
+	if m.temp != nil {
+		// A temporary chat's text is kept in memory only: without a key
+		// nothing here writes it.
+		m.draftKey, m.draftSaved = "", ""
+		m.setComposer(m.temp.draft)
+		return
+	}
 	m.draftKey = draftKeyOf(botID, chatID)
 	if m.opts.LoadDraft == nil {
 		return

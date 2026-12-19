@@ -41,10 +41,10 @@ void main() {
       await tapAndWait(tester, find.text('Test'));
       expect(find.textContaining('Wrong password, or too many wrong tries'), findsOneWidget);
 
-      app.fake.info['api'] = 4;
+      app.fake.info['api'] = 5;
       await fillSetup(tester, user: 'me', password: 'pw');
       await tapAndWait(tester, find.text('Test'));
-      expect(find.textContaining('The server is newer (API level 4'), findsOneWidget);
+      expect(find.textContaining('The server is newer (API level 5'), findsOneWidget);
 
       // The proxy's basic auth and the token travel in separate headers.
       final headers = fake.requests.last.$3;

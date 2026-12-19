@@ -18,6 +18,8 @@ class ServerInfo {
     this.shares = false,
     this.images = const ImageBudget(),
     this.timezone = '',
+    this.temporary = false,
+    this.temporaryReason = '',
   });
 
   final String name;
@@ -51,6 +53,19 @@ class ServerInfo {
   /// The IANA name of the zone the clock times of schedules are meant
   /// in (level 3); empty from an older server.
   final String timezone;
+
+  /// A temporary chat can be made right now (level 4). False from an
+  /// older server, and while the server makes none: a create then
+  /// answers why, in a sentence.
+  final bool temporary;
+
+  /// Why none can be made right now (`temporary_reason`): the sentence
+  /// a create would be refused with. Empty while one can be made, and
+  /// from a server that does not say.
+  final String temporaryReason;
+
+  /// The server has what API level 4 added: temporary chats.
+  bool get level4 => api >= 4;
 
   /// The server has what API level 3 added: scheduled tasks, generated
   /// pictures, /deepresearch and the files a bot wrote.
@@ -88,6 +103,8 @@ class ServerInfo {
       shares: flag(j, 'shares'),
       images: ImageBudget.fromJson(obj(j, 'images')),
       timezone: str(j, 'timezone'),
+      temporary: flag(j, 'temporary'),
+      temporaryReason: str(j, 'temporary_reason'),
     );
   }
 }

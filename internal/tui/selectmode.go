@@ -186,6 +186,12 @@ func (m *Model) selectLines() []string {
 		if u.what == "your message" {
 			keys = "  e edit in a branch ·" + keys[1:]
 		}
+		if m.temp != nil {
+			// No branch and no share of a chat that is not kept: the
+			// keys are not offered (pressed anyway, they say why). r
+			// asks the last question again, which needs no branch.
+			keys = "  r ask the last question again · v read aloud"
+		}
 		lines = append(lines, m.st.dim.Render(truncate(keys, m.mainWidth())))
 	}
 	preview := strings.Split(strings.TrimSpace(u.text), "\n")

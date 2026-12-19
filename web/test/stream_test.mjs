@@ -44,11 +44,12 @@ const answerEntry = (text) => ({ id: "a1", type: "message", timestamp: "", messa
 const shape = (s) => s.transcript.items.map((i) => `${i.role}:${i.text || i.parts.map((p) => p.text).join("")}${i.state ? `:${i.state}` : ""}`);
 
 // start opens a stream and returns it with what it told its view.
-function start() {
+// temporary: the page knows the chat to be a temporary one.
+function start(temporary = false) {
 	FakeSocket.all = [];
 	timers = [];
 	chatStatus = 200;
-	const seen = { gone: [], restored: [], phases: [], notes: [] };
+	const seen = { gone: [], restored: [], phases: [], notes: [], ended: [], expires: [] };
 	const noop = () => {};
 	const stream = new ChatStream("b", "c", {
 		changed: noop, runState: noop, connection: noop, info: noop, modelSet: noop, renamed: noop, dialog: noop, dialogClosed: noop, status: noop, settled: noop,
@@ -56,7 +57,9 @@ function start() {
 		restore: (text) => seen.restored.push(text),
 		notify: (text) => seen.notes.push(text),
 		gone: (message) => seen.gone.push(message ?? ""),
-	});
+		ended: (message) => seen.ended.push(message),
+		expires: (when) => seen.expires.push(when),
+	}, temporary);
 	return { stream, seen, socket: () => FakeSocket.all[FakeSocket.all.length - 1] };
 }
 
@@ -245,4 +248,60 @@ test("thinking_changed becomes a note and tells the view the level", () => {
 	assert.deepEqual(levels, ["low"]);
 	assert.deepEqual(shape(s.stream), ["note:Thinking: low"]);
 	assert.equal(s.stream.transcript.thinking, "low");
+});
+
+// --- temporary chats (API level 4) ---
+
+test("a temporary chat's stream reports the moved end and, once it ended, does not reconnect", () => {
+	for (const [reason, message] of [["expired", "This temporary chat has ended: nothing was said in it for 60 minutes."],
+		["lost", "This temporary chat has ended: its scratch space was lost."], ["deleted", "This temporary chat has ended."]]) {
+		const s = start();
+		s.socket().open();
+		s.socket().deliver(history({ chat: { id: "c", name: "", temporary: true, expires: "2026-12-19T11:00:00Z" } }));
+		s.socket().deliver({ seq: 1, event: { type: "expires", expires: "2026-12-19T11:42:07Z" } });
+		assert.deepEqual(s.seen.expires, ["2026-12-19T11:42:07Z"]);
+		s.socket().deliver({ type: "closed", reason, message });
+		assert.deepEqual(s.seen.ended, [message]);
+		assert.deepEqual(s.seen.gone, [], "not the notice of a chat that was deleted");
+		s.socket().close(); // the server hangs up after the notice
+		runTimers();
+		assert.equal(FakeSocket.all.length, 1, `no reconnect after ${reason}`);
+	}
+});
+
+test("an ordinary chat that was deleted is gone, not ended; lagging reconnects", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history());
+	s.socket().deliver({ type: "closed", reason: "lagging" });
+	assert.deepEqual([s.seen.gone, s.seen.ended], [[], []]);
+	const ws = reconnect(s);
+	ws.deliver(history());
+	ws.deliver({ type: "closed", reason: "deleted" });
+	assert.deepEqual([s.seen.gone, s.seen.ended], [[""], []]);
+});
+
+test("a 404 on a temporary chat is its end, in the server's words", async () => {
+	// The page made it, so it is known to be one before any opening.
+	const s = start(true);
+	chatStatus = 404;
+	s.socket().close();
+	await tick();
+	await tick();
+	assert.deepEqual([s.seen.ended, s.seen.gone], [["no such chat"], []]);
+	runTimers();
+	assert.equal(FakeSocket.all.length, 1, "no further attempt");
+});
+
+test("a chat that said it is temporary in its opening ends with a 404 as well", async () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history({ chat: { id: "c", name: "", temporary: true } }));
+	s.socket().close(); // the server restarted: the chat went with it
+	runTimers();
+	chatStatus = 404;
+	s.socket().close(); // the next handshake is refused
+	await tick();
+	await tick();
+	assert.deepEqual([s.seen.ended, s.seen.gone], [["no such chat"], []]);
 });

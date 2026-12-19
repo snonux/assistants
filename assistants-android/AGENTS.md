@@ -4,9 +4,10 @@ Flutter client for the assistants server in the repository root; same
 stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
 
 - `../docs/API.md` is the contract. Change the app and the server
-  together, and keep the doc in step. The app speaks API level 3
+  together, and keep the doc in step. The app speaks API level 4
   (`appApiLevel` in `lib/net/endpoint.dart`); what an older server
-  lacks is hidden behind `level2Provider`, `level3Provider` and the
+  lacks is hidden behind `level2Provider`, `level3Provider`,
+  `level4Provider` and the
   feature's own flag (`info.shares`, `picturesProvider` for
   `info.images.enabled`).
 - An answer's SVG is untrusted: it goes through `inspectSvg` and
@@ -20,6 +21,19 @@ stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
   the WorkManager isolate runs it. A message that is "Sending…" is held
   in the queue as `PendingState.sending`, out of every view, and
   becomes a queued one only by `adopt`.
+- A temporary chat (level 4; `ChatSession.temporary`,
+  `lib/chat/temporary.dart`, `lib/ui/chat/temporary.dart`) leaves
+  nothing on the phone: its id lives in `tempChatsProvider` (memory)
+  only, never in the preferences, the queue or a notification; no
+  draft, no `hold`/`add` to the offline queue (the session fails its
+  messages in place, `_failUnsent`), no read mark. Uploads carry
+  `?chat=`. `closed` or any 404 is its end (`ChatSession.end`): no
+  reconnect; a 404 with the code `temporary_ended` is the end also of
+  a chat the app did not know to be temporary. The list of the open
+  ones (`GET /api/temporary`, `lib/ui/chat/temporary_sheet.dart`) is
+  asked for when the drawer or the sheet opens and held by that widget
+  alone: never polled, never stored. Check a change there against
+  `test/temporary_widget_test.dart` ("leaves nothing on the phone").
 - Notifications (`lib/notify/`, no widgets either): one periodic job
   for the queue and the check (`jobInterval`); never ask for
   `POST_NOTIFICATIONS` at start, only when the setting is switched on;

@@ -55,6 +55,10 @@ type Store struct {
 	root      *os.Root // the home, read-only here
 	home      Home
 	agentHome string // the home's path as the bot sees it
+	// prefix is where the files are below root when root is not what
+	// home writes into: the scratch volume, whose writer works inside
+	// one chat's directory (see Scratch). Empty for the home.
+	prefix string
 }
 
 // MaxInline bounds the images of one message. They travel inline, as
@@ -135,7 +139,7 @@ func (s *Store) Save(name string, data []byte) (*Upload, error) {
 		// the file and tools of its own to try.
 		ok := s.home.Convert(file, file+textSuffix) == nil
 		if ok {
-			st, err := s.root.Stat(file + textSuffix)
+			st, err := s.root.Stat(path.Join(s.prefix, file+textSuffix))
 			ok = err == nil && st.Size() > 0
 		}
 		up.Extracted = &ok
@@ -148,7 +152,7 @@ func (s *Store) find(id string) (string, bool, error) {
 	if !idRE.MatchString(id) {
 		return "", false, fmt.Errorf("bad attachment id %q", id)
 	}
-	entries, err := fs.ReadDir(s.root.FS(), path.Join("uploads", id))
+	entries, err := fs.ReadDir(s.root.FS(), path.Join(s.prefix, "uploads", id))
 	if err != nil {
 		return "", false, fmt.Errorf("attachment %s not found", id)
 	}
@@ -224,7 +228,7 @@ func (s *Store) Attach(text string, ids []string, vision bool) (string, []pirpc.
 }
 
 func (s *Store) read(rel string) ([]byte, error) {
-	f, _, err := safefile.Open(s.root, rel)
+	f, _, err := safefile.Open(s.root, path.Join(s.prefix, rel))
 	if err != nil {
 		return nil, err
 	}

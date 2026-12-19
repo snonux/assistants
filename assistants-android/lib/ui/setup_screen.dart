@@ -10,6 +10,7 @@ import '../net/server_check.dart';
 import '../platform/tts.dart';
 import '../state/providers.dart';
 import '../storage/store.dart';
+import 'chat/temporary.dart';
 import 'notify_setting.dart';
 import 'queue_banner.dart';
 import 'schedules_screen.dart';
@@ -167,6 +168,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             if (!widget.firstRun) const EditorKeysSetting(),
             if (!widget.firstRun) const ReadAloudSetting(),
             if (!widget.firstRun) const NotifySetting(),
+            if (!widget.firstRun) const TemporarySetting(),
             if (!widget.firstRun) const BackgroundRetrySetting(),
             if (!widget.firstRun) const ScheduledTasksEntry(),
             if (!widget.firstRun) const SharedLinksEntry(),

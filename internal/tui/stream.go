@@ -15,7 +15,7 @@ func (m *Model) onRecord(msg recMsg) tea.Cmd {
 		return nil
 	}
 	if msg.rec != nil && msg.rec.Type == "closed" {
-		return m.onClosed(msg.rec.Reason)
+		return m.onClosed(msg.rec)
 	}
 	if msg.err != nil {
 		return m.connLost(msg.err)
@@ -29,8 +29,18 @@ func (m *Model) onRecord(msg recMsg) tea.Cmd {
 }
 
 // onClosed handles the server ending the stream: a deleted chat is
-// final, a lagging client reconnects at once and resumes.
-func (m *Model) onClosed(reason string) tea.Cmd {
+// final, and so is a temporary chat that ended (deleted, expired,
+// lost: its message is shown and nothing reconnects); a lagging client
+// reconnects at once and resumes.
+func (m *Model) onClosed(rec *client.Record) tea.Cmd {
+	reason := rec.Reason
+	if m.temp != nil && reason != "lagging" {
+		if m.deleting != "" && m.deleting == m.chatID {
+			m.closeConn() // this client's own /end or /clear: the request goes on
+			return nil
+		}
+		return m.tempEnded(rec.Message)
+	}
 	if reason == "deleted" {
 		if m.deleting != "" && m.deleting == m.chatID {
 			// This client's own /clear or Ctrl-D: the server closes the
@@ -85,6 +95,7 @@ func (m *Model) opened(rec *client.Record) {
 		// after a restart too, as the web UI's head does.
 		m.thinking = rec.Chat.Thinking
 	}
+	m.adoptTemp(rec.Chat)
 }
 
 // onHistory replaces the transcript: a fresh open, or a reconnect to a
@@ -105,7 +116,7 @@ func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	if rec.Chat.ForkedFrom != "" {
 		m.forkedFrom = rec.Chat.ForkedFrom
 	}
-	m.scheduledBy = rec.Chat.ScheduledBy
+	m.scheduledBy, m.scheduledTitle = rec.Chat.ScheduledBy, client.Printable(rec.Chat.ScheduledTitle)
 	note := m.setScheduleNote() // under the branch note, should a chat ever have both
 	m.setBranchNote()
 	var seen tea.Cmd
@@ -220,6 +231,10 @@ func (m *Model) onEvent(ev Event) tea.Cmd {
 		cmds = append(cmds, m.loadChats(m.botID), m.loadBots(false), m.markRead())
 	case "model_changed":
 		m.chatModel = ev.Model // the status line shows it; the conversation gets no line for it
+	case "expires":
+		if m.temp != nil && ev.Expires != nil {
+			m.temp.expires = *ev.Expires // the banner counts down to it
+		}
 	case "thinking_changed":
 		m.thinking = ev.Thinking // the transcript adds the quiet note
 	case "message_update", "tool_execution_start", "tool_execution_end", "compaction_start", "compaction_end", "auto_retry_start", "auto_retry_end":

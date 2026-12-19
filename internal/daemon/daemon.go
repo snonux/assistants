@@ -75,19 +75,21 @@ func Run() error {
 	if err != nil {
 		return err
 	}
-	srv, manager, err := newAPI(token, home, config, proxy, limits)
+	rc := &runner.Client{Socket: env("ASSISTANTS_RUNNER_SOCKET", "/run/assistants/runner.sock")}
+	srv, manager, err := newAPI(token, home, config, proxy, limits, rc)
 	if err != nil {
 		return err
 	}
+	newTemp(srv, manager, rc)
 	if srv.Schedules, err = newScheduler(config, srv, proxy); err != nil {
 		return err
 	}
-	return serve(srv, manager, proxy, proxyListen)
+	return serve(srv, manager, proxy, proxyListen, rc)
 }
 
 // serve runs the two listeners and the background work until a signal
 // or a listener's error, then lets the chats finish.
-func serve(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, proxyListen string) error {
+func serve(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, proxyListen string, rc *runner.Client) error {
 	// Set once the runner answers and the starter bot exists; clients
 	// show "setting up" until then.
 	ready := &atomic.Bool{}
@@ -101,14 +103,7 @@ func serve(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, proxy
 	go func() { errc <- apiSrv.ListenAndServe() }()
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
-	go func() {
-		seed(srv.Bots, starterModel(srv.Providers), ready)
-		// Only now: a run needs the runner, and one that is due at the
-		// very start must not fail because the other container is
-		// still coming up.
-		srv.Schedules.Start(ctx, scheduleInterval)
-	}()
-	go sweep(manager, srv.Shares)
+	background(ctx, srv, manager, rc, ready)
 	log.Printf("assistantsd: API on %s, LLM proxy on %s", apiSrv.Addr, proxySrv.Addr)
 	if model := proxy.Images().Model; model != "" {
 		log.Printf("assistantsd: pictures are made with %s", model)
@@ -124,10 +119,34 @@ func serve(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, proxy
 	// pi processes get their stdin closed, which is how pi is asked to
 	// finish writing its session file.
 	manager.Shutdown()
+	if manager.Temp != nil && tempWiped.Load() {
+		// The temporary chats end with the server. Best effort: a pi
+		// that is still leaving may write once more, and a server that
+		// is killed never gets here. The wipe at the next start is the
+		// one that counts.
+		_ = rc.WipeTemp()
+	}
 	shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	_ = apiSrv.Shutdown(shutdown)
 	return nil
+}
+
+// background starts what runs beside the listeners: the starter bot,
+// the scheduler, and the sweeps.
+func background(ctx context.Context, srv *api.Server, manager *chats.Manager, rc *runner.Client, ready *atomic.Bool) {
+	go func() {
+		seed(srv.Bots, starterModel(srv.Providers), ready)
+		// Only now: a run needs the runner, and one that is due at the
+		// very start must not fail because the other container is
+		// still coming up.
+		srv.Schedules.Start(ctx, scheduleInterval)
+	}()
+	go sweep(manager, srv.Shares)
+	if manager.Temp != nil {
+		go wipeTemp(rc)
+		go sweepTemp(manager)
+	}
 }
 
 // dailyLimits are the caps of the model proxy, also shown to clients.
@@ -213,14 +232,13 @@ func newProxy(config, listen string, limits llmproxy.Limits) (*llmproxy.Proxy, e
 	return llmproxy.New(cfg), nil
 }
 
-func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.Limits) (*api.Server, *chats.Manager, error) {
+func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.Limits, rc *runner.Client) (*api.Server, *chats.Manager, error) {
 	// The home is opened as a root: every path the server reads there
 	// is resolved inside it, whatever symlinks the agent creates.
 	root, err := os.OpenRoot(home)
 	if err != nil {
 		return nil, nil, err
 	}
-	rc := &runner.Client{Socket: env("ASSISTANTS_RUNNER_SOCKET", "/run/assistants/runner.sock")}
 	botStore, err := bots.NewStore(config, rc)
 	if err != nil {
 		return nil, nil, err

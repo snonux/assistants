@@ -7,6 +7,7 @@ import 'notify/answers.dart';
 import 'offline/background.dart';
 import 'platform/network_watch.dart';
 import 'platform/notification_gate.dart';
+import 'platform/screen_privacy.dart';
 import 'state/providers.dart';
 import 'storage/store.dart';
 
@@ -30,6 +31,8 @@ Future<void> main() async {
       // Notifications for new answers, and what a tap on one opens.
       notePlatformProvider.overrideWithValue(const AndroidNotes()),
       notificationGateProvider.overrideWithValue(AndroidNotificationGate()),
+      // FLAG_SECURE while a temporary chat is on screen.
+      screenPrivacyProvider.overrideWithValue(AndroidScreenPrivacy()),
     ],
     child: const AssistantsApp(),
   ));

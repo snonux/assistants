@@ -73,6 +73,14 @@ func (s *Server) chatList(botID string, onDisk []sessions.Info) []chatInfo {
 }
 
 func (s *Server) createChat(w http.ResponseWriter, r *http.Request) {
+	temporary, ok := wantsTemporary(w, r)
+	if !ok {
+		return
+	}
+	if temporary {
+		s.createTemporary(w, r.PathValue("bot"))
+		return
+	}
 	c, err := s.Chats.Create(r.PathValue("bot"))
 	if err != nil {
 		fail(w, http.StatusNotFound, err)
@@ -82,12 +90,16 @@ func (s *Server) createChat(w http.ResponseWriter, r *http.Request) {
 }
 
 // history reads a chat's settled entries. A chat that has no file yet
-// is an empty chat, not an error.
+// is an empty chat, not an error. A temporary chat is read from its
+// scratch; one that has ended is not found, and says so by name.
 func (s *Server) history(botID, chatID string) (*sessions.Session, error) {
+	if c := s.Chats.Temporary(botID, chatID); c != nil {
+		return s.Chats.ReadTemp(c)
+	}
 	sess, err := s.Sessions.Read(botID, chatID)
 	if errors.Is(err, sessions.ErrNotFound) {
 		if _, openErr := s.Chats.Open(botID, chatID); openErr != nil {
-			return nil, err
+			return nil, openErr
 		}
 		return &sessions.Session{Info: sessions.Info{ID: chatID}, Entries: []sessions.Entry{}}, nil
 	}
@@ -173,7 +185,9 @@ func (s *Server) putThinking(w http.ResponseWriter, r *http.Request) {
 // trashDir is where a bot's deleted chats go, in the agent's home.
 func trashDir(botID string) string { return "trash/chats/" + botID }
 
-// deleteChat moves the chat to the trash (see trashChat).
+// deleteChat moves the chat to the trash (see trashChat). A temporary
+// chat has no file in the home to move: closing it, which trashChat
+// does first, removes it for good.
 func (s *Server) deleteChat(w http.ResponseWriter, r *http.Request) {
 	botID, chatID := r.PathValue("bot"), r.PathValue("chat")
 	if _, err := s.Chats.Open(botID, chatID); err != nil {
@@ -193,6 +207,9 @@ func (s *Server) restoreChat(w http.ResponseWriter, r *http.Request) {
 	botID, chatID := r.PathValue("bot"), r.PathValue("chat")
 	if _, err := s.Bots.Get(botID); err != nil || !sessions.ValidID(chatID) {
 		fail(w, http.StatusNotFound, sessions.ErrNotFound)
+		return
+	}
+	if s.refuseTemporary(w, botID, chatID, "A temporary chat is not kept: there is nothing to restore.") {
 		return
 	}
 	entries, _ := fs.ReadDir(s.HomeRoot.FS(), trashDir(botID))

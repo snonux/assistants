@@ -112,6 +112,11 @@ func (m *Model) editLast() tea.Cmd {
 // branch: with the message in the composer, or (sendNow) sent again
 // as it was.
 func (m *Model) branchAt(q int, sendNow bool) tea.Cmd {
+	if m.temp != nil {
+		// The server would answer 409 with this sentence; it is said
+		// here without asking.
+		return m.setNotify(textTempNoFork, 2*noticeTime)
+	}
 	if cmd := m.needLevel2(); cmd != nil {
 		return cmd
 	}

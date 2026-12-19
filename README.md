@@ -80,7 +80,7 @@ kubectl create secret generic assistants-keys \
   --from-literal=ollama-api-key="$OLLAMA_API_KEY"
 
 helm install assistants deploy/helm/assistants \
-  --set image.repository=registry.example.org/assistants --set image.tag=0.4.1 \
+  --set image.repository=registry.example.org/assistants --set image.tag=0.4.2 \
   --set secret.existingSecret=assistants-keys \
   --set persistence.enabled=true \
   --set ingress.enabled=true --set 'ingress.hosts[0]=assistants.example.org'
@@ -173,6 +173,24 @@ fresh: fresh is a new chat with an empty context, and the earlier
 messages stay on screen above a line, so they can still be copied. All
 three clients do both.
 
+*Temporary chats.* The dashed clock beside the + of a bot's chats (or
+Ctrl+Shift+L, or "New temporary chat" in the chat's menu) starts a chat
+that is not kept: it is in no list and no search, and the server
+removes it, with the files sent in it, when it ends. A line under the
+dashed head says so for as long as it is open, "Temporary chat · Not
+saved on this server. Still sent to the model provider.", with the time
+it has left (60 minutes after the last thing said, unless the server is
+set otherwise) and "End now". It cannot be shared or branched, so only
+its last question can be asked again; the menu still exports it as
+Markdown and prints it, which is how you keep one yourself. `/clear`
+ends it and opens a new temporary chat, without an Undo. When it has
+ended, here or on another device, the message box gives way to the
+server's sentence, "New temporary chat" and "Back to chats". The
+browser keeps nothing of it either: no draft text, and its id only in
+the address, so a reload shows it again while it lives. Where the
+server makes no temporary chats right now, the button is greyed and a
+click says why.
+
 *Who answered, and how fast.* Under each answer a quiet line names the
 model that gave it (a chat's model can be switched), its speed in
 tokens per second, the time to the first token and how fast the prompt
@@ -188,7 +206,7 @@ Ctrl+\, hides the list of bots and chats and shows it again; this too
 is kept on the server.
 
 *Keys.* `?` (outside a text box) lists them: Ctrl+Shift+O starts a new
-chat, Ctrl+K goes to the search of the bot's chats, Ctrl+\ folds the
+chat, Ctrl+Shift+L a temporary one, Ctrl+K goes to the search of the bot's chats, Ctrl+\ folds the
 sidebar, `/` goes to the message box and Esc stops the answer.
 
 *Thinking.* Next to the model in the chat's head is the thinking level
@@ -246,6 +264,7 @@ assistants export Ada last -o chat.md # the chat as Markdown; --tools adds what 
 assistants share Ada last             # a public link to the last answer (--all, --entry ID, --days 7, --photos)
 assistants shares                     # list the links; shares rm <id> revokes one
 assistants ask --speak "the weather?" # read the answer aloud when it is complete
+assistants ask --temp "a question that should leave nothing behind"   # a temporary chat, deleted afterwards
 assistants logout                     # forget the stored password
 ```
 
@@ -342,6 +361,39 @@ and `/save file [n] [path]` writes it into the directory the client
 runs in. `/shares` names the bot of each link. These need a server of
 0.4.1.
 
+`/temp` (or Ctrl-T in Ctrl-K, for the bot of the chosen row) opens a
+temporary chat, made on the server at once. A line at the top says so
+for as long as it is open, "Temporary chat · not saved on this server,
+still sent to the model provider · ends in 58 min", with the time kept
+current by the server, and the status line carries `◌ Temporary`. The
+chat is in no list (not in the sidebar, not in Ctrl-K), and the client
+writes nothing of it to its state file: not as the last chat, not the
+text in the message box (Ctrl-E hands it to the editor from `/dev/shm`
+where the system has one). `/end` ends it after a question (y, or
+anything else for no); `/clear` ends it and opens a new one, without
+an undo. `/export` works, and is how you keep one. `/share` and `/edit`
+answer with the server's sentence ("A temporary chat cannot be
+shared: …"); Up does not offer an edit there, and Ctrl-X offers `r` for
+the last question only. Files are attached for that chat alone
+(`/attach` sends them with it, and they go with it). Another chat can
+be opened over it: it stays open on the server until its time is up,
+and `/temp` goes back to it, with the text and the files that waited
+there. When it has ended (ended elsewhere, nothing said for the
+server's time, the server restarted) the server's sentence is shown,
+what was said stays on screen, and nothing more can be sent: "/temp
+for a new temporary chat, Ctrl-K for your chats". The server keeps at
+most five open; `/temp list` shows them (Enter opens, `d` ends one, `D`
+ends all) and `/temp end-all` ends them, which is also the way out when
+the limit is reached (the web UI and the app show the same list). Quitting with one
+open asks once, "End the temporary chat? It is lost when you quit.",
+and ends it on the server. `assistants ask --temp` asks one question
+in a temporary chat and deletes it afterwards, also on an error and on
+Ctrl-C (`-c` with it is a usage error; `--json` has
+`"temporary":true`); a delete that fails makes the command fail.
+`assistants chats` never lists one. The server's refusals are shown
+as it words them (it makes none right now; five are open already).
+These need a server of 0.4.2.
+
 In the chat, Ctrl-E or `/editor` writes the message in `$VISUAL` or
 `$EDITOR`. The message box has the same Vi or Helix keys as the web UI
 and takes the same setting from the server: `/keys vi` (or `helix`,
@@ -401,6 +453,10 @@ Environment of the server container:
 | `ASSISTANTS_SHARES` | on | `off`: no public share links (`/s/…` answers 404) |
 | `ASSISTANTS_PUBLIC_URL` | (none) | the address other people reach the server at; share links are made with it. Without it a link uses the address of the client that made it |
 | `ASSISTANTS_DEBUG_REQUESTS` | (off) | a directory the proxy writes every model request to (whole conversations): for debugging what is sent, e.g. whether prompt caches can hit |
+| `ASSISTANTS_TEMP_TTL_MINUTES` | 60 | how long a temporary chat lives after the last thing said in it |
+| `ASSISTANTS_TEMP_MAX_CHATS` | 5 | temporary chats open at a time (1 to 50); one more is refused with 429 |
+| `ASSISTANTS_TEMP` | `/run/assistants-temp` | the memory-only scratch volume of the temporary chats, mounted in both containers (set it in both). Without it, or when it is not memory, the server makes no temporary chats and says why |
+| `ASSISTANTS_AGENT_TEMP` | the same | the path the agent container sees that volume at, where a local run mounts it elsewhere |
 | `ASSISTANTS_MAX_PROCS` | 5 | idle pi processes kept (a few hundred MB each) |
 | `ASSISTANTS_LISTEN` | `:8080` | |
 | `ASSISTANTS_HOME`, `ASSISTANTS_CONFIG` | `/home/agent`, `/config` | the two volumes |

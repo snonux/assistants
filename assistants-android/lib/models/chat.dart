@@ -20,6 +20,9 @@ class ChatInfo {
     this.lastAnswer,
     this.forkedFrom = '',
     this.scheduledBy = '',
+    this.scheduledTitle = '',
+    this.temporary = false,
+    this.expires,
   });
 
   final String id;
@@ -56,6 +59,18 @@ class ChatInfo {
   /// for any other chat. That schedule may be gone.
   final String scheduledBy;
 
+  /// The title that schedule had when the run started, kept with the
+  /// chat (it outlives a rename or the schedule itself); empty when the
+  /// schedule had none, and from a server before 0.4.1.
+  final String scheduledTitle;
+
+  /// A temporary chat (level 4): not kept on the server, in no list.
+  final bool temporary;
+
+  /// When a temporary chat ends unless something is said in it before;
+  /// null for any other chat.
+  final DateTime? expires;
+
   /// What the list shows as the title: the name, else the first message.
   String get title {
     if (name.isNotEmpty) return name;
@@ -80,6 +95,9 @@ class ChatInfo {
         lastAnswer: time(j, 'last_answer'),
         forkedFrom: str(j, 'forked_from'),
         scheduledBy: str(j, 'scheduled_by'),
+        scheduledTitle: str(j, 'scheduled_title'),
+        temporary: flag(j, 'temporary'),
+        expires: time(j, 'expires'),
       );
 }
 
@@ -179,4 +197,49 @@ class SearchHit {
         when: time(j, 'when'),
         snippet: str(j, 'snippet'),
       );
+}
+
+/// One open temporary chat as GET /api/temporary lists it: where it
+/// is and when it ends, and nothing of what was said in it.
+class TempOpen {
+  const TempOpen({
+    required this.bot,
+    required this.botName,
+    required this.id,
+    required this.name,
+    this.expires,
+    this.running = false,
+  });
+
+  final String bot;
+  final String botName;
+  final String id;
+
+  /// "Temporary chat" unless the person renamed it: the server makes
+  /// no title from the conversation.
+  final String name;
+  final DateTime? expires;
+
+  /// The bot is answering in it: it does not end meanwhile.
+  final bool running;
+
+  factory TempOpen.fromJson(Json j) => TempOpen(
+        bot: str(j, 'bot'),
+        botName: str(j, 'bot_name'),
+        id: str(j, 'id'),
+        name: str(j, 'name', 'Temporary chat'),
+        expires: time(j, 'expires'),
+        running: flag(j, 'running'),
+      );
+}
+
+/// GET /api/temporary: the open temporary chats of all bots, oldest
+/// first, and how many may be open at once (the limit is global).
+class TempList {
+  const TempList(this.chats, this.limit);
+  final List<TempOpen> chats;
+  final int limit;
+
+  factory TempList.fromJson(Json j) =>
+      TempList(objects(j, 'chats').map(TempOpen.fromJson).toList(), integer(j, 'limit'));
 }

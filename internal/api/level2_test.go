@@ -86,7 +86,7 @@ func TestInfoLevel2(t *testing.T) {
 		Limits map[string]float64
 	}
 	e.do("GET", "/api/info", nil, &info)
-	if info.API != 3 || info.Shares == nil || *info.Shares {
+	if info.API != 4 || info.Shares == nil || *info.Shares {
 		t.Errorf("info: %+v", info)
 	}
 	if _, ok := info.Usage["cost_usd"]; !ok {

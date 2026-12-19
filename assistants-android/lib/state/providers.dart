@@ -7,6 +7,7 @@ import 'dart:convert';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../chat/reader.dart';
+import '../chat/temporary.dart';
 import '../editing/modal.dart';
 import '../models/bot.dart';
 import '../models/catalog.dart';
@@ -22,6 +23,7 @@ import '../platform/image_prep.dart';
 import '../platform/network_watch.dart';
 import '../platform/notification_gate.dart';
 import '../platform/pickers.dart';
+import '../platform/screen_privacy.dart';
 import '../platform/share_intake.dart';
 import '../platform/speech.dart';
 import '../platform/tts.dart';
@@ -82,6 +84,47 @@ final level2Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.le
 /// The server has what API level 3 added (scheduled tasks, generated
 /// pictures, /deepresearch, the files a bot wrote).
 final level3Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level3 ?? false);
+
+/// The server has what API level 4 added: temporary chats.
+final level4Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level4 ?? false);
+
+/// A temporary chat can be made right now (`temporary` of /api/info).
+/// While it is false the entry is shown as unavailable; a create then
+/// answers why.
+final temporaryProvider = Provider<bool>((ref) => ref.watch(infoProvider).value?.temporary ?? false);
+
+/// Why no temporary chat can be made right now, for the disabled
+/// entry: the server's sentence (`temporary_reason`), or words of the
+/// app's own for a server that gives none.
+final temporaryReasonProvider = Provider<String>((ref) {
+  final reason = ref.watch(infoProvider).value?.temporaryReason ?? '';
+  return reason.isEmpty ? 'This server makes no temporary chats right now.' : reason;
+});
+
+/// The temporary chats that are open, in memory only (a
+/// [ChangeNotifier]: the chat drawer listens to it).
+final tempChatsProvider = Provider<TempChats>((ref) {
+  final chats = TempChats();
+  ref.onDispose(chats.dispose);
+  return chats;
+});
+
+/// The window's FLAG_SECURE; main() puts Android's here.
+final screenPrivacyProvider = Provider<ScreenPrivacy>((ref) => NoScreenPrivacy());
+
+/// "Hide temporary chats from screenshots and the app switcher"
+/// (Settings); on unless switched off, stored on the phone.
+class HideTemporaryNotifier extends Notifier<bool> {
+  @override
+  bool build() => ref.read(storeProvider).hideTemporary();
+
+  Future<void> set(bool on) async {
+    state = on;
+    await ref.read(storeProvider).setHideTemporary(on);
+  }
+}
+
+final hideTemporaryProvider = NotifierProvider<HideTemporaryNotifier, bool>(HideTemporaryNotifier.new);
 
 /// The server can make pictures (level 3 and `images.enabled`).
 final picturesProvider = Provider<bool>((ref) => ref.watch(infoProvider).value?.canMakePictures ?? false);
@@ -236,6 +279,8 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   Future<void> forget() async {
     // The queued messages were for that server's chats.
     await ref.read(queueProvider).clear();
+    // The temporary chats too: they are out of reach from here on.
+    ref.read(tempChatsProvider).clear();
     // And so were the notifications and what was remembered of them.
     await ref.read(answerNotifierProvider).reset();
     await ref.read(storeProvider).forget();

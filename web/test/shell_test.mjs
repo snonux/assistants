@@ -40,7 +40,7 @@ test("chords work in a text box, plain keys only outside", () => {
 });
 
 test("the list of shortcuts names every key of the page", () => {
-	assert.deepEqual(SHORTCUTS.map((s) => s.keys), ["Ctrl+Shift+O", "Ctrl+K", "Ctrl+\\", "/", "Esc", "↑", "?"]);
+	assert.deepEqual(SHORTCUTS.map((s) => s.keys), ["Ctrl+Shift+O", "Ctrl+Shift+L", "Ctrl+K", "Ctrl+\\", "/", "Esc", "↑", "?"]);
 });
 
 test("what counts as a text box", () => {

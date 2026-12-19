@@ -1,7 +1,7 @@
 // The composer: text, attachments, slash-command suggestions. It is
 // never disabled: what is typed while the bot answers is queued.
 
-import { api, type Attachment, type Command, type Model, type Upload } from "./api.js";
+import { api, ApiError, type Attachment, type Command, type Model, type Upload } from "./api.js";
 import { add, clear, h, icon, iconButton, toast } from "./dom.js";
 import { canDictate, Dictation, joinDictated } from "./dictate.js";
 import { ModalBinding } from "./modalbind.js";
@@ -25,7 +25,15 @@ export interface ComposerHost {
 	switchModel(id: string): void;
 	commands(): Command[];
 	models(): Model[];
-	draftKey(): string;
+	// draftKey: where the text that is not sent yet is kept across a
+	// reload (localStorage); null: nowhere, as for a temporary chat.
+	draftKey(): string | null;
+	// uploadChat: the temporary chat the files are for ("" for any
+	// other chat): they are uploaded with ?chat= and kept with it.
+	uploadChat?(): string;
+	// uploadFailed is told every failed upload after its chip has the
+	// reason: a 404 for a temporary chat is that chat's end.
+	uploadFailed?(err: Error): void;
 	// editLast: ArrowUp in the empty box asks for the user's last
 	// message back, to change it (a branch of the chat). false: there
 	// is none to edit, and the key stays the box's.
@@ -51,7 +59,8 @@ export class Composer {
 
 	constructor(private host: ComposerHost) {
 		this.text = h("textarea", { rows: 1, placeholder: "Message", "aria-label": "Message", enterkeyhint: touch ? "enter" : "send" });
-		this.text.value = localStorage.getItem(host.draftKey()) ?? "";
+		const key = host.draftKey();
+		this.text.value = key ? localStorage.getItem(key) ?? "" : "";
 		this.modal = new ModalBinding(this.text);
 		this.text.addEventListener("input", () => this.changed());
 		this.text.addEventListener("keydown", (e) => this.key(e));
@@ -142,7 +151,8 @@ export class Composer {
 
 	private changed(): void {
 		this.grow();
-		localStorage.setItem(this.host.draftKey(), this.text.value);
+		const key = this.host.draftKey();
+		if (key) localStorage.setItem(key, this.text.value);
 		this.updateSuggest();
 	}
 
@@ -261,11 +271,19 @@ export class Composer {
 
 	// upload sends one file; called again for a retry. The chip may
 	// have been removed meanwhile: its result is then drawn nowhere.
+	// The reason of a refusal is the server's sentence. A second try
+	// cannot mend "too large" (413: the file, or a temporary chat that
+	// has no room left) or "this temporary chat has ended" (404).
 	private upload(p: Pending): void {
 		p.error = undefined;
-		shrink(p.file).then((f) => api.upload(f)).then(
+		shrink(p.file).then((f) => api.upload(f, this.host.uploadChat?.() ?? "")).then(
 			(up) => { p.upload = up; this.drawTray(); },
-			(err: Error) => { p.error = err.message; this.drawTray(); });
+			(err: Error) => {
+				p.error = err.message;
+				p.final = err instanceof ApiError && (err.status === 413 || err.status === 404);
+				this.drawTray();
+				this.host.uploadFailed?.(err);
+			});
 	}
 
 	private drawTray(): void {

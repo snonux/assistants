@@ -100,6 +100,95 @@ What follows from that:
   volume (`state/read.json`), set by the clients. The server does not
   guess who is looking at what.
 
+## Temporary chats
+
+A chat that is not kept: "Not saved on this server. Still sent to the
+model provider." Two ways to build it were tried against a running
+pod.
+
+`pi --no-session` keeps the conversation in the pi process alone. But
+this server reads a chat from its session file: the opening of a
+stream, a reload, a second device. Without a file a reload shows an
+empty chat, and everything that stops a process (the cap on idle
+processes, the idle sweep, a profile or skill edit, a crash) ends the
+conversation without a word. It would have needed a second transcript
+in the server's memory, pinned processes and new failure signals: a
+second kind of chat.
+
+So a temporary chat is an ordinary session, written by pi as always,
+in another place: a directory of its own on a **memory-only volume**
+(the scratch: an emptyDir of medium Memory in the chart, a tmpfs
+volume in the local pod), mounted read-write in the agent container
+and read-only in the server, like the home. The spike showed that pi
+writes one file per session, into the session directory it is given,
+and nothing else that outlives its process, and that a second process
+continues from that file. History, reload, eviction, respawn and a
+killed pi then work unchanged, through a second `os.Root` and a
+`sessions` store that finds a chat by its id and lists nothing.
+
+- **Only the manager knows it.** A temporary chat is an entry in the
+  chats manager's map and nowhere else. Lists, search, unread marks
+  and the bot's preview are read from the sessions directories, where
+  it never is. The server does not look into the scratch to find
+  chats: after a restart it knows none, and has the runner empty the
+  scratch before it makes a new one. The runner empties it at its own
+  start as well.
+- **The server names the chat, the runner the place.** A spawn carries
+  `temp: true` and the chat's id; a file operation carries the id.
+  Where the scratch is, is the runner's setting. The server cannot aim
+  either at a path, and only write, convert and remove are offered
+  there.
+- **Its files go with it.** Uploads bound to the chat
+  (`POST /api/uploads?chat=`) are written to its directory, and the
+  whole directory is removed when the chat ends: on delete, or when
+  nothing was said for the time to live (`ASSISTANTS_TEMP_TTL_MINUTES`,
+  default 60; looking at a chat is not saying something). It is
+  removed after the chat's pi has gone, never before: a pi that is
+  leaving would write its file again. The binding of uploads is strict,
+  so that a file meant for a temporary chat cannot land in the home
+  because the chat ended a moment earlier.
+- **Nothing beside the file.** No read mark, no entry in the log of
+  delivered prompts, no share, no branch, no trash; the info cache of
+  the session store is not used for the scratch. The server remembers
+  the ids of the last chats that ended, in memory, to answer "this
+  temporary chat has ended" instead of "not found".
+- **Not while requests are recorded.** `ASSISTANTS_DEBUG_REQUESTS`
+  makes the proxy write every model request to a disk; no temporary
+  chat is made while it is set. Nor on a scratch that is not a tmpfs:
+  the server checks, and a pod without the volume simply has no
+  temporary chats.
+- **Bounded.** A handful at a time (`ASSISTANTS_TEMP_MAX_CHATS`, 5), 25
+  MB of uploads each, and a size limit on the volume, whose content
+  counts against the agent container's memory.
+- **Memory.** In a temporary chat the extension refuses `write` and
+  `edit` on `MEMORY.md` and `memory/` (of every bot), and a section of
+  the system prompt says that nothing is to be remembered. The bot
+  still reads its memory: it is the same bot.
+
+What it does not promise, and the clients' line does not claim:
+
+- The conversation goes to the model provider with every message, and
+  queries go to the web search. Usage is counted as always (numbers,
+  no text).
+- **bash is not fenced.** A bot can write anywhere in its home with a
+  shell command, its memory included. The file tools are held by
+  code; the shell is asked by the prompt. A fence around bash would be
+  a promise that a `printf >>` breaks.
+- A temporary chat is hidden from the owner's lists, not from the
+  bots. All bots share one uid, so any chat's bash can read the
+  scratch while a temporary chat lives, as it can read every bot's
+  sessions.
+- Files the bot writes on request, pictures it makes, the notes of a
+  deep research run are files in its home and stay.
+- Memory-only means tmpfs: on a node with swap, pages can reach the
+  swap device. The agent container's own `/tmp` (tool output that pi
+  spills to a file) is a disk-backed emptyDir, as for every chat.
+- A server that is killed leaves the scratch as it is until the pod
+  goes or the server starts again; nothing can reach it meanwhile, as
+  the ids are gone with the server's memory.
+- What a client has on its screen, in its scrollback or in an export
+  is the person's.
+
 ## Scheduled tasks
 
 A schedule is a prompt, a bot and a rule (daily, on week days, every N
@@ -283,6 +372,8 @@ and should not get one. So that this one open door leads nowhere:
 - The command list comes per bot from the files and per chat from pi.
 - Images are not inline in history: clients load attachments by id.
 - `/new` and `/clear` are done by the clients, not by an RPC call.
+- A temporary chat is a session file on a memory-only volume, not
+  `pi --no-session` (see Temporary chats).
 
 ## Not built
 

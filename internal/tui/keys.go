@@ -169,7 +169,9 @@ func (m *Model) messageKey(key string) (tea.Cmd, bool) {
 		// editing, as shells and chat programs do. Not in normal mode
 		// (the modal core had the key before this) and not with files
 		// waiting, which belong to a message being written.
-		if m.ta.Value() == "" && len(m.atts) == 0 && m.chatID != "" && lastQuestion(m.tr.Items) >= 0 {
+		// Nor in a temporary chat, which cannot be branched: the key is
+		// not offered there (/edit says why).
+		if m.ta.Value() == "" && len(m.atts) == 0 && m.chatID != "" && m.temp == nil && lastQuestion(m.tr.Items) >= 0 {
 			return m.editLast(), true
 		}
 	}
@@ -205,8 +207,7 @@ func (m *Model) scrollKey(key string, composerEmpty bool) bool {
 // answer.
 func (m *Model) ctrlC() tea.Cmd {
 	if m.quitArmed {
-		m.shutdown()
-		return tea.Quit
+		return m.quit() // asks first when a temporary chat would be lost
 	}
 	m.quitArmed = true
 	return tea.Batch(m.setNotify("press Ctrl-C again to quit", 2*time.Second),
@@ -308,6 +309,13 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 	m.resetKeys()
 	m.popup = nil
 	cmd, local := m.localCommand(text)
+	if !local && m.tempOver() {
+		// Nothing can be said in a temporary chat that has ended: the
+		// words stay in the box, the commands still work.
+		m.setComposer(raw)
+		m.layout()
+		return m.tempRefused()
+	}
 	if !local {
 		cmd = m.sendWith(text, m.takeAttachments(), followUp)
 	}
@@ -349,13 +357,10 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 		return m.outputCommand(name, arg), true
 	case "/schedules":
 		return m.schedulesCommand(arg), true
-	case "/clear":
-		return m.clearChat(), true
-	case "/undo":
-		return m.undoClear(), true
+	case "/temp", "/end", "/clear", "/undo":
+		return m.lifeCommand(name, arg), true
 	case "/quit", "/exit":
-		m.shutdown()
-		return tea.Quit, true
+		return m.quit(), true
 	case "/attach":
 		if arg == "" {
 			return m.setNotify("usage: /attach <path>", 4*time.Second), true
@@ -363,6 +368,20 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 		return m.attach(expandHome(arg)), true
 	}
 	return nil, false
+}
+
+// lifeCommand is the commands that begin or end a chat: a temporary
+// chat and its end, the fresh start, taking that back.
+func (m *Model) lifeCommand(name, arg string) tea.Cmd {
+	switch name {
+	case "/temp":
+		return m.tempArg(arg) // also /temp list and /temp end-all
+	case "/end":
+		return m.endCommand()
+	case "/clear":
+		return m.clearChat()
+	}
+	return m.undoClear()
 }
 
 // outputCommand is the commands that take something out of the chat:
@@ -428,6 +447,9 @@ func (m *Model) sendWith(text string, shown []Attachment, followUp bool) tea.Cmd
 	var ids []string
 	for _, a := range shown {
 		ids = append(ids, a.ID)
+	}
+	if m.tempOver() {
+		return m.tempRefused() // r on a message that was not sent, say
 	}
 	clientID := newClientID()
 	m.fatal, m.lastPrompt = "", text
@@ -544,7 +566,7 @@ func (m *Model) unanswered() *Item {
 
 // editComposer opens $EDITOR on the composer's text.
 func (m *Model) editComposer() tea.Cmd {
-	name, err := tempFile(m.ta.Value())
+	name, err := tempFileIn(m.tempFileDir(), m.ta.Value())
 	if err != nil {
 		return m.setNotify(err.Error(), 5*time.Second)
 	}

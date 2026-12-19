@@ -42,6 +42,14 @@ class ApiException implements Exception {
   final String code;
   final int status;
 
+  /// The 404 of an id the server remembers as a temporary chat that is
+  /// over (`temporary_ended`): the screen shows the end, not "This chat
+  /// no longer exists", also for a chat it did not know to be one.
+  bool get temporaryEnded => code == 'temporary_ended';
+
+  /// 429 `temporary_limit`: too many temporary chats are open.
+  bool get temporaryLimit => code == 'temporary_limit';
+
   @override
   String toString() => message;
 }
@@ -259,8 +267,19 @@ class ApiClient {
   Future<List<ChatInfo>> chats(String bot) async =>
       objects(await getJson('${_bot(bot)}/chats'), 'chats').map(ChatInfo.fromJson).toList();
 
-  Future<ChatInfo> createChat(String bot) async =>
-      ChatInfo.fromJson(_object(await send('POST', '${_bot(bot)}/chats')));
+  /// Creates an empty chat. [temporary] (level 4) makes one that is not
+  /// kept: refused with 403 `temporary_off` or 429 `temporary_limit`,
+  /// each with a sentence fit to show.
+  Future<ChatInfo> createChat(String bot, {bool temporary = false}) async => ChatInfo.fromJson(
+      _object(await send('POST', '${_bot(bot)}/chats', json: temporary ? const {'temporary': true} : null)));
+
+  /// The open temporary chats of all bots (level 4). Asked for anew
+  /// each time and never stored: the way back to one whose id this
+  /// app has lost with its process.
+  Future<TempList> temporaryChats() async => TempList.fromJson(await getJson('/api/temporary'));
+
+  /// Ends all open temporary chats; answers how many there were.
+  Future<int> endTemporaryChats() async => integer(_object(await send('DELETE', '/api/temporary')), 'ended');
 
   Future<void> renameChat(String bot, String chat, String name) =>
       send('PATCH', _chat(bot, chat), json: {'name': name});
@@ -371,10 +390,14 @@ class ApiClient {
   /// the server answers only what is a PNG, JPEG, GIF or WebP by content.
   static Map<String, String> inlineImage(String path) => {'path': path, 'inline': 'image'};
 
-  /// Uploads one file (multipart field "file").
-  Future<Attachment> upload(String name, List<int> bytes, String mime, {Progress? onProgress}) async {
+  /// Uploads one file (multipart field "file"). [chat] is the temporary
+  /// chat the file is for (level 4): it is stored with that chat and
+  /// removed with it. 404 when that chat has ended, 413 when the chat's
+  /// files have no room for it; for an ordinary chat it stays empty.
+  Future<Attachment> upload(String name, List<int> bytes, String mime, {Progress? onProgress, String chat = ''}) async {
     final form = MultipartFile(name, bytes, mime);
     final reply = await send('POST', '/api/uploads',
+        query: chat.isEmpty ? null : {'chat': chat},
         bytes: form.body, contentType: form.contentType, onProgress: onProgress);
     return Attachment.fromJson(_object(reply));
   }

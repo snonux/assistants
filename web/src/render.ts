@@ -16,6 +16,9 @@ export interface ItemActions {
 	// askAgain sends an earlier message of the user once more, as a new
 	// message at the end. Without the method the button is not drawn.
 	askAgain?(item: Item): void;
+	// canAskAgain: absent, every sent message can be asked again. A
+	// temporary chat cannot be branched, so only its last question can.
+	canAskAgain?(item: Item): boolean;
 	// edit branches the chat at a message of the user and puts it into
 	// the composer. Drawn only where canBranch says the message can be
 	// forked at (a chat on a server of API level 2, not what "Start
@@ -109,7 +112,7 @@ function userFoot(col: HTMLElement, item: Item, actions: ItemActions): void {
 	const foot = h("div", { class: "msg-foot" });
 	const again = actions.askAgain;
 	const full = item.text !== "" || item.attachments.length > 0;
-	if (again && full) foot.appendChild(iconButton("retry", ASK_AGAIN, () => again.call(actions, item), "ask-again"));
+	if (again && full && actions.canAskAgain?.(item) !== false) foot.appendChild(iconButton("retry", ASK_AGAIN, () => again.call(actions, item), "ask-again"));
 	if (actions.edit && full && actions.canBranch?.(item)) foot.appendChild(iconButton("edit", EDIT_MESSAGE, () => actions.edit!(item), "edit-message"));
 	if (item.text) foot.appendChild(iconButton("copy", COPY_MESSAGE, () => copy(item.text), "copy-message"));
 	if (foot.childNodes.length) col.appendChild(foot);

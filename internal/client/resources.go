@@ -109,7 +109,17 @@ func (c *Client) PutAvatar(id string, picture []byte) error {
 // proxy refusing its login): signing in again is the only way on.
 func IsAuth(err error) bool {
 	var e *Error
-	return errors.As(err, &e) && (e.Status == 401 || e.Status == 403)
+	if !errors.As(err, &e) || (e.Status != 401 && e.Status != 403) {
+		return false
+	}
+	// The server shares 403 with what is no matter of the password: it
+	// does not do that right now. The code tells them apart; any other
+	// 403 (a proxy's, an unknown code) is still treated as the login's.
+	switch e.Code {
+	case "temporary_off", "shares_off", "images_off":
+		return false
+	}
+	return true
 }
 
 // Summary is the one line a list shows for a file: the

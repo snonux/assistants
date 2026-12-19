@@ -25,8 +25,11 @@ type askOptions struct {
 	files                  stringList
 	asJSON, asJSONL, quiet bool
 	speak                  bool // read the answer aloud when it is complete
-	timeout                time.Duration
-	prompt                 string
+	// temp: the question runs in a temporary chat, which is deleted
+	// when the command ends, however it ends.
+	temp    bool
+	timeout time.Duration
+	prompt  string
 	// stdin is the piped text that goes up as the attachment stdin.txt;
 	// it is empty when stdin was the prompt itself or not piped.
 	stdin string
@@ -56,6 +59,7 @@ func parseAsk(args []string, stdin io.Reader, stderr io.Writer) (*askOptions, er
 	fs.BoolVar(&o.quiet, "quiet", false, "no progress and no chat id on stderr")
 	fs.BoolVar(&o.quiet, "q", false, "same as --quiet")
 	fs.BoolVar(&o.speak, "speak", false, "read the answer aloud when it is complete")
+	fs.BoolVar(&o.temp, "temp", false, "ask in a temporary chat: not saved on the server, deleted afterwards")
 	timeout := fs.String("timeout", "", "stop after this long, e.g. 90s or 5m")
 	words, err := parseInterleaved(fs, args)
 	if err != nil {
@@ -66,6 +70,11 @@ func parseAsk(args []string, stdin io.Reader, stderr io.Writer) (*askOptions, er
 	}
 	if o.asJSON && o.asJSONL {
 		return nil, usagef("--json and --jsonl cannot be combined")
+	}
+	if o.temp && o.chat != "" {
+		// A temporary chat is new and is gone afterwards: there is none
+		// to continue, and an ordinary chat cannot become one.
+		return nil, usagef("--temp and -c cannot be combined: a temporary chat is made for the one question and deleted afterwards")
 	}
 	o.prompt = strings.Join(words, " ")
 	return &o, readPrompt(&o, stdin)

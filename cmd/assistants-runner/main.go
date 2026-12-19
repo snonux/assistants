@@ -24,8 +24,12 @@ func main() {
 		Home:    env("ASSISTANTS_HOME", "/home/agent"),
 		Config:  env("ASSISTANTS_CONFIG", "/config"),
 		Scratch: env("ASSISTANTS_SCRATCH", "/tmp/assistants"),
-		PiBin:   env("ASSISTANTS_PI", "pi"),
-		Proxy:   env("ASSISTANTS_PROXY", "http://127.0.0.1:8081"),
+		// The memory-only volume of the temporary chats. Without it (an
+		// older pod definition) the directory does not exist and the
+		// runner offers none.
+		Temp:  tempDir(env("ASSISTANTS_TEMP", "/run/assistants-temp")),
+		PiBin: env("ASSISTANTS_PI", "pi"),
+		Proxy: env("ASSISTANTS_PROXY", "http://127.0.0.1:8081"),
 	}
 	socket := env("ASSISTANTS_RUNNER_SOCKET", "/run/assistants/runner.sock")
 	// Scratch directories of processes that died with the last runner.
@@ -44,4 +48,17 @@ func main() {
 	}
 	log.Printf("runner: listening on %s, home %s", socket, s.Home)
 	log.Fatal(s.Serve(l))
+}
+
+// tempDir returns dir if it is a directory this process can write, and
+// "" otherwise: the scratch of the temporary chats is optional, and the
+// runner must come up without it.
+func tempDir(dir string) string {
+	probe, err := os.MkdirTemp(dir, ".probe-")
+	if err != nil {
+		log.Printf("runner: no scratch for temporary chats at %s: %v", dir, err)
+		return ""
+	}
+	_ = os.Remove(probe)
+	return dir
 }

@@ -24,7 +24,9 @@ func (s *Server) exportChat(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
-	sess, err := s.Sessions.Read(bot.ID, r.PathValue("chat"))
+	// Also of a temporary chat: the copy goes to the person, who may
+	// keep by hand what the server does not.
+	sess, err := s.settled(bot.ID, r.PathValue("chat"))
 	if err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return

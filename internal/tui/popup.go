@@ -22,6 +22,9 @@ const maxPopup = 6
 // that may be missing from the bot's list.
 var localCommands = []popupItem{
 	{label: "/new", desc: "Start a new chat (a draft until you send)"},
+	{label: "/temp", desc: "A temporary chat: not saved on this server, in no list, gone when it ends (still sent to the model provider)"},
+	{label: "/temp list", desc: "The temporary chats open on the server: open one again or end it (/temp end-all ends them all)"},
+	{label: "/end", desc: "End this temporary chat now; nothing of it is kept"},
 	{label: "/edit", desc: "Edit your last message in a branch (same as ↑ in an empty box)"},
 	{label: "/editor", desc: "Write the message in $EDITOR (same as Ctrl-E)"},
 	{label: "/speak", desc: "Read the last answer aloud; on|off for every new answer", insert: "/speak "},
@@ -206,8 +209,13 @@ func (m *Model) popupLines() []string {
 func newClientID() string { return bots.NewID() }
 
 // tempFile writes content to a new temporary file and returns its name.
-func tempFile(content string) (string, error) {
-	f, err := os.CreateTemp("", "assistants-*.md")
+func tempFile(content string) (string, error) { return tempFileIn("", content) }
+
+// tempFileIn is tempFile in a directory of the caller's choice ("":
+// the system's): a temporary chat's text goes to memory, see
+// tempFileDir.
+func tempFileIn(dir, content string) (string, error) {
+	f, err := os.CreateTemp(dir, "assistants-*.md")
 	if err != nil {
 		return "", err
 	}

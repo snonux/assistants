@@ -3,12 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../chat/temporary.dart';
 import '../../models/chat.dart';
 import '../../net/api.dart';
 import '../../state/providers.dart';
 import '../bot_tile.dart';
 import '../format.dart';
 import '../queue_banner.dart';
+import 'temporary.dart';
+import 'temporary_sheet.dart';
 
 /// Search waits for a pause in typing this long.
 const searchDebounce = Duration(milliseconds: 300);
@@ -25,6 +28,8 @@ class ChatListDrawer extends ConsumerStatefulWidget {
     required this.onOpen,
     required this.onOpenHit,
     required this.onNew,
+    required this.onNewTemporary,
+    required this.onOpenTemporary,
   });
   final String botId;
   final String? currentChat;
@@ -33,6 +38,10 @@ class ChatListDrawer extends ConsumerStatefulWidget {
   /// A search hit: its chat, and the entry of the message to show.
   final void Function(String chatId, String entryId) onOpenHit;
   final VoidCallback onNew;
+
+  /// "New temporary chat" (level 4), and a tap on one that is open.
+  final VoidCallback onNewTemporary;
+  final void Function(TempChat chat) onOpenTemporary;
 
   @override
   ConsumerState<ChatListDrawer> createState() => _ChatListDrawerState();
@@ -51,10 +60,54 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
   void initState() {
     super.initState();
     unawaited(_load());
+    _temps.addListener(_tempsChanged);
+    unawaited(_checkTemporary());
+  }
+
+  /// The temporary chats this app holds, in memory only. The row's
+  /// number is the server's (GET /api/temporary), which also knows the
+  /// ones a process that died left open; this is what stands in for
+  /// it until the server has answered, and when it cannot be reached.
+  late final TempChats _temps = ref.read(tempChatsProvider);
+
+  /// How many temporary chats the server has open, over all bots (its
+  /// limit counts them together); null until it has said.
+  int? _tempCount;
+
+  void _tempsChanged() {
+    if (mounted) setState(() {});
+    unawaited(_checkTemporary()); // one was made or ended: the number follows
+  }
+
+  /// Asks the server which temporary chats are open, when the drawer
+  /// opens and when this app's own list changes; never on a timer, and
+  /// the answer is kept in this drawer alone. Chats this app held that
+  /// have ended meanwhile (their time was up, the server restarted) are
+  /// forgotten. A server that cannot be reached leaves things as they are.
+  Future<void> _checkTemporary() async {
+    if (!ref.read(level4Provider)) return;
+    try {
+      final list = await _api.temporaryChats();
+      if (!mounted) return;
+      setState(() => _tempCount = list.chats.length);
+      _temps.reconcile({for (final c in list.chats) c.id});
+    } on ApiException {
+      // Offline: the count of what this app holds is shown instead.
+    }
+  }
+
+  /// The row "N temporary chats open": the sheet with all of them, and
+  /// the chat "Open" was chosen on.
+  Future<void> _showTemporary() async {
+    final chosen = await showTemporaryChats(context, current: widget.currentChat);
+    if (!mounted) return;
+    if (chosen == null) return unawaited(_checkTemporary());
+    widget.onOpenTemporary(TempChat(chosen.bot, chosen.id, chosen.expires));
   }
 
   @override
   void dispose() {
+    _temps.removeListener(_tempsChanged);
     _debounce?.cancel();
     _query.dispose();
     super.dispose();
@@ -161,12 +214,32 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
             ),
           ),
           ListTile(leading: const Icon(Icons.add_comment_outlined), title: const Text('New chat'), onTap: widget.onNew),
+          if (ref.watch(level4Provider))
+            ListTile(
+                leading: const Icon(temporaryIcon),
+                // Really disabled while the server makes none: the label
+                // has the reason, and a tap would only ask for it again.
+                enabled: ref.watch(temporaryProvider),
+                title: const NewTemporaryLabel(),
+                onTap: widget.onNewTemporary),
           const Divider(height: 1),
+          if ((_tempCount ?? _temps.count) > 0) _temporaryTile(_tempCount ?? _temps.count),
           Expanded(child: _hits != null ? _hitList(_hits!) : _chatList()),
         ]),
       ),
     );
   }
+
+  /// The open temporary chats, of all bots: they are in no chat list,
+  /// so this row is the way to them, also to those a process that
+  /// died left open.
+  Widget _temporaryTile(int n) => ListTile(
+        dense: true,
+        leading: const Icon(temporaryIcon, size: 20),
+        title: Text(temporaryOpenLabel(n)),
+        subtitle: const Text('Open or end them'),
+        onTap: () => unawaited(_showTemporary()),
+      );
 
   Widget _chatList() {
     final chats = _chats;

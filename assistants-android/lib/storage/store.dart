@@ -91,6 +91,11 @@ class SettingsStore {
   bool notifyText() => _prefs.getBool('notify_text') ?? false;
   Future<void> setNotifyText(bool on) => _prefs.setBool('notify_text', on);
 
+  /// "Hide temporary chats from screenshots and the app switcher"; on
+  /// unless switched off.
+  bool hideTemporary() => _prefs.getBool('temp_secure') ?? true;
+  Future<void> setHideTemporary(bool on) => _prefs.setBool('temp_secure', on);
+
   /// The bot list as the server last sent it, so that the home screen
   /// has something to show when the app starts without a connection.
   String botsCache() => _prefs.getString('bots_cache') ?? '';

@@ -129,3 +129,34 @@ func (c *Client) Rename(from, to string) error {
 func (c *Client) Convert(from, to string) error {
 	return c.do(&Request{Op: "convert", Path: from, To: to}, nil)
 }
+
+// WipeTemp empties the scratch of the temporary chats. The server asks
+// for it when it starts: it knows none of the chats whose files are
+// there.
+func (c *Client) WipeTemp() error { return c.do(&Request{Op: "temp_wipe"}, nil) }
+
+// TempHome changes files in the scratch of one temporary chat; paths
+// are relative to that chat's directory.
+type TempHome struct {
+	c    *Client
+	chat string
+}
+
+// Temp returns the scratch of a temporary chat.
+func (c *Client) Temp(chatID string) TempHome { return TempHome{c, chatID} }
+
+// Write stores data at path in the chat's scratch.
+func (t TempHome) Write(path string, data []byte) error {
+	if data == nil {
+		data = []byte{}
+	}
+	return t.c.do(&Request{Op: "write", Temp: t.chat, Path: path, Size: int64(len(data))}, data)
+}
+
+// Convert extracts the text of a document in the chat's scratch.
+func (t TempHome) Convert(from, to string) error {
+	return t.c.do(&Request{Op: "convert", Temp: t.chat, Path: from, To: to}, nil)
+}
+
+// Remove deletes the chat's scratch: its session file and its uploads.
+func (t TempHome) Remove() error { return t.c.do(&Request{Op: "temp_remove", Temp: t.chat}, nil) }

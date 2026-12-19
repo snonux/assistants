@@ -168,6 +168,10 @@ func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
+	// Once more, now that no chat of the bot can be made: a temporary
+	// chat created between the first close and the delete would live on
+	// in memory, held by nobody and counted against the limit.
+	s.Chats.CloseBot(id)
 	ids := make([]string, 0, len(chats))
 	for _, c := range chats {
 		ids = append(ids, c.ID)

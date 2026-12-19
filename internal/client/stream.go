@@ -3,7 +3,8 @@ package client
 import (
 	"context"
 	"encoding/json"
-	"errors"
+	"io"
+	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
@@ -29,8 +30,10 @@ type Record struct {
 	Epoch   string           `json:"epoch"` // opening: the stream's incarnation
 	// RunStarted is when the run in flight began (opening, running only).
 	RunStarted string `json:"run_started"`
-	Model      string `json:"model"`  // opening: the model in effect
-	Reason     string `json:"reason"` // closed: lagging or deleted
+	Model      string `json:"model"` // opening: the model in effect
+	// closed: lagging, deleted, expired or lost. With the last two, and
+	// with deleted in a temporary chat, Message is the sentence to show.
+	Reason string `json:"reason"`
 	// ack and error notices that answer a prompt of this client
 	ClientID    string `json:"client_id"`
 	Disposition string `json:"disposition"` // ack: started, queued, handled, builtin
@@ -48,7 +51,10 @@ type Event struct {
 	Fatal   bool            `json:"fatal"`
 	Detail  string          `json:"detail"`
 	Model   string          `json:"model"` // model_changed
-	Error   string          `json:"-"`
+	// Expires: the "expires" event of a temporary chat, the new moment
+	// at which it ends.
+	Expires *time.Time `json:"expires"`
+	Error   string     `json:"-"`
 	Delta   struct {
 		Type  string `json:"type"`
 		Delta string `json:"delta"`
@@ -102,12 +108,28 @@ func (c *Client) Stream(ctx context.Context, botID, chatID string, since int64, 
 	conn, resp, err := websocket.DefaultDialer.DialContext(ctx, u, c.header())
 	if err != nil {
 		if resp != nil {
-			return nil, &Error{Status: resp.StatusCode, Message: "websocket refused"}
+			return nil, refusedUpgrade(resp)
 		}
 		return nil, err
 	}
 	conn.SetReadLimit(64 << 20) // a long history; images are not inline
 	return &Stream{conn: conn, Seq: since, Epoch: epoch}, nil
+}
+
+// refusedUpgrade is the error of a stream the server would not open.
+// Its JSON answer is kept when there is one (gorilla hands over the
+// start of the body): the 404 of a temporary chat that has ended says
+// so in a sentence.
+func refusedUpgrade(resp *http.Response) *Error {
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+	e := errorFrom(resp.StatusCode, data)
+	var probe struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(data, &probe) != nil || probe.Error == "" {
+		e.Message = "websocket refused" // a proxy's page is not worth showing
+	}
+	return e
 }
 
 // Next reads the next record. The server's heartbeat is skipped.
@@ -169,7 +191,10 @@ func (s *Stream) read(idle time.Duration) (*Record, []byte, error) {
 		s.Seq = rec.Seq
 	}
 	if rec.Type == "closed" {
-		return &rec, data, errors.New("the server closed the stream: " + rec.Reason)
+		// A typed error, so that a caller can tell the end of the chat
+		// from a lost link and show the server's sentence. For an
+		// ordinary chat it reads as it always did.
+		return &rec, data, &ClosedError{Reason: rec.Reason, Message: rec.Message}
 	}
 	return &rec, data, nil
 }

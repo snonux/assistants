@@ -120,6 +120,39 @@ export function homeFile(home: string, cwd: string, given: unknown): HomeFile | 
 	return { path: rel.split("\\").join("/"), name: basename(full) };
 }
 
+// ---- Temporary chats ---------------------------------------------------
+
+// What the model is told in a temporary chat, as a section of its
+// system prompt. It says what the code below enforces (no memory
+// through write and edit) and asks for the rest, which code cannot
+// hold: a bot has bash.
+export const TEMPORARY_RULE = `This is a temporary chat. The user chose it so that nothing of this conversation is kept: it is not saved and it ends when they close it. So in this chat:
+- Do not save anything to your memory: not to MEMORY.md, not to memory/, not with any tool or shell command. Your memory files are read-only here.
+- If the user asks you to remember something, say plainly that you cannot remember things in a temporary chat, and that they can tell you again in a normal chat.
+- Do not write notes or other files about this conversation. Write a file only when the user asks for that file.
+You can still read your memory and use it to answer.`;
+
+// What a refused write to the memory answers: what happened, and the
+// sentence to pass on to the user.
+export const TEMPORARY_REFUSAL = "Nothing was saved. This is a temporary chat: your memory cannot be written here. Do not try another way. Tell the user that you cannot remember things in a temporary chat, and that they can tell you again in a normal chat.";
+
+// isMemoryPath reports whether a path a tool was given is a bot's
+// memory: MEMORY.md or anything under memory/, of this bot (the working
+// directory) or of any bot in the home. By the path as written, with
+// ".." and "~" resolved: a link made with bash is not seen through,
+// and bash is not fenced at all.
+export function isMemoryPath(home: string, cwd: string, given: unknown): boolean {
+	if (typeof given !== "string" || !given.trim()) return false;
+	let cleaned = given.trim().replace(/^@/, "");
+	if (home && (cleaned === "~" || cleaned.startsWith("~/"))) cleaned = home + cleaned.slice(1);
+	const full = isAbsolute(cleaned) ? resolve(cleaned) : resolve(cwd, cleaned);
+	const memory = (rel: string) => /^(MEMORY\.md|memory)(\/|$)/i.test(rel.split("\\").join("/"));
+	if (memory(relative(cwd, full))) return true;
+	const inHome = home ? relative(home, full).split("\\").join("/") : "";
+	const bot = /^bots\/[^/]+\/(.*)$/.exec(inHome);
+	return bot !== null && memory(bot[1]);
+}
+
 // ---- Web pages ---------------------------------------------------------
 
 export const WEB_CAP = 48 * 1024; // the most of one page a model is given

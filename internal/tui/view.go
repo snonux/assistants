@@ -61,6 +61,8 @@ func (m *Model) layout() {
 	chrome := m.ta.Height() + 2 // status line and the rule above the composer
 	m.overlayRows = len(m.overlayLines())
 	chrome += m.overlayRows
+	m.bannerRows = len(m.bannerLines()) // a temporary chat's line at the top
+	chrome += m.bannerRows
 	if len(m.atts) > 0 {
 		chrome++
 	}
@@ -163,7 +165,7 @@ func (m *Model) View() string {
 		}
 		return "There are no bots yet.\n\nCreate one with `assistants bots create <name>` or in the web UI" + m.webHint() + "; it shows up here.\n\n" + m.st.dim.Render("press q to quit")
 	}
-	parts := []string{m.vp.View()}
+	parts := append(m.bannerLines(), m.vp.View())
 	parts = append(parts, m.overlayLines()...)
 	if len(m.atts) > 0 {
 		parts = append(parts, m.chipsLine())
@@ -193,10 +195,7 @@ func (m *Model) webHint() string {
 // statusLine is one line: bot · model · state · how full the context
 // is, and passing messages.
 func (m *Model) statusLine() string {
-	lead := ""
-	if ind := m.modeIndicator(); ind != "" {
-		lead = ind + " · "
-	}
+	lead := m.statusLead()
 	parts := []string{m.modelName()}
 	phase, folded := m.phaseText()
 	switch {
@@ -236,6 +235,22 @@ func (m *Model) statusLine() string {
 	return m.statusRender(lead, m.botName(), rest)
 }
 
+// statusLead is what stands before the bot's name: the modal editing
+// mode, and the mark of a temporary chat.
+func (m *Model) statusLead() string {
+	lead := ""
+	if ind := m.modeIndicator(); ind != "" {
+		lead = ind + " · "
+	}
+	switch {
+	case m.tempOver():
+		lead += tempMark + " (ended) · "
+	case m.temp != nil:
+		lead += tempMark + " · "
+	}
+	return lead
+}
+
 // statusWithNotice adds the passing message. It must be readable
 // whole: when the row has no room for it beside the rest, it takes
 // the row until it expires, and without the bot's name when even that
@@ -264,11 +279,7 @@ func (m *Model) tooLongForStatus(text string) bool {
 	if m.width <= 0 || m.tr == nil {
 		return false
 	}
-	lead := ""
-	if ind := m.modeIndicator(); ind != "" {
-		lead = ind + " · "
-	}
-	return lipgloss.Width(lead+text) > m.mainWidth()-2
+	return lipgloss.Width(m.statusLead()+text) > m.mainWidth()-2
 }
 
 // statusRender draws the line with the bot's name in its colour. The

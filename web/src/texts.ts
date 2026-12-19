@@ -114,6 +114,68 @@ export function scheduledBy(title: string): string {
 	return title ? `From the scheduled task ${title}` : "From a scheduled task that no longer exists";
 }
 
+// --- a temporary chat (API level 4): one the server does not keep ---
+
+export const NEW_TEMP_CHAT = "New temporary chat";
+export const TEMP_CHAT = "Temporary chat";
+// The line that is shown for as long as such a chat is open: the
+// contract's words (docs/API.md, "Temporary chats").
+export const TEMP_LINE = "Not saved on this server. Still sent to the model provider.";
+export const TEMP_END_NOW = "End now";
+export const TEMP_END_TITLE = "End this temporary chat?";
+export const TEMP_END_TEXT = "The conversation and its files are removed from the server at once. There is no undo. Export it as Markdown first to keep it.";
+export const TEMP_ENDED = "This temporary chat has ended."; // where the server's own sentence is missing
+export const TEMP_BACK = "Back to chats";
+// The entry while the server says it makes none and gives no sentence
+// of its own (`temporary_reason`).
+export const TEMP_OFF = "This server makes no temporary chats right now.";
+
+// The list of the open temporary chats: shown when a create is refused
+// because too many are open, and from the chat menu while any exist.
+export const TEMP_LIST = "Temporary chats…";
+export const TEMP_LIST_TITLE = "Temporary chats";
+export const TEMP_LIST_TEXT = "Open on this server, for all bots and devices. Ending one removes it at once; there is no undo.";
+export const TEMP_LIST_EMPTY = "No temporary chats are open.";
+export const TEMP_LIST_OPEN = "Open";
+export const TEMP_LIST_END = "End";
+export const TEMP_LIST_END_ALL = "End all";
+export const TEMP_LIST_CLOSE = "Close";
+
+// tempRowTitle is a row of that list: the bot, and the chat's name
+// where the person gave it one ("Temporary chat" says nothing).
+export function tempRowTitle(chat: { bot_name: string; name: string }): string {
+	return chat.name && chat.name !== TEMP_CHAT ? `${chat.bot_name} · ${chat.name}` : chat.bot_name;
+}
+
+// tempRowEnds is when a row's chat ends. While the bot answers it does
+// not end, so that is said instead.
+export function tempRowEnds(chat: { expires: string; running: boolean }, now: number): string {
+	if (chat.running) return "answering";
+	const left = Date.parse(chat.expires) - now;
+	if (Number.isNaN(left)) return "";
+	if (left <= 0) return "ending";
+	const mins = Math.ceil(left / 60000);
+	if (mins <= 1) return "ends in less than a minute";
+	return mins <= 90 ? `ends in ${mins} min` : `ends in ${Math.round(mins / 60)} h`;
+}
+
+// tempEndedAll says how many were ended.
+export function tempEndedAll(n: number): string {
+	return n === 1 ? "Ended 1 temporary chat." : `Ended ${n} temporary chats.`;
+}
+
+// tempExpires says when a temporary chat ends unless something is said
+// in it: expires is the server's moment, now the clock's. The minutes
+// are rounded up, so a fresh chat with an hour to live says "60 min".
+export function tempExpires(expires: string, now: number): string {
+	const left = Date.parse(expires) - now;
+	if (Number.isNaN(left)) return "";
+	if (left <= 0) return "Ending…";
+	const mins = Math.ceil(left / 60000);
+	if (mins <= 1) return "Ends in less than a minute without activity";
+	return `Ends after ${mins < 120 ? `${mins} min` : `${Math.round(mins / 60)} h`} without activity`;
+}
+
 // --- the chat's menu ---
 
 export const EXPORT_MD = "Export as Markdown";

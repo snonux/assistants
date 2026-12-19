@@ -30,9 +30,13 @@ const subBuffer = 2048
 type Sub struct {
 	C chan Event // closed when the client was dropped or the chat ended
 	// Reason says why C was closed by the server: "lagging" (reconnect
-	// and resume) or "deleted" (the chat is gone). Read it after C closed.
+	// and resume) or "deleted" (the chat is gone); for a temporary chat
+	// also "expired" and "lost". Read it after C closed.
 	Reason string
-	chat   *Chat
+	// Message is a sentence to show with the reason; set for the end of
+	// a temporary chat.
+	Message string
+	chat    *Chat
 }
 
 // Chat is one conversation. It outlives its pi process: the process is
@@ -40,7 +44,10 @@ type Sub struct {
 // restarted after a profile edit) while clients stay subscribed.
 type Chat struct {
 	BotID, ID string
-	m         *Manager
+	// Temp marks a temporary chat (see temp.go). Set when the chat is
+	// made, before anybody else holds it, and never changed.
+	Temp bool
+	m    *Manager
 
 	mu   sync.Mutex
 	proc Proc
@@ -81,6 +88,19 @@ type Chat struct {
 	// copy, so no file: it starts as a draft that remembers the name it
 	// gets with its first message and the model its origin was using.
 	presetName, presetModel string
+	// Of a temporary chat: when something was last said in it, which is
+	// what its end is counted from, and whether an answer was written
+	// (pi has made its session file by then).
+	active   time.Time
+	answered bool
+}
+
+// hasAnswer reports whether an answer was written in this chat since
+// the server knows it.
+func (c *Chat) hasAnswer() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.answered
 }
 
 // Snapshot is what a subscriber needs to draw the chat before live
@@ -239,6 +259,7 @@ func (c *Chat) onRecord(rpc *pirpc.Client, rec *pirpc.Record) {
 	if timing, done := c.meter.observe(rec, time.Now()); done {
 		data = sessions.EventWithStats(data, timing)
 	}
+	c.noteAnswerLocked(rec.Type, data)
 	c.emitLocked(c.echoLocked(rec, data), c.running)
 	if rec.Type == "agent_settled" {
 		c.settledLocked()
@@ -276,6 +297,7 @@ func (c *Chat) settledLocked() {
 	c.ring, c.ringBytes = nil, 0
 	c.expecting, c.echo = nil, "" // nothing is queued once pi has settled
 	c.lastUsed = time.Now()
+	c.touchLocked() // a temporary chat's time counts from its last answer
 	if c.stale {
 		c.stopLocked()
 	}
@@ -368,7 +390,7 @@ func (c *Chat) ensure(ctx context.Context) (*pirpc.Client, error) {
 		switch {
 		case c.gone:
 			c.mu.Unlock()
-			return nil, errGone
+			return nil, c.goneErr()
 		case c.rpc != nil:
 			rpc := c.rpc
 			c.mu.Unlock()
@@ -409,7 +431,12 @@ func (c *Chat) start(done chan struct{}) (*pirpc.Client, error) {
 	if c.gone {
 		// Deleted while it started: nobody would ever stop this one.
 		_ = proc.Kill()
-		return nil, errGone
+		if c.Temp {
+			// The runner made the chat's directory again for this start,
+			// after it was removed. Once more, when pi is surely gone.
+			time.AfterFunc(closeWait, func() { c.m.removeTemp(c.ID) })
+		}
+		return nil, c.goneErr()
 	}
 	c.model = spawn.Model
 	var rpc *pirpc.Client

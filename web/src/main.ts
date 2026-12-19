@@ -8,10 +8,12 @@ import { add, clear, h, icon, iconButton, relativeTime, toast } from "./dom.js";
 import { editorKeysSelect } from "./modalbind.js";
 import { botEditor, filesPage, libraryPage, memoryPage, sharesPage } from "./pages.js";
 import { schedulesPage } from "./schedpage.js";
-import { SCHEDULED_MARK, SCHEDULED_TASKS } from "./texts.js";
+import { isLimitError, noteTemporary, tempOffReason } from "./temp.js";
+import { countTemporary, tempListDialog } from "./templist.js";
+import { NEW_TEMP_CHAT, SCHEDULED_MARK, SCHEDULED_TASKS, TEMP_OFF } from "./texts.js";
 import { avatar } from "./render.js";
 import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, syncSettings, themeSelect, toggleSidebar } from "./settings.js";
-import { isTextBox, shortcutOf, toggleShortcuts, type Action } from "./shortcuts.js";
+import { isTextBox, shortcutOf, TEMP_KEYS, toggleShortcuts, type Action } from "./shortcuts.js";
 import { canSpeak, initSpeech, speaker, speechDialog, speechToggle } from "./speak.js";
 import { setUnread, unreadCount } from "./unread.js";
 import { latest } from "./util.js";
@@ -55,6 +57,9 @@ const host = {
 		else location.hash = hash;
 		if (replace) noteRoute();
 	},
+	newTemporary: (bot: string) => newTemporary(bot),
+	get temporaryOff() { return tempOffReason(state.info, TEMP_OFF); },
+	temporaryChats: () => tempListDialog(host),
 	refreshLists: () => void refresh(),
 	showSidebar: () => app.classList.remove("show-main"),
 };
@@ -125,7 +130,8 @@ function unreadDot(n: number): HTMLElement | null {
 }
 
 function drawChats(scroll: HTMLElement, bot: Bot): void {
-	add(scroll, h("div", { class: "side-title" }, `Chats with ${bot.name}`, iconButton("plus", "New chat", () => host.navigate(`#/b/${bot.id}/new`))));
+	add(scroll, h("div", { class: "side-title" }, `Chats with ${bot.name}`, h("span", { class: "side-actions" },
+		tempButton(bot), iconButton("plus", "New chat", () => host.navigate(`#/b/${bot.id}/new`)))));
 	const search = h("input", { type: "search", placeholder: "Search these chats", "aria-label": "Search these chats", value: state.query });
 	const results = h("div", {});
 	let timer = 0;
@@ -136,6 +142,56 @@ function drawChats(scroll: HTMLElement, bot: Bot): void {
 	});
 	add(scroll, h("div", { style: "padding:0 .25rem .4rem" }, search), results);
 	void drawResults(results, bot);
+}
+
+// tempButton is "New temporary chat" beside the + of the chats, on a
+// server that knows such chats (API level 4). While the server says it
+// makes none right now the button is switched off and its title is the
+// server's sentence that says why (it is recording requests, it has no
+// memory-only space). It stays a button that can be reached: a click
+// says the sentence (newTemporary), for where a title is never seen.
+function tempButton(bot: Bot): HTMLElement | null {
+	if (host.api < 4) return null;
+	const off = host.temporaryOff;
+	const b = iconButton("temp", NEW_TEMP_CHAT, () => void newTemporary(bot.id), `new-temp ${off ? "off" : ""}`);
+	b.title = off || `${NEW_TEMP_CHAT} (${TEMP_KEYS}): not saved on this server`;
+	if (off) b.setAttribute("aria-disabled", "true");
+	return b;
+}
+
+let makingTemporary = false; // one at a time: a second click makes no second chat
+
+// newTemporary makes a temporary chat on the server and opens it.
+// Unlike an ordinary new chat it is no draft of this page: its id is
+// needed for the uploads, and its time runs from now. The id is kept
+// in memory (temp.ts) and in the address, nowhere else. While the info
+// says the server makes none, its reason is shown and nothing is asked
+// (the info is read again, in case that has changed). A refusal is
+// shown in the server's words; when too many are open (429
+// temporary_limit), in the list of them, where they can be ended.
+// false when none was made.
+async function newTemporary(botID: string): Promise<boolean> {
+	if (makingTemporary) return false;
+	if (host.temporaryOff) {
+		toast(host.temporaryOff);
+		void refresh();
+		return false;
+	}
+	makingTemporary = true;
+	try {
+		const chat = await api.createTemporary(botID);
+		noteTemporary(chat);
+		host.navigate(`#/b/${botID}/c/${chat.id}`);
+		void countTemporary();
+		return true;
+	} catch (err) {
+		if (isLimitError(err as ApiError)) tempListDialog(host, (err as Error).message);
+		else toast((err as Error).message);
+		void refresh(); // the info may say by now that none can be made
+		return false;
+	} finally {
+		makingTemporary = false;
+	}
 }
 
 // One search is asked per pause in typing, and the answers may come
@@ -229,7 +285,7 @@ function footer(): HTMLElement {
 	if (host.api >= 3) add(foot, h("div", { class: "row editor-keys" }, h("button", { class: "link schedules-link", type: "button", onclick: () => host.navigate("#/schedules") }, SCHEDULED_TASKS)));
 	// A phone has no keys to list.
 	add(foot, h("div", { class: "row editor-keys only-wide" },
-		h("button", { class: "link shortcuts-link", type: "button", onclick: () => toggleShortcuts() }, "Keyboard shortcuts"), h("span", { class: "grow" }), h("kbd", {}, "?")));
+		h("button", { class: "link shortcuts-link", type: "button", onclick: () => toggleShortcuts(host.api) }, "Keyboard shortcuts"), h("span", { class: "grow" }), h("kbd", {}, "?")));
 	return foot;
 }
 
@@ -262,6 +318,8 @@ function budgetLine(foot: HTMLElement, info: Info): void {
 
 // --- data ---
 
+let countedTemporary = false;
+
 async function refresh(): Promise<void> {
 	try {
 		[state.bots, state.info] = await Promise.all([api.bots(), api.info()]);
@@ -270,6 +328,13 @@ async function refresh(): Promise<void> {
 		return; // offline or signed out: the next round tries again
 	}
 	countUnread();
+	if (!countedTemporary && host.api >= 4) {
+		// Once, when the page has loaded: a temporary chat left open by a
+		// page that died is offered in the chat menu. Not with every
+		// round of this refresh: see countTemporary.
+		countedTemporary = true;
+		void countTemporary();
+	}
 	// Do not redraw under a user who is typing in the search box or
 	// has the editor keys list open.
 	if (document.activeElement?.closest(".sidebar")?.tagName && ["INPUT", "SELECT"].includes((document.activeElement as HTMLElement).tagName)) return;
@@ -421,9 +486,12 @@ function focusSearch(): void {
 function runShortcut(action: Action): void {
 	switch (action) {
 		case "help":
-			return toggleShortcuts();
+			return toggleShortcuts(host.api);
 		case "new-chat":
 			if (state.bot) host.navigate(`#/b/${state.bot}/new`);
+			return;
+		case "new-temp-chat":
+			if (state.bot && host.api >= 4) void newTemporary(state.bot);
 			return;
 		case "search":
 			return focusSearch();
@@ -464,7 +532,9 @@ window.addEventListener("hashchange", route);
 setInterval(() => { if (document.visibilityState === "visible" && !document.querySelector(".login")) void refresh(); }, 10000);
 document.addEventListener("visibilitychange", () => {
 	countUnread(); // a hidden page counts the open chat too
-	if (document.visibilityState === "visible") void refresh();
+	if (document.visibilityState !== "visible") return;
+	void refresh();
+	if (host.api >= 4) void countTemporary(); // another device may have made or ended one
 });
 window.addEventListener("keydown", onKey, true);
 void start();

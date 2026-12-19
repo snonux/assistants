@@ -14,6 +14,7 @@ import {
 	imageFailed,
 	imageFile,
 	IMAGE_TYPES,
+	isMemoryPath,
 	planItems,
 	Research,
 	slug,
@@ -83,6 +84,22 @@ test("homeFile: paths for the clients, only inside the home, not memory", () => 
 	assert.equal(homeFile(home, cwd, "memory/family.md"), null);
 	assert.equal(homeFile(home, cwd, 7), null);
 	assert.equal(homeFile("", cwd, "x.md"), null);
+});
+
+test("isMemoryPath: the memory of this bot and of the others, however it is written", () => {
+	const home = "/home/agent";
+	const cwd = "/home/agent/bots/b1";
+	for (const p of ["MEMORY.md", "./MEMORY.md", "memory/family.md", "memory", "memory/a/b.md", "@MEMORY.md", " memory/x.md ",
+		"/home/agent/bots/b1/MEMORY.md", "research/../memory/x.md", "~/bots/b1/memory/x.md",
+		"../b2/MEMORY.md", "/home/agent/bots/b2/memory/x.md", "memory.md"]) {
+		assert.equal(isMemoryPath(home, cwd, p), true, p);
+	}
+	for (const p of ["notes.md", "research/MEMORY.md", "memory-of-rome.md", "memories/x.md", "/tmp/MEMORY.md",
+		"/home/agent/uploads/x/MEMORY.md", "", "   "]) {
+		assert.equal(isMemoryPath(home, cwd, p), false, p);
+	}
+	assert.equal(isMemoryPath(home, cwd, 7), false);
+	assert.equal(isMemoryPath(home, cwd, undefined), false);
 });
 
 test("fetchCap: small pages in deep research, bounded always", () => {

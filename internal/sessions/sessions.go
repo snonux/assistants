@@ -65,7 +65,12 @@ type Info struct {
 	// ScheduledTitle is that schedule's title when the run started. It
 	// is kept with the chat's mark, so it outlives the schedule.
 	ScheduledTitle string `json:"scheduled_title,omitempty"`
-	File           string `json:"-"` // base name of the session file
+	// Temporary marks a chat that is not kept (see chats.Manager), and
+	// Expires is when it ends unless something is said in it before.
+	// Neither is in the file: the API sets them.
+	Temporary bool       `json:"temporary,omitempty"`
+	Expires   *time.Time `json:"expires,omitempty"`
+	File      string     `json:"-"` // base name of the session file
 }
 
 // Entry is one entry of the active branch as the clients get it.
@@ -85,9 +90,12 @@ type Session struct {
 
 // Store reads the sessions below one home directory.
 type Store struct {
-	root  *os.Root
-	mu    sync.Mutex
-	cache map[string]cached // by file path
+	root *os.Root
+	// scratch: the root is the scratch of the temporary chats, where
+	// every chat has a directory of its own (see NewScratchStore).
+	scratch bool
+	mu      sync.Mutex
+	cache   map[string]cached // by file path
 }
 
 type cached struct {
@@ -101,13 +109,35 @@ func NewStore(root *os.Root) *Store {
 	return &Store{root: root, cache: map[string]cached{}}
 }
 
+// NewScratchStore reads the session files of temporary chats under
+// root, the scratch volume, where the runner keeps one directory per
+// chat: <chat id>/session/. Such a store finds a chat by its id and
+// lists nothing: a temporary chat is known to the server only while the
+// chats manager holds it, never by looking at what is on the volume.
+// It also keeps no cache, so nothing of a chat stays in this process
+// after its file is gone.
+func NewScratchStore(root *os.Root) *Store {
+	return &Store{root: root, scratch: true, cache: map[string]cached{}}
+}
+
 // Dir is a bot's session directory, relative to the home.
 func Dir(botID string) string { return path.Join("bots", botID, "sessions") }
+
+// dirOf is the directory that holds a chat's session file.
+func (s *Store) dirOf(botID, chatID string) string {
+	if s.scratch {
+		return path.Join(chatID, "session")
+	}
+	return Dir(botID)
+}
 
 // List returns a bot's chats, newest first.
 func (s *Store) List(botID string) ([]Info, error) {
 	if !ValidID(botID) {
 		return nil, ErrNotFound
+	}
+	if s.scratch {
+		return []Info{}, nil // never listed: see NewScratchStore
 	}
 	dir := Dir(botID)
 	entries, err := fs.ReadDir(s.root.FS(), dir)
@@ -160,7 +190,7 @@ func (s *Store) Find(botID, chatID string) (string, error) {
 	if !ValidID(botID) || !ValidID(chatID) {
 		return "", ErrNotFound
 	}
-	dir := Dir(botID)
+	dir := s.dirOf(botID, chatID)
 	entries, err := fs.ReadDir(s.root.FS(), dir)
 	if err != nil {
 		return "", ErrNotFound

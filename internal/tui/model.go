@@ -171,6 +171,17 @@ type Model struct {
 	scheduledBy string
 	schedTitles map[string]string
 	schedAsked  map[string]bool
+	// scheduledTitle is the task's title as the chat's own info has it
+	// (the title when the run started; it outlives the task).
+	scheduledTitle string
+
+	// Level 4 of the API: temporary chats (temp.go). temp is set while
+	// the open chat is one; tempAway is one that was left for another
+	// chat and still lives. Both are in memory only.
+	temp, tempAway *tempChat
+	bannerRows     int   // the banner's height at the last layout (see Update)
+	quitting       bool  // the temporary chat is being ended on the way out
+	quitErr        error // that failed: Run says so after the screen is gone
 }
 
 // outgoing is a prompt that has not been acknowledged yet.
@@ -207,7 +218,7 @@ func New(opts Options) *Model {
 	ta := textarea.New()
 	ta.ShowLineNumbers = false
 	ta.Prompt = "› "
-	ta.Placeholder = "Message… (Enter sends, Alt-Enter new line, ? for keys)"
+	ta.Placeholder = textComposer
 	ta.KeyMap.InsertNewline.SetKeys("alt+enter", "ctrl+j")
 	ta.CharLimit = 0
 	ta.SetHeight(1)
@@ -451,7 +462,7 @@ func (m *Model) do(what string, work func() (func() tea.Cmd, error)) tea.Cmd {
 // the password again instead of reporting an error the user cannot
 // act on.
 func (m *Model) onAction(msg actionMsg) tea.Cmd {
-	if msg.what == deleteAction && msg.err != nil {
+	if (msg.what == deleteAction || msg.what == endAction) && msg.err != nil {
 		m.deleting = "" // nothing was deleted: a later "deleted" is someone else's
 	}
 	if msg.what == branchAction {

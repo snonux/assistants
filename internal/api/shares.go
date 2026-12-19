@@ -80,6 +80,21 @@ func failCode(w http.ResponseWriter, status int, code, message string) {
 // maxExpiresDays bounds expires_days, so the date stays a date.
 const maxExpiresDays = 3650
 
+// shareable answers for a chat no share can be made of right now, and
+// reports whether one can. A temporary chat is never shared: a share is
+// a copy that is kept, and public.
+func (s *Server) shareable(w http.ResponseWriter, botID, chatID string) bool {
+	if s.refuseTemporary(w, botID, chatID, "A temporary chat cannot be shared: a share is a copy that is kept. Export it as Markdown to keep it yourself.") {
+		return false
+	}
+	// Not while it answers: the snapshot would end in the middle.
+	if _, running := s.Chats.Live(botID)[chatID]; running {
+		failCode(w, http.StatusConflict, "busy", "The assistant is still answering in this chat.")
+		return false
+	}
+	return true
+}
+
 func (s *Server) createShare(w http.ResponseWriter, r *http.Request) {
 	var body struct {
 		Bot         string   `json:"bot"`
@@ -101,9 +116,7 @@ func (s *Server) createShare(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
-	// Not while it answers: the snapshot would end in the middle.
-	if _, running := s.Chats.Live(bot.ID)[body.Chat]; running {
-		failCode(w, http.StatusConflict, "busy", "The assistant is still answering in this chat.")
+	if !s.shareable(w, bot.ID, body.Chat) {
 		return
 	}
 	sess, err := s.Sessions.Read(bot.ID, body.Chat)

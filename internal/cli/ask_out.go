@@ -101,8 +101,11 @@ type toolInfo struct {
 
 // askResult is what `ask --json` prints once.
 type askResult struct {
-	Bot        string     `json:"bot"`
-	ChatID     string     `json:"chat_id"`
+	Bot    string `json:"bot"`
+	ChatID string `json:"chat_id"`
+	// Temporary: the chat was a temporary one (--temp) and is gone; its
+	// id names nothing any more.
+	Temporary  bool       `json:"temporary,omitempty"`
 	Text       string     `json:"text"`
 	Tools      []toolInfo `json:"tools"`
 	DurationMS int64      `json:"duration_ms"`

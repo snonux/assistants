@@ -14,13 +14,17 @@ import '../../state/providers.dart';
 import '../file_viewer.dart';
 
 /// Asks whether the tools' details go along, and where the file goes.
-Future<void> showExportSheet(BuildContext context, WidgetRef ref, {required String bot, required String chat}) =>
-    showModalBottomSheet<void>(context: context, builder: (_) => _ExportSheet(bot: bot, chat: chat));
+/// [onError] hears what the server refused, after it was shown (a 404
+/// on a temporary chat is its end).
+Future<void> showExportSheet(BuildContext context, WidgetRef ref,
+        {required String bot, required String chat, void Function(ApiException)? onError}) =>
+    showModalBottomSheet<void>(context: context, builder: (_) => _ExportSheet(bot: bot, chat: chat, onError: onError));
 
 class _ExportSheet extends ConsumerStatefulWidget {
-  const _ExportSheet({required this.bot, required this.chat});
+  const _ExportSheet({required this.bot, required this.chat, this.onError});
   final String bot;
   final String chat;
+  final void Function(ApiException)? onError;
 
   @override
   ConsumerState<_ExportSheet> createState() => _ExportSheetState();
@@ -44,6 +48,7 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
     } on ApiException catch (e) {
       nav.pop();
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      widget.onError?.call(e);
       return;
     }
     nav.pop();

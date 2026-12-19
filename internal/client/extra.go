@@ -140,6 +140,12 @@ var ErrTooLarge = errors.New("larger than 25 MB")
 // UploadBytes sends data as a file called name. `git diff | assistants
 // ask "…"` uses it for the piped text.
 func (c *Client) UploadBytes(name string, data []byte) (*Upload, error) {
+	return c.UploadBytesFor("", name, data)
+}
+
+// UploadBytesFor is UploadBytes for a temporary chat ("": an ordinary
+// upload); see UploadFileFor.
+func (c *Client) UploadBytesFor(chatID, name string, data []byte) (*Upload, error) {
 	var body bytes.Buffer
 	mw := multipart.NewWriter(&body)
 	part, err := mw.CreateFormFile("file", name)
@@ -149,27 +155,13 @@ func (c *Client) UploadBytes(name string, data []byte) (*Upload, error) {
 	_, _ = part.Write(data)
 	_ = mw.Close()
 	var out Upload
-	return &out, c.do("POST", "/api/uploads", &body, mw.FormDataContentType(), &out)
+	return &out, c.do("POST", uploadPath(chatID), &body, mw.FormDataContentType(), &out)
 }
 
 // UploadFile is Upload that returns everything the server says. A file
 // over the limit is not read at all; a large photo is scaled down first
 // (ShrinkImage), as the web UI does.
-func (c *Client) UploadFile(path string) (*Upload, error) {
-	st, err := os.Stat(path)
-	if err != nil {
-		return nil, err
-	}
-	if st.Size() > MaxUpload {
-		return nil, ErrTooLarge
-	}
-	data, err := readFile(path)
-	if err != nil {
-		return nil, err
-	}
-	name, data := ShrinkImage(baseName(path), data)
-	return c.UploadBytes(name, data)
-}
+func (c *Client) UploadFile(path string) (*Upload, error) { return c.UploadFileFor("", path) }
 
 // Probe makes one unauthenticated-or-authenticated GET and returns the
 // raw answer without turning a 4xx into an error. `assistants login`

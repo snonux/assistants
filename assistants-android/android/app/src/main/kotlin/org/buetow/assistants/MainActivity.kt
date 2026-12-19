@@ -32,7 +32,10 @@ import java.io.File
  *   with a file (an exported chat, a picture), handed out through
  *   [ShareFileProvider] from the cache;
  * - "speechAvailable": whether the phone has a speech recogniser, asked
- *   without needing the microphone permission.
+ *   without needing the microphone permission;
+ * - "secure": true or false, FLAG_SECURE of the window
+ *   (lib/platform/screen_privacy.dart): set while a temporary chat is
+ *   on screen, so that no screenshot and no app switcher card shows it.
  *
  * A second channel (lib/platform/tts.dart) is for reading aloud:
  * - "available": whether a text-to-speech engine is installed;
@@ -265,6 +268,13 @@ class MainActivity : FlutterActivity() {
                 result.error("share_failed", e.message, null)
             }
             "speechAvailable" -> result.success(SpeechRecognizer.isRecognitionAvailable(this))
+            "secure" -> {
+                // A temporary chat is on screen (or no longer): no
+                // screenshots, and a blank card in the app switcher.
+                val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+                if (call.arguments == true) window.addFlags(flag) else window.clearFlags(flag)
+                result.success(null)
+            }
             else -> result.notImplemented()
         }
     }

@@ -73,6 +73,8 @@ class ChatSession extends ChangeNotifier {
     required this.api,
     required this.botId,
     this.chatId,
+    this.temporary = false,
+    this.expires,
     DateTime Function()? now,
   })  : _now = now ?? clock.now,
         transcript = Transcript(now: now) {
@@ -86,6 +88,21 @@ class ChatSession extends ChangeNotifier {
 
   /// Null while the chat is a draft.
   String? chatId;
+
+  /// A temporary chat (docs/API.md, "Temporary chats"): the server
+  /// keeps nothing of it, and so does this app. Its messages never go
+  /// to the offline queue ([_failUnsent]), and its end is final
+  /// ([ended]): no reconnect.
+  bool temporary;
+
+  /// When a temporary chat ends unless something is said in it before:
+  /// the opening's `chat.expires`, replaced by every `expires` event.
+  DateTime? expires;
+
+  /// A temporary chat has ended (deleted, expired, lost, or a 404 on
+  /// any of its routes): the server's sentence for it. Null while it
+  /// lives, and for every other chat.
+  String? ended;
   late LinkState link;
 
   /// The last connection failure, shown while reconnecting.
@@ -120,6 +137,10 @@ class ChatSession extends ChangeNotifier {
   /// The schedule whose run made this chat (`scheduled_by`); empty
   /// for any other chat.
   String scheduledBy = '';
+
+  /// The title that schedule had when the run started (`scheduled_title`,
+  /// kept with the chat); empty when the server sent none.
+  String scheduledTitle = '';
 
   final _signals = StreamController<SessionSignal>.broadcast();
   Stream<SessionSignal> get signals => _signals.stream;
@@ -166,6 +187,30 @@ class ChatSession extends ChangeNotifier {
     _changed();
     if (chatId == null) return _createChat();
     _transmit(o);
+    // No link: an ordinary chat's message waits for it (and is handed
+    // to the offline queue); a temporary chat's fails where it stands.
+    if (temporary && (link == LinkState.reconnecting || link == LinkState.gone)) _failUnsent();
+  }
+
+  /// What a message of a temporary chat says when the server cannot be
+  /// reached; the bubble puts "Not sent: " in front.
+  static const notQueued = 'the server is not reachable. Temporary chats are not queued.';
+
+  /// A temporary chat's prompts are never written to the phone, so
+  /// there is no queue to wait in: without a server they fail in place,
+  /// with Retry and Delete.
+  void _failUnsent() {
+    for (final o in outbox.where((o) => o.state == SendState.sending)) {
+      o.state = SendState.failed;
+      o.error = ended ?? notQueued;
+    }
+    _changed();
+  }
+
+  /// Drops a failed message ("Delete" under it).
+  void discard(Outgoing o) {
+    outbox.remove(o);
+    _changed();
   }
 
   Future<void> _createChat() async {
@@ -244,6 +289,7 @@ class ChatSession extends ChangeNotifier {
       unawaited(_createChat());
     } else {
       _transmit(o);
+      if (temporary && (link == LinkState.reconnecting || link == LinkState.gone)) _failUnsent();
     }
     _changed();
   }
@@ -316,9 +362,32 @@ class ChatSession extends ChangeNotifier {
     }
     if (generation != _generation || _disposed) return;
     final kind = why?.kind;
+    // A 404 on a temporary chat is its end, in the server's words. By
+    // its code (`temporary_ended`) also for a chat this app did not
+    // know to be one: reopened by its id after the app was restarted.
+    if (why != null && why.temporaryEnded) temporary = true;
+    if (kind == ApiFailure.notFound && temporary) return end(why!.message);
     if (kind == ApiFailure.notFound) return _gone('This chat no longer exists.');
     if (kind == ApiFailure.tokenAuth || kind == ApiFailure.proxyAuth) return _gone(why!.message);
     _lost(e.message);
+  }
+
+  /// What the server says of a temporary chat that is over, for an end
+  /// that came without a sentence.
+  static const endedText = 'This temporary chat has ended.';
+
+  /// The temporary chat is over: a `closed` notice said so, or one of
+  /// its routes answered 404 (the screen calls this for those it asked
+  /// itself). The link is not opened again, what was on its way fails,
+  /// and no [ChatGone] is signalled: the screen shows [ended] itself.
+  void end([String message = endedText]) {
+    if (_disposed || ended != null) return;
+    ended = message.isEmpty ? endedText : message;
+    _drop();
+    _retry?.cancel();
+    link = LinkState.gone;
+    error = ended;
+    _failUnsent();
   }
 
   void _gone(String message) {
@@ -355,7 +424,7 @@ class ChatSession extends ChangeNotifier {
     final delay = reconnectDelays[_attempt < reconnectDelays.length ? _attempt : reconnectDelays.length - 1];
     // The first failure may be a blip, and the retry is immediate. A
     // second one in a row means the server cannot be reached.
-    if (_attempt >= 1) _strand();
+    if (_attempt >= 1) temporary ? _failUnsent() : _strand();
     _attempt++;
     _retry = Timer(delay, () => unawaited(_connect()));
     _changed();
@@ -403,7 +472,7 @@ class ChatSession extends ChangeNotifier {
       case 'error':
         _commandError(rec);
       case 'closed':
-        _closed(str(rec, 'reason'));
+        _closed(str(rec, 'reason'), str(rec, 'message'));
       default:
         return; // ping, pong
     }
@@ -415,6 +484,9 @@ class ChatSession extends ChangeNotifier {
     final running = flag(rec, 'running');
     if (chat.forkedFrom.isNotEmpty) forkedFrom = chat.forkedFrom;
     scheduledBy = chat.scheduledBy;
+    scheduledTitle = chat.scheduledTitle;
+    temporary = temporary || chat.temporary;
+    if (chat.expires != null) expires = chat.expires;
     transcript.loadHistory(objects(rec, 'entries'),
         running: running, model: str(rec, 'model'), thinking: chat.thinking, name: chat.name, runStarted: time(rec, 'run_started'));
     // The opening's seq is the last event sent so far; the run in
@@ -462,7 +534,15 @@ class ChatSession extends ChangeNotifier {
     final n = integer(rec, 'seq');
     if (n != 0 && n <= seq) return; // seen before this reconnect
     if (n != 0) seq = n;
-    for (final effect in transcript.apply(obj(rec, 'event'))) {
+    final event = obj(rec, 'event');
+    // The moment a temporary chat ends has moved: the session's to
+    // know, like the rest of the chat's info; the transcript has no
+    // line for it.
+    if (str(event, 'type') == 'expires') {
+      expires = time(event, 'expires') ?? expires;
+      return _changed();
+    }
+    for (final effect in transcript.apply(event)) {
       _effect(effect);
     }
     _changed();
@@ -526,7 +606,14 @@ class ChatSession extends ChangeNotifier {
     o.error = message;
   }
 
-  void _closed(String reason) {
+  void _closed(String reason, String message) {
+    // A temporary chat ends with a sentence to show: deleted, expired
+    // (nothing was said for its time to live) or lost (its scratch
+    // space is gone). There is nothing to reconnect to.
+    if (reason == 'expired' || reason == 'lost' || (temporary && reason == 'deleted')) {
+      temporary = true;
+      return end(message);
+    }
     if (reason == 'deleted') return _gone('This chat was deleted.');
     // "lagging": this client fell behind; resume from the last seq.
     _drop();

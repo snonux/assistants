@@ -31,6 +31,9 @@ type attachment struct {
 	// branch is the chat an edited message's file came back for
 	// (branch.go); "" for a file the user attached.
 	branch string
+	// scope is the temporary chat the file was uploaded for ("": an
+	// ordinary upload). It goes with a message of that chat only.
+	scope string
 }
 
 // imageExts are the files taken for pictures before the server has
@@ -47,7 +50,10 @@ func (m *Model) attach(path string) tea.Cmd {
 	if err != nil || !st.Mode().IsRegular() {
 		return m.setNotify("not a file: "+path, 4*time.Second)
 	}
-	a := &attachment{path: path, name: filepath.Base(path)}
+	if m.tempOver() {
+		return m.tempRefused()
+	}
+	a := &attachment{path: path, name: filepath.Base(path), scope: m.tempScope()}
 	m.atts = append(m.atts, a)
 	m.layout()
 	if st.Size() > client.MaxUpload {
@@ -56,9 +62,9 @@ func (m *Model) attach(path string) tea.Cmd {
 		a.state, a.err = attFailed, "Larger than 25 MB"
 		return nil
 	}
-	be := m.be
+	be, scope := m.be, a.scope
 	return func() tea.Msg {
-		up, err := be.UploadFile(path)
+		up, err := be.UploadFileFor(scope, path) // a temporary chat's file is kept with it
 		return uploadedMsg{att: a, up: up, err: err}
 	}
 }
@@ -66,6 +72,9 @@ func (m *Model) attach(path string) tea.Cmd {
 func (m *Model) onUploaded(msg uploadedMsg) tea.Cmd {
 	if msg.err != nil {
 		msg.att.state, msg.att.err = attFailed, client.Printable(errText(msg.err))
+		if client.IsNotFound(msg.err) && msg.att.scope != "" && msg.att.scope == m.tempScope() {
+			return m.tempEnded(errText(msg.err)) // ?chat= is strict: the chat is gone
+		}
 		return nil
 	}
 	msg.att.state, msg.att.id, msg.att.kind = attReady, msg.up.ID, msg.up.Kind

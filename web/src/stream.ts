@@ -2,9 +2,10 @@
 // translation of stream records into transcript changes.
 
 import { api, ApiError, type ChatInfo, type Entry, type Message } from "./api.js";
+import { isEnd, isEndedError } from "./temp.js";
 import { resultText, Transcript, type Item } from "./transcript.js";
 // The status texts are in texts.ts: the other clients copy them.
-import { CHAT_GONE, COMMAND_FAILED, COMPACTED, PROCESS_DIED, providerBusy, SENDING, SEND_FAILED, STOP_PENDING, SUMMARISING, THINKING, toolPhase, WAKING } from "./texts.js";
+import { CHAT_GONE, COMMAND_FAILED, COMPACTED, PROCESS_DIED, providerBusy, SENDING, SEND_FAILED, STOP_PENDING, SUMMARISING, TEMP_ENDED, THINKING, toolPhase, WAKING } from "./texts.js";
 
 // A record as the server sends it; docs/API.md has the protocol.
 interface Rec {
@@ -39,6 +40,7 @@ interface PiEvent {
 	detail?: string;
 	model?: string;
 	thinking?: string; // thinking_changed: the chat's new level
+	expires?: string; // expires: the new moment a temporary chat ends
 	steering?: string[];
 	followUp?: string[];
 	name?: string;
@@ -84,6 +86,11 @@ export interface StreamEvents {
 	notify(text: string, kind: string): void;
 	status(key: string, text: string): void;
 	gone(message?: string): void; // the chat was deleted elsewhere, or cannot be opened
+	// A temporary chat (API level 4): the moment it ends has moved, and
+	// it has ended (message: the server's sentence, to be shown). A view
+	// without ended is told gone instead.
+	expires?(when: string): void;
+	ended?(message: string): void;
 	settled(): void;
 }
 
@@ -117,7 +124,10 @@ export class ChatStream {
 	private tokens = 0;
 	isRunning = false;
 
-	constructor(private bot: string, private chat: string, private on: StreamEvents) {
+	// temporary: the chat is known to be a temporary one (the page made
+	// it, or an opening said so). Its 404 is then its end, not a chat
+	// that went missing.
+	constructor(private bot: string, private chat: string, private on: StreamEvents, private temporary = false) {
 		this.connect();
 		// A phone that wakes up should not wait for a backoff timer.
 		document.addEventListener("visibilitychange", this.wake);
@@ -187,9 +197,35 @@ export class ChatStream {
 			await api.chat(this.bot, this.chat);
 		} catch (err) {
 			if (this.closed || !(err instanceof ApiError) || err.status !== 404) return;
-			this.close();
-			this.on.gone(CHAT_GONE);
+			// A temporary chat that answers 404 has ended; the sentence
+			// is the server's ("This temporary chat has ended."). The
+			// code says so also of a chat this page did not know to be
+			// temporary: a reload on the address of one that is over.
+			if (this.temporary || isEndedError(err)) this.end(err.message);
+			else {
+				this.close();
+				this.on.gone(CHAT_GONE);
+			}
 		}
+	}
+
+	// end: the temporary chat is over. Nothing reconnects: every route
+	// of it answers 404 from now on.
+	private end(message: string): void {
+		this.close();
+		if (this.on.ended) this.on.ended(message || TEMP_ENDED);
+		else this.on.gone(message || TEMP_ENDED);
+	}
+
+	// shut is the "closed" notice. A temporary chat's end comes with a
+	// sentence to show (deleted, expired, lost); an ordinary chat that
+	// was deleted is gone; lagging says nothing here: the socket's close
+	// that follows reconnects.
+	private shut(r: Rec): void {
+		if (isEnd(r.reason, r.message)) return this.end(r.message ?? "");
+		if (r.reason !== "deleted") return;
+		this.closed = true;
+		this.on.gone();
 	}
 
 	close(): void {
@@ -276,11 +312,8 @@ export class ChatStream {
 				this.commandFailed(r);
 				return;
 			case "closed":
-				if (r.reason === "deleted") {
-					this.closed = true;
-					this.on.gone();
-				}
-				return; // lagging: the close that follows reconnects
+				this.shut(r);
+				return;
 			case "ping":
 			case "pong":
 				return;
@@ -308,6 +341,7 @@ export class ChatStream {
 			const unsent = this.transcript.items.filter((i) => i.state === "sending" || i.state === "failed");
 			this.transcript.reset(r.entries ?? []);
 			this.transcript.items.push(...unsent);
+			if (r.chat?.temporary) this.temporary = true;
 			if (r.chat) this.on.info(r.chat, r.model ?? "");
 		}
 		this.setRunning(r.running === true, r.run_started ? Date.parse(r.run_started) : undefined);
@@ -450,6 +484,9 @@ export class ChatStream {
 				return;
 			case "dialog_closed":
 				this.on.dialogClosed(ev.id ?? "");
+				return;
+			case "expires":
+				if (ev.expires) this.on.expires?.(ev.expires);
 				return;
 		}
 	}

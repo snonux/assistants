@@ -86,6 +86,13 @@ func (s *Server) saveReadLocked() {
 // from the marks, and the schedule that made it with its title of
 // then, if one did.
 func (s *Server) marked(info sessions.Info) sessions.Info {
+	if c := s.Chats.TemporaryByID(info.ID); c != nil {
+		// Never unread, never a schedule's: it has no read mark, because
+		// a mark is a line in a file that is kept.
+		expires := c.Expires()
+		info.Temporary, info.Expires, info.Unread = true, &expires, false
+		return info
+	}
 	if s.Schedules != nil {
 		info.ScheduledBy, info.ScheduledTitle = s.Schedules.Scheduled(info.ID)
 	}
@@ -163,7 +170,9 @@ func (s *Server) readChat(w http.ResponseWriter, r *http.Request) {
 	if body.Until != nil {
 		until = *body.Until
 	}
-	s.markRead(sess.ID, until)
+	if s.Chats.TemporaryByID(sess.ID) == nil { // a temporary chat keeps no mark
+		s.markRead(sess.ID, until)
+	}
 	writeJSON(w, s.marked(sess.Info))
 }
 

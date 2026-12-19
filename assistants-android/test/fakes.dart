@@ -84,8 +84,13 @@ class FakeChat {
   DateTime? lastAnswer;
   String forkedFrom = '';
 
-  /// Level 3: the schedule whose run made the chat.
+  /// Level 3: the schedule whose run made the chat, and its title then.
   String scheduledBy = '';
+  String scheduledTitle = '';
+
+  /// Level 4: a temporary chat, and when it ends.
+  bool temporary = false;
+  DateTime? expires;
 }
 
 class FakeServer implements Transport {
@@ -257,6 +262,8 @@ class FakeServer implements Transport {
     if (key == 'GET api/info') return _json(info);
     if (key == 'GET api/bots') return _json({'bots': [for (final b in bots) {...b, 'unread': _unreadOf(b['id'] as String).length}]});
     if (key == 'GET api/unread') return _json({'chats': _unreadList()});
+    if (key == 'GET api/temporary') return _tempList();
+    if (key == 'DELETE api/temporary') return _endTemps();
     if (p.length >= 2 && p[1] == 'shares') return _shares(method, p.length > 2 ? p[2] : null, body);
     if (key == 'GET api/schedules') return _scheduleList(null);
     if (key == 'POST api/bots') return _createBot(_decode(body));
@@ -264,7 +271,8 @@ class FakeServer implements Transport {
     if (key == 'GET api/settings' || key == 'PUT api/settings') return _settings(method, body);
     if (p.length >= 2 && library.containsKey(p[1])) return _library(method, p[1], p.length > 2 ? p[2] : null, body);
     if (key == 'GET api/files') return _files(url.queryParameters['path'] ?? '', inline: url.queryParameters['inline']);
-    if (key == 'POST api/uploads') return _upload(body!);
+    if (key == 'POST api/uploads') return _upload(body!, url.queryParameters['chat'] ?? '');
+    if (p.length == 3 && p[1] == 'uploads' && _uploadOf.containsKey(p[2]) && !uploads.containsKey(p[2])) return _notFound;
     if (p.length == 3 && p[1] == 'uploads') return HttpReply(200, uploads[p[2]] ?? const []);
     if (p.length >= 3 && p[1] == 'bots') return _botRoute(method, p.sublist(2), url, body);
     return _notFound;
@@ -342,6 +350,12 @@ class FakeServer implements Transport {
     if (method != 'POST') return _notFound;
     final req = _decode(body);
     shareRequests.add(req);
+    if (_temp(req['bot'] as String, req['chat'] as String) != null) {
+      return _json({
+        'error': 'A temporary chat cannot be shared: a share is a copy that is kept. Export it as Markdown to keep it yourself.',
+        'code': 'temporary'
+      }, 409);
+    }
     final c = chat(req['bot'] as String, req['chat'] as String);
     if (c == null) return _notFound;
     if (shareStatus == 413) return _json({'error': 'too much text', 'code': 'too_large'}, 413);
@@ -392,12 +406,29 @@ class FakeServer implements Transport {
     return _json(bot, 201);
   }
 
-  HttpReply _upload(Uint8List body) {
+  /// A status and sentence for the next upload instead of taking it.
+  (int, String, String)? uploadError;
+
+  HttpReply _upload(Uint8List body, String forChat) {
+    uploadChats.add(forChat);
+    if (uploadError case (final status, final code, final text)?) {
+      uploadError = null;
+      return _json({'error': text, 'code': code}, status);
+    }
+    // `?chat=` is strict: a live temporary chat, or 404.
+    final temp = forChat.isEmpty ? null : _tempById(forChat);
+    if (forChat.isNotEmpty && temp == null) {
+      return _json({'error': tempEnded, 'code': tempsEnded.contains(forChat) ? 'temporary_ended' : 'not_found'}, 404);
+    }
     final head = latin1.decode(body.sublist(0, body.length < 400 ? body.length : 400));
     final name = RegExp(r'filename="([^"]*)"').firstMatch(head)?.group(1) ?? 'file';
     final type = RegExp(r'Content-Type: (\S+)').firstMatch(head)?.group(1) ?? '';
     final id = 'up${uploads.length + 1}';
     uploads[id] = body;
+    if (temp != null) {
+      _uploadOf[id] = temp.id;
+      touchTemp(temp);
+    }
     return _json({
       'id': id,
       'name': name,
@@ -453,6 +484,9 @@ class FakeServer implements Transport {
       case 'GET chats':
         return _json({'chats': [for (final c in (chats[bot] ?? <FakeChat>[]).reversed) _chatInfo(c)]});
       case 'POST chats':
+        final wish = _decode(body);
+        chatCreates.add(wish);
+        if (wish['temporary'] == true) return _createTemp(bot);
         final c = addChat(bot, 'c${(chats[bot]?.length ?? 0) + 1}-$bot');
         return _json(_chatInfo(c), 201);
     }
@@ -597,14 +631,17 @@ class FakeServer implements Transport {
     }, 201);
   }
 
-  HttpReply _chatRoute(String method, String bot, String id, String rest, Uint8List? body, Uri url) {
+  HttpReply _chatRoute(String method, String bot, String id, String rest, Uint8List? body, Uri url, [FakeChat? given]) {
+    if (tempsEnded.contains(id)) return _json({'error': tempEnded, 'code': 'temporary_ended'}, 404);
+    final temp = given == null ? _temp(bot, id) : null;
+    if (temp != null) return _tempRoute(method, bot, temp, rest, body, url);
     if (method == 'POST' && rest == 'restore') {
       final back = trash.remove(id);
       if (back == null) return _notFound;
       chats[bot]!.add(back);
       return _json({'ok': true});
     }
-    final c = chat(bot, id);
+    final c = given ?? chat(bot, id);
     if (c == null) return _notFound;
     switch ('$method $rest') {
       case 'GET ':
@@ -672,7 +709,121 @@ class FakeServer implements Transport {
         if (c.lastAnswer != null) 'last_answer': c.lastAnswer!.toIso8601String(),
         if (c.forkedFrom.isNotEmpty) 'forked_from': c.forkedFrom,
         if (c.scheduledBy.isNotEmpty) 'scheduled_by': c.scheduledBy,
+        if (c.scheduledTitle.isNotEmpty) 'scheduled_title': c.scheduledTitle,
+        if (c.temporary) 'temporary': true,
+        if (c.temporary) 'expires': c.expires!.toIso8601String(),
       };
+
+  // ---- Level 4: temporary chats -----------------------------------------
+
+  static const tempEnded = 'This temporary chat has ended.';
+
+  /// The temporary chats that live, by bot: in no list, found by id only.
+  final temps = <String, List<FakeChat>>{};
+
+  /// The ids of the ones that ended: their routes answer 404 with
+  /// [tempEnded].
+  final tempsEnded = <String>{};
+
+  /// The bodies of POST …/chats, the `chat` of every upload ('' for
+  /// none), and a refusal for the next create (status, code, sentence).
+  final chatCreates = <Json>[];
+  final uploadChats = <String>[];
+  (int, String, String)? tempError;
+
+  /// The time to live, and the clock expiry is counted from.
+  Duration tempTtl = const Duration(minutes: 60);
+  DateTime Function() clock = DateTime.now;
+
+  /// How many may be open at once (`limit` of GET /api/temporary).
+  int tempLimit = 5;
+
+  /// GET /api/temporary: the open ones of all bots, and nothing of
+  /// what was said in them.
+  HttpReply _tempList() => _json({
+        'chats': [
+          for (final e in temps.entries)
+            for (final c in e.value)
+              {
+                'bot': e.key,
+                'bot_name': bots.firstWhere((b) => b['id'] == e.key)['name'],
+                'id': c.id,
+                'name': c.name.isEmpty ? 'Temporary chat' : c.name,
+                'created': c.modified.toIso8601String(),
+                'expires': c.expires!.toIso8601String(),
+                'running': c.running,
+              },
+        ],
+        'limit': tempLimit,
+      });
+
+  /// DELETE /api/temporary: all of them end, as a delete of each would.
+  HttpReply _endTemps() {
+    final all = [for (final l in temps.values) ...l];
+    for (final c in all) {
+      unawaited(endTemp(c, 'deleted'));
+      deleted.add(c.id);
+    }
+    return _json({'ok': true, 'ended': all.length});
+  }
+
+  FakeChat? _temp(String bot, String id) => (temps[bot] ?? const <FakeChat>[]).where((c) => c.id == id).firstOrNull;
+
+  FakeChat? _tempById(String id) => temps.values.expand((l) => l).where((c) => c.id == id).firstOrNull;
+
+  HttpReply _createTemp(String bot) {
+    if (tempError case (final status, final code, final text)?) return _json({'error': text, 'code': code}, status);
+    final all = temps.putIfAbsent(bot, () => []);
+    final c = FakeChat('t${tempsEnded.length + all.length + 1}-$bot')
+      ..temporary = true
+      ..expires = clock().toUtc().add(tempTtl);
+    all.add(c);
+    return _json(_chatInfo(c), 201);
+  }
+
+  /// The moment [c] ends moves (a message, an answer, an upload, a
+  /// switch), and the stream says so.
+  void touchTemp(FakeChat c) {
+    if (!c.temporary) return;
+    c.expires = clock().toUtc().add(tempTtl);
+    emit(c, {'type': 'expires', 'expires': c.expires!.toIso8601String()});
+  }
+
+  /// A temporary chat ends: its streams get `closed` with [reason] and
+  /// the sentence, and everything of it answers 404 from then on.
+  Future<void> endTemp(FakeChat c, String reason, [String message = tempEnded]) async {
+    for (final list in temps.values) {
+      list.remove(c);
+    }
+    tempsEnded.add(c.id);
+    uploads.removeWhere((id, _) => _uploadOf[id] == c.id);
+    for (final s in sockets.where((s) => s.chat == c && s.isOpen)) {
+      s.push({'type': 'closed', 'reason': reason, 'message': message});
+      await s.drop();
+    }
+  }
+
+  /// Which temporary chat an upload belongs to.
+  final _uploadOf = <String, String>{};
+
+  /// The routes of a temporary chat: what works, and the 409s.
+  HttpReply _tempRoute(String method, String bot, FakeChat c, String rest, Uint8List? body, Uri url) {
+    switch ('$method $rest') {
+      case 'DELETE ':
+        unawaited(endTemp(c, 'deleted'));
+        deleted.add(c.id);
+        return _json({'ok': true});
+      case 'POST fork':
+        return _json({'error': 'A temporary chat cannot be branched: a branch would be a chat that is kept.', 'code': 'temporary'}, 409);
+      case 'POST restore':
+        return _json({'error': 'A temporary chat cannot be restored.', 'code': 'temporary'}, 409);
+      case 'POST read':
+        return _json(_chatInfo(c));
+    }
+    final reply = _chatRoute(method, bot, c.id, rest, body, url, c);
+    if (reply.status < 300 && method != 'GET') touchTemp(c);
+    return reply;
+  }
 
   // ---- Stream -----------------------------------------------------------
 
@@ -682,7 +833,7 @@ class FakeServer implements Transport {
     if (offline) throw const TransportException('Cannot reach the server');
     if (headers['X-Assistants-Token'] != token) throw const TransportException('The chat stream was refused');
     final p = url.pathSegments;
-    final c = chat(p[2], p[4]);
+    final c = chat(p[2], p[4]) ?? _temp(p[2], p[4]);
     if (c == null) throw const TransportException('The chat stream was refused (404)');
     final socket = FakeSocket(this, url, c);
     sockets.add(socket);
@@ -828,6 +979,7 @@ class FakeServer implements Transport {
     emit(c, {'type': 'message_start', 'message': user, ...echo});
     emit(c, {'type': 'message_end', 'message': user, ...echo});
     c.entries.add({'id': 'e${c.entries.length}', 'type': 'message', 'timestamp': '', 'message': user});
+    touchTemp(c);
   }
 
   /// The attachment note after pi's template expansion: one line.
@@ -867,6 +1019,7 @@ class FakeServer implements Transport {
     emit(c, {'type': 'agent_settled', 'aborted': aborted});
     c.running = false;
     c.log.clear();
+    touchTemp(c);
   }
 
   void _abort(FakeChat c) {

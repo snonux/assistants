@@ -64,8 +64,10 @@ func (c *Chat) Once(clientID string, deliver func() (string, error)) (string, er
 		}
 	}
 	// Not in memory: the server may have restarted, or the chat was
-	// dropped while idle, since the first copy (see AckLog).
-	if d, ok := c.m.Acks.seenBefore(c.ID, clientID); ok {
+	// dropped while idle, since the first copy (see AckLog). Not for a
+	// temporary chat: it is neither dropped nor does it outlive the
+	// server, and nothing of it is written to a volume that is kept.
+	if d, ok := c.m.Acks.seenBefore(c.ID, clientID); ok && !c.Temp {
 		c.mu.Unlock()
 		return d, nil
 	}
@@ -84,7 +86,7 @@ func (c *Chat) Once(clientID string, deliver func() (string, error)) (string, er
 		mine.disposition = disposition
 	}
 	c.mu.Unlock()
-	if err == nil {
+	if err == nil && !c.Temp {
 		c.m.Acks.record(c.ID, clientID, disposition)
 	}
 	close(mine.done)
@@ -113,7 +115,7 @@ func (c *Chat) PromptAs(ctx context.Context, clientID, text string, attachments 
 	c.mu.Lock()
 	model := c.model
 	c.mu.Unlock()
-	message, images, err := c.m.attach(text, attachments, c.m.vision(model))
+	message, images, err := c.attachFor()(text, attachments, c.m.vision(model))
 	if err != nil {
 		return "", err
 	}
@@ -139,6 +141,15 @@ func (c *Chat) PromptAs(ctx context.Context, clientID, text string, attachments 
 		c.autoName(rpc, text)
 	}
 	return disposition, err
+}
+
+// attachFor is what resolves this chat's attachments: the uploads in
+// the home, or for a temporary chat those in its own scratch.
+func (c *Chat) attachFor() Attach {
+	if c.Temp {
+		return c.m.Temp.Attach(c.ID)
+	}
+	return c.m.attach
 }
 
 // expected is a prompt whose user message pi has not shown yet.
@@ -241,6 +252,7 @@ func (c *Chat) beginLocked(aborts int, followUp bool) (behavior string, needName
 	}
 	c.prompted = true
 	c.lastUsed = time.Now()
+	c.touchLocked()
 	return behavior, !c.named, nil
 }
 
@@ -342,6 +354,7 @@ func (c *Chat) Rename(ctx context.Context, name string) error {
 	}
 	c.mu.Lock()
 	c.named, c.name = name != "", name
+	c.touchLocked()
 	c.mu.Unlock()
 	return nil
 }
@@ -368,6 +381,7 @@ func (c *Chat) SetThinking(ctx context.Context, level string) error {
 	}
 	c.mu.Lock()
 	c.noteLocked(false, "thinking_changed", map[string]any{"thinking": level})
+	c.touchLocked()
 	c.mu.Unlock()
 	return nil
 }
@@ -389,6 +403,7 @@ func (c *Chat) SetModel(ctx context.Context, model string) error {
 	c.mu.Lock()
 	c.model = model
 	c.noteLocked(false, "model_changed", map[string]any{"model": model})
+	c.touchLocked()
 	c.mu.Unlock()
 	return nil
 }

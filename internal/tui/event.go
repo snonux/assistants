@@ -7,6 +7,7 @@ package tui
 import (
 	"encoding/json"
 	"strings"
+	"time"
 
 	"github.com/snonux/assistants/internal/client"
 )
@@ -60,6 +61,10 @@ type Event struct {
 	DelayMs     int `json:"delayMs"`
 
 	Thinking string `json:"thinking"` // thinking_changed: the chat's new level
+
+	// Expires: the "expires" event of a temporary chat, the new moment
+	// at which it ends.
+	Expires *time.Time `json:"expires"`
 }
 
 // DecodeEvent parses a record's "event" member. A malformed event

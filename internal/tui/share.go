@@ -65,6 +65,9 @@ func (m *Model) shareCommand(arg string) tea.Cmd {
 // shared (ignored for the whole chat). Entry ids are only in the
 // history, so that is loaded first.
 func (m *Model) share(q int, o shareOptions) tea.Cmd {
+	if m.temp != nil {
+		return m.setNotify(textTempNoShare, 2*noticeTime) // the server's 409 sentence
+	}
 	if cmd := m.needShares(); cmd != nil {
 		return cmd
 	}
