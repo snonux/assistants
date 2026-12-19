@@ -144,8 +144,10 @@ func (t *tab) refFor(r outline.Ref) int {
 
 // special finds the inputs the accessibility tree does not tell apart:
 // password fields (their value must never be shown) and file inputs
-// (which look like buttons). A password field stays masked for the
-// document's life, also after the page turns it into a text field.
+// (which look like buttons). It also notes what the page calls each text
+// field (hint), for a field whose label is loose text beside it.
+// A password field stays masked for the document's life, also after the
+// page turns it into a text field.
 // Fields inside shadow roots are not found by the selector; for those
 // the outline falls back on the bullets Chromium reports as the value.
 func (t *tab) special() (files map[outline.Ref]bool) {
@@ -158,14 +160,17 @@ func (t *tab) special() (files map[outline.Ref]bool) {
 		if t.call(s, "DOM.getDocument", cdp.M{"depth": 0}, nil) != nil {
 			continue
 		}
-		q := cdp.M{"query": "input[type=password], input[type=file]"}
+		// Text fields are looked for too: one without a label is named with
+		// what the page calls it (see hint).
+		q := cdp.M{"query": "input[type=password], input[type=file], input[type=text], input[type=email], " +
+			"input[type=search], input[type=tel], input[type=url], input:not([type])"}
 		if t.call(s, "DOM.performSearch", q, &res) != nil || res.ResultCount == 0 {
 			continue
 		}
 		var ids struct {
 			NodeIDs []int64 `json:"nodeIds"`
 		}
-		t.call(s, "DOM.getSearchResults", cdp.M{"searchId": res.SearchID, "fromIndex": 0, "toIndex": min(res.ResultCount, 40)}, &ids)
+		t.call(s, "DOM.getSearchResults", cdp.M{"searchId": res.SearchID, "fromIndex": 0, "toIndex": min(res.ResultCount, 300)}, &ids)
 		t.call(s, "DOM.discardSearchResults", cdp.M{"searchId": res.SearchID}, nil)
 		for _, id := range ids.NodeIDs {
 			t.classify(s, id, files)
@@ -185,19 +190,45 @@ func (t *tab) classify(session string, nodeID int64, files map[outline.Ref]bool)
 		return
 	}
 	ref := outline.Ref{Session: session, Backend: d.Node.BackendNodeID}
+	var typ, name, id string
 	for i := 0; i+1 < len(d.Node.Attributes); i += 2 {
-		if !strings.EqualFold(d.Node.Attributes[i], "type") {
-			continue
-		}
-		switch strings.ToLower(d.Node.Attributes[i+1]) {
-		case "password":
-			t.mu.Lock()
-			t.masked[ref] = true
-			t.mu.Unlock()
-		case "file":
-			files[ref] = true
+		switch strings.ToLower(d.Node.Attributes[i]) {
+		case "type":
+			typ = d.Node.Attributes[i+1]
+		case "name":
+			name = d.Node.Attributes[i+1]
+		case "id":
+			id = d.Node.Attributes[i+1]
 		}
 	}
+	switch strings.ToLower(typ) {
+	case "password":
+		t.mu.Lock()
+		t.masked[ref] = true
+		t.mu.Unlock()
+	case "file":
+		files[ref] = true
+	}
+	// Hints are kept even when the input has no type: HTML treats that
+	// as a text field, and a page of that kind often has no label either.
+	if hint := hint(name, id); hint != "" {
+		t.mu.Lock()
+		t.hints[ref] = hint
+		t.mu.Unlock()
+	}
+}
+
+// hint is what a page calls a field, for a field nobody labelled: its
+// name attribute, else its id. Only plain words (some pages put whole
+// generated strings there, which would only mislead a model).
+func hint(name, id string) string {
+	for _, c := range []string{name, id} {
+		if c == "" || len(c) > 40 || strings.ContainsAny(c, " \t\n\r\x00\"'<>=&") {
+			continue
+		}
+		return c
+	}
+	return ""
 }
 
 // render reads the page and makes its outline with the tab's numbers.
@@ -206,13 +237,26 @@ func (t *tab) render(o outline.Options) (*outline.Outline, *outline.Node, error)
 	if err != nil {
 		return nil, nil, err
 	}
+	return outline.Render(root, t.withPageMarks(o)), root, nil
+}
+
+// withPageMarks fills the outline options that come from the DOM rather
+// than from the accessibility tree: file inputs, masked fields, and the
+// names of unlabelled text fields. Every outline of this tab uses it,
+// including the form listing after a fill, so a field keeps the same
+// name wherever it is printed.
+func (t *tab) withPageMarks(o outline.Options) outline.Options {
 	o.Files = t.special()
 	t.mu.Lock()
 	o.Masked = map[outline.Ref]bool{}
 	for r := range t.masked {
 		o.Masked[r] = true
 	}
+	o.Hints = map[outline.Ref]string{}
+	for r, h := range t.hints {
+		o.Hints[r] = h
+	}
 	t.mu.Unlock()
 	o.Number = t.refFor
-	return outline.Render(root, o), root, nil
+	return o
 }

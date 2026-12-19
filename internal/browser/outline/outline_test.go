@@ -154,12 +154,14 @@ func TestFindListsWithoutFolding(t *testing.T) {
 func TestMaskedAndFileFields(t *testing.T) {
 	root, o := load(t, "login")
 	out := Render(root, o)
-	if !strings.Contains(out.Text, `textbox "Password" (filled, hidden)`) || !strings.Contains(out.Text, `textbox "User name" = "ada"`) {
+	// The DOM says it is a password field: said, so that it is found without a label.
+	if !strings.Contains(out.Text, `textbox "Password" (password) (filled, hidden)`) || !strings.Contains(out.Text, `textbox "User name" = "ada"`) {
 		t.Errorf("login outline:\n%s", out.Text)
 	}
-	// Also without the DOM's word for it: Chromium reports bullets.
+	// Also without the DOM's word for it: Chromium reports bullets, and
+	// the field is not called a password field then.
 	o.Masked = nil
-	if out = Render(root, o); !strings.Contains(out.Text, `textbox "Password" (filled, hidden)`) {
+	if out = Render(root, o); !strings.Contains(out.Text, `textbox "Password" (filled, hidden)`) || strings.Contains(out.Text, "(password)") {
 		t.Errorf("bullets were printed:\n%s", out.Text)
 	}
 	root, o = load(t, "upload")
@@ -259,4 +261,52 @@ func TestParseNum(t *testing.T) {
 	if _, ok := ParseNum(nil); ok {
 		t.Error("nil is not a number")
 	}
+}
+
+// A text field without an accessible name is named with what the page
+// calls it (Options.Hints); a named field keeps its name, and a field
+// with neither stays unlabelled.
+func TestHintsNameUnlabelledFields(t *testing.T) {
+	root, o := load(t, "login")
+	user := fieldNamed(root, "User name")
+	pass := fieldNamed(root, "Password")
+	if user == nil || pass == nil {
+		t.Fatal("the login page has no user name and password fields")
+	}
+	user.Name, pass.Name = "", ""
+	o.Hints = map[Ref]string{user.Ref: "username", pass.Ref: "password"}
+	out := Render(root, o)
+	for _, want := range []string{`textbox "username" = "ada"`, `textbox "password" (password) (filled, hidden)`} {
+		if !strings.Contains(out.Text, want) {
+			t.Errorf("the outline lacks %q:\n%s", want, out.Text)
+		}
+	}
+	// Nothing the page calls it: unlabelled, but a password field is still said to be one.
+	o.Hints = nil
+	if out = Render(root, o); !strings.Contains(out.Text, `textbox (no label) = "ada"`) || !strings.Contains(out.Text, `textbox (no label) (password)`) {
+		t.Errorf("without hints:\n%s", out.Text)
+	}
+	// A field with a name of its own is not renamed.
+	root, o = load(t, "login")
+	o.Hints = map[Ref]string{fieldNamed(root, "User name").Ref: "uname"}
+	if out = Render(root, o); !strings.Contains(out.Text, `textbox "User name" = "ada"`) || strings.Contains(out.Text, `"uname"`) {
+		t.Errorf("a named field was renamed:\n%s", out.Text)
+	}
+}
+
+// fieldNamed finds the first text field with that name (a label node
+// carries the same name and comes first).
+func fieldNamed(n *Node, name string) *Node {
+	if n == nil {
+		return nil
+	}
+	if n.Name == name && kinds[n.Role] == "textbox" {
+		return n
+	}
+	for _, c := range n.Children {
+		if f := fieldNamed(c, name); f != nil {
+			return f
+		}
+	}
+	return nil
 }

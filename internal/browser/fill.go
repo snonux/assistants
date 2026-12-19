@@ -401,15 +401,7 @@ func (t *tab) keep(o *outline.Outline) string {
 
 // renderNode outlines a part of a tree already read.
 func (t *tab) renderNode(n *outline.Node, o outline.Options) (*outline.Outline, *outline.Node, error) {
-	o.Files = t.special()
-	t.mu.Lock()
-	o.Masked = map[outline.Ref]bool{}
-	for r := range t.masked {
-		o.Masked[r] = true
-	}
-	t.mu.Unlock()
-	o.Number = t.refFor
-	return outline.Render(n, o), n, nil
+	return outline.Render(n, t.withPageMarks(o)), n, nil
 }
 
 // formOf finds the <form> an element belongs to, as an element ref.

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.2
+
+- **A saved login can be typed into a form whose fields have no
+  label.** The page outline names an unlabelled text field from its
+  `name` or `id`, and marks a password field `(password)`, so the
+  server can find the two fields of a sign-in form that never named
+  them. After the fill the listing keeps those names.
+- If the page that is open is another host than the saved login's
+  sites, the error says so and, when the site redirected, asks the
+  user to add that host to the login. The match stays exact: both
+  hosts belong on the login.
+- The Android app is unchanged and stays at 0.5.0. Its vault screen
+  already tells the user to add a redirected host; that text ships
+  with the next Android release.
+
 ## 0.5.1
 
 - **The browser daemon says more in its log**, for a log that is

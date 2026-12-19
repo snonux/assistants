@@ -104,7 +104,7 @@ function vaultForm(entry: VaultEntry | null, close: () => void, saved: () => voi
 	} }, entry ? "Save" : "Add login");
 	return h("div", { class: "card vault-form" }, h("h2", {}, entry ? `Edit ${entry.label}` : "New login"),
 		field("Label", label, "What you and the bot call it."),
-		field("Sites", origins, "One per line, up to five. Only the site itself: an address with a path is cut down to it. The login is typed into exactly these sites and no look-alike."), warning,
+		field("Sites", origins, "One per line, up to five. Only the site itself: an address with a path is cut down to it. The login is typed into exactly these sites and no look-alike. If the site redirects to another host, add that host too."), warning,
 		field("User name", username), password.el, field("Notes", notes, "For you: what it is for, when it was last changed at the site."), error,
 		h("div", { class: "row end" }, h("button", { type: "button", class: "vault-cancel", onclick: () => { password.input.value = ""; close(); } }, "Cancel"), save));
 }

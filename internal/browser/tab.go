@@ -40,6 +40,7 @@ type tab struct {
 	nextRef int
 	frameOf map[outline.Ref]string // the frame an element's document is in
 	masked  map[outline.Ref]bool   // password and secret fields, never shown
+	hints   map[outline.Ref]string // what the page calls a text field, for one without a label
 	last    *outline.Outline
 	found   []outline.Item // elements listed by find, beyond the outline's caps
 
@@ -57,7 +58,7 @@ func newTab(m *Manager, c *chat, p *proc, target, session string) *tab {
 	return &tab{m: m, c: c, p: p, targetID: target, session: session, children: map[string]string{},
 		frames: map[string]bool{target: true}, inflight: map[string]time.Time{},
 		refs: map[outline.Ref]int{}, byRef: map[int]outline.Ref{}, frameOf: map[outline.Ref]string{},
-		masked: map[outline.Ref]bool{}, confirmed: map[string]map[string]bool{}, deadline: time.Now().Add(time.Minute)}
+		masked: map[outline.Ref]bool{}, hints: map[outline.Ref]string{}, confirmed: map[string]map[string]bool{}, deadline: time.Now().Add(time.Minute)}
 }
 
 var errTimeout = errors.New("the page did not answer in time")

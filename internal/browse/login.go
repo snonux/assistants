@@ -30,13 +30,20 @@ const loginHelp = `Example: {"action":"login","login":"the login's label"}. The 
 type field struct {
 	num   int
 	label string
+	// password: the browser said so (the field's own mark in the
+	// outline), whatever its label says or does not say.
+	password bool
 }
 
 var (
-	textboxRE = regexp.MustCompile(`\[(\d+)\] textbox "((?:[^"\\]|\\.)*)"`)
+	// The browser marks a password field with "(password)" after its
+	// name; a field without any name is written "(no label)".
+	textboxRE = regexp.MustCompile(`\[(\d+)\] textbox (?:"((?:[^"\\]|\\.)*)"|(\(no label\)))( \(password\))?`)
 	// Labels of password and of user-name fields, in the languages the
-	// outline was seen in. A page whose labels say nothing is helped by
-	// the model: it names the password field with ref.
+	// outline was seen in: for a page whose password field the browser
+	// did not mark, and for the user-name field. A page whose labels say
+	// nothing is helped by the model too: it names the password field
+	// with ref.
 	passwordRE = regexp.MustCompile(`(?i)pass|pwd|kennwort|парол|contrase|senha|wachtwoord|şifre`)
 	userRE     = regexp.MustCompile(`(?i)user|e-?mail|login|account|benutzer|name|phone|потребител|имейл`)
 )
@@ -45,20 +52,27 @@ func textboxes(outline string) []field {
 	var out []field
 	for _, m := range textboxRE.FindAllStringSubmatch(outline, -1) {
 		n, _ := strconv.Atoi(m[1])
-		out = append(out, field{num: n, label: m[2]})
+		out = append(out, field{num: n, label: m[2], password: m[4] != ""})
 	}
 	return out
 }
 
 // loginFields picks the fields of a sign-in form: the password field
-// (the one the model named with ref, else the first whose label says
-// so) and the user-name field (the nearest one before the password
-// whose label says so, else the field right before it; without a
-// password field, the first whose label says so). Either may be nil.
+// (the one the model named with ref, else the first the browser marked
+// as one, else the first whose label says so) and the user-name field
+// (the nearest one before the password whose label says so, else the
+// field right before it; without a password field, the first whose
+// label says so). Either may be nil.
 func loginFields(boxes []field, ref any) (user, pass *field) {
 	pi := -1
 	for i, b := range boxes {
 		if named(b, ref) {
+			pi = i
+			break
+		}
+	}
+	for i := 0; pi < 0 && i < len(boxes); i++ {
+		if boxes[i].password {
 			pi = i
 			break
 		}
@@ -133,8 +147,11 @@ func (s *Service) login(c *call, args map[string]any) string {
 		return "Error: " + err.Error() + ". " + loginHelp
 	}
 	if !contains(entry.Origins, origin) {
-		return fmt.Sprintf("Error: the saved login %q is for %s, but the page that is open is %s. Nothing was typed. Open the sign-in page of the login's site first, then call login again.",
-			entry.Label, strings.Join(entry.Origins, ", "), origin)
+		// Opening the login's own site is not enough when that site
+		// redirects to another host: the page that is open is the one
+		// the password would be typed into, and the match is exact.
+		return fmt.Sprintf("Error: the saved login %q is for %s, but the page that is open is %s. Nothing was typed. A saved login is typed only into a page of exactly one of its sites. If the site redirected to %s, tell the user to add that site to the login, then call login again. Otherwise open the sign-in page of the login's site first.",
+			entry.Label, strings.Join(entry.Origins, ", "), origin, origin)
 	}
 	user, pass := loginFields(textboxes(page.Text), args["ref"])
 	if pass == nil && (user == nil || entry.Username == "") {

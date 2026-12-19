@@ -17,7 +17,7 @@ The user keeps logins in a vault. You can use the ones they allowed for you. You
 ## Rules
 
 - Never ask the user for a password in the chat. Never type a password yourself.
-- A saved login works only on its own site. If the result says the page is another site, open the right sign-in page first.
+- A saved login works only on its own site. If the result says the page is another site, do not type a password yourself. If the site redirected, tell the user to add the page's site to the saved login. Otherwise open the sign-in page of the login's site.
 - If the user does not allow it, stop and tell them. Do not try again.
 - If no saved login fits, tell the user they can add one in the vault and allow it for you.
 

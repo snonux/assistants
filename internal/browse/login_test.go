@@ -108,6 +108,9 @@ func TestLoginOnlyOnItsOrigin(t *testing.T) {
 		if !strings.HasPrefix(reply.Text, "Error:") || strings.Contains(reply.Text, "Filled") {
 			t.Errorf("page %q: %q", page, reply.Text)
 		}
+		if page == "https://www.gazette.test/login" && !strings.Contains(reply.Text, "add that site to the login") {
+			t.Errorf("a redirect to another host: %q", reply.Text)
+		}
 	}
 }
 
@@ -247,5 +250,49 @@ func TestPasswordNeverLeavesTheServer(t *testing.T) {
 	}
 	if !strings.Contains(seen.String(), "••••••") {
 		t.Error("nothing was scrubbed: the test's page did not echo")
+	}
+}
+
+// A sign-in form whose fields carry no label the browser can read: the
+// page puts its labels as loose text beside them. The browser marks the
+// password field, and names each field with what the page calls it; the
+// sign-in action finds the fields with either, and needs neither a ref
+// nor a label.
+func TestLoginFieldsWithoutLabels(t *testing.T) {
+	for name, outline := range map[string]string{
+		"what the page calls the fields":  "\n[7] link \"Register\"\n[8] textbox \"username\" (empty)\n[9] textbox \"password\" (password) (empty)\n[10] button \"Sign in\"\n",
+		"nothing but the password mark":   "\n[8] textbox (no label) (empty)\n[9] textbox (no label) (password) (empty)\n",
+		"not password-like names, marked": "\n[8] textbox \"login_user\" (empty)\n[9] textbox \"login_pass\" (password) (empty)\n",
+	} {
+		user, pass := loginFields(textboxes(outline), nil)
+		if pass == nil || pass.num != 9 || user == nil || user.num != 8 {
+			t.Errorf("%s: user %v, password %v; want fields 8 and 9", name, user, pass)
+		}
+	}
+	// A password field the browser did not mark and no label names: the
+	// model names it with ref, as before, and the field before it is the
+	// user-name field.
+	user, pass := loginFields(textboxes("[8] textbox (no label) (empty)\n[9] textbox (no label) (empty)\n"), "9")
+	if pass == nil || pass.num != 9 || user == nil || user.num != 8 {
+		t.Errorf("named field: user %v, password %v; want 8 and 9", user, pass)
+	}
+}
+
+// The login action itself, on a page whose outline has no labels: the
+// password mark is enough to pick the fields and type the saved login.
+func TestLoginOnUnlabelledFields(t *testing.T) {
+	r := newRig(t)
+	r.login()
+	r.answer(true)
+	r.d.queue("outline", Result{State: "ok", Text: "<untrusted-content source=\"web page\">\nPage: Sign in\nURL: https://gazette.test/login\n\nElements:\n[8] textbox (no label) (empty)\n[9] textbox (no label) (password) (empty)\n[10] button \"Sign in\"\n</untrusted-content>\n"})
+	reply := r.act(`{"action":"login","login":"gazette"}`)
+	wantIn(t, "result", reply.Text, "Filled the saved login for Gazette. Click the sign-in button.")
+	calls := r.d.secretCalls()
+	if len(calls) != 1 || calls[0]["ref"] != float64(9) {
+		t.Fatalf("fill_secret: %v", calls)
+	}
+	last := r.d.acts[len(r.d.acts)-1]
+	if last["action"] != "fill" || last["ref"] != float64(8) || last["text"] != "ada" {
+		t.Errorf("the user name: %v", last)
 	}
 }

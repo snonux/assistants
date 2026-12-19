@@ -281,7 +281,10 @@ text field:
   needs a confirmation, where it is shown masked.
 
 `input type=password` fields are masked in outlines and summaries in
-the same way, whoever filled them.
+the same way, whoever filled them. The outline marks such a field
+`(password)`, so it can be found when the page gave it no label. A
+text field whose accessible name is empty is named with its `name`
+attribute, else its `id`, when that is a short plain word.
 
 Not covered: a page of the *right* origin that is itself hostile (it
 can read its own field), and focus moved by a script between the origin

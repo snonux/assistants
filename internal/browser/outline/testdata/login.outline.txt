@@ -1,7 +1,7 @@
 navigation: [1] Home | [2] News | [3] Article | [4] About us | [5] Reports | [6] Write to us
 # Sign in
 [7] textbox "User name" = "ada"
-[8] textbox "Password" (filled, hidden)
+[8] textbox "Password" (password) (filled, hidden)
 [9] button "Show password"
 [10] button "Sign in"
 footer: [11] Imprint | [12] Privacy | [13] Terms | [14] Jobs

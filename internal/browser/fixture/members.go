@@ -46,6 +46,16 @@ const memberNav = `<p><a href="/members">Members' home</a> · <a href="/members/
 func (s *Site) memberPages(m *http.ServeMux) {
 	m.HandleFunc("GET /login", func(w http.ResponseWriter, r *http.Request) { html(w, page("Sign in - Rila Gazette", loginForm(""))) })
 	m.HandleFunc("POST /login", s.login)
+	// A sign-in form as many older sites have it: the labels are loose
+	// text beside the fields (not <label> elements linked to them), so the
+	// browser reads no name for a field from the page. What the page calls
+	// the fields (their name attributes) is all there is.
+	m.HandleFunc("GET /login-bare", func(w http.ResponseWriter, r *http.Request) {
+		html(w, page("Sign in - Rila Gazette", `<h1>Sign in</h1><form method=post action="/login">
+<p>Потребител: <input type=text name=user id=login_user></p>
+<p>Парола: <input type=password name=pass id=login_pass></p>
+<p><input type=submit name=submit value="Sign in"></p></form>`))
+	})
 	m.HandleFunc("GET /logout", func(w http.ResponseWriter, r *http.Request) {
 		http.SetCookie(w, &http.Cookie{Name: "session", Value: "", Path: "/", MaxAge: -1})
 		http.Redirect(w, r, "/login", http.StatusSeeOther)

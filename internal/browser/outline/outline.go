@@ -21,6 +21,10 @@ type Options struct {
 	// which the accessibility tree shows as plain buttons.
 	Masked map[Ref]bool
 	Files  map[Ref]bool
+	// Hints name text fields whose accessible name is empty: what the page
+	// itself calls the field (its name or id attribute). A field is named
+	// only by this when nothing else names it.
+	Hints map[Ref]string
 	// Number gives an element its number; the same element must get the
 	// same number for as long as its document lives.
 	Number func(Ref) int
@@ -154,7 +158,15 @@ func (c *collector) element(n *Node, zone string, main bool) bool {
 	if c.o.Files[n.Ref] {
 		k = "file"
 	}
-	l := line{kind: k, name: n.Name, node: n, zone: zone, main: main}
+	// A page that puts its labels as loose text beside the fields (not
+	// linked to them) leaves the fields unnamed here. What the page calls
+	// the field is then the only name a model can match (fill by label,
+	// the sign-in action), and better than none.
+	name := n.Name
+	if name == "" && k == "textbox" {
+		name = c.o.Hints[n.Ref]
+	}
+	l := line{kind: k, name: name, node: n, zone: zone, main: main}
 	l.extra = describe(k, n, c.o.Masked[n.Ref])
 	c.out = append(c.out, l)
 	return k == "select" || k == "textbox" || k == "button" || k == "link" || k == "file"
@@ -228,7 +240,13 @@ func describe(kind string, n *Node, masked bool) string {
 	var parts []string
 	switch kind {
 	case "textbox", "slider":
-		parts = describeText(n, masked)
+		// A password field has the same role as a text field in what
+		// Chromium reports. Said here, it can be found without a label:
+		// by a model, and by the sign-in action of the server.
+		if masked {
+			parts = append(parts, "(password)")
+		}
+		parts = append(parts, describeText(n, masked)...)
 	case "select":
 		parts = describeSelect(n)
 	case "file":

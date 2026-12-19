@@ -233,7 +233,7 @@ func (m *Model) askSecret(title, hint string, then func(pw string) tea.Cmd) {
 // its origin by the server; one that is not https is asked about
 // first, because the password would travel in the clear.
 func (m *Model) askSites(current []string, back func(), then func(origins []string) tea.Cmd) {
-	m.openAsk("Sites (one to five)", "addresses like https://example.org, separated by spaces · the login is typed only into exactly these sites",
+	m.openAsk("Sites (one to five)", "addresses like https://example.org, separated by spaces · the login is typed only into exactly these sites · if the site redirects to another host, add that host too",
 		strings.Join(current, " "), false, func(text string) tea.Cmd {
 			origins := splitList(text)
 			plain := slices.IndexFunc(origins, func(o string) bool { return strings.HasPrefix(strings.ToLower(o), "http://") })

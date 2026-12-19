@@ -6,7 +6,7 @@ everywhere.
 `GET /api/info` says what the client talks to and whether it can work:
 
 ```json
-{"name":"assistants","api":6,"version":"0.5.1",
+{"name":"assistants","api":6,"version":"0.5.2",
  "ready":true,
  "providers":{"ollama":true,"openrouter":true},
  "usage":{"day":"2026-12-18","requests":212,"tokens":4100000,"cost_usd":0.41,"images":3},
@@ -922,7 +922,9 @@ An origin is a scheme, a host and a port: `https://example.org`. An
 address with a path is cut down to it; `http` and `https` only; no
 wildcards. The match is exact: a login for `https://example.org` is
 not typed into `https://www.example.org`, `http://example.org` or
-`https://example.org.evil.test`. Errors are 400 with a sentence to
+`https://example.org.evil.test`. If a site redirects from one host to
+another, both hosts belong on the login: the match is of the page that
+is open. Errors are 400 with a sentence to
 show, 404 for an entry that is gone. A copy of a bot
 (`POST …/duplicate`) starts without saved logins. `/api/info` says
 `vault: true` where the server has one.
