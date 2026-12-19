@@ -28,6 +28,7 @@ class ChatListDrawer extends ConsumerStatefulWidget {
     required this.onOpen,
     required this.onOpenHit,
     required this.onNew,
+    this.onDeletingCurrent,
     required this.onNewTemporary,
     required this.onOpenTemporary,
   });
@@ -38,6 +39,11 @@ class ChatListDrawer extends ConsumerStatefulWidget {
   /// A search hit: its chat, and the entry of the message to show.
   final void Function(String chatId, String entryId) onOpenHit;
   final VoidCallback onNew;
+
+  /// The open chat is about to be deleted from this list (true), or
+  /// that failed (false): the screen then says nothing about the end
+  /// its stream reports.
+  final void Function(bool deleting)? onDeletingCurrent;
 
   /// "New temporary chat" (level 4), and a tap on one that is open.
   final VoidCallback onNewTemporary;
@@ -168,12 +174,21 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
     final messenger = ScaffoldMessenger.of(context);
     final api = _api;
     final bot = widget.botId;
-    if (!await _guard(() => api.deleteChat(bot, chat.id))) return;
+    // The open chat hears of its end on its stream too: no news to it.
+    final current = chat.id == widget.currentChat;
+    if (current) widget.onDeletingCurrent?.call(true);
+    if (!await _guard(() => api.deleteChat(bot, chat.id))) {
+      if (current) widget.onDeletingCurrent?.call(false);
+      return;
+    }
     if (!mounted) return;
     setState(() => _chats = [for (final c in _chats ?? <ChatInfo>[]) if (c.id != chat.id) c]);
     messenger.showSnackBar(SnackBar(
       content: Text('Deleted “${chat.title}”'),
       duration: undoWindow,
+      // Flutter keeps a SnackBar with an action until it is answered
+      // unless told otherwise: the notice is to leave by itself.
+      persist: false,
       action: SnackBarAction(label: 'Undo', onPressed: () => unawaited(_restore(api, bot, chat, messenger))),
     ));
     if (chat.id == widget.currentChat) widget.onNew();

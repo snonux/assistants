@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.3
+
+- Android app 0.4.3: after "/clear", "Clear conversation" or deleting the open chat, the notice with Undo no longer lies on the message box and Send (it stayed there until answered, and a tap on Send hit Undo): the composer is the chat screen's bottom bar, which notices appear above, the notice leaves after 7 seconds again, and the screen no longer adds "This chat was deleted." for a deletion it asked for itself.
+
 ## 0.4.2
 
 - Server, API level 4 (`/api/info` says `"api": 4`): **temporary

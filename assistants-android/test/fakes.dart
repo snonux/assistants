@@ -653,6 +653,12 @@ class FakeServer implements Transport {
         chats[bot]!.remove(c);
         deleted.add(id);
         trash[id] = c;
+        // As the server does: the chat's streams hear of it, the
+        // deleting client's own included, before the answer.
+        for (final s in sockets.where((s) => s.chat == c && s.isOpen)) {
+          s.push({'type': 'closed', 'reason': 'deleted'});
+          unawaited(s.drop());
+        }
         return _json({'ok': true});
       case 'GET messages':
         return _json({..._chatInfo(c), 'entries': c.entries});

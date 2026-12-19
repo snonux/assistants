@@ -95,6 +95,14 @@ Future<void> tapAndWait(WidgetTester tester, Finder finder) async {
   await frames(tester);
 }
 
+/// Taps [finder] as a finger would: a widget that something else lies
+/// on (a SnackBar over the composer) is a failure, where `tester.tap`
+/// only warns and the tap goes to whatever is on top.
+Future<void> tapExposed(WidgetTester tester, Finder finder) async {
+  expect(finder.hitTestable(), findsOneWidget, reason: 'something lies on it: a tap would not reach it');
+  await tapAndWait(tester, finder);
+}
+
 /// Markdown renders as rich text: finds text inside it too.
 Finder richText(String text) => find.textContaining(text, findRichText: true);
 

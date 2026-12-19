@@ -3,6 +3,7 @@ import 'dart:typed_data';
 
 import 'package:assistants/platform/pickers.dart';
 import 'package:assistants/ui/auth_image.dart';
+import 'package:assistants/ui/chat/chat_screen.dart';
 import 'package:assistants/ui/chat/user_bubble.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -314,6 +315,99 @@ void main() {
     await frames(tester, 20);
     expect(app.fake.deleted, ['c1'], reason: 'nothing to clear in a draft');
     expect(app.fake.prompts, isEmpty);
+  });
+
+  // The owner's report: after a clear the next message could not be
+  // sent. "Conversation cleared · Undo" lay on the composer (a SnackBar
+  // covers the bottom of the Scaffold's body), with Undo where Send is,
+  // and Flutter never took it away (a SnackBar with an action persists).
+  group('after a clear the composer is free', () {
+    final box = find.widgetWithText(TextField, 'Message');
+
+    Future<void> sendsNext(WidgetTester tester, App app) async {
+      expect(find.text('Conversation cleared'), findsOneWidget);
+      expect(find.text('This chat was deleted.'), findsNothing, reason: 'its own deletion is no news to the screen');
+      expect(box.hitTestable(), findsOneWidget, reason: 'the notice must not lie on the message box');
+      await tester.enterText(box, 'And now?');
+      await tester.pump();
+      await tapExposed(tester, find.byTooltip('Send'));
+      expect(app.fake.prompts.last['text'], 'And now?');
+      expect(app.fake.chats['ada']!.map((c) => c.id), isNot(contains('c1')), reason: 'not an Undo by accident');
+      expect(find.text('And now?'), findsOneWidget);
+    }
+
+    testWidgets('/clear, and the next message at once', (tester) async {
+      final (app, _) = await openChat(tester);
+      await sendMessage(tester, '/clear');
+      await frames(tester, 20);
+      await sendsNext(tester, app);
+    });
+
+    testWidgets('/clear of a chat that is still answering', (tester) async {
+      final (app, _) = await openChat(tester, auto: false);
+      await sendMessage(tester, 'Write a haiku');
+      expect(find.text('Stop'), findsOneWidget);
+      await sendMessage(tester, '/clear');
+      await frames(tester, 20);
+      expect(app.fake.deleted, ['c1']);
+      await sendsNext(tester, app);
+    });
+
+    testWidgets('"Clear conversation" of the menu, with text waiting in the new chat\'s box', (tester) async {
+      final fake = FakeServer();
+      fake.addBot('ada', 'Ada', lastActive: DateTime.now(), lastChat: 'c1');
+      fake.addChat('ada', 'c1', name: 'Haiku');
+      // Typed into a new chat earlier and not sent: the draft comes back.
+      final app = await pumpApp(tester, fake: fake, prefs: {'draft:new:ada': 'left over'});
+      await tapAndWait(tester, find.text('Ada'));
+      await tapAndWait(tester, find.byTooltip('More'));
+      await tapAndWait(tester, find.text('Clear conversation'));
+      await frames(tester, 20);
+      expect(find.text('left over'), findsOneWidget);
+      await sendsNext(tester, app);
+    });
+
+    testWidgets('the open chat deleted in the drawer', (tester) async {
+      final (app, _) = await openChat(tester);
+      await tapAndWait(tester, find.byTooltip('Chats'));
+      await tapAndWait(tester, find.byTooltip('Chat actions'));
+      await tapAndWait(tester, find.text('Delete'));
+      await frames(tester, 20);
+      expect(app.fake.deleted, ['c1']);
+      expect(find.text('Deleted “Haiku”'), findsOneWidget);
+      expect(find.text('This chat was deleted.'), findsNothing);
+      await tester.enterText(box, 'And now?');
+      await tester.pump();
+      await tapExposed(tester, find.byTooltip('Send'));
+      expect(app.fake.prompts.map((p) => p['text']), ['And now?']);
+    });
+
+    testWidgets('the notice leaves by itself, and Undo works until then', (tester) async {
+      final (app, _) = await openChat(tester);
+      await sendMessage(tester, '/clear');
+      await frames(tester, 20);
+      await tester.pump(clearUndoWindow - const Duration(seconds: 2));
+      expect(find.text('Undo').hitTestable(), findsOneWidget);
+      await tester.pump(const Duration(seconds: 2));
+      await frames(tester, 20);
+      expect(find.text('Conversation cleared'), findsNothing, reason: 'Undo is offered for clearUndoWindow only');
+      expect(app.fake.deleted, ['c1']);
+    });
+
+    testWidgets('with the keyboard up the composer stands on it and a notice above the composer', (tester) async {
+      final (_, _) = await openChat(tester);
+      // The on-screen keyboard: 800 of the 2400 pixels.
+      tester.view.viewInsets = const FakeViewPadding(bottom: 800);
+      addTearDown(tester.view.resetViewInsets);
+      await sendMessage(tester, '/clear');
+      await frames(tester, 20);
+      final keyboardTop = (2400 - 800) / tester.view.devicePixelRatio;
+      final composer = tester.getRect(box);
+      expect(composer.bottom, lessThanOrEqualTo(keyboardTop));
+      expect(composer.bottom, greaterThan(keyboardTop - 40), reason: 'right on the keyboard');
+      expect(tester.getRect(find.byType(SnackBar)).bottom, lessThanOrEqualTo(composer.top));
+      expect(box.hitTestable(), findsOneWidget);
+    });
   });
 }
 

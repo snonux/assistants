@@ -115,6 +115,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _speech = false;
   bool _listening = false;
   String? _openDialog;
+
+  /// The open chat is being deleted from here ("/clear", the menu, the
+  /// drawer's list): its stream's "This chat was deleted." is no news
+  /// then, and would only stand in front of the notice with Undo.
+  bool _deleting = false;
   late final _marker = ReadMarker(_api, widget.botId);
   late final PendingQueue _queue = ref.read(queueProvider);
   StreamSubscription<(String, String)>? _created;
@@ -535,7 +540,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         composer.restore(text);
       case ChatGone(:final message):
         // A temporary chat's end is on the screen itself.
-        if (!session.temporary) _snack(message);
+        // Nor is a deletion asked for on this screen news to it.
+        if (!session.temporary && !_deleting) _snack(message);
       case ShowEffect(:final effect):
         _effect(effect);
     }
@@ -648,10 +654,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final api = _api, bot = widget.botId;
     final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
+    _deleting = true;
     try {
       await api.deleteChat(bot, chat);
     } on ApiException catch (e) {
-      return _snack(errorText(e));
+      _deleting = false;
+      if (mounted) _snack(errorText(e));
+      return;
     }
     if (!mounted) return;
     unawaited(ref.read(botsProvider.notifier).refresh());
@@ -659,6 +668,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     messenger.showSnackBar(SnackBar(
       content: const Text('Conversation cleared'),
       duration: clearUndoWindow,
+      // Flutter keeps a SnackBar with an action until it is answered
+      // unless told otherwise: the notice is to leave by itself.
+      persist: false,
       action: SnackBarAction(label: 'Undo', onPressed: () => unawaited(_unclear(api, nav, messenger, bot, chat))),
     ));
   }
@@ -781,6 +793,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             onOpen: _openOther,
             onOpenHit: (chat, entry) => _openOther(chat, entry: entry),
             onNew: _newChat,
+            onDeletingCurrent: (deleting) => _deleting = deleting,
             onNewTemporary: _newTemporary,
             onOpenTemporary: _openTemporary),
         body: Column(children: [
@@ -789,13 +802,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           if (ended == null) LinkBanner(session),
           const QueueBanner(),
           Expanded(child: _transcript(bot, models)),
+        ]),
+        bottomNavigationBar: _bottomBar(bot, models, ended),
+      ),
+    );
+  }
+
+  /// What stands under the conversation: the inputs, or the end of a
+  /// temporary chat. It is the Scaffold's bottom bar and not the end of
+  /// its body, because the Scaffold lays a SnackBar over the bottom of
+  /// the body but above its bottom bar: no notice ("Conversation
+  /// cleared · Undo", "Code copied", an error) can lie on the composer
+  /// and take the taps meant for the message box and Send. The Scaffold
+  /// does not lift its bottom bar over the keyboard, hence the padding
+  /// (the body then ends above both).
+  Widget _bottomBar(Bot bot, List<ModelInfo> models, String? ended) => Padding(
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
           if (ended == null) ..._inputs(bot, models),
           if (ended != null)
             TempEnded(message: ended, onNew: _newTemporary, onBack: () => Navigator.of(context).pop()),
         ]),
-      ),
-    );
-  }
+      );
 
   /// What a chat that lives has under its conversation: the status, the
   /// composer and what belongs to it.
