@@ -42,7 +42,7 @@ func (m *Model) botCommand(arg string) tea.Cmd {
 			return m.setNotify("The bot needs a name.  "+botUsage, noticeTime)
 		}
 		return m.do("create the bot", func() (func() tea.Cmd, error) {
-			made, err := m.be.CreateBot(bots.Bot{Name: rest})
+			made, err := m.be.CreateBot(client.NewBot(rest))
 			return func() tea.Cmd { return m.botMade(made, made.Name+" is ready. /bot edits it.") }, err
 		})
 	case "duplicate":

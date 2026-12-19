@@ -15,7 +15,7 @@ const (
 	exitOK          = 0
 	exitError       = 1   // the request failed or the bot answered with an error
 	exitUsage       = 2   // the command line is wrong
-	exitAuth        = 3   // the server refused the credentials (401, 403)
+	exitAuth        = 3   // not signed in, or the server refused the credentials (401, 403)
 	exitUnreachable = 4   // no connection to the server
 	exitTimeout     = 124 // --timeout ran out (the same code as timeout(1))
 	exitInterrupted = 130 // Ctrl-C (128 + SIGINT)
@@ -49,6 +49,8 @@ func exitCode(err error) int {
 		return exitInterrupted
 	case errors.Is(err, errTimeout), errors.Is(err, context.DeadlineExceeded):
 		return exitTimeout
+	case errors.Is(err, errNotSignedIn):
+		return exitAuth
 	case errors.As(err, &apiErr):
 		if apiErr.Status == 401 || apiErr.Status == 403 {
 			return exitAuth

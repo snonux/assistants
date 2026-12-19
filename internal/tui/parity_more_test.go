@@ -264,25 +264,10 @@ func TestMemoryDeleteRemovesTheFileAndItsLine(t *testing.T) {
 	}
 }
 
-func TestMemoryEditSavesWithTheVersionAndKeepsTextOnAConflict(t *testing.T) {
+// (Editing a memory file: memedit_test.go.)
+
+func TestMemoryOfAnUnknownTopicSaysSo(t *testing.T) {
 	d := memoryDriver(t)
-	d.fakeEditor(func(old string) string { return old + "Ben is the brother.\n" })
-	d.command("/mem family")
-	if !strings.HasSuffix(d.be.memory["memory/family.md"], "Ben is the brother.\n") {
-		t.Fatalf("saved: %q, calls %v", d.be.memory["memory/family.md"], d.be.calls)
-	}
-	if !d.be.called("put-memory memory/family.md if=v# family") {
-		t.Errorf("the save names the version that was read: %v", d.be.calls)
-	}
-	d.wantView("Saved memory/family.md")
-	d.be.conflict = true // the bot wrote meanwhile
-	d.command("/mem MEMORY.md")
-	d.wantView("MEMORY.md changed while you were editing")
-	last := d.m.tr.Items[len(d.m.tr.Items)-1].Text
-	if !strings.Contains(last, "Nothing was saved; your text is in ") || strings.Contains(d.be.memory[client.MemoryIndex], "Ben") {
-		t.Errorf("the bot's text stays and the user's is kept in a file: %q", last)
-	}
-	_ = os.Remove(strings.TrimSuffix(strings.Fields(last[strings.Index(last, "your text is in ")+16:])[0], "."))
 	d.command("/mem nothing")
 	d.wantView("Ada has no memory file memory/nothing.md")
 }
@@ -384,20 +369,17 @@ func TestRememberedLineOpensItsMemoryFileAndALinkIsCopied(t *testing.T) {
 	var out strings.Builder
 	d := memoryDriver(t)
 	d.m.opts.Out = &out
-	var opened string
-	d.m.execProcess = func(c *exec.Cmd, done func(error) tea.Msg) tea.Cmd {
-		data, _ := os.ReadFile(c.Args[len(c.Args)-1])
-		opened = string(data)
-		return func() tea.Msg { return done(nil) }
-	}
 	fetchAndRemember(d)
 	d.wantView("Remembered → memory/family.md")
 	d.key("ctrl+x")
 	d.wantView("memory file", "Enter opens it")
 	d.key("enter")
-	if !strings.Contains(opened, "Anna is the sister.") {
-		t.Errorf("the file in the editor: %q", opened)
+	if d.m.mem == nil || d.m.mem.name != "memory/family.md" {
+		t.Fatal("the memory editor did not open the file")
 	}
+	d.wantView("Anna is the sister.")
+	d.key("esc") // the editor, then the list it returns to
+	d.key("esc")
 	d.key("ctrl+x")
 	d.key("up")
 	d.wantView("link", "https://example.org/docs/page?x=1")
@@ -678,6 +660,7 @@ func TestThinkingLevelsCompleteAndTheChangeIsShown(t *testing.T) {
 	d.wantView("high")
 	d.key("esc")
 	d.m.ta.Reset()
+	d.send(tea.WindowSizeMsg{Width: 140, Height: 50}) // room for the whole help
 	d.key("?")
 	d.wantView("/thinking <off|minimal|low|medium|high> (or /effort)")
 }

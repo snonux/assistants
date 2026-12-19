@@ -270,6 +270,11 @@ func writeConfigFile(cfg Config) error {
 	return os.Rename(tmp, configFile())
 }
 
+// errNotSignedIn is a client without a server or a password (never
+// set up, or after `assistants logout`). Its exit code is the one of a
+// refused password: for a script both mean "sign in first".
+var errNotSignedIn = errors.New("no server configured: run `assistants login`, or set ASSISTANTS_URL and ASSISTANTS_PASSWORD")
+
 // connect builds the API client from the configuration.
 func connect() (*client.Client, error) {
 	cfg, err := loadConfig()
@@ -277,7 +282,7 @@ func connect() (*client.Client, error) {
 		return nil, err
 	}
 	if cfg.URL == "" || cfg.Token == "" {
-		return nil, errors.New("no server configured: run `assistants login`, or set ASSISTANTS_URL and ASSISTANTS_PASSWORD")
+		return nil, errNotSignedIn
 	}
 	c := client.New(cfg.URL, cfg.Token)
 	c.BasicUser, c.BasicPass = cfg.BasicUser, cfg.BasicPass

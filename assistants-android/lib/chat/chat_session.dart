@@ -436,6 +436,11 @@ class ChatSession extends ChangeNotifier {
         if (o == null) break;
         outbox.remove(o);
         if (o.text.trim() != msg.text.trim()) msg.typed = o.text;
+        // The files as well: the server gives them as data only when it
+        // finds its attachment note in the text, and behind a template
+        // ("/nutrition" with a photo) it may not. What this client sent
+        // is known here, so the bubble keeps its thumbnails.
+        if (msg.attachments.isEmpty) msg.attachments = o.attachments;
       case QueueCleared():
         // The event's texts are every client's, and pi's (a template
         // arrives expanded): this client puts back only its own queued

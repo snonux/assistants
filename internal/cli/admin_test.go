@@ -24,6 +24,7 @@ type adminServer struct {
 	memory  map[string]string
 	skills  map[string]string
 	prompts map[string]string
+	bots    string // the answer of GET /api/bots, when a test wants its own
 }
 
 func (a *adminServer) called(prefix string) string {
@@ -58,6 +59,8 @@ func newAdminServer(t *testing.T) *adminServer {
 func (a *adminServer) serve(w http.ResponseWriter, r *http.Request, body []byte) {
 	kind := strings.Split(strings.TrimPrefix(r.URL.Path, "/api/"), "/")[0]
 	switch {
+	case r.URL.Path == "/api/bots" && r.Method == "GET" && a.bots != "":
+		io.WriteString(w, a.bots)
 	case r.URL.Path == "/api/bots" && r.Method == "GET":
 		io.WriteString(w, `{"bots":[{"id":"b1","name":"Ada","persona":"old persona","model":"p/m"}]}`)
 	case r.URL.Path == "/api/bots" && r.Method == "POST":

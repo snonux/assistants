@@ -1,3 +1,3 @@
-First release.
+A photo sent with a command such as /nutrition now shows in your message, also after reopening the chat.
 
 Chat with the bots of your own assistants server: streaming answers, photos and files, memory, skills and prompts, a file browser, search, model and thinking level per chat, per-answer speed figures, and Vi or Helix keys with a hardware keyboard.

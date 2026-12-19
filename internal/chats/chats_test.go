@@ -30,6 +30,7 @@ type fakePi struct {
 	out       *io.PipeReader
 	outW      *io.PipeWriter
 	closed    chan struct{}
+	exited    chan struct{} // closed when the process has ended
 	closeOnce sync.Once
 	queued    []string // steering messages not delivered yet, as pi holds them
 	steering  []string // the same queue by kind, for the order of delivery
@@ -37,7 +38,7 @@ type fakePi struct {
 }
 
 func newFakePi() *fakePi {
-	f := &fakePi{closed: make(chan struct{})}
+	f := &fakePi{closed: make(chan struct{}), exited: make(chan struct{})}
 	f.in, f.inW = io.Pipe()
 	f.out, f.outW = io.Pipe()
 	go f.run()
@@ -63,6 +64,7 @@ func (f *fakePi) user(text string) {
 }
 
 func (f *fakePi) run() {
+	defer close(f.exited)
 	defer f.outW.Close()
 	br := bufio.NewReader(f.in)
 	for {
@@ -672,5 +674,27 @@ func TestThinkingLevel(t *testing.T) {
 	next(t, a, "agent_start")
 	if err := c.SetThinking(context.Background(), "low"); !ErrBusy(err) {
 		t.Errorf("while answering: %v", err)
+	}
+}
+
+// A deleted chat's files go to the trash right after Close: pi must be
+// gone by then, or it writes its session again where the bot was.
+func TestCloseWaitsForPi(t *testing.T) {
+	m, sp, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	a, _ := c.Subscribe(0, "")
+	_, _ = c.Prompt(context.Background(), "hold", nil, false)
+	next(t, a, "agent_start")
+	m.CloseBot(bot.ID)
+	sp.mu.Lock()
+	pi := sp.procs[0]
+	sp.mu.Unlock()
+	select {
+	case <-pi.exited:
+	default:
+		t.Fatal("Close returned while pi was still there")
+	}
+	if _, err := c.Prompt(context.Background(), "again", nil, false); err == nil {
+		t.Error("a deleted chat took a prompt")
 	}
 }

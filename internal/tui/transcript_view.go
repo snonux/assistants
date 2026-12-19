@@ -128,7 +128,9 @@ func (m *Model) renderUser(it Item, width int) string {
 		if why == "" {
 			why = textNotSent
 		}
-		text += "\n" + m.st.errText.Render("  Not sent: "+why) + m.st.dim.Render("  r retries · /discard drops it")
+		// Wrapped, not cut: the reason is the server's sentence and the
+		// keys after it are the way out.
+		text += "\n" + m.st.errText.Render(indentTail("Not sent: "+why, width)) + "\n" + m.st.dim.Render("  r retries · /discard drops it")
 	}
 	return text
 }
@@ -157,9 +159,21 @@ func (m *Model) renderMarkdown(it Item, width int) string {
 		parts = append(parts, m.rend.Render(blk))
 	}
 	if strings.TrimSpace(tail) != "" {
-		parts = append(parts, ansi.Wrap(tail, width-1, ""))
+		parts = append(parts, indentTail(tail, width))
 	}
 	return strings.Join(parts, "\n\n")
+}
+
+// tailMargin is the left margin glamour's standard styles give a
+// document.
+const tailMargin = "  "
+
+// indentTail wraps the block still being written and gives it the
+// margin the finished Markdown has, so the text does not jump two
+// columns to the right when its block is complete.
+func indentTail(tail string, width int) string {
+	wrapped := ansi.Wrap(strings.Trim(tail, "\n"), max(1, width-1-len(tailMargin)), "")
+	return tailMargin + strings.ReplaceAll(wrapped, "\n", "\n"+tailMargin)
 }
 
 // renderTool is one dim line per call; Ctrl-O adds the output.

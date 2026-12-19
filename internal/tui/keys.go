@@ -24,31 +24,15 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
-	switch m.mode {
-	case modeSwitcher:
-		return m, m.switcherKey(msg)
-	case modeSearch:
-		return m, m.searchKey(msg)
-	case modeHelp:
-		m.mode = modeChat
-		m.layout()
-		return m, nil
-	case modeDialog:
-		return m, m.dialogKey(msg)
-	case modeOffer:
-		return m, m.offerKey(msg)
-	case modeModelAsk:
-		return m, m.modelAskKey(msg)
-	case modePicker:
-		return m, m.pickerKey(msg)
-	case modeAsk:
-		return m, m.askKey(msg)
-	case modeConfirm:
-		return m, m.confirmKey(msg)
-	case modeSelect:
-		return m, m.selectKey(msg)
+	if m.mem != nil {
+		return m, m.memEditKey(msg) // the memory editor has the whole keyboard
 	}
-	if cmd, handled := m.modalKey(msg); handled {
+	typed := msg // the modal core takes a burst apart into its keys
+	msg = asText(msg)
+	if cmd, open := m.overlayKey(msg); open {
+		return m, cmd
+	}
+	if cmd, handled := m.modalKey(typed); handled {
 		return m, cmd
 	}
 	if cmd, handled := m.globalKey(msg); handled {
@@ -60,6 +44,48 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m.composerKey(msg)
+}
+
+// overlayKey gives the key to the overlay that is open; open is false
+// when there is none.
+func (m *Model) overlayKey(msg tea.KeyMsg) (cmd tea.Cmd, open bool) {
+	switch m.mode {
+	case modeSwitcher:
+		return m.switcherKey(msg), true
+	case modeSearch:
+		return m.searchKey(msg), true
+	case modeHelp:
+		m.helpKey(msg)
+		return nil, true
+	case modeDialog:
+		return m.dialogKey(msg), true
+	case modeOffer:
+		return m.offerKey(msg), true
+	case modeModelAsk:
+		return m.modelAskKey(msg), true
+	case modePicker:
+		return m.pickerKey(msg), true
+	case modeAsk:
+		return m.askKey(msg), true
+	case modeConfirm:
+		return m.confirmKey(msg), true
+	case modeSelect:
+		return m.selectKey(msg), true
+	}
+	return nil, false
+}
+
+// asText marks several characters that arrived as one key message
+// (fast typing, a paste the terminal did not bracket, an input method)
+// as pasted text. Bubble Tea names such a message by its characters,
+// so the typed word "delete" was taken for the Delete key by the text
+// box, and "end", "home" or "esc" for those keys here. A paste is
+// written as "[delete]" and matches no key.
+func asText(msg tea.KeyMsg) tea.KeyMsg {
+	if msg.Type == tea.KeyRunes && len(msg.Runes) > 1 && !msg.Alt {
+		msg.Paste = true
+	}
+	return msg
 }
 
 // globalKey handles the shortcuts that work whatever the composer holds.

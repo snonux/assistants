@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/charmbracelet/bubbles/textarea"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-runewidth"
 
@@ -53,16 +54,34 @@ func parseKeyset(name string) (modal.Keyset, bool) {
 	return 0, false
 }
 
+// box is the text field the modal keys act on: the composer, or the
+// memory editor while it is open (memedit.go). The binding below is
+// the same for both, so the editor has the composer's keys exactly.
+func (m *Model) box() *textarea.Model {
+	if m.mem != nil {
+		return &m.mem.ta
+	}
+	return &m.ta
+}
+
+// boxKeys is the modal state that belongs to box.
+func (m *Model) boxKeys() *keyState {
+	if m.mem != nil {
+		return &m.mem.keys
+	}
+	return &m.keys
+}
+
 // modalNormal reports whether the composer is in a non-insert mode.
-func (m *Model) modalNormal() bool { return m.keys.on && m.keys.st.Mode != modal.Insert }
+func (m *Model) modalNormal() bool { return m.boxKeys().on && m.boxKeys().st.Mode != modal.Insert }
 
 // setKeys switches the key set at run time; the text stays.
 func (m *Model) setKeys(name string) {
 	set, on := parseKeyset(name)
 	m.keys = keyState{set: set, on: on}
 	if on {
-		m.keys.st = modal.NewText(set, m.ta.Value())
-		m.keys.st = m.keys.st.SyncText([]rune(m.ta.Value()), len([]rune(m.ta.Value())))
+		m.boxKeys().st = modal.NewText(set, m.box().Value())
+		m.boxKeys().st = m.boxKeys().st.SyncText([]rune(m.box().Value()), len([]rune(m.box().Value())))
 	}
 	m.layout()
 }
@@ -81,10 +100,10 @@ func (m *Model) keysName() string {
 // modalKey gives the modal core the keys it owns; the bool says it took
 // the key. Everything else goes on to the global shortcuts.
 func (m *Model) modalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
-	if !m.keys.on {
+	if !m.boxKeys().on {
 		return nil, false
 	}
-	if m.keys.st.Mode == modal.Insert {
+	if m.boxKeys().st.Mode == modal.Insert {
 		return m.insertModeKey(msg)
 	}
 	if msg.Type == tea.KeyRunes && !msg.Alt && !msg.Paste && len(msg.Runes) > 1 {
@@ -127,7 +146,7 @@ func (m *Model) coreKey(msg tea.KeyMsg) (modal.Key, bool) {
 	case msg.Type == tea.KeyEsc && !msg.Alt:
 		return modal.Esc, true
 	case msg.Type == tea.KeyRunes && msg.Alt && len(msg.Runes) == 1 && msg.Runes[0] == ';':
-		return modal.Key{R: ';', Alt: true}, m.keys.set == modal.Helix
+		return modal.Key{R: ';', Alt: true}, m.boxKeys().set == modal.Helix
 	case msg.Type == tea.KeyRunes && !msg.Alt && !msg.Paste && len(msg.Runes) == 1:
 		return m.runeKey(msg.Runes[0])
 	case msg.Alt || msg.Type == tea.KeyEnter:
@@ -143,11 +162,13 @@ func (m *Model) coreKey(msg tea.KeyMsg) (modal.Key, bool) {
 // runeKey maps a typed rune. A few rune keys keep their old meaning
 // while the composer is empty (see the policy above).
 func (m *Model) runeKey(r rune) (modal.Key, bool) {
-	empty := m.ta.Value() == ""
+	// (The memory editor has no help or retry key: there every rune is
+	// the core's.)
+	empty := m.mem == nil && m.ta.Value() == ""
 	if empty && (r == '?' || (r == 'r' && m.fatal != "" && m.lastPrompt != "")) {
 		return modal.Key{}, false
 	}
-	if r == 'U' && m.keys.set == modal.Vi {
+	if r == 'U' && m.boxKeys().set == modal.Vi {
 		return modal.Key{R: 'r', Ctrl: true}, true // Ctrl-R is the global search
 	}
 	return modal.R(r), true
@@ -155,16 +176,16 @@ func (m *Model) runeKey(r rune) (modal.Key, bool) {
 
 // feed runs a key through the core and applies the result.
 func (m *Model) feed(k modal.Key) (tea.Cmd, bool) {
-	if m.keys.st.Mode != modal.Insert && m.ta.Value() != m.keys.st.String() {
+	if m.boxKeys().st.Mode != modal.Insert && m.box().Value() != m.boxKeys().st.String() {
 		// Text arrived from outside (the editor, a restored message).
-		m.keys.st = m.keys.st.SetText(m.ta.Value())
+		m.boxKeys().st = m.boxKeys().st.SetText(m.box().Value())
 	}
-	old := m.keys.st
+	old := m.boxKeys().st
 	next, used := modal.Handle(old, k)
 	if !used {
 		return nil, false
 	}
-	m.keys.st = next
+	m.boxKeys().st = next
 	m.popup = nil
 	return m.applyCore(old, next), true
 }
@@ -173,10 +194,14 @@ func (m *Model) feed(k modal.Key) (tea.Cmd, bool) {
 // textarea cursor where insert mode will start typing, and copies a new
 // register content to the system clipboard.
 func (m *Model) applyCore(old, next modal.State) tea.Cmd {
-	if next.String() != m.ta.Value() {
-		m.ta.SetValue(next.String())
+	changed := next.String() != m.box().Value()
+	if changed {
+		m.box().SetValue(next.String())
 	}
-	if next.Mode == modal.Insert && old.Mode != modal.Insert {
+	// Also when the core itself typed in insert mode: "Ohello" arriving
+	// as one burst is fed to it rune by rune, and SetValue left the
+	// box's cursor at the end of the text, where the rest then went.
+	if next.Mode == modal.Insert && (old.Mode != modal.Insert || changed) {
 		m.placeCursor(next.Text, next.Cursor)
 	}
 	m.layout()
@@ -189,19 +214,19 @@ func (m *Model) applyCore(old, next modal.State) tea.Cmd {
 // syncFromComposer tells the core what insert mode typed. The textarea
 // owns the text and the cursor while in insert mode.
 func (m *Model) syncFromComposer() {
-	text := m.ta.Value()
-	m.keys.st = m.keys.st.SyncText([]rune(text), m.composerCursor(text))
+	text := m.box().Value()
+	m.boxKeys().st = m.boxKeys().st.SyncText([]rune(text), m.composerCursor(text))
 }
 
 // composerCursor is the textarea cursor as an index into the text.
 func (m *Model) composerCursor(text string) int {
 	lines := strings.Split(text, "\n")
-	row := min(m.ta.Line(), len(lines)-1)
+	row := min(m.box().Line(), len(lines)-1)
 	idx := 0
 	for i := 0; i < row; i++ {
 		idx += len([]rune(lines[i])) + 1
 	}
-	li := m.ta.LineInfo()
+	li := m.box().LineInfo()
 	return idx + min(li.StartColumn+li.CharOffset, len([]rune(lines[row])))
 }
 
@@ -216,10 +241,10 @@ func (m *Model) placeCursor(text []rune, at int) {
 			col++
 		}
 	}
-	for guard := 0; m.ta.Line() > row && guard < 10000; guard++ {
-		m.ta.CursorUp()
+	for guard := 0; m.box().Line() > row && guard < 10000; guard++ {
+		m.box().CursorUp()
 	}
-	m.ta.SetCursor(col)
+	m.box().SetCursor(col)
 }
 
 // resetKeys is called after a message was sent: back to insert mode with
@@ -338,7 +363,7 @@ func (m *Model) composerModalView() string {
 // modalRows wraps the text to the width, styling the selection and the
 // cursor cell; it returns the row holding the cursor too.
 func (m *Model) modalRows(width int) (rows []string, cursorRow int) {
-	st := m.keys.st
+	st := m.boxKeys().st
 	lo, hi := st.Selection()
 	selecting := st.Mode == modal.Visual || st.Mode == modal.VisualLine || st.Mode == modal.Select
 	var row strings.Builder

@@ -188,7 +188,10 @@ func (b *fakeBackend) PutMemoryIf(_, name, content, ifVersion string) (string, e
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	_, exists := b.memory[name]
-	if b.conflict || (ifVersion == client.NewMemoryFile && exists) {
+	// As the server: a save that names a version is refused when the
+	// file is no longer that version ("new": when it exists at all).
+	stale := ifVersion != "" && ifVersion != client.NewMemoryFile && ifVersion != "v"+b.memory[name]
+	if b.conflict || stale || (ifVersion == client.NewMemoryFile && exists) {
 		return "", &client.Error{Status: 409, Code: "conflict", Message: "the file changed"}
 	}
 	if b.memory[name] = content; content == "" {

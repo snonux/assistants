@@ -1,6 +1,7 @@
 import 'package:assistants/chat/chat_session.dart';
 import 'package:assistants/chat/outbox.dart';
 import 'package:assistants/chat/transcript.dart';
+import 'package:assistants/models/catalog.dart';
 import 'package:assistants/net/api.dart';
 import 'package:assistants/net/endpoint.dart';
 import 'package:fake_async/fake_async.dart';
@@ -108,6 +109,31 @@ void main() {
     expect(user.text, 'Estimate the calories of the meal in the picture.');
     expect(user.shownText, '/nutrition');
     expect(fake.prompts.single['text'], '/nutrition');
+  });
+
+  test('a template with a photo: the arrived message keeps the files that were sent', () async {
+    final (fake, _, session) = open();
+    await settle();
+    const photo = Attachment(id: 'up1', name: 'meal.jpg', kind: 'image');
+    await session.send('/nutrition', attachments: [photo]);
+    await settle();
+    expect(session.outbox, isEmpty);
+    final user = session.transcript.messages.firstWhere((m) => m.role == 'user');
+    expect(user.text, contains('[Attached files: - '), reason: 'the server did not split the note');
+    expect(user.shownText, '/nutrition');
+    expect(user.attachments, [photo]);
+    expect(fake.prompts.single['attachments'], ['up1']);
+  });
+
+  test('the server\'s own list of files wins over the sender\'s', () async {
+    final (fake, _, session) = open();
+    fake.splitsTemplateNotes = true;
+    await settle();
+    await session.send('/nutrition', attachments: [const Attachment(id: 'up1', name: 'meal.jpg', kind: 'image')]);
+    await settle();
+    final user = session.transcript.messages.firstWhere((m) => m.role == 'user');
+    expect(user.attachments.single.name, 'file');
+    expect(user.shownText, '/nutrition');
   });
 
   test('the same text from another client does not take this client\'s bubble', () async {

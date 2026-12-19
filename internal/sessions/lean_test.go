@@ -86,3 +86,31 @@ func TestLeanKeepsWhoAnswered(t *testing.T) {
 		t.Errorf("lost: %+v", ev.Message)
 	}
 }
+
+// A prompt template's arguments arrive joined by spaces, the note with
+// them: the files of a "/nutrition" message must still be found.
+func TestSplitNoteOnOneLine(t *testing.T) {
+	id1, id2 := "0419c7b2-d065-40c8-b405-b836505d5b27", "4c4a33b0-082c-4bb1-879f-239d7767b843"
+	text := "Estimate this food. [Attached files: - /home/agent/uploads/" + id1 +
+		"/lunch.jpg (image, shown to you with this message) - /home/agent/uploads/" + id2 +
+		"/menu.pdf (its text is in /home/agent/uploads/" + id2 + "/menu.pdf.txt) - /home/agent/uploads/" + id1 + "/raw.bin]"
+	rest, files := splitNote(text)
+	if rest != "Estimate this food." || len(files) != 3 {
+		t.Fatalf("%q %+v", rest, files)
+	}
+	want := []Attachment{{ID: id1, Name: "lunch.jpg", Kind: "image"}, {ID: id2, Name: "menu.pdf", Kind: "document"}, {ID: id1, Name: "raw.bin", Kind: "file"}}
+	for i, w := range want {
+		if files[i] != w {
+			t.Errorf("file %d: %+v, want %+v", i, files[i], w)
+		}
+	}
+	// Text that only looks like a note stays text.
+	for _, other := range []string{
+		"see [Attached files: none]",
+		"[Attached files: - /home/agent/uploads/" + id1 + "/a.jpg and some words]",
+	} {
+		if rest, files := splitNote(other); rest != other || files != nil {
+			t.Errorf("%q was split: %q %+v", other, rest, files)
+		}
+	}
+}

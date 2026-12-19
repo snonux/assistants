@@ -152,7 +152,7 @@ func runAsk(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	c, err := connect()
 	if err != nil {
 		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
-		return exitError
+		return exitCode(err) // not signed in is 3; a failing password_cmd is 1
 	}
 	r := newAskRun(o, c, stdout, stderr)
 	r.sig = notifyInterrupt()

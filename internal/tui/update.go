@@ -20,8 +20,20 @@ var backoff = []time.Duration{0, 1 * time.Second, 2 * time.Second, 4 * time.Seco
 // back from sleep looks exactly like a slow model otherwise).
 const idleLimit = 60 * time.Second
 
-// Update handles one message.
+// Update handles one message and then makes the transcript fit what
+// is open under it. A list that shrank while its filter was typed
+// (switcher, pickers, search, the popup) once left the transcript at
+// its old height: the frame was short and the screen's foot blank.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	model, cmd := m.update(msg)
+	if len(m.overlayLines()) != m.overlayRows {
+		m.layout()
+	}
+	return model, cmd
+}
+
+// update handles one message.
+func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height

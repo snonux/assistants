@@ -8,6 +8,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/sessions"
@@ -420,7 +421,9 @@ var helpLines = []string{
 	"Ctrl-E or /edit: write the message in $EDITOR · /attach <path>",
 	"Alt-M or /model: pick a model · /model <id> · /thinking <off|minimal|low|medium|high> (or /effort)",
 	"/bot edit this bot · /bot new <name> | duplicate | delete | avatar <picture>",
-	"/skills · /prompts · /mem [topic] memory files · /files [path] · /usage",
+	"/skills · /prompts · /files [path] · /usage",
+	"/mem [topic]: the bot's memory files (n new topic, d delete); Enter edits one here with the same keys",
+	"  as the message box: Enter is a line break, Ctrl-S saves, Ctrl-E $EDITOR, Esc closes (in normal mode)",
 	"/keys vi|helix|standard: modal editing of the message (Esc leaves insert mode;",
 	"  in normal mode Enter sends, Esc stops the run, U redoes in vi, ? and r as usual when empty);",
 	"  the choice is saved on the server for all your clients (editor_keys in config.toml wins here)",
@@ -429,6 +432,38 @@ var helpLines = []string{
 }
 
 func (m *Model) helpOverlay() []string {
-	lines := []string{m.st.accent.Render("Keys (any key closes)")}
-	return append(lines, helpLines...)
+	rows, room := m.helpRows(), m.helpRoom()
+	if len(rows) <= room {
+		return append([]string{m.st.accent.Render("Keys (any key closes)")}, rows...)
+	}
+	m.helpTop = max(0, min(m.helpTop, len(rows)-room))
+	head := m.st.accent.Render("Keys") + m.st.dim.Render(" · ↑/↓ or PgUp/PgDn for the rest · any other key closes")
+	return append([]string{head}, rows[m.helpTop:m.helpTop+room]...)
+}
+
+// helpRows is the help wrapped to the main column: on a narrow screen
+// the ends of its lines were cut off, and with them half the keys.
+func (m *Model) helpRows() []string {
+	var rows []string
+	for _, line := range helpLines {
+		rows = append(rows, strings.Split(ansi.Wrap(line, max(20, m.mainWidth()-1), ""), "\n")...)
+	}
+	return rows
+}
+
+// helpRoom is how many rows of help fit above the composer while the
+// transcript keeps its minimum of three.
+func (m *Model) helpRoom() int {
+	return max(3, m.height-m.ta.Height()-2-3-1)
+}
+
+// helpKey scrolls a help that does not fit; any other key closes it.
+func (m *Model) helpKey(msg tea.KeyMsg) {
+	step := map[string]int{"up": -1, "k": -1, "down": 1, "j": 1, "pgup": -m.helpRoom(), "pgdown": m.helpRoom(), " ": m.helpRoom()}[msg.String()]
+	if step == 0 || len(m.helpRows()) <= m.helpRoom() {
+		m.mode, m.helpTop = modeChat, 0
+		m.layout()
+		return
+	}
+	m.helpTop = max(0, m.helpTop+step)
 }

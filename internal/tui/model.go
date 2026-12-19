@@ -140,6 +140,14 @@ type Model struct {
 	// (suspend the screen, run, resume). Tests put a fake editor here.
 	execProcess func(c *exec.Cmd, done func(error) tea.Msg) tea.Cmd
 	memFiles    []client.MemoryFile
+	mem         *memEditor // the memory editor while it is open (memedit.go)
+	helpTop     int        // the first row of the help shown, when it does not fit
+	overlayRows int        // the overlay's height at the last layout (see Update)
+	// deleting is the open chat while this client's own delete of it
+	// (/clear, Ctrl-D) is in flight. The stream says "closed: deleted"
+	// before the DELETE request returns; without this the chat would be
+	// taken for one deleted elsewhere and the undo would be lost.
+	deleting string
 }
 
 // outgoing is a prompt that has not been acknowledged yet.
@@ -158,6 +166,7 @@ const (
 	modeSwitcher
 	modeSearch
 	modeHelp
+	modeMemEdit
 	modeDialog
 	modeOffer
 	modeModelAsk // /model on a chat that has messages: continue or start fresh
@@ -404,6 +413,9 @@ func (m *Model) do(what string, work func() (func() tea.Cmd, error)) tea.Cmd {
 // the password again instead of reporting an error the user cannot
 // act on.
 func (m *Model) onAction(msg actionMsg) tea.Cmd {
+	if msg.what == deleteAction && msg.err != nil {
+		m.deleting = "" // nothing was deleted: a later "deleted" is someone else's
+	}
 	switch {
 	case client.IsAuth(msg.err):
 		return m.authLost()

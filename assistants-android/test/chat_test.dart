@@ -2,6 +2,8 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:assistants/platform/pickers.dart';
+import 'package:assistants/ui/auth_image.dart';
+import 'package:assistants/ui/chat/user_bubble.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -116,6 +118,9 @@ void main() {
     // The chat's copy is the template's expansion; the bubble shows what was sent.
     expect(find.text('/nutrition'), findsOneWidget);
     expect(find.textContaining('Estimate the calories of'), findsNothing);
+    // And the photo, although the server's copy of a template's message
+    // names no files.
+    expect(find.descendant(of: find.byType(UserBubble), matching: find.byType(AuthImage)), findsOneWidget);
     expect(app.fake.chats['ada']!.single.model, 'ollama-cloud/vision-model');
   });
 

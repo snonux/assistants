@@ -18,7 +18,8 @@ stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
   `resumed` (see `_history`, `_resumed`).
 - A user message's events echo the sender's `client_id`; the outbox
   matches by it (`matchArrived`) and the bubble keeps the typed text
-  (`Msg.typed`), since a prompt template comes back expanded. Text
+  (`Msg.typed`), since a prompt template comes back expanded, and the
+  files it was sent with when the server's copy lists none. Text
   matching is only the fallback for events without one.
 - Vi/Helix editing: `lib/editing/` is pure Dart (no Flutter import) and
   follows the spec shared with the web UI and the terminal client; keep

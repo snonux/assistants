@@ -38,6 +38,7 @@ func (m *Model) clearChat() tea.Cmd {
 		return m.openChat(m.botID, "")
 	}
 	bot, chat := m.botID, m.chatID
+	m.deleting = chat // the stream's "deleted" is expected: see onClosed
 	return func() tea.Msg {
 		return clearedMsg{bot: bot, chat: chat, err: m.be.DeleteChat(bot, chat)}
 	}
@@ -46,6 +47,7 @@ func (m *Model) clearChat() tea.Cmd {
 // onCleared opens the draft, then tells how to take the chat back. The
 // hint is set after openChat, which clears the notice line.
 func (m *Model) onCleared(msg clearedMsg) tea.Cmd {
+	m.deleting = ""
 	if msg.err != nil {
 		return m.setNotify("could not clear the chat: "+msg.err.Error(), 8*time.Second)
 	}

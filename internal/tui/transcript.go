@@ -488,10 +488,34 @@ func (t *Transcript) userEcho(m message, clientID string) {
 			if len(m.Attachments) > 0 {
 				it.Attachments = m.Attachments
 			}
+			t.moveToEnd(i)
 			return
 		}
 	}
 	t.Items = append(t.Items, Item{Kind: KindUser, Text: text, Attachments: m.Attachments, echoed: true, open: true})
+}
+
+// moveToEnd puts the user item i where the conversation has it: after
+// what the bot wrote before it read the message. A message queued
+// during a run was put on screen when it was typed, above the rest of
+// that answer; the history has it below, and so has the screen from
+// here on. Other messages still waiting keep their place behind it.
+func (t *Transcript) moveToEnd(i int) {
+	last := -1
+	for j := i + 1; j < len(t.Items); j++ {
+		if k := t.Items[j].Kind; k == KindAssistant || k == KindTool {
+			last = j
+		}
+	}
+	if last < 0 {
+		return
+	}
+	it := t.Items[i]
+	copy(t.Items[i:last], t.Items[i+1:last+1])
+	t.Items[last] = it
+	if t.cur > i && t.cur <= last {
+		t.cur--
+	}
 }
 
 // userEnd closes the user item that message_start opened; a message_end

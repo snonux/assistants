@@ -152,7 +152,9 @@ func (m *Model) pickRow(it pickItem, selected bool) string {
 	}
 	switch {
 	case selected:
-		return m.st.sel.Render(" "+label+" ") + desc
+		// One plain column first, so the label stays where the other
+		// rows have it and the list does not jiggle under the cursor.
+		return " " + m.st.sel.Render(" "+label+" ") + desc
 	case it.disabled != "":
 		return "  " + m.st.dim.Render(label) + desc
 	}

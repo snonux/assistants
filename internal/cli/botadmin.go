@@ -71,6 +71,11 @@ func (p *profileFlags) fields() (map[string]any, error) {
 		case "name":
 			out["name"] = strings.TrimSpace(p.name)
 		case "model":
+			// Checked here: `create` makes the bot before it sets the
+			// model, and a refusal then would leave a bot nobody wanted.
+			if provider, id, ok := strings.Cut(p.model, "/"); !ok || provider == "" || id == "" {
+				err = usagef("--model must be written provider/id (see the model list in the chat: Alt-M)")
+			}
 			out["model"] = p.model
 		case "thinking":
 			if !slices.Contains(client.ThinkingLevels, p.thinking) {
@@ -161,7 +166,7 @@ func runBotAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 	if args[0] == "create" {
 		return createBot(c, p, words[0], stdin, stdout)
 	}
-	bot, err := c.Bot(words[0])
+	bot, err := oneBot(c, words[0])
 	if err != nil {
 		return err
 	}
@@ -181,6 +186,33 @@ func runBotAdmin(args []string, stdin io.Reader, stdout, stderr io.Writer) error
 	return setAvatar(c, bot, words[1], stdout)
 }
 
+// oneBot finds the bot an admin command means. The server allows two
+// bots of one name; a name that fits several is refused here, because
+// `bots delete Ada` must not pick one of them by its age. The id
+// always works.
+func oneBot(c *client.Client, nameOrID string) (*bots.Bot, error) {
+	list, err := c.Bots()
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for _, b := range list {
+		if b.ID == nameOrID {
+			return client.PickBot(list, nameOrID)
+		}
+		if strings.EqualFold(b.Name, nameOrID) {
+			ids = append(ids, b.ID)
+		}
+	}
+	if len(ids) > 1 {
+		return nil, fmt.Errorf("%d bots are named %q: use the id (%s)", len(ids), nameOrID, strings.Join(ids, ", "))
+	}
+	if nameOrID == "" {
+		return nil, usagef("The bot needs a name.")
+	}
+	return client.PickBot(list, nameOrID)
+}
+
 func createBot(c *client.Client, p *profileFlags, name string, stdin io.Reader, stdout io.Writer) error {
 	fields, err := p.fields()
 	if err != nil {
@@ -193,12 +225,13 @@ func createBot(c *client.Client, p *profileFlags, name string, stdin io.Reader, 
 	if err != nil {
 		return err
 	}
-	made, err := c.CreateBot(bots.Bot{Name: name})
+	made, err := c.CreateBot(client.NewBot(name))
 	if err != nil {
 		return err
 	}
 	// The rest goes in a PATCH: only what was named is sent, so the
-	// server's defaults (model, web on) stand for everything else.
+	// server's default model and the new bot's own defaults (web and
+	// the "bots" skill on) stand for everything else.
 	delete(fields, "name")
 	if ok {
 		fields["persona"] = persona

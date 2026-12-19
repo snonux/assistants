@@ -80,7 +80,7 @@ kubectl create secret generic assistants-keys \
   --from-literal=ollama-api-key="$OLLAMA_API_KEY"
 
 helm install assistants deploy/helm/assistants \
-  --set image.repository=registry.example.org/assistants --set image.tag=0.3.0 \
+  --set image.repository=registry.example.org/assistants --set image.tag=0.3.1 \
   --set secret.existingSecret=assistants-keys \
   --set persistence.enabled=true \
   --set ingress.enabled=true --set 'ingress.hosts[0]=assistants.example.org'
@@ -186,7 +186,14 @@ them): `/bot` edits the open bot field by field (`/bot new <name>`,
 model from a list that says what each can do and why one is
 unavailable, `/thinking <level>` sets how much the model reasons,
 `/skills`, `/prompts`, `/mem` and `/files` open the lists the web UI
-has pages for. Ctrl-K switches bot or chat, and there Ctrl-R renames and
+has pages for. `/mem` lists the bot's memory files (`n` adds a topic
+with its line in the index, `d` deletes one and its line) and Enter
+edits one on the whole screen with the keys of the message box
+(standard, Vi or Helix): Enter is a line break there, Ctrl-S saves,
+Ctrl-E takes the text to `$EDITOR` and back, Esc closes (in Vi and
+Helix from normal mode; Ctrl-Q from any) and asks before unsaved text
+is dropped. If the bot wrote to the file meanwhile, nothing is saved:
+its text is shown above yours, and saving again replaces it. Ctrl-K switches bot or chat, and there Ctrl-R renames and
 Ctrl-D deletes a chat (`/undo` or Ctrl-Z brings it back). Ctrl-L or
 `/later <text>` sends a message for after the answer in flight, where
 Enter steers it. Ctrl-X chooses a message, a code block or a link to

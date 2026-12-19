@@ -19,7 +19,12 @@ type Attachment struct {
 // tell the model where the attached files are.
 const NoteStart = "[Attached files:\n"
 
-var noteLine = regexp.MustCompile(`^- \S*/uploads/([0-9a-f-]{36})/(\S+)(?: \((.*)\))?$`)
+// noteStart finds the note without its line break, and noteEntry one
+// file of it: pi joins a prompt template's arguments with single
+// spaces, so a note sent with /nutrition arrives on one line.
+const noteStart = "[Attached files:"
+
+var noteEntry = regexp.MustCompile(`- \S*/uploads/([0-9a-f-]{36})/(\S+?)(?: \(([^()]*)\))?(?:\s+|$)`)
 
 // Lean returns a message, or an event that holds one, as clients get
 // it:
@@ -108,16 +113,17 @@ func leanUser(msg map[string]any) {
 
 // splitNote cuts the attachment note off a prompt's text.
 func splitNote(text string) (string, []Attachment) {
-	at := strings.LastIndex(text, NoteStart)
+	at := strings.LastIndex(text, noteStart)
 	if at < 0 || !strings.HasSuffix(text, "]") {
 		return text, nil
 	}
+	body := strings.TrimSpace(strings.TrimSuffix(text[at+len(noteStart):], "]"))
+	entries := noteEntry.FindAllStringSubmatch(body, -1)
+	if len(entries) == 0 || strings.TrimSpace(noteEntry.ReplaceAllString(body, "")) != "" {
+		return text, nil // not our note, or not only our note: leave the text alone
+	}
 	var list []Attachment
-	for _, line := range strings.Split(strings.TrimSuffix(text[at+len(NoteStart):], "]"), "\n") {
-		m := noteLine.FindStringSubmatch(line)
-		if m == nil {
-			return text, nil // not our note: leave the text alone
-		}
+	for _, m := range entries {
 		kind := "file"
 		switch {
 		case strings.HasPrefix(m[3], "image"):

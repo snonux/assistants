@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
 
 	"github.com/snonux/assistants/internal/client"
 )
@@ -71,10 +72,28 @@ func (m *Model) sidebarView() string {
 	}
 	lines = append(lines, "")
 	if budget := budgetLine(m.info); budget != "" {
-		lines = append(lines, m.st.dim.Render(lipgloss.NewStyle().Width(sidebarWidth-2).Render(" "+budget)))
+		lines = append(lines, m.budgetRows(budget)...)
 	}
 	lines = append(lines, m.st.dim.Render(" Ctrl-K switch · ? keys"))
 	return strings.Join(lines, "\n")
+}
+
+// budgetRows fits the budget line into the panel: with the limit
+// written short ("3k") when the full number has no room, and wrapped
+// with every row indented when it is a sentence (the used-up notice).
+// A plain lipgloss width wrapped "requests" to column 0, onto the rule.
+func (m *Model) budgetRows(budget string) []string {
+	room := sidebarWidth - 2
+	if lipgloss.Width(budget) > room && m.info != nil {
+		if used, ok := m.info.Used(); ok && used < 1 {
+			budget = "Today: " + itoa(int(m.info.Usage.Requests)) + " of " + shortCount(float64(m.info.Limits.Requests)) + " requests"
+		}
+	}
+	var rows []string
+	for _, row := range strings.Split(ansi.Wrap(budget, room, ""), "\n") {
+		rows = append(rows, m.st.dim.Render(" "+row))
+	}
+	return rows
 }
 
 func (m *Model) chatRows(botID string) []string {

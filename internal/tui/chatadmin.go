@@ -52,6 +52,9 @@ func (m *Model) renameChat(botID, chatID string) tea.Cmd {
 	return nil
 }
 
+// deleteAction names the deletion of a chat for do and onAction.
+const deleteAction = "delete the chat"
+
 // deleteChat removes at once and offers to take it back: no question
 // before, an undo after (as the web UI). The open chat becomes a draft.
 func (m *Model) deleteChat(botID, chatID string) tea.Cmd {
@@ -59,9 +62,13 @@ func (m *Model) deleteChat(botID, chatID string) tea.Cmd {
 	if info, ok := m.chatInfo(botID, chatID); ok {
 		name = chatTitle(info) // as the lists show it: the name, else how it began
 	}
-	return m.do("delete", func() (func() tea.Cmd, error) {
+	if botID == m.botID && chatID == m.chatID {
+		m.deleting = chatID // the stream's "deleted" is expected: see onClosed
+	}
+	return m.do(deleteAction, func() (func() tea.Cmd, error) {
 		err := m.be.DeleteChat(botID, chatID)
 		return func() tea.Cmd {
+			m.deleting = ""
 			cmds := []tea.Cmd{m.loadChats(botID), m.loadBots(false)}
 			open := botID == m.botID && chatID == m.chatID
 			if open {

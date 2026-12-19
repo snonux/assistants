@@ -473,6 +473,10 @@ func TestHelpWithEmptyComposer(t *testing.T) {
 	d := newDriver(t, 80)
 	d.open()
 	d.key("?")
+	d.wantView("any other key closes", "Ctrl-K") // 30 rows: the help scrolls
+	d.key("x")
+	d.send(tea.WindowSizeMsg{Width: 140, Height: 50})
+	d.key("?")
 	d.wantView("Keys (any key closes)", "Ctrl-K")
 	d.key("x") // any key closes it
 	d.wantNotView("Keys (any key closes)")

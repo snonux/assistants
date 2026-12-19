@@ -267,6 +267,7 @@ func keyMsg(s string) tea.KeyMsg {
 		"ctrl+k": {Type: tea.KeyCtrlK}, "ctrl+r": {Type: tea.KeyCtrlR}, "ctrl+o": {Type: tea.KeyCtrlO},
 		"ctrl+t": {Type: tea.KeyCtrlT}, "pgup": {Type: tea.KeyPgUp}, "pgdown": {Type: tea.KeyPgDown},
 		"ctrl+l": {Type: tea.KeyCtrlL}, "ctrl+x": {Type: tea.KeyCtrlX}, "ctrl+d": {Type: tea.KeyCtrlD},
+		"ctrl+e": {Type: tea.KeyCtrlE}, "ctrl+q": {Type: tea.KeyCtrlQ},
 		"ctrl+z": {Type: tea.KeyCtrlZ}, "ctrl+s": {Type: tea.KeyCtrlS}, "ctrl+y": {Type: tea.KeyCtrlY},
 		"alt+m": {Type: tea.KeyRunes, Runes: []rune("m"), Alt: true},
 	}

@@ -523,10 +523,20 @@ class FakeServer implements Transport {
   /// shows is the expansion, not what was typed.
   final templates = <String, String>{'/nutrition': 'Estimate the calories of the meal in the picture.'};
 
+  /// How the server at hand answers a template sent with files: pi joins
+  /// a template's arguments with spaces, so the attachment note arrives
+  /// on one line, the server does not recognise it, and the message
+  /// comes with the note in its text and without `attachments`. True
+  /// for a server that splits it nevertheless.
+  bool splitsTemplateNotes = false;
+
   /// Starts a run with a user message; [clientId] is echoed in its events
   /// as the server does for the sender's prompts.
   void startRun(FakeChat c, String text, {List<String> attachments = const [], String clientId = ''}) {
-    text = templates[text.trim()] ?? text;
+    final template = templates[text.trim()];
+    final asData = attachments.isNotEmpty && (template == null || splitsTemplateNotes);
+    text = template ?? text;
+    if (attachments.isNotEmpty && !asData) text = '$text\n\n${_collapsedNote(attachments)}';
     c.log.clear();
     emit(c, {'type': 'agent_start'});
     c.running = true;
@@ -535,14 +545,17 @@ class FakeServer implements Transport {
       'content': [
         {'type': 'text', 'text': text}
       ],
-      if (attachments.isNotEmpty)
-        'attachments': [for (final a in attachments) {'id': a, 'name': 'file', 'kind': 'text'}],
+      if (asData) 'attachments': [for (final a in attachments) {'id': a, 'name': 'file', 'kind': 'text'}],
     };
     final echo = {if (clientId.isNotEmpty) 'client_id': clientId};
     emit(c, {'type': 'message_start', 'message': user, ...echo});
     emit(c, {'type': 'message_end', 'message': user, ...echo});
     c.entries.add({'id': 'e${c.entries.length}', 'type': 'message', 'timestamp': '', 'message': user});
   }
+
+  /// The attachment note after pi's template expansion: one line.
+  String _collapsedNote(List<String> ids) =>
+      '[Attached files: ${[for (final id in ids) '- /home/agent/uploads/$id/file (image, shown to you with this message)'].join(' ')}]';
 
   /// Streams [text] as the answer, in two deltas, and ends the run.
   void answer(FakeChat c, String text, {bool settle = true}) {

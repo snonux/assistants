@@ -1,7 +1,6 @@
 package tui
 
 import (
-	"os"
 	"strings"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -11,12 +10,13 @@ import (
 
 // /mem: the bot's memory files, as the web UI's memory page: the index
 // with its size against the 16 KB the bot sees, the topic files with a
-// warning on those the index does not name, edit in $EDITOR, new and
-// delete with the index kept in step. (/memory is the bot's own
+// warning on those the index does not name, Enter to edit one in the
+// memory editor (memedit.go), new and delete with the index kept in
+// step. (/memory is the bot's own
 // command: it asks the bot what it remembers.)
 
 // openMemory lists the files, or with a name ("family", "MEMORY.md",
-// "memory/family.md") opens that file in the editor at once: that is
+// "memory/family.md") opens that file in the memory editor at once: that is
 // how a "Remembered → file" line of the transcript is followed.
 func (m *Model) openMemory(open string) tea.Cmd {
 	bot := m.botID
@@ -31,7 +31,7 @@ func (m *Model) openMemory(open string) tea.Cmd {
 			name := memoryFileName(open)
 			for _, f := range files {
 				if f.Name == name {
-					return m.editMemoryFile(f)
+					return m.openMemEditor(f)
 				}
 			}
 			return m.setNotify(m.botName()+" has no memory file "+name, noticeTime)
@@ -60,7 +60,7 @@ func (m *Model) showMemory() {
 			index = f
 		}
 	}
-	p := &picker{title: "What " + m.botName() + " remembers · " + warn[0], hint: "Enter edits in $EDITOR · n new topic file · d deletes · Esc",
+	p := &picker{title: "What " + m.botName() + " remembers · " + warn[0], hint: "Enter edits · n new topic file · d deletes · Esc",
 		items: []pickItem{{label: "The index", desc: orDefault(TitleFrom(index.Content, 60), "Empty so far."), value: client.MemoryIndex}}}
 	for _, f := range m.memFiles {
 		if f.Name == client.MemoryIndex {
@@ -76,10 +76,10 @@ func (m *Model) showMemory() {
 	p.onPick = func(it pickItem) tea.Cmd {
 		for _, f := range m.memFiles {
 			if f.Name == it.value {
-				return m.editMemoryFile(f)
+				return m.openMemEditor(f)
 			}
 		}
-		return m.editMemoryFile(index) // an index that does not exist yet
+		return m.openMemEditor(index) // an index that does not exist yet
 	}
 	p.onKey = func(key string, it pickItem) (tea.Cmd, bool) {
 		switch {
@@ -91,41 +91,6 @@ func (m *Model) showMemory() {
 		return nil, false
 	}
 	m.openPicker(p)
-}
-
-// editMemoryFile edits one file. The bot writes these files too, so
-// the save names the version that was loaded; when the file has
-// changed since, nothing is written and the user's text is kept in a
-// file instead of being lost or overwriting the bot's.
-func (m *Model) editMemoryFile(f client.MemoryFile) tea.Cmd {
-	m.closeOverlay()
-	bot := m.botID
-	version := orDefault(f.Version, client.NewMemoryFile)
-	return m.editThen(f.Content, func(text string) tea.Cmd {
-		if text == f.Content {
-			return m.setNotify("no changes", noticeTime/2)
-		}
-		return func() tea.Msg {
-			_, err := m.be.PutMemoryIf(bot, f.Name, text, version)
-			if client.IsConflict(err) {
-				return actionMsg{then: func() tea.Cmd { return m.keepConflict(f.Name, text) }}
-			}
-			return actionMsg{what: "save", err: err, then: func() tea.Cmd { return m.setNotify("Saved "+f.Name, noticeTime) }}
-		}
-	})
-}
-
-// keepConflict saves the text that could not be written and says where.
-func (m *Model) keepConflict(name, text string) tea.Cmd {
-	where := "it could not be kept either"
-	if f, err := os.CreateTemp("", "assistants-memory-conflict-*.md"); err == nil {
-		_, _ = f.WriteString(text)
-		f.Close()
-		where = "your text is in " + f.Name()
-	}
-	m.tr.Notice("memory-conflict", name+" changed while you were editing (the bot, or another window, wrote to it). Nothing was saved; "+where+". Open it again with /mem and bring over what you want to keep.")
-	m.refreshView(true)
-	return nil
 }
 
 // newMemoryTopic asks for a name and the index line, then creates the

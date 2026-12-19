@@ -134,7 +134,11 @@ class Msg {
 
   final String role;
   final List<Block> blocks;
-  final List<Attachment> attachments;
+
+  /// user: the files sent with it. The server gives them as data; the
+  /// session that sent the message fills in its own when the server's
+  /// copy has none (see [ChatSession], UserArrived).
+  List<Attachment> attachments;
 
   /// toolResult: which call it answers.
   final String toolCallId;

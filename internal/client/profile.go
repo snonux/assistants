@@ -6,6 +6,8 @@ import (
 	"slices"
 	"sort"
 	"strings"
+
+	"github.com/snonux/assistants/internal/bots"
 )
 
 // What a bot's profile can be set to. The web UI's bot editor
@@ -91,4 +93,13 @@ func ServerMessage(body []byte) string {
 // server's own words for a refused password.
 func (c *Client) Login() error {
 	return c.json("POST", "/api/login", map[string]string{"token": c.token()}, nil)
+}
+
+// NewBot is the profile a bot begins with when only its name is
+// given: web access and the "bots" skill on, as the web UI's form for
+// a new bot starts. The server takes what it is sent as the profile (a
+// missing "web" is false), so a client that sent the name alone made
+// bots that could not search the web.
+func NewBot(name string) bots.Bot {
+	return bots.Bot{Name: name, Web: true, Skills: []string{"bots"}}
 }

@@ -50,10 +50,14 @@ func composerLines(text string, width int) int {
 // what is open above the composer.
 func (m *Model) layout() {
 	w := m.mainWidth()
+	if m.mem != nil {
+		m.layoutMem() // the editor has the main column; the chat keeps its sizes under it
+	}
 	m.ta.SetWidth(w)
 	m.ta.SetHeight(min(maxComposer, composerLines(m.ta.Value(), w-3)))
 	chrome := m.ta.Height() + 2 // status line and the rule above the composer
-	chrome += len(m.overlayLines())
+	m.overlayRows = len(m.overlayLines())
+	chrome += m.overlayRows
 	if len(m.atts) > 0 {
 		chrome++
 	}
@@ -158,6 +162,9 @@ func (m *Model) View() string {
 	}
 	parts = append(parts, m.ruleLine(), m.composerView(), m.statusLine())
 	col := strings.Join(parts, "\n")
+	if m.mem != nil {
+		col = m.memView()
+	}
 	if !m.sidebarVisible() {
 		return col
 	}

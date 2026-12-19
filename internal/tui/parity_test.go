@@ -173,7 +173,9 @@ func TestUsageAndLimits(t *testing.T) {
 	d := newDriver(t, 150)
 	d.open()
 	d.send(infoMsg{info: usage(212, 3000, 0, 0)})
-	d.wantView("Today: 212 of 3000") // the side panel's foot (wrapped: the panel is narrow)
+	// The side panel's foot: the limit is written short where the whole
+	// number would wrap onto a row of its own.
+	d.wantView("Today: 212 of 3k requests")
 	if strings.Contains(d.m.statusLine(), "Today") {
 		t.Error("under 80 % the status line says nothing")
 	}

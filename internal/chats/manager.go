@@ -5,8 +5,10 @@
 package chats
 
 import (
+	"context"
 	"errors"
 	"io"
+	"log"
 	"path"
 	"sort"
 	"sync"
@@ -214,8 +216,15 @@ func (m *Manager) snapshot() []*Chat {
 	return list
 }
 
+// closeWait is how long a delete waits for pi to be gone. The runner
+// kills a pi that has not left 20 s after its input closed.
+var closeWait = 25 * time.Second
+
 // Close ends a chat for good (it was deleted): pi stops and clients are
-// detached.
+// detached. It returns when pi has exited (or closeWait is over): the
+// caller moves the chat's files to the trash next, and a pi that is
+// still shutting down would write its session file again, into a
+// directory it re-creates where the deleted one was.
 func (m *Manager) Close(chatID string) {
 	m.mu.Lock()
 	c := m.chats[chatID]
@@ -224,15 +233,40 @@ func (m *Manager) Close(chatID string) {
 	if c == nil {
 		return
 	}
+	rpc := c.detach()
+	if rpc == nil {
+		return
+	}
+	select {
+	case <-rpc.Done():
+	case <-time.After(closeWait):
+		log.Printf("chats: pi of deleted chat %s did not exit in %s", chatID, closeWait)
+	}
+}
+
+// detach marks the chat as gone, stops its pi and lets its clients go.
+// It returns the pi that is on its way out, if there was one.
+func (c *Chat) detach() *pirpc.Client {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.gone = true // a start in progress, or a handler that still holds the chat, must not bring pi back
+	rpc := c.rpc
+	if rpc != nil && c.running {
+		// A run in flight would keep pi busy until the runner kills
+		// it; asked to stop, it leaves at once. Not waited for.
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+			defer cancel()
+			_ = rpc.Abort(ctx)
+		}()
+	}
 	c.stopLocked()
 	for sub := range c.subs {
 		delete(c.subs, sub)
 		sub.Reason = "deleted"
 		close(sub.C)
 	}
+	return rpc
 }
 
 // CloseBot ends all live chats of a bot that is being deleted.

@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.3.1
+
+- Terminal client: edit a bot's memory inside the chat (`/mem`), with
+  the selected editor keys; Ctrl-S saves, Ctrl-E hands over to `$EDITOR`.
+- Terminal client, after a hands-on run against a live server: undo of
+  `/clear` works, typed words that name a key ("delete", "end") are
+  text, follow-up messages keep their order, layout fixes; `bots
+  create` starts with web search on, refuses a bad model before it
+  creates anything, and a name two bots share is refused.
+- A photo sent with a prompt template (`/nutrition`) is shown in the
+  message in every client, also after reopening the chat.
+- Deleting a bot or a chat while it answers waits for its process to
+  end, so no session directory is written back.
+
 ## 0.3.0
 
 - Every answer shows its model, tokens per second, time to first token

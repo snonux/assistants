@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path"
+	"slices"
 	"strings"
 
 	"github.com/snonux/assistants/internal/bots"
@@ -83,12 +84,19 @@ func (l *local) Messages(botID, chatID string) (*sessions.Session, error) {
 	return l.store.Read(botID, chatID)
 }
 
+const botsUsage = "usage: assistants bots list | memory <bot> | search <bot> <words> | show <bot> [chat-id] | create | edit | duplicate | delete | avatar"
+
 func runBots(args []string, stdin io.Reader, out, stderr io.Writer) error {
 	if len(args) == 0 {
-		return usagef("usage: assistants bots list | memory <bot> | search <bot> <words> | show <bot> [chat-id] | create | edit | duplicate | delete | avatar")
+		return usagef(botsUsage)
 	}
 	if isBotAdmin(args[0]) {
 		return runBotAdmin(args, stdin, out, stderr)
+	}
+	if !slices.Contains([]string{"list", "memory", "search", "show"}, args[0]) {
+		// Before anything is asked of the server, and with the list of
+		// what exists rather than "bots bogus <bot>".
+		return usagef("unknown command: bots " + args[0] + "\n" + botsUsage)
 	}
 	src, isLocal, err := newSource()
 	if err != nil {

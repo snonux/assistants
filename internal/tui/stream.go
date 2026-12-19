@@ -32,6 +32,13 @@ func (m *Model) onRecord(msg recMsg) tea.Cmd {
 // final, a lagging client reconnects at once and resumes.
 func (m *Model) onClosed(reason string) tea.Cmd {
 	if reason == "deleted" {
+		if m.deleting != "" && m.deleting == m.chatID {
+			// This client's own /clear or Ctrl-D: the server closes the
+			// stream before it answers the request. What follows (the
+			// draft, the undo hint) is the request's business.
+			m.closeConn()
+			return nil
+		}
 		return m.chatGone(textChatDeleted)
 	}
 	m.attempt = 0
@@ -72,6 +79,11 @@ func (m *Model) opened(rec *client.Record) {
 	m.setRunning(rec.Running, rec.RunStarted)
 	if rec.Model != "" {
 		m.chatModel = rec.Model
+	}
+	if rec.Chat.Thinking != "" {
+		// The level chosen in this chat earlier: the status line shows it
+		// after a restart too, as the web UI's head does.
+		m.thinking = rec.Chat.Thinking
 	}
 }
 
