@@ -233,17 +233,23 @@ export class ChatView implements StreamEvents, ItemActions {
 		for (const level of THINKING_LEVELS) this.thinkingSelect.appendChild(h("option", { value: level }, thinkingLabel(level)));
 		this.thinkingSelect.addEventListener("change", () => void this.pickThinking(this.thinkingSelect.value));
 		this.drawThinking();
+		const pic = avatar(b);
+		pic.classList.add("head-avatar");
 		return h("header", { class: "chat-head" },
 			iconButton("back", "Bots and chats", () => this.host.showSidebar(), "only-phone"),
 			sidebarToggle(),
-			avatar(b), h("div", { class: "title" }, this.titleEl, this.subEl),
+			pic, h("div", { class: "title" }, this.titleEl, this.subEl),
 			this.contextEl,
 			this.modelSelect, this.thinkingSelect,
 			iconButton("plus", "New chat", () => this.newChat()),
-			iconButton("brain", `What ${b.name} remembers`, () => this.host.navigate(`#/b/${b.id}/memory`)),
-			iconButton("gear", `Edit ${b.name}`, () => this.host.navigate(`#/b/${b.id}/edit`)),
+			this.memBtn = iconButton("brain", `What ${b.name} remembers`, () => this.host.navigate(`#/b/${b.id}/memory`), "head-wide"),
+			this.editBtn = iconButton("gear", `Edit ${b.name}`, () => this.host.navigate(`#/b/${b.id}/edit`), "head-wide"),
 			menuButton("Chat menu", "chat-menu-button", () => this.menu()));
 	}
+
+	// The head's buttons for the memory and the editor: hidden by the style sheet when the head is narrow ("the head keeps to its width"), and then offered in the menu.
+	private memBtn!: HTMLButtonElement;
+	private editBtn!: HTMLButtonElement;
 
 	// menu: what can be done with the chat as a whole. Export and
 	// sharing need the chat on the server (and a server that can);
@@ -266,6 +272,10 @@ export class ChatView implements StreamEvents, ItemActions {
 			if ((this.temporary && !this.over) || openTemporary() > 0) items.push({ label: TEMP_LIST, cls: "temp-list", run: () => this.host.temporaryChats() });
 		}
 		if (this.host.api >= 3) items.push({ label: SCHEDULED_TASKS, cls: "schedules-link", run: () => this.host.navigate(`#/b/${this.bot.id}/schedules`) });
+		// The head's buttons for these are not on screen when the head is
+		// narrow: the menu is their way in there (the main menu is another).
+		if (!this.memBtn.getClientRects().length) items.push({ label: `What ${this.bot.name} remembers`, cls: "head-memory", run: () => this.host.navigate(`#/b/${this.bot.id}/memory`) });
+		if (!this.editBtn.getClientRects().length) items.push({ label: `Edit ${this.bot.name}`, cls: "head-edit", run: () => this.host.navigate(`#/b/${this.bot.id}/edit`) });
 		return items;
 	}
 

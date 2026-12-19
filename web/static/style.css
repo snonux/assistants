@@ -153,12 +153,21 @@ kbd { font: .78rem ui-monospace, Menlo, Consolas, monospace; border: 1px solid v
 .chat-head .title span { display: block; font-size: .8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-head .context-size { font-size: .78rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
 .chat-head .context-size:empty { display: none; }
-@media (max-width: 760px) { .chat-head .context-size { display: none; } }
 .chat-head select { width: auto; max-width: 15rem; padding: .35rem .5rem; font-size: .85rem; }
-/* the thinking level: small, and not on a phone, where the head has no room (/thinking does it there) */
+/* the thinking level: small */
 .chat-head select.thinking-select { max-width: 7.5rem; }
-@media (max-width: 760px) { .chat-head select.thinking-select { display: none; } }
-@media (max-width: 760px) { .chat-head select { max-width: 8.5rem; } }
+/* The head keeps to the width it has. Its controls are more than a narrow head can hold
+   (a phone; a window beside the side panel): what does not fit used to stand beyond the
+   screen, with the chat's name squeezed to nothing. It is left out in tiers instead, each
+   a control that is reached another way: the chat menu and the main menu (the memory and
+   the editor), /effort (the thinking level), /model (the model). The head measures itself
+   (a container), so it is the room it has that counts, not the window alone: the side
+   panel takes some of it away. */
+.chat-head { container-type: inline-size; }
+@container (max-width: 55.99rem) { .chat-head .head-wide { display: none; } }
+@container (max-width: 48.99rem) { .chat-head .head-avatar { display: none; } }
+@container (max-width: 44.99rem) { .chat-head .context-size, .chat-head select.thinking-select { display: none; } }
+@container (max-width: 31.99rem) { .chat-head select { max-width: 7.5rem; } }
 .banner { padding: .4rem .9rem; font-size: .85rem; background: var(--warn-bg); color: var(--warn); text-align: center; }
 /* A temporary chat: the head's line is dashed (not kept), and a quiet
    line under it says what that means and when the chat ends. Colours
