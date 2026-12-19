@@ -8,7 +8,7 @@
 ///       --dart-define=ASSISTANTS_TOKEN=(password)
 ///
 /// It wipes the app's stored server on that device. On the server it
-/// creates the bots "Coach" and "Chef", asks each one question (two real
+/// creates the bots "Coach" and "Chef", asks three questions (three real
 /// model runs), and deletes both again; other bots and their chats are
 /// left alone.
 library;
@@ -24,6 +24,7 @@ import 'package:assistants/state/providers.dart';
 import 'package:assistants/storage/store.dart';
 import 'package:assistants/ui/bot_editor.dart';
 import 'package:assistants/ui/chat/chat_screen.dart';
+import 'package:assistants/ui/chat/svg_block.dart';
 import 'package:assistants/ui/navigation.dart';
 import 'package:assistants/ui/setup_screen.dart';
 import 'package:flutter/material.dart';
@@ -183,6 +184,29 @@ class Shots {
     await back(SetupScreen);
   }
 
+  /// A picture the bot drew: an SVG answer, shown as the picture. Last
+  /// of all, so its code is not the bot list's preview in picture 1.
+  /// What a model draws is its own business: when the answer holds no
+  /// SVG the app would draw, the picture is skipped (the listing keeps
+  /// the one it has) instead of failing the pass after five good ones.
+  Future<void> svg() async {
+    openChat(navigator.context, created.first.id);
+    await until(tester, () => find.byType(ChatScreen).evaluate().isNotEmpty, 'the chat');
+    await tester.enterText(
+        find.byType(TextField),
+        'Draw a yellow sun over two green hills under a light blue sky as an SVG picture, '
+        '200 by 200. Reply with only the svg code block.');
+    await tester.pump(const Duration(milliseconds: 300));
+    await tester.tap(find.byTooltip('Send'));
+    await answered();
+    if (find.byType(SvgCanvas).evaluate().isEmpty) {
+      debugPrint('screenshots: the answer has no SVG that is drawn; picture 6 is skipped');
+    } else {
+      await shot('6');
+    }
+    await back(ChatScreen);
+  }
+
   /// Stops a run still in flight in an open chat (a pass that failed half
   /// way). A bot deleted while it answers leaves a session file behind
   /// on the server, written after its directory went to the trash.
@@ -240,6 +264,7 @@ void main() {
       await shots.home();
       await shots.editor();
       await shots.settings();
+      await shots.svg();
     } finally {
       await shots.cleanUp();
     }

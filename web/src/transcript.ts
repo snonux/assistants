@@ -15,6 +15,32 @@ export interface ToolCall {
 	output: string; // text of the result, capped by the renderer
 	started?: number; // ms, live calls only
 	ended?: number;
+	// Pictures the tool made in the bot's home (the result's
+	// details.images), shown under the call.
+	images?: HomeImage[];
+}
+
+export interface HomeImage {
+	path: string; // in the agent's home, for GET /api/files
+	name: string;
+}
+
+// MAX_IMAGES: how many pictures of one tool call are shown.
+const MAX_IMAGES = 12;
+
+// imagesOf reads details.images of a tool result: [{path, name}].
+// The details are a tool's (and so, in the end, a model's) data:
+// anything that is not that shape is left out.
+export function imagesOf(details: unknown): HomeImage[] {
+	const list = (details as { images?: unknown } | null | undefined)?.images;
+	if (!Array.isArray(list)) return [];
+	const out: HomeImage[] = [];
+	for (const i of list as { path?: unknown; name?: unknown }[]) {
+		if (!i || typeof i.path !== "string" || !i.path) continue;
+		out.push({ path: i.path, name: typeof i.name === "string" && i.name ? i.name : i.path.split("/").pop() || "picture" });
+		if (out.length === MAX_IMAGES) break;
+	}
+	return out;
 }
 
 // One assistant turn part, in the order the model produced it.
@@ -181,7 +207,7 @@ export class Transcript {
 				this.addAssistant(m, live, entry);
 				break;
 			case "toolResult":
-				this.toolResult(m.toolCallId ?? "", resultText(m.content), m.isError === true);
+				this.toolResult(m.toolCallId ?? "", resultText(m.content), m.isError === true, m.details);
 				break;
 			case "bashExecution":
 				this.note(`$ ${m.command ?? ""}\n${m.output ?? ""}`.trim());
@@ -260,11 +286,13 @@ export class Transcript {
 		}
 	}
 
-	private toolResult(id: string, output: string, isError: boolean): void {
+	private toolResult(id: string, output: string, isError: boolean, details?: unknown): void {
 		const call = this.tools.get(id);
 		if (!call) return;
 		call.state = isError ? "error" : "done";
 		call.output = output;
+		const images = imagesOf(details);
+		if (images.length) call.images = images;
 		call.ended ??= Date.now();
 		this.version++;
 	}
@@ -297,8 +325,8 @@ export class Transcript {
 		this.version++;
 	}
 
-	toolEnd(id: string, output: string, isError: boolean): void {
-		this.toolResult(id, output, isError);
+	toolEnd(id: string, output: string, isError: boolean, details?: unknown): void {
+		this.toolResult(id, output, isError, details);
 	}
 
 	// settle ends the run: nothing is live any more.
@@ -331,6 +359,32 @@ export class Transcript {
 	unanswered(): Item | undefined {
 		return this.items.length === this.tail() ? this.last("user") : undefined;
 	}
+}
+
+// sameItem finds, in a transcript built from the chat's history
+// (fresh), the item that a live one is: the message was watched as it
+// arrived, and events carry no entry ids, which a fork or a share
+// needs. Items are matched by their place among those of their role,
+// counted from the end (the history may begin later than what is on
+// screen; it never ends earlier). A message of the user is also known
+// by its text: when the place disagrees and exactly one message says
+// that, it is the one.
+export function sameItem(live: Item[], item: Item, fresh: Item[]): Item | undefined {
+	const settled = (list: Item[]) => list.filter((i) => i.role === item.role && i.state === undefined);
+	const mine = settled(live), theirs = settled(fresh);
+	const fromEnd = mine.length - 1 - mine.indexOf(item);
+	if (fromEnd >= mine.length) return undefined; // not an item of this transcript
+	const there = theirs[theirs.length - 1 - fromEnd];
+	if (item.role !== "user" || there?.text.trim() === item.text.trim()) return there;
+	const saying = theirs.filter((i) => i.text.trim() === item.text.trim());
+	// A prompt template arrives expanded: the texts differ and the place decides.
+	return saying.length === 1 ? saying[0] : there;
+}
+
+// answerText is the Markdown of an answer: its text parts, without
+// thinking and tools. What is copied, shared and read aloud.
+export function answerText(item: Item): string {
+	return item.parts.filter((p): p is Extract<Part, { kind: "text" }> => p.kind === "text").map((p) => p.text).join("\n\n");
 }
 
 // carryOver turns the items of a conversation into what stays on

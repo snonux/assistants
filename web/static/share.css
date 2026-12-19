@@ -1,0 +1,18 @@
+/* The public page of a share (share.html): one column of messages, on
+   top of style.css, whose colours, Markdown and message rules it uses.
+   Light or dark as the system says: nothing here knows a setting. */
+html, body.share-body { height: auto; }
+body.share-body { overscroll-behavior: auto; }
+.share { max-width: 800px; margin: 0 auto; padding: 1.5rem 1rem 2.5rem; }
+.share-head { border-bottom: 1px solid var(--line); margin-bottom: 1.5rem; padding-bottom: .9rem; }
+.share-head h1 { font-size: 1.5rem; line-height: 1.25; margin: 0 0 .3rem; overflow-wrap: anywhere; }
+.share-meta { font-size: .9rem; }
+.share-messages { display: flex; flex-direction: column; gap: 1.1rem; }
+.share-col { display: flex; flex-direction: column; align-items: flex-end; min-width: 0; flex: 1; }
+.share .msg.assistant .attachments { justify-content: flex-start; }
+.share-foot { border-top: 1px solid var(--line); margin-top: 2rem; padding-top: .9rem; font-size: .82rem; text-align: center; }
+.share-gone { text-align: center; margin: 22vh 0 0; font-size: 1.1rem; }
+@media print {
+	.share { max-width: none; padding: 0; }
+	.share-messages { display: block; }
+}

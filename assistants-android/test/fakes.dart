@@ -10,6 +10,7 @@ import 'package:assistants/net/endpoint.dart';
 import 'package:assistants/net/transport.dart';
 import 'package:assistants/platform/pickers.dart';
 import 'package:assistants/platform/share_intake.dart';
+import 'package:assistants/platform/tts.dart';
 
 typedef Json = Map<String, dynamic>;
 
@@ -70,6 +71,12 @@ class FakeChat {
   int seq = 0;
   bool running = false;
   DateTime modified = DateTime.utc(2026, 12, 18, 10);
+
+  /// Level 2: an answer newer than the read mark, when the newest
+  /// answer was written, and the chat this one was branched from.
+  bool unread = false;
+  DateTime? lastAnswer;
+  String forkedFrom = '';
 }
 
 class FakeServer implements Transport {
@@ -103,8 +110,9 @@ class FakeServer implements Transport {
   String proxyPassword = '';
   Json info = {
     'name': 'assistants',
-    'api': 1,
+    'api': 2,
     'version': '0.1.0',
+    'shares': true,
     'ready': true,
     'providers': {'ollama': true, 'openrouter': false},
     'usage': {'day': '2026-12-18', 'requests': 212, 'tokens': 4100000},
@@ -129,6 +137,10 @@ class FakeServer implements Transport {
 
   /// When true, the server cannot be reached at all.
   bool offline = false;
+
+  /// The next request gets this status from something in front of the
+  /// server (a gateway's HTML page, not the server's JSON).
+  int? failNext;
 
   /// The person's settings; null is a server from before /api/settings
   /// (404).
@@ -207,6 +219,10 @@ class FakeServer implements Transport {
       {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
     requests.add((method, url, headers));
     if (offline) throw const TransportException('Cannot reach the server');
+    if (failNext case final status?) {
+      failNext = null;
+      return HttpReply(status, utf8.encode('<html>$status</html>'));
+    }
     if (proxyUser != null && headers['Authorization'] != basicAuth(proxyUser!, proxyPassword)) {
       return const HttpReply(401, [], {'www-authenticate': 'Basic realm="proxy"'});
     }
@@ -230,12 +246,14 @@ class FakeServer implements Transport {
     final p = url.pathSegments;
     final key = '$method ${p.join('/')}';
     if (key == 'GET api/info') return _json(info);
-    if (key == 'GET api/bots') return _json({'bots': bots});
+    if (key == 'GET api/bots') return _json({'bots': [for (final b in bots) {...b, 'unread': _unreadOf(b['id'] as String).length}]});
+    if (key == 'GET api/unread') return _json({'chats': _unreadList()});
+    if (p.length >= 2 && p[1] == 'shares') return _shares(method, p.length > 2 ? p[2] : null, body);
     if (key == 'POST api/bots') return _createBot(_decode(body));
     if (key == 'GET api/models') return _json({'models': models});
     if (key == 'GET api/settings' || key == 'PUT api/settings') return _settings(method, body);
     if (p.length >= 2 && library.containsKey(p[1])) return _library(method, p[1], p.length > 2 ? p[2] : null, body);
-    if (key == 'GET api/files') return _files(url.queryParameters['path'] ?? '');
+    if (key == 'GET api/files') return _files(url.queryParameters['path'] ?? '', inline: url.queryParameters['inline']);
     if (key == 'POST api/uploads') return _upload(body!);
     if (p.length == 3 && p[1] == 'uploads') return HttpReply(200, uploads[p[2]] ?? const []);
     if (p.length >= 3 && p[1] == 'bots') return _botRoute(method, p.sublist(2), url, body);
@@ -273,9 +291,78 @@ class FakeServer implements Transport {
     return _json({'ok': true});
   }
 
-  /// GET /api/files: a directory's entries, or a file's bytes.
-  HttpReply _files(String path) {
+  // ---- Level 2: unread, shares ------------------------------------------
+
+  List<FakeChat> _unreadOf(String bot) => [for (final c in chats[bot] ?? const <FakeChat>[]) if (c.unread) c];
+
+  List<Json> _unreadList() => [
+        for (final b in bots)
+          for (final c in _unreadOf(b['id'] as String))
+            {
+              'bot': b['id'],
+              'bot_name': b['name'],
+              'chat': c.id,
+              'name': c.name,
+              'last_answer': c.lastAnswer?.toIso8601String(),
+              'last_preview': 'last words of ${c.id}',
+            },
+      ];
+
+  /// The POST …/read calls, as "bot/chat".
+  final reads = <String>[];
+
+  /// The share links, newest first, and the POST /api/shares bodies.
+  final shares = <Json>[];
+  final shareRequests = <Json>[];
+
+  /// The server's public address, when it knows one (`url` of a share).
+  String? publicUrl;
+
+  /// A status for POST /api/shares instead of making the link.
+  int? shareStatus;
+
+  HttpReply _shares(String method, String? id, Uint8List? body) {
+    if (info['shares'] != true) return _json({'error': 'shares are switched off', 'code': 'shares_off'}, 403);
+    if (method == 'GET' && id == null) return _json({'shares': shares});
+    if (method == 'DELETE' && id != null) {
+      final before = shares.length;
+      shares.removeWhere((s) => s['id'] == id);
+      return shares.length < before ? _json({'ok': true}) : _notFound;
+    }
+    if (method != 'POST') return _notFound;
+    final req = _decode(body);
+    shareRequests.add(req);
+    final c = chat(req['bot'] as String, req['chat'] as String);
+    if (c == null) return _notFound;
+    if (shareStatus == 413) return _json({'error': 'too much text', 'code': 'too_large'}, 413);
+    if (c.running) return _json({'error': 'a run is in flight', 'code': 'busy'}, 409);
+    final sid = 's${shares.length + 1}x';
+    final days = req['expires_days'] as int? ?? 0;
+    final share = {
+      'id': sid,
+      'path': '/s/$sid',
+      if (publicUrl != null) 'url': '$publicUrl/s/$sid',
+      'title': req['title'] ?? c.name,
+      'created': '2026-12-19T08:00:00Z',
+      if (days > 0) 'expires': DateTime.utc(2026, 12, 19, 8).add(Duration(days: days)).toIso8601String(),
+      'bot': req['bot'],
+      'chat': req['chat'],
+      'messages': (req['entries'] as List?)?.length ?? c.entries.length,
+      'photos': req['photos'] == true,
+    };
+    shares.insert(0, share);
+    return _json(share, 201);
+  }
+
+  /// GET /api/files: a directory's entries, or a file's bytes. With
+  /// `inline=image` only what is a PNG or JPEG by its first bytes.
+  HttpReply _files(String path, {String? inline}) {
     final at = files[path];
+    if (at is List<int> && inline == 'image') {
+      final png = at.length > 3 && at[0] == 0x89 && at[1] == 0x50, jpeg = at.length > 2 && at[0] == 0xff && at[1] == 0xd8;
+      if (!png && !jpeg) return _json({'error': 'not an image', 'code': 'not_image'}, 415);
+      return HttpReply(200, at, {'content-type': png ? 'image/png' : 'image/jpeg'});
+    }
     if (at is List<int>) return HttpReply(200, at);
     if (at is! Map<String, Object>) return _notFound;
     return _json({
@@ -359,7 +446,7 @@ class FakeServer implements Transport {
         final c = addChat(bot, 'c${(chats[bot]?.length ?? 0) + 1}-$bot');
         return _json(_chatInfo(c), 201);
     }
-    if (p.length >= 3 && p[1] == 'chats') return _chatRoute(method, bot, p[2], p.sublist(3).join('/'), body);
+    if (p.length >= 3 && p[1] == 'chats') return _chatRoute(method, bot, p[2], p.sublist(3).join('/'), body, url);
     return _notFound;
   }
 
@@ -372,7 +459,31 @@ class FakeServer implements Transport {
   /// Deleted chats by id, for restore.
   final trash = <String, FakeChat>{};
 
-  HttpReply _chatRoute(String method, String bot, String id, String rest, Uint8List? body) {
+  /// The queries of GET …/export, and the forks made: (chat, entry).
+  final exports = <Map<String, String>>[];
+  final forks = <(String, String)>[];
+
+  /// POST …/fork: a new chat with the entries before [entry], and that
+  /// user message for the composer.
+  HttpReply _fork(String bot, FakeChat c, String entry) {
+    if (c.running) return _json({'error': 'a run is in flight', 'code': 'busy'}, 409);
+    final at = c.entries.indexWhere((e) => e['id'] == entry);
+    if (at < 0) return _notFound;
+    final m = c.entries[at]['message'] as Json;
+    if (m['role'] != 'user') return _json({'error': 'not a user message', 'code': 'bad_request'}, 400);
+    forks.add((c.id, entry));
+    final branch = addChat(bot, '${c.id}-b${forks.length}', name: '${c.name} (branch)')
+      ..forkedFrom = c.id
+      ..entries.addAll(c.entries.sublist(0, at));
+    final content = m['content'];
+    return _json({
+      'chat': _chatInfo(branch),
+      'text': content is String ? content : ((content as List).first as Json)['text'],
+      'attachments': m['attachments'] ?? <Json>[],
+    }, 201);
+  }
+
+  HttpReply _chatRoute(String method, String bot, String id, String rest, Uint8List? body, Uri url) {
     if (method == 'POST' && rest == 'restore') {
       final back = trash.remove(id);
       if (back == null) return _notFound;
@@ -392,6 +503,19 @@ class FakeServer implements Transport {
         deleted.add(id);
         trash[id] = c;
         return _json({'ok': true});
+      case 'GET messages':
+        return _json({..._chatInfo(c), 'entries': c.entries});
+      case 'POST fork':
+        return _fork(bot, c, _decode(body)['entry'] as String? ?? '');
+      case 'POST read':
+        reads.add('$bot/$id');
+        c.unread = false;
+        return _json(_chatInfo(c));
+      case 'GET export':
+        exports.add(url.queryParameters);
+        final tools = url.queryParameters['tools'] == '1';
+        return HttpReply(200, utf8.encode('# ${c.name}\n\n${c.entries.length} messages${tools ? ' with tools' : ''}\n'),
+            {'content-disposition': 'attachment; filename="${c.name.isEmpty ? c.id : c.name}.md"'});
       case 'PUT model':
         if (modelStatus != null) return _json({'error': 'bad gateway', 'code': 'failed'}, modelStatus!);
         if (c.running) return _json({'error': 'a run is in flight', 'code': 'busy'}, 409);
@@ -430,6 +554,9 @@ class FakeServer implements Transport {
         'model': c.model,
         if (c.thinking.isNotEmpty) 'thinking': c.thinking,
         'running': c.running,
+        'unread': c.unread,
+        if (c.lastAnswer != null) 'last_answer': c.lastAnswer!.toIso8601String(),
+        if (c.forkedFrom.isNotEmpty) 'forked_from': c.forkedFrom,
       };
 
   // ---- Stream -----------------------------------------------------------
@@ -499,8 +626,43 @@ class FakeServer implements Transport {
 
   final _seen = <String, String>{};
 
+  /// When true, a prompt is run but its ack never reaches the client:
+  /// the link broke right after the message went out.
+  bool loseAcks = false;
+
+  /// A text the server refuses with an error record (not an ack).
+  String? refuses;
+
+  /// The server restarts: every link breaks and the streams begin a new
+  /// epoch. It still knows which client_ids it took: a level 2 server
+  /// keeps them on disk for 14 days (docs/API.md, `prompt`).
+  Future<void> restart() async {
+    epoch = '${epoch}x';
+    for (final s in sockets) {
+      await s.drop();
+    }
+  }
+
+  /// The server disappears, or is back: links break with it.
+  Future<void> setOffline(bool value) async {
+    offline = value;
+    if (!value) return;
+    for (final s in sockets) {
+      await s.drop();
+    }
+  }
+
   void _prompt(FakeSocket s, Json msg) {
     final id = msg['client_id'] as String;
+    if (loseAcks) {
+      _seen[id] = 'started';
+      startRun(s.chat, msg['text'] as String, attachments: (msg['attachments'] as List).cast<String>(), clientId: id);
+      if (autoAnswer) answer(s.chat, reply);
+      return;
+    }
+    if (refuses != null && msg['text'] == refuses) {
+      return s.push({'type': 'error', 'client_id': id, 'message': 'The bot has no model'});
+    }
     final seen = _seen[id];
     if (seen != null) return s.push({'type': 'ack', 'client_id': id, 'disposition': seen});
     final c = s.chat;
@@ -580,6 +742,9 @@ class FakeServer implements Transport {
     };
     emit(c, {'type': 'message_end', 'message': msg});
     c.entries.add({'id': 'e${c.entries.length}', 'type': 'message', 'timestamp': '', 'message': msg});
+    // Unread until a client says it showed it.
+    c.unread = true;
+    c.lastAnswer = DateTime.utc(2026, 12, 19, 9);
     if (settle) settleRun(c);
   }
 
@@ -629,8 +794,23 @@ class FakeShare implements ShareChannel {
   @override
   Stream<SharedContent> get incoming => controller.stream;
 
+  /// The subjects of what was shared, in step with [sharedOut].
+  final subjects = <String>[];
+
+  /// Files shared out: name to bytes.
+  final files = <String, Uint8List>{};
+
   @override
-  Future<void> shareText(String text) async => sharedOut.add(text);
+  Future<void> shareText(String text, {String subject = ''}) async {
+    sharedOut.add(text);
+    subjects.add(subject);
+  }
+
+  @override
+  Future<void> shareFile(String name, Uint8List bytes, String mime, {String subject = ''}) async {
+    files[name] = bytes;
+    subjects.add(subject);
+  }
 }
 
 /// Lets queued microtasks and zero-length timers run (unit tests).
@@ -645,4 +825,53 @@ class FakeSaver implements FileSaver {
     saved[name] = bytes;
     return true;
   }
+}
+
+/// A text-to-speech engine that records what it was asked to say. With
+/// [hold] a sentence takes until [release], as a real voice takes time.
+class FakeTts implements SpeechOutput {
+  FakeTts({this.engine = true});
+
+  /// False: a phone without an engine.
+  bool engine;
+  bool hold = false;
+  final spoken = <String>[];
+  final languages = <String>[];
+  final rates = <double>[];
+  int stops = 0;
+  void Function()? interrupted;
+  Completer<void>? _saying;
+  List<TtsVoice> list = const [TtsVoice('en-us-x-sfg', 'en-US'), TtsVoice('de-de-x-nfh', 'de-DE')];
+
+  @override
+  Future<bool> available() async => engine;
+
+  @override
+  Future<List<TtsVoice>> voices() async => list;
+
+  @override
+  Future<void> speak(String text, {TtsVoice? voice, String language = '', double rate = 1}) async {
+    spoken.add(text);
+    languages.add(voice?.locale ?? language);
+    rates.add(rate);
+    if (!hold) return;
+    _saying = Completer<void>();
+    await _saying!.future;
+  }
+
+  /// The sentence being said ends.
+  void release() {
+    final s = _saying;
+    _saying = null;
+    if (s != null && !s.isCompleted) s.complete();
+  }
+
+  @override
+  Future<void> stop() async {
+    stops++;
+    release();
+  }
+
+  @override
+  set onInterrupted(void Function()? handler) => interrupted = handler;
 }

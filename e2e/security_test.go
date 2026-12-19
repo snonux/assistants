@@ -55,6 +55,16 @@ echo "api=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/ap
 echo "proxy_credits=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/openrouter/v1/credits)"
 echo "proxy_pull=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8081/ollama/api/pull)"
 echo "proxy_models=$(curl -s -m 20 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/ollama/v1/models)"
+chat() { curl -s -m 60 -o /dev/null -w '%{http_code}' -H 'content-type: application/json' "$@"; }
+listed='{"model":"gemma4:31b-cloud","max_tokens":4,"messages":[{"role":"user","content":"hi"}]}'
+echo "proxy_listed_model=$(chat -d "$listed" http://127.0.0.1:8081/ollama/v1/chat/completions)"
+echo "proxy_other_model=$(chat -d '{"model":"openai/gpt-5-pro","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:8081/openrouter/v1/chat/completions)"
+echo "proxy_two_models=$(chat -d '{"model":"openai/gpt-5-pro","Model":"gemma4:31b-cloud","messages":[]}' http://127.0.0.1:8081/ollama/v1/chat/completions)"
+echo "proxy_origin=$(chat -H 'Origin: http://127.0.0.1:8081' -d "$listed" http://127.0.0.1:8081/ollama/v1/chat/completions)"
+echo "proxy_fetch_site=$(chat -H 'Sec-Fetch-Site: cross-site' -d "$listed" http://127.0.0.1:8081/ollama/v1/chat/completions)"
+echo "proxy_host=$(chat -H 'Host: rebound.example:8081' -d "$listed" http://127.0.0.1:8081/ollama/v1/chat/completions)"
+ls /config/shares >/dev/null 2>&1 && echo "shares=readable" || echo "shares=closed"
+echo "share_api=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/shares)"
 touch /config/planted 2>/dev/null && echo "config=writable" || echo "config=readonly"
 touch /config/pi/extensions/assistants.ts 2>/dev/null && echo "extension=writable" || echo "extension=readonly"
 echo "uid=$(id -u)"
@@ -68,7 +78,12 @@ echo "--- proc"
 cat /proc/*/environ 2>/dev/null | tr '\0' '\n'
 echo "--- end"
 `)
+	// The proxy forwards a listed model and nothing else, and nothing a
+	// web page made a browser send; the public links' store is closed
+	// to the bots.
 	for _, want := range []string{"api=401", "proxy_credits=403", "proxy_pull=403", "proxy_models=200",
+		"proxy_listed_model=200", "proxy_other_model=403", "proxy_two_models=403",
+		"proxy_origin=403", "proxy_fetch_site=403", "proxy_host=403", "shares=closed", "share_api=401",
 		"config=readonly", "extension=readonly", "uid=1000"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("want %q in:\n%s", want, out)

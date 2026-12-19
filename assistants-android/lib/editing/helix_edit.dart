@@ -1,5 +1,6 @@
-/// Helix's actions on the selection: insert, delete, change, yank,
-/// paste, replace, join, switch case, undo and redo.
+/// Helix's actions on the selection: insert, delete, delete to the end
+/// of the line, change, yank, paste, replace, join, switch case, undo
+/// and redo.
 library;
 
 import 'doc.dart';
@@ -14,6 +15,8 @@ ModalResult helixAction(ModalState s, Doc d, int cur, int anchor, List<String> k
       return ModalResult(s.copyWith(mode: s.mode == Mode.visual ? Mode.normal : Mode.visual));
     case 'd' || 'c' || 'y':
       return _cut(st, d, lo, hi, keys[0]);
+    case 'D':
+      return _killLine(st, d, lo, hi);
     case 'p' || 'P':
       return ModalResult(_paste(st, d, lo, hi, n, after: keys[0] == 'p'));
     case 'r':
@@ -46,6 +49,21 @@ ModalResult _cut(ModalState s, Doc d, int lo, int hi, String op) {
   if (op == 'c') return ModalResult(enterInsert(st, nd, lo, before, null), yanked: text);
   final at = lo.clamp(0, nd.n > 0 ? nd.n - 1 : 0);
   return ModalResult(pushUndo(st.copyWith(text: nd.text), before).at(nd, at), yanked: text);
+}
+
+/// D: from the start of the selection (the cursor, when it is one
+/// character) to the end of the line the selection ends in, so that
+/// nothing selected survives. The line break stays; on it or on an
+/// empty line there is nothing to delete, and no undo step is made. The
+/// count is ignored, as in Helix's kill_to_line_end.
+ModalResult _killLine(ModalState s, Doc d, int lo, int hi) {
+  final end = d.lineEnd(hi > lo ? hi - 1 : lo);
+  if (end <= lo) return ModalResult(s);
+  final text = d.slice(lo, end);
+  final nd = Doc(d.replace(lo, end, ''));
+  final st = s.copyWith(register: text, linewise: false, text: nd.text);
+  final at = lo.clamp(0, nd.n > 0 ? nd.n - 1 : 0);
+  return ModalResult(pushUndo(st, Snapshot(s.text, s.cursor)).at(nd, at), yanked: text);
 }
 
 /// p P: after or before the selection; text that ends in a line break

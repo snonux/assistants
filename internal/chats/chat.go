@@ -72,6 +72,10 @@ type Chat struct {
 	lastUsed   time.Time
 	created    time.Time
 	meter      meter // times the model request in flight, for the answer's stats
+	// A chat branched at another chat's first message has nothing to
+	// copy, so no file: it starts as a draft that remembers the name it
+	// gets with its first message and the model its origin was using.
+	presetName, presetModel string
 }
 
 // Snapshot is what a subscriber needs to draw the chat before live

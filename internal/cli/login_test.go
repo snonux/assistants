@@ -8,6 +8,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/snonux/assistants/internal/version"
 )
 
 // loginServer answers /healthz and /api/info like the real server
@@ -49,12 +51,12 @@ func doLogin(t *testing.T, answers string) (string, error) {
 
 func TestLoginSavesOnSuccess(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	srv := loginServer(t, "paul", "pw", "secret-token", 1)
+	srv := loginServer(t, "paul", "pw", "secret-token", version.API) // a server of this client's level
 	out, err := doLogin(t, srv.URL+"\npaul\npw\nsecret-token\n")
 	if err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	for _, want := range []string{"1/3 server reachable", "2/3 password accepted", "3/3 API level 1 matches", "Saved to"} {
+	for _, want := range []string{"1/3 server reachable", "2/3 password accepted", fmt.Sprintf("3/3 API level %d matches", version.API), "Saved to"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %q in\n%s", want, out)
 		}

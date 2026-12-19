@@ -15,6 +15,7 @@ import (
 
 	"github.com/snonux/assistants/internal/client"
 	"github.com/snonux/assistants/internal/sessions"
+	"github.com/snonux/assistants/internal/speech"
 )
 
 // Options configure Run and New.
@@ -46,6 +47,9 @@ type Options struct {
 	SaveDraft func(key, text string)
 	// Links: the terminal gets OSC 8 hyperlinks for the pages a bot read.
 	Links bool
+	// SpeakCommand is the program /speak pipes the text to (an argument
+	// list, never a shell line); empty: the first one found installed.
+	SpeakCommand []string
 }
 
 // noticeTime is how long a passing message stays in the status line.
@@ -148,6 +152,15 @@ type Model struct {
 	// before the DELETE request returns; without this the chat would be
 	// taken for one deleted elsewhere and the undo would be lost.
 	deleting string
+
+	speaker    *speech.Speaker // /speak (speak.go)
+	autoSpeak  bool            // /speak on: read every answer when it is complete
+	forkedFrom string          // the chat the open one was branched from (branch.go)
+	branching  bool            // a fork request is in flight: a second one waits
+	// parked holds the files of edited messages whose branch is not
+	// the open chat, by branch (swapBranchFiles).
+	parked map[string][]*attachment
+	tmpDir string // files handed to a picture viewer; removed at the end
 }
 
 // outgoing is a prompt that has not been acknowledged yet.
@@ -201,6 +214,7 @@ func New(opts Options) *Model {
 		outbox: map[string]outgoing{}, statuses: map[string]string{},
 		tr: NewTranscript(), ta: ta, vp: viewport.New(80, 20), input: in,
 		width: 80, height: 24,
+		speaker: &speech.Speaker{Argv: opts.SpeakCommand},
 	}
 	m.tr.Now = opts.Now
 	m.setKeys(opts.EditorKeys)
@@ -385,7 +399,21 @@ func chatTitle(c client.ChatInfo) string {
 }
 
 func (m *Model) setNotify(text string, d time.Duration) tea.Cmd {
-	m.notify = client.Printable(text)
+	text = client.Printable(text)
+	if m.tooLongForStatus(text) {
+		// The status line is one row and cuts what does not fit: of
+		// "not saved: open /a/long/path…" the reason was lost, of
+		// /usage the reset time. Such a message becomes a line of the
+		// transcript, where it wraps; the newest one replaces the last.
+		m.notify = ""
+		m.tr.RemoveNotice(longNoticeKey)
+		m.tr.Notice(longNoticeKey, text)
+		m.refreshView(true)
+		// Never nil: callers take a notice for "refused, stop here"
+		// (needLevel2, needShares).
+		return func() tea.Msg { return nil }
+	}
+	m.notify = text
 	m.notifyID++
 	id := m.notifyID
 	return tea.Tick(d, func(time.Time) tea.Msg { return expireNotifyMsg{id} })
@@ -415,6 +443,9 @@ func (m *Model) do(what string, work func() (func() tea.Cmd, error)) tea.Cmd {
 func (m *Model) onAction(msg actionMsg) tea.Cmd {
 	if msg.what == deleteAction && msg.err != nil {
 		m.deleting = "" // nothing was deleted: a later "deleted" is someone else's
+	}
+	if msg.what == branchAction {
+		m.branching = false // answered or failed: the next edit may ask again
 	}
 	switch {
 	case client.IsAuth(msg.err):

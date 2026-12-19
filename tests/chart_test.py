@@ -133,6 +133,23 @@ class Chart(unittest.TestCase):
         _, c = containers(render('livenessProbe.agent.exec.command[0]=ls'))
         self.assertEqual(c['agent']['livenessProbe']['exec']['command'], ['ls'])
 
+    def test_cost_cap_and_shares(self):
+        def env(*sets):
+            _, c = containers(render(*sets))
+            return {e['name']: e.get('value') for e in c['server']['env']}, c['agent']
+        # By default: a daily cost cap, shares on, no public address.
+        server, agent = env()
+        self.assertEqual(server['ASSISTANTS_MAX_COST_USD'], '5')
+        self.assertNotIn('ASSISTANTS_SHARES', server)
+        self.assertNotIn('ASSISTANTS_PUBLIC_URL', server)
+        server, agent = env('limits.maxCostUSD=0.5', 'shares.enabled=false',
+                            'shares.publicURL=https://assistants.example.org')
+        self.assertEqual(server['ASSISTANTS_MAX_COST_USD'], '0.5')
+        self.assertEqual(server['ASSISTANTS_SHARES'], 'off')
+        self.assertEqual(server['ASSISTANTS_PUBLIC_URL'], 'https://assistants.example.org')
+        # None of it is the agent container's business.
+        self.assertNotIn('ASSISTANTS_', yaml.safe_dump(agent.get('env', [])))
+
     def test_digest_wins_over_tag(self):
         _, c = containers(render('image.digest=sha256:abc'))
         self.assertEqual(c['server']['image'], 'assistants@sha256:abc')

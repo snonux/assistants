@@ -3,8 +3,8 @@
 // Model output is untrusted, and so is everything a model quotes from
 // the web. This renderer never parses HTML: every character of the
 // input ends up in a text node, and the only attributes it sets are a
-// link's href (http, https and mailto only) and a code block's
-// language label. There is no sanitiser because there is nothing to
+// link's href (http, https and mailto only), a code block's
+// language label and its "closed" mark. There is no sanitiser because there is nothing to
 // sanitise.
 //
 // Supported: paragraphs, headings, fenced and indented code, block
@@ -104,18 +104,21 @@ function blocks(lines: string[], out: Node, depth: number): void {
 }
 
 // codeBlock renders a fenced block. A fence the model has not closed
-// yet (the answer is still streaming) runs to the end of the text.
+// yet (the answer is still streaming) runs to the end of the text; a
+// finished one is marked "closed", which is what lets a block that
+// holds an SVG document be shown as a picture (svg.ts) once it is whole.
 function codeBlock(lines: string[], start: number, marks: string, lang: string, out: Node): number {
 	const body: string[] = [];
+	let closed = false;
 	let i = start + 1;
 	for (; i < lines.length; i++) {
 		const close = fence(lines[i]!);
-		if (close && close.marks[0] === marks[0] && close.marks.length >= marks.length && !close.lang) { i++; break; }
+		if (close && close.marks[0] === marks[0] && close.marks.length >= marks.length && !close.lang) { i++; closed = true; break; }
 		body.push(lines[i]!);
 	}
 	const code = h("code", {}, body.join("\n"));
 	const pre = h("pre", lang ? { "data-lang": lang } : {}, code);
-	out.appendChild(h("div", { class: "code" }, pre));
+	out.appendChild(h("div", { class: closed ? "code closed" : "code" }, pre));
 	return i;
 }
 

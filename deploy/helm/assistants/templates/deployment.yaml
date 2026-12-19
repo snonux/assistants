@@ -101,6 +101,16 @@ spec:
               value: {{ .Values.limits.dailyRequests | int64 | quote }}
             - name: ASSISTANTS_DAILY_TOKENS
               value: {{ .Values.limits.dailyTokens | int64 | quote }}
+            - name: ASSISTANTS_MAX_COST_USD
+              value: {{ .Values.limits.maxCostUSD | quote }}
+            {{- if not .Values.shares.enabled }}
+            - name: ASSISTANTS_SHARES
+              value: "off"
+            {{- end }}
+            {{- with .Values.shares.publicURL }}
+            - name: ASSISTANTS_PUBLIC_URL
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.env }}
             {{- toYaml . | nindent 12 }}
             {{- end }}

@@ -28,6 +28,9 @@ type attachment struct {
 	// noText: a document the server found no text in (usually a scan),
 	// so the bot will get nothing out of it.
 	noText bool
+	// branch is the chat an edited message's file came back for
+	// (branch.go); "" for a file the user attached.
+	branch string
 }
 
 // imageExts are the files taken for pictures before the server has

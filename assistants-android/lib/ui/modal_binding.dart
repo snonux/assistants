@@ -24,6 +24,7 @@ class ModalBinding extends StatefulWidget {
     required this.keySet,
     this.onSend,
     this.enterSends = false,
+    this.onUpWhenEmpty,
     required this.builder,
   });
 
@@ -41,6 +42,10 @@ class ModalBinding extends StatefulWidget {
   /// break. The on-screen keyboard's Enter never comes here (it arrives
   /// as text), so it stays a line break.
   final bool enterSends;
+
+  /// The hardware Up arrow in an empty field (the message box: edit the
+  /// last message). Null: the key is the field's.
+  final VoidCallback? onUpWhenEmpty;
 
   /// Builds the field; [indicator] is the mode chip, or null while the
   /// key set is Standard or no hardware key was seen yet.
@@ -109,6 +114,10 @@ class _ModalBindingState extends State<ModalBinding> {
     if (value.composing.isValid) return KeyEventResult.ignored;
     final enter = _enter(event);
     if (enter != null) return enter;
+    if (event.logicalKey == LogicalKeyboardKey.arrowUp && value.text.isEmpty && widget.onUpWhenEmpty != null) {
+      if (event is KeyDownEvent) widget.onUpWhenEmpty!();
+      return KeyEventResult.handled;
+    }
     if (widget.keySet == EditorKeys.standard) return KeyEventResult.ignored;
     final key = modalKeyOf(event);
     if (key == null) return KeyEventResult.ignored;

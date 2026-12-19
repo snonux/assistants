@@ -23,7 +23,7 @@ type Record struct {
 	Type    string           `json:"type"`
 	Running bool             `json:"running"`
 	LastSeq int64            `json:"-"`
-	Chat    sessions.Info    `json:"chat"`
+	Chat    ChatInfo         `json:"chat"`
 	Entries []sessions.Entry `json:"entries"`
 	Message string           `json:"message"`
 	Epoch   string           `json:"epoch"` // opening: the stream's incarnation

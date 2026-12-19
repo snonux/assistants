@@ -32,7 +32,7 @@ interface PiEvent {
 	toolCallId?: string;
 	toolName?: string;
 	args?: Record<string, unknown>;
-	result?: { content?: unknown };
+	result?: { content?: unknown; details?: unknown };
 	isError?: boolean;
 	aborted?: boolean;
 	fatal?: boolean;
@@ -386,7 +386,7 @@ export class ChatStream {
 				this.on.phase(toolPhase(ev.toolName ?? ""));
 				break;
 			case "tool_execution_end":
-				t.toolEnd(ev.toolCallId ?? "", resultText(ev.result?.content), ev.isError === true);
+				t.toolEnd(ev.toolCallId ?? "", resultText(ev.result?.content), ev.isError === true, ev.result?.details);
 				this.on.phase(THINKING);
 				break;
 			case "agent_settled":

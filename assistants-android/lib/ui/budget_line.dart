@@ -7,7 +7,7 @@ import 'format.dart';
 const budgetWarning = 0.8;
 
 /// Today's usage against the server's daily caps, e.g.
-/// "Today: 212 of 3k requests · 4.1M of 30M tokens".
+/// "Today: 212 of 3k requests · 4.1M of 30M tokens · $0.41 of $5".
 class BudgetLine extends StatelessWidget {
   const BudgetLine(this.info, {super.key});
   final ServerInfo info;
@@ -15,12 +15,18 @@ class BudgetLine extends StatelessWidget {
   static String text(ServerInfo i) {
     String part(int used, int limit, String what) =>
         limit > 0 ? '${compact(used)} of ${compact(limit)} $what' : '${compact(used)} $what';
-    return 'Today: ${part(i.requests, i.requestLimit, 'requests')} · ${part(i.tokens, i.tokenLimit, 'tokens')}';
+    return [
+      'Today: ${part(i.requests, i.requestLimit, 'requests')}',
+      part(i.tokens, i.tokenLimit, 'tokens'),
+      // What the providers charged, from a server that counts it.
+      if (i.costUsd != null) i.costLimit > 0 ? '${usd(i.costUsd!)} of ${usd(i.costLimit)}' : usd(i.costUsd!),
+    ].join(' · ');
   }
 
   static bool high(ServerInfo i) =>
       (i.requestLimit > 0 && i.requests >= i.requestLimit * budgetWarning) ||
-      (i.tokenLimit > 0 && i.tokens >= i.tokenLimit * budgetWarning);
+      (i.tokenLimit > 0 && i.tokens >= i.tokenLimit * budgetWarning) ||
+      (i.costLimit > 0 && (i.costUsd ?? 0) >= i.costLimit * budgetWarning);
 
   @override
   Widget build(BuildContext context) {

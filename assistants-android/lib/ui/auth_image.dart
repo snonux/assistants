@@ -17,23 +17,30 @@ import 'format.dart';
 final _cache = <String, Uint8List>{};
 const _capacity = 64;
 
-/// Keyed by (path, version): a record of strings, so equal keys share one
-/// provider. An empty version sends no query.
+/// Keyed by (path, query): a record of strings, so equal keys share one
+/// provider. The query is written out ("v=3", "path=a.png&inline=image");
+/// empty sends none.
 final imageBytesProvider = FutureProvider.family<Uint8List, (String, String)>((ref, key) async {
-  final (path, version) = key;
-  final cacheKey = '$path?v=$version';
+  final (path, query) = key;
+  final cacheKey = '$path?$query';
   final hit = _cache[cacheKey];
   if (hit != null) return hit;
-  final bytes = Uint8List.fromList(await requireApi(ref).bytes(path, query: version.isEmpty ? null : {'v': version}));
+  final bytes =
+      Uint8List.fromList(await requireApi(ref).bytes(path, query: query.isEmpty ? null : Uri.splitQueryString(query)));
   if (_cache.length >= _capacity) _cache.remove(_cache.keys.first);
   _cache[cacheKey] = bytes;
   return bytes;
 });
 
 class AuthImage extends ConsumerWidget {
-  const AuthImage(this.path, {super.key, this.version = '', this.fit = BoxFit.cover, this.semanticLabel, this.fallback});
+  const AuthImage(this.path,
+      {super.key, this.version = '', this.query = const {}, this.fit = BoxFit.cover, this.semanticLabel, this.fallback});
 
   final String path;
+
+  /// More of the address: a file of the agent's home is `path` and
+  /// `inline=image` on /api/files.
+  final Map<String, String> query;
 
   /// Sent as ?v=: a new avatar is a new URL, so no stale cache.
   final String version;
@@ -45,7 +52,8 @@ class AuthImage extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final bytes = ref.watch(imageBytesProvider((path, version)));
+    final all = {...query, if (version.isNotEmpty) 'v': version};
+    final bytes = ref.watch(imageBytesProvider((path, Uri(queryParameters: all).query)));
     final placeholder = fallback ?? const ColoredBox(color: Colors.black12);
     return bytes.when(
       data: (b) => Image.memory(b,

@@ -22,6 +22,7 @@ type BotSummary struct {
 	LastPreview string     `json:"last_preview"`
 	LastRole    string     `json:"last_role"`
 	LastChat    string     `json:"last_chat"` // the chat to continue
+	Unread      int        `json:"unread"`    // chats with an answer nobody has seen (level 2)
 }
 
 // BotList lists the bots with their live state, oldest first.

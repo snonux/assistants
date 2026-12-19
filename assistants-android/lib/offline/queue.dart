@@ -1,0 +1,407 @@
+/// The offline queue: messages typed while the server could not be
+/// reached, kept on the phone until they can be sent.
+///
+/// The queue is a list in the preferences (as the drafts are), and the
+/// files of its messages are copies in the app's private storage. It
+/// survives a restart of the app and of the phone. Messages of one chat
+/// keep their order: the first of a chat that cannot go blocks the
+/// later ones of that chat, and no other chat.
+///
+/// No Flutter widgets here: the background worker uses the same classes
+/// (lib/offline/background.dart).
+library;
+
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:flutter/foundation.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import '../chat/outbox.dart';
+import '../models/catalog.dart';
+import '../models/json.dart';
+import '../net/api.dart';
+
+/// Why a request did not work, as far as the queue cares.
+enum Failure {
+  /// Nothing answered, or something in between did (no network, DNS,
+  /// TLS, a timeout, a gateway's 502/503/504): try again later.
+  unreachable,
+
+  /// The server itself said no (401, 403, any other 4xx or 5xx of its
+  /// own): trying the same again will not help.
+  refused,
+}
+
+/// Statuses that mean "not now": gateways without a server behind them,
+/// a request that timed out, too many requests.
+const retryLater = {408, 429, 502, 503, 504};
+
+Failure classify(Object error) {
+  if (error is! ApiException) return Failure.unreachable; // a socket that closed, a timeout
+  if (error.kind == ApiFailure.network) return Failure.unreachable;
+  return retryLater.contains(error.status) ? Failure.unreachable : Failure.refused;
+}
+
+/// A file of a queued message: still on the phone ([path]), or on the
+/// server already ([uploaded]).
+class PendingFile {
+  const PendingFile({required this.name, this.mime = '', this.path = '', this.uploaded});
+  final String name;
+  final String mime;
+
+  /// Where the copy is ([QueueFiles]); empty once it is uploaded.
+  final String path;
+  final Attachment? uploaded;
+
+  bool get isImage => uploaded?.isImage ?? mime.startsWith('image/');
+
+  Json toJson() => {
+        'name': name,
+        'mime': mime,
+        if (path.isNotEmpty) 'path': path,
+        if (uploaded != null)
+          'uploaded': {'id': uploaded!.id, 'name': uploaded!.name, 'kind': uploaded!.kind, 'mime': uploaded!.mime, 'size': uploaded!.size},
+      };
+
+  factory PendingFile.fromJson(Json j) => PendingFile(
+        name: str(j, 'name'),
+        mime: str(j, 'mime'),
+        path: str(j, 'path'),
+        uploaded: j['uploaded'] is Json ? Attachment.fromJson(obj(j, 'uploaded')) : null,
+      );
+}
+
+enum PendingState {
+  /// Waits for the server.
+  waiting,
+
+  /// The server refused it for good; [PendingMessage.error] says why.
+  refused,
+}
+
+class PendingMessage {
+  PendingMessage({
+    String? id,
+    required this.bot,
+    this.chat = '',
+    required this.text,
+    this.followUp = false,
+    this.files = const [],
+    DateTime? created,
+    this.state = PendingState.waiting,
+    this.error = '',
+    this.model = '',
+    this.thinking = '',
+  })  : id = id ?? newClientId(),
+        created = created ?? DateTime.now();
+
+  /// The prompt's client_id: the same for every attempt, so a server
+  /// that already took the message acks a resend without running it.
+  final String id;
+  final String bot;
+
+  /// Empty for a chat that does not exist on the server yet (a new
+  /// chat): it is created when the message is sent.
+  String chat;
+
+  /// As typed, with its command in front ("/nutrition …").
+  final String text;
+  final bool followUp;
+  List<PendingFile> files;
+  final DateTime created;
+  PendingState state;
+  String error;
+
+  /// A new chat's model and thinking level, picked before it existed.
+  final String model;
+  final String thinking;
+
+  /// What groups and orders messages: the chat, or the bot's new chat.
+  String get chatKey => chat.isNotEmpty ? chat : 'new:$bot';
+
+  Json toJson() => {
+        'id': id,
+        'bot': bot,
+        'chat': chat,
+        'text': text,
+        'follow_up': followUp,
+        'files': [for (final f in files) f.toJson()],
+        'created': created.toUtc().toIso8601String(),
+        'state': state.name,
+        'error': error,
+        'model': model,
+        'thinking': thinking,
+      };
+
+  factory PendingMessage.fromJson(Json j) => PendingMessage(
+        id: str(j, 'id'),
+        bot: str(j, 'bot'),
+        chat: str(j, 'chat'),
+        text: str(j, 'text'),
+        followUp: flag(j, 'follow_up'),
+        files: objects(j, 'files').map(PendingFile.fromJson).toList(),
+        created: time(j, 'created'),
+        state: PendingState.values.where((s) => s.name == str(j, 'state')).firstOrNull ?? PendingState.waiting,
+        error: str(j, 'error'),
+        model: str(j, 'model'),
+        thinking: str(j, 'thinking'),
+      );
+}
+
+/// Where the queue's list is kept. An interface so tests need no
+/// preferences plugin.
+abstract class QueueStore {
+  String read();
+  Future<void> write(String json);
+
+  /// Reads what another isolate wrote (the background worker, or the
+  /// app while the worker was not looking).
+  Future<void> reload();
+}
+
+class PrefsQueueStore implements QueueStore {
+  PrefsQueueStore(this._prefs);
+  final SharedPreferences _prefs;
+  static const key = 'offline_queue';
+
+  @override
+  String read() => _prefs.getString(key) ?? '';
+
+  @override
+  Future<void> write(String json) => _prefs.setString(key, json);
+
+  @override
+  Future<void> reload() => _prefs.reload();
+}
+
+class MemoryQueueStore implements QueueStore {
+  String value = '';
+
+  @override
+  String read() => value;
+
+  @override
+  Future<void> write(String json) async => value = json;
+
+  @override
+  Future<void> reload() async {}
+}
+
+/// The copies of files that wait for an upload.
+abstract class QueueFiles {
+  /// Keeps [bytes] for the message [id]; returns where.
+  Future<String> put(String id, String name, Uint8List bytes);
+  Future<Uint8List> read(String path);
+
+  /// Removes everything kept for the message [id].
+  Future<void> drop(String id);
+}
+
+/// In the app's private storage: `<root>/<message id>/<n>-<name>`.
+class DiskQueueFiles implements QueueFiles {
+  DiskQueueFiles(this.root);
+  final Directory root;
+
+  @override
+  Future<String> put(String id, String name, Uint8List bytes) async {
+    final dir = Directory('${root.path}/$id');
+    await dir.create(recursive: true);
+    final safe = name.replaceAll(RegExp(r'[^A-Za-z0-9._ -]'), '_');
+    final file = File('${dir.path}/${dir.listSync().length}-$safe');
+    await file.writeAsBytes(bytes, flush: true);
+    return file.path;
+  }
+
+  @override
+  Future<Uint8List> read(String path) => File(path).readAsBytes();
+
+  @override
+  Future<void> drop(String id) async {
+    final dir = Directory('${root.path}/$id');
+    if (dir.existsSync()) await dir.delete(recursive: true);
+  }
+}
+
+class MemoryQueueFiles implements QueueFiles {
+  final files = <String, Uint8List>{};
+
+  @override
+  Future<String> put(String id, String name, Uint8List bytes) async {
+    final path = '$id/${files.length}-$name';
+    files[path] = bytes;
+    return path;
+  }
+
+  @override
+  Future<Uint8List> read(String path) async => files[path] ?? (throw FileSystemException('gone', path));
+
+  @override
+  Future<void> drop(String id) async => files.removeWhere((path, _) => path.startsWith('$id/'));
+}
+
+/// A file as it is handed to the queue: bytes still to upload, or what
+/// the server already has.
+class QueuedFile {
+  const QueuedFile.local(this.name, this.mime, Uint8List this.bytes) : uploaded = null;
+  QueuedFile.uploaded(Attachment a)
+      : name = a.name,
+        mime = a.mime,
+        bytes = null,
+        uploaded = a;
+  final String name;
+  final String mime;
+  final Uint8List? bytes;
+  final Attachment? uploaded;
+}
+
+class PendingQueue extends ChangeNotifier {
+  PendingQueue(this.store, this.files) {
+    _read();
+  }
+
+  final QueueStore store;
+  final QueueFiles files;
+  var _items = <PendingMessage>[];
+
+  /// The last try to send found no server. Not stored: a fresh start
+  /// finds out for itself.
+  bool unreachable = false;
+
+  /// A new chat of this bot was created for its queued messages: (bot,
+  /// chat). The screen showing that draft opens the chat.
+  final created = StreamController<(String, String)>.broadcast();
+
+  /// Oldest first.
+  List<PendingMessage> get items => List.unmodifiable(_items);
+  bool get isEmpty => _items.isEmpty;
+  int get length => _items.length;
+
+  /// Those that a retry would send.
+  int get waiting => _items.where((m) => m.state == PendingState.waiting).length;
+
+  List<PendingMessage> forChat(String bot, String chat) {
+    final key = chat.isNotEmpty ? chat : 'new:$bot';
+    return [for (final m in _items) if (m.bot == bot && m.chatKey == key) m];
+  }
+
+  bool hasBot(String bot) => _items.any((m) => m.bot == bot);
+  bool hasChat(String chat) => _items.any((m) => m.chat == chat);
+
+  /// The chats in the order of their first message, each with its
+  /// messages in order.
+  List<List<PendingMessage>> get byChat {
+    final chats = <String, List<PendingMessage>>{};
+    for (final m in _items) {
+      chats.putIfAbsent('${m.bot}/${m.chatKey}', () => []).add(m);
+    }
+    return chats.values.toList();
+  }
+
+  void _read() {
+    final text = store.read();
+    try {
+      final list = text.isEmpty ? const <Object?>[] : jsonDecode(text) as List;
+      _items = [for (final j in list.whereType<Json>()) PendingMessage.fromJson(j)];
+    } on Object {
+      _items = []; // unreadable: nothing can be sent from it
+    }
+  }
+
+  /// Takes what another isolate did to the queue meanwhile.
+  Future<void> reload() async {
+    await store.reload();
+    _read();
+    _changed();
+  }
+
+  Future<void> save() async {
+    await store.write(jsonEncode([for (final m in _items) m.toJson()]));
+    _changed();
+  }
+
+  /// Queues a message; its local files are copied into the app's storage
+  /// first, so they are still there when the picker's are long gone.
+  Future<PendingMessage> add({
+    String? id,
+    required String bot,
+    String chat = '',
+    required String text,
+    bool followUp = false,
+    List<QueuedFile> attachments = const [],
+    String model = '',
+    String thinking = '',
+  }) async {
+    final m = PendingMessage(
+        id: id, bot: bot, chat: chat, text: text, followUp: followUp, model: model, thinking: thinking);
+    m.files = [
+      for (final f in attachments)
+        f.uploaded != null
+            ? PendingFile(name: f.name, mime: f.mime, uploaded: f.uploaded)
+            : PendingFile(name: f.name, mime: f.mime, path: await files.put(m.id, f.name, f.bytes!)),
+    ];
+    _items.add(m);
+    await save();
+    return m;
+  }
+
+  Future<void> remove(String id) async {
+    _items.removeWhere((m) => m.id == id);
+    await files.drop(id);
+    await save();
+  }
+
+  Future<void> clear() async {
+    for (final m in _items) {
+      await files.drop(m.id);
+    }
+    _items = [];
+    await save();
+  }
+
+  /// "Try again": a refused message waits again.
+  Future<void> retry(String id) async {
+    for (final m in _items.where((m) => m.id == id)) {
+      _again(m);
+    }
+    await save();
+  }
+
+  Future<void> retryAll() async {
+    _items.forEach(_again);
+    await save();
+  }
+
+  void _again(PendingMessage m) {
+    m.state = PendingState.waiting;
+    m.error = '';
+  }
+
+  /// The bot's new chat exists now: its queued messages are that chat's.
+  Future<void> assignChat(String bot, String chat) async {
+    for (final m in _items.where((m) => m.bot == bot && m.chat.isEmpty)) {
+      m.chat = chat;
+    }
+    await save();
+    if (!created.isClosed) created.add((bot, chat));
+  }
+
+  void setUnreachable(bool value) {
+    if (unreachable == value) return;
+    unreachable = value;
+    _changed();
+  }
+
+  bool _disposed = false;
+  void _changed() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    unawaited(created.close());
+    super.dispose();
+  }
+}

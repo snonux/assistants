@@ -45,7 +45,9 @@ const maxAcks = 64
 // with the same id, possibly while the first copy is still on its way
 // (pi may take seconds to start): the resend waits for that delivery
 // and gets its outcome instead of running the message a second time.
-// A delivery that failed is forgotten, so a resend tries again.
+// A delivery that failed is forgotten, so a resend tries again. A
+// delivery that worked is also written to the manager's AckLog, so the
+// promise holds across a restart.
 func (c *Chat) Once(clientID string, deliver func() (string, error)) (string, error) {
 	if clientID == "" {
 		return deliver()
@@ -60,6 +62,12 @@ func (c *Chat) Once(clientID string, deliver func() (string, error)) (string, er
 			}
 			return a.disposition, nil
 		}
+	}
+	// Not in memory: the server may have restarted, or the chat was
+	// dropped while idle, since the first copy (see AckLog).
+	if d, ok := c.m.Acks.seenBefore(c.ID, clientID); ok {
+		c.mu.Unlock()
+		return d, nil
 	}
 	mine := &ack{id: clientID, done: make(chan struct{})}
 	c.acks = append(c.acks, mine)
@@ -76,6 +84,9 @@ func (c *Chat) Once(clientID string, deliver func() (string, error)) (string, er
 		mine.disposition = disposition
 	}
 	c.mu.Unlock()
+	if err == nil {
+		c.m.Acks.record(c.ID, clientID, disposition)
+	}
 	close(mine.done)
 	return disposition, err
 }
@@ -234,10 +245,14 @@ func (c *Chat) beginLocked(aborts int, followUp bool) (behavior string, needName
 // autoName titles a chat after its first message.
 func (c *Chat) autoName(rpc *pirpc.Client, text string) {
 	name := Title(text)
+	c.mu.Lock()
+	if c.presetName != "" {
+		name = c.presetName // a branch is named after its origin
+	}
 	if name == "" {
+		c.mu.Unlock()
 		return
 	}
-	c.mu.Lock()
 	c.named, c.name = true, name
 	c.mu.Unlock()
 	go func() {

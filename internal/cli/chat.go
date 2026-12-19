@@ -40,7 +40,7 @@ func runChat(args []string, stderr io.Writer) error {
 		return errors.New("unexpected argument: " + fs.Arg(0))
 	}
 	return tui.Run(tui.Options{
-		Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, Bot: bot, Chat: chat, URL: c.URL,
+		Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, SpeakCommand: cfg.SpeakCommand, Bot: bot, Chat: chat, URL: c.URL,
 		LoadLast: func() (string, string) { st := loadState(); return st.TUI.Bot, st.TUI.Chat },
 		SaveLast: func(bot, chat string) {
 			updateState(func(s *lastState) { s.TUI.Bot, s.TUI.Chat = bot, chat })

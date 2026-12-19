@@ -3,9 +3,11 @@ library;
 
 import 'dart:convert';
 
-/// The API level this app speaks (docs/API.md, "API, level 1"). Compared
-/// with `api` of GET /api/info by the server test.
-const appApiLevel = 1;
+/// The API level this app speaks (docs/API.md, "API, level 2"). Compared
+/// with `api` of GET /api/info by the server test. What a level added is
+/// only used when the server has it (`ServerInfo.level2`): the app works
+/// with an older server, without those features.
+const appApiLevel = 2;
 
 /// Address and credentials of the server: all a request needs.
 class Endpoint {

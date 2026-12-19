@@ -2,6 +2,10 @@
     xmlns:tools="http://schemas.android.com/tools">
     <!-- The app's whole purpose: a connection to the user's assistants server. -->
     <uses-permission android:name="android.permission.INTERNET"/>
+    <!-- Knowing when the phone is online again, to send the messages
+         that were queued while the server could not be reached (also
+         the background job's network constraint). -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
     <!-- Dictation; asked for at the first tap on the mic. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO"/>
     <!-- The camera is used through the camera app (image_picker), which
@@ -53,6 +57,17 @@
                 <data android:mimeType="application/*"/>
             </intent-filter>
         </activity>
+        <!-- Files the app shares out (an exported chat, a picture): only
+             cache/share_out, only to the app the user picks. -->
+        <provider
+            android:name=".ShareFileProvider"
+            android:authorities="${applicationId}.share"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/share_paths"/>
+        </provider>
         <!-- image_picker declares a disabled hint that asks Google Play
              services for its photo picker backport. The app must not
              mention Play services at all (F-Droid), and Android's own
@@ -78,6 +93,11 @@
              package visibility). -->
         <intent>
             <action android:name="android.speech.RecognitionService"/>
+        </intent>
+        <!-- The text-to-speech engine, for "Read aloud"; the feature is
+             hidden when the phone has none. -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
         </intent>
         <!-- The camera app, for "Take a photo". -->
         <intent>

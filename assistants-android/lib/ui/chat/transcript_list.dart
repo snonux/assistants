@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart' show ScrollCacheExtent;
+import 'package:flutter/scheduler.dart';
 
 import '../../chat/chat_session.dart';
 import '../../chat/messages.dart';
@@ -9,20 +10,46 @@ import '../../chat/outbox.dart';
 import '../../chat/transcript.dart';
 import '../../chat/view.dart';
 import '../../models/catalog.dart';
+import '../../offline/queue.dart';
 import '../format.dart';
 import 'answer_tile.dart';
+import 'reading_scroll.dart';
 import 'user_bubble.dart';
 
 /// What a long-press offers for a message: its text, and a way to ask
 /// again (the user message it answers, for an answer).
 class MessageAction {
-  const MessageAction(this.text, this.retry);
+  const MessageAction(this.text, this.retry,
+      {this.own = false, this.older = false, this.readKey, this.images = const [], this.live = false});
   final String text;
   final Msg? retry;
+
+  /// The user's own message: "Edit" branches the chat at it.
+  final bool own;
+
+  /// An answer with newer messages after it: asking again branches the
+  /// chat at its question instead of repeating the question at the end.
+  final bool older;
+
+  /// An answer: what the reader calls it (the speaker button's key).
+  final Object? readKey;
+
+  /// An answer: the pictures its tools made.
+  final List<ToolImage> images;
+
+  /// An answer still being written: nothing of it can be shared as a
+  /// link yet.
+  final bool live;
+
+  bool get isAnswer => readKey != null;
 }
 
 /// The chat, newest at the bottom: settled messages, the streaming
 /// answer, messages on their way, and a box when an answer is missing.
+///
+/// At the bottom it follows a growing answer. Scrolled away from it, the
+/// text on the screen stays where it is while the answer grows below
+/// (`reading_scroll.dart`), and a button leads back to the newest text.
 class TranscriptList extends StatefulWidget {
   const TranscriptList({
     super.key,
@@ -36,6 +63,9 @@ class TranscriptList extends StatefulWidget {
     this.reveal = '',
     this.revealNonce = '',
     this.onMemory,
+    this.header,
+    this.pending = const [],
+    this.onPending,
   });
 
   final ChatSession session;
@@ -66,9 +96,21 @@ class TranscriptList extends StatefulWidget {
   /// Opens the bot's memory at a file (a "Remembered" chip).
   final void Function(String file)? onMemory;
 
+  /// A quiet line above the first message ("Branched from …").
+  final Widget? header;
+
+  /// The chat's messages in the offline queue, shown after everything
+  /// else, and what their buttons do ("retry", "edit", "delete").
+  final List<PendingMessage> pending;
+  final void Function(String action, PendingMessage message)? onPending;
+
   @override
   State<TranscriptList> createState() => _TranscriptListState();
 }
+
+/// What the reader calls the answer at [index] of the chat's view: the
+/// same for the live answer and for itself once it has settled.
+String answerKey(int index, {bool earlier = false}) => '${earlier ? 'earlier' : 'answer'}:$index';
 
 /// How long a revealed message stays marked.
 const revealFlash = Duration(seconds: 2);
@@ -81,7 +123,26 @@ class _TranscriptListState extends State<TranscriptList> {
   final _target = GlobalKey();
   Timer? _flash;
 
+  /// Holds the reader's place away from the bottom.
+  late final _scroll = ReadingScrollController(itemCount: () => _count);
+  int _count = 0;
+
+  /// The reader is away from the bottom: the jump button shows.
+  bool _away = false;
+
+  /// Something arrived while they were away.
+  bool _unseen = false;
+  String _content = '';
+  Set<String> _sending = {};
+
   ChatSession get session => widget.session;
+
+  @override
+  void initState() {
+    super.initState();
+    _scroll.addListener(_scrolled);
+    _sending = _outgoingIds();
+  }
 
   @override
   void didUpdateWidget(TranscriptList old) {
@@ -92,29 +153,94 @@ class _TranscriptListState extends State<TranscriptList> {
   @override
   void dispose() {
     _flash?.cancel();
+    _scroll.dispose();
     super.dispose();
+  }
+
+  /// Shows or hides the jump button as the reader leaves or reaches the
+  /// bottom. A scroll can be reported in the middle of a frame, when
+  /// setState is not allowed: then it waits for the frame's end.
+  void _scrolled() {
+    if (_scroll.away == _away) return;
+    if (SchedulerBinding.instance.schedulerPhase == SchedulerPhase.persistentCallbacks) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _scrolled());
+      return;
+    }
+    if (mounted) setState(() => _away = _scroll.away);
+  }
+
+  Set<String> _outgoingIds() => {for (final o in session.outbox) o.clientId, for (final m in widget.pending) m.id};
+
+  /// A message of one's own on its way is what one wants to see: the
+  /// list goes to the bottom and follows again. After the frame, since
+  /// the bubble is only laid out by then.
+  void _followOwnMessage() {
+    final now = _outgoingIds();
+    final sent = now.difference(_sending).isNotEmpty;
+    _sending = now;
+    if (!sent) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      // Not while a search hit is still to be shown: that one wins.
+      if (mounted && _wanted.isEmpty) _scroll.toNewest(animate: false);
+    });
+  }
+
+  /// Notes that the chat changed while the reader was away (the mark on
+  /// the jump button); back at the bottom there is nothing unseen.
+  void _noteUnseen(List<ViewItem> items) {
+    final last = items.isEmpty ? null : items.last;
+    final tail = last is AnswerView ? '${last.text.length}/${last.thinking.length}/${last.tools.length}' : '';
+    final content = '${items.length}/${session.outbox.length}/${widget.pending.length}/$tail';
+    if (!_away) {
+      _unseen = false;
+    } else if (content != _content) {
+      _unseen = true;
+    }
+    _content = content;
   }
 
   @override
   Widget build(BuildContext context) {
     final children = _children();
-    if (children.isEmpty && widget.empty != null) return widget.empty!;
+    final header = widget.header;
+    if (children.isEmpty && widget.empty != null) {
+      return header == null ? widget.empty! : Column(children: [header, Expanded(child: widget.empty!)]);
+    }
+    if (header != null) children.insert(0, header);
     if (_wanted.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _showWanted());
-    // Reversed, so the list starts at the bottom and stays there as an
-    // answer grows.
-    return ListView.builder(
-      reverse: true,
-      // While a message is wanted every item is laid out, so that it can
-      // be scrolled to wherever it is; lazily otherwise.
-      scrollCacheExtent: _wanted.isEmpty ? null : const ScrollCacheExtent.pixels(1e7),
-      padding: const EdgeInsets.only(top: 8, bottom: 8),
-      itemCount: children.length,
-      itemBuilder: (_, i) => children[children.length - 1 - i],
-    );
+    _count = children.length;
+    _followOwnMessage();
+    return Stack(children: [
+      _list(children),
+      if (_away)
+        Positioned(right: 12, bottom: 8, child: JumpToNewest(unseen: _unseen, onTap: _scroll.toNewest)),
+    ]);
   }
 
+  /// Reversed, so the list starts at the bottom and stays there as an
+  /// answer grows. One lazy sliver, whose key lets the scroll position
+  /// see where the messages are.
+  Widget _list(List<Widget> children) => CustomScrollView(
+        controller: _scroll,
+        reverse: true,
+        // While a message is wanted every item is laid out, so that it can
+        // be scrolled to wherever it is; lazily otherwise.
+        scrollCacheExtent: _wanted.isEmpty ? null : const ScrollCacheExtent.pixels(1e7),
+        slivers: [
+          SliverPadding(
+            padding: const EdgeInsets.only(top: 8, bottom: 8),
+            sliver: SliverList.builder(
+              key: _scroll.sliver,
+              itemCount: children.length,
+              itemBuilder: (_, i) => Measured(child: children[children.length - 1 - i]),
+            ),
+          ),
+        ],
+      );
+
   /// Scrolls to the wanted message if it is on the list by now. Once:
-  /// later redraws leave the scroll position alone.
+  /// later redraws leave the scroll position alone, and so does a
+  /// growing answer, as the message is away from the bottom.
   void _showWanted() {
     final at = _target.currentContext;
     if (!mounted || _wanted.isEmpty || at == null) return;
@@ -145,9 +271,11 @@ class _TranscriptListState extends State<TranscriptList> {
 
   List<Widget> _children() {
     final items = buildView(session.transcript);
+    _noteUnseen(items);
     final out = <Widget>[...?_earlier()];
     final lastUser = _render(items, out, retry: true);
     out.addAll(session.outbox.map(_outgoing));
+    out.addAll(widget.pending.map(_pending));
     final missing = _missingAnswer(items, lastUser);
     if (missing != null) out.add(missing);
     return out;
@@ -166,7 +294,7 @@ class _TranscriptListState extends State<TranscriptList> {
   /// Adds the widgets for [items] to [out]; returns the last user message.
   Msg? _render(List<ViewItem> items, List<Widget> out, {required bool retry}) {
     Msg? lastUser;
-    for (final item in items) {
+    for (final (index, item) in items.indexed) {
       switch (item) {
         case UserView(:final msg):
           lastUser = msg;
@@ -174,7 +302,7 @@ class _TranscriptListState extends State<TranscriptList> {
               UserBubble(
                 text: msg.shownText,
                 attachments: msg.attachments,
-                onLongPress: () => widget.onAction(MessageAction(msg.shownText, retry ? msg : null)),
+                onLongPress: () => widget.onAction(MessageAction(msg.shownText, retry ? msg : null, own: retry)),
               ),
               (entry) => retry && msg.entryId == entry));
         case AnswerView():
@@ -183,7 +311,13 @@ class _TranscriptListState extends State<TranscriptList> {
               AnswerTile(item,
                   footer: answerFooter(item.model.isEmpty ? '' : modelLabel(widget.models, item.model, name: item.modelName), item.stats),
                   onMemory: widget.onMemory,
-                  onLongPress: () => widget.onAction(MessageAction(item.text, askedBy))),
+                  // The earlier conversation is for copying: no voice.
+                  readKey: retry ? answerKey(index) : null,
+                  onLongPress: () => widget.onAction(MessageAction(item.text, askedBy,
+                      older: index < items.length - 1,
+                      readKey: answerKey(index, earlier: !retry),
+                      images: item.images,
+                      live: item.live))),
               (entry) => retry && item.entries.contains(entry)));
         case NoteView(:final text):
           out.add(_Note(text));
@@ -201,11 +335,25 @@ class _TranscriptListState extends State<TranscriptList> {
         onRetry: () => session.retry(o),
       );
 
+  /// A message that waits for the server, with what can be done about it.
+  Widget _pending(PendingMessage m) => UserBubble(
+        key: ValueKey('pending-${m.id}'),
+        text: m.text,
+        attachments: [for (final f in m.files) ?f.uploaded],
+        localFiles: [for (final f in m.files) if (f.uploaded == null) f.name],
+        footer: PendingLine(
+          message: m,
+          onRetry: () => widget.onPending?.call('retry', m),
+          onEdit: () => widget.onPending?.call('edit', m),
+          onDelete: () => widget.onPending?.call('delete', m),
+        ),
+      );
+
   /// A dead run gets a quiet box with Retry; a chat that is idle with a
   /// question at its end lost its answer (stopped process, restart).
   Widget? _missingAnswer(List<ViewItem> items, Msg? lastUser) {
     final t = session.transcript;
-    if (t.running || session.outbox.isNotEmpty) return null;
+    if (t.running || session.outbox.isNotEmpty || widget.pending.isNotEmpty) return null;
     final retry = lastUser == null ? null : TextButton(onPressed: () => widget.onResend(lastUser), child: const Text('Retry'));
     if (t.fatal != null) return Padding(padding: const EdgeInsets.all(12), child: QuietBox(t.fatal!, action: retry));
     if (items.isNotEmpty && items.last is UserView) {

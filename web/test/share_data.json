@@ -1,0 +1,11 @@
+{
+  "title": "Circles & <b>squares</b>",
+  "created": "2026-12-19T10:00:00Z",
+  "bot_name": "Ada",
+  "messages": [
+    {"role": "user", "text": "Draw a circle <script>alert(1)</script>", "photos": [0]},
+    {"role": "assistant", "model": "gemma4 31B", "text": "Here **it** is:\n\n```svg\n<svg viewBox=\"0 0 10 10\"><circle r=\"4\"/></svg>\n```\n\nSee [the docs](https://example.org/).", "photos": []},
+    {"role": "user", "text": "Thanks"},
+    {"role": "assistant", "text": "[photo]\n\nYou are welcome.", "photos": [1, 2]}
+  ]
+}

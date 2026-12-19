@@ -101,6 +101,7 @@ type fakeBackend struct {
 	settings          client.Settings // what the server keeps
 	settingsErr       error           // PutSettings fails with it
 	puts              []client.Settings
+	fakeLevel2        // fork, read marks, export, pictures, shares (level2_test.go)
 	fakeAdmin         // the routes of the bot form, the library, files and memory (parity_test.go)
 }
 

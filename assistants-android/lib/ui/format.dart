@@ -71,6 +71,14 @@ String contextSize(int? tokens, int window) {
   return '${tokenCount(tokens)} / ${tokenCount(window)} (${(100 * tokens / window).round()}%)';
 }
 
+/// Dollars as the budget line writes them: "$0.41", "$5", "$12.30",
+/// and fractions of a cent with a third digit ("$0.004").
+String usd(double amount) {
+  if (amount > 0 && amount < 0.01) return '\$${amount.toStringAsFixed(3)}';
+  final s = amount.toStringAsFixed(2);
+  return '\$${s.endsWith('.00') ? s.substring(0, s.length - 3) : s}';
+}
+
 String fileSize(int bytes) {
   if (bytes >= 1024 * 1024) return '${_one(bytes / (1024 * 1024))} MB';
   if (bytes >= 1024) return '${(bytes / 1024).round()} KB';

@@ -18,6 +18,7 @@ import (
 	"github.com/snonux/assistants/internal/llmproxy"
 	"github.com/snonux/assistants/internal/runner"
 	"github.com/snonux/assistants/internal/sessions"
+	"github.com/snonux/assistants/internal/shares"
 	"github.com/snonux/assistants/internal/uploads"
 	"github.com/snonux/assistants/internal/version"
 )
@@ -47,10 +48,25 @@ type Server struct {
 	Ready   func() bool
 	Web     fs.FS // the web UI's page, styles and images
 	Scripts fs.FS // its compiled scripts, served under /js/
+
+	// Shares is the store of public links; nil switches them off.
+	Shares *shares.Store
+	// PublicURL is the address the server is reached at from outside,
+	// for the links it hands out; empty when it does not know.
+	PublicURL string
+
+	read      readState  // the read marks; see read.go
+	shareRate *auth.Rate // bounds the routes that need no password
 }
 
-// Handler returns the router. Only the login, the health check and the
-// static UI are reachable without credentials; the UI holds no data.
+// shareRequests is how many requests to the public share routes one
+// source may make at once (a page, its data and its pictures); one more
+// is earned every second after that.
+const shareRequests = 120
+
+// Handler returns the router. Only the login, the health check, the
+// static UI and the three share routes are reachable without
+// credentials; the UI holds no data, and a share only its snapshot.
 func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	s.botRoutes(api)
@@ -65,6 +81,8 @@ func (s *Server) Handler() http.Handler {
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	root.HandleFunc("POST /api/login", s.login)
+	s.shareRate = auth.NewRate(shareRequests, time.Second)
+	s.shareRoutes(api, root)
 	root.Handle("/api/", s.Auth.Require(api))
 	root.Handle("/js/", http.StripPrefix("/js/", static(s.Scripts)))
 	root.Handle("/", static(s.Web))
@@ -123,10 +141,11 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	writeJSON(w, map[string]any{
 		"name": "assistants", "api": version.API, "version": version.Version,
 		"usage":     s.Usage(),
-		"limits":    map[string]int64{"requests": s.Limits.Requests, "tokens": s.Limits.Tokens},
+		"limits":    map[string]any{"requests": s.Limits.Requests, "tokens": s.Limits.Tokens, "cost_usd": s.Limits.CostUSD},
 		"resets_at": time.Date(now.Year(), now.Month(), now.Day()+1, 0, 0, 0, 0, time.UTC),
 		"providers": s.Providers,
 		"ready":     s.Ready == nil || s.Ready(),
+		"shares":    s.Shares != nil,
 	})
 }
 
@@ -171,7 +190,7 @@ func errorCode(err error, fallback string) string {
 		return "stopped"
 	case errors.Is(err, runner.ErrUnreachable):
 		return "spawn_failed"
-	case errors.Is(err, uploads.ErrTooLarge):
+	case errors.Is(err, uploads.ErrTooLarge), errors.Is(err, shares.ErrTooLarge):
 		return "too_large"
 	}
 	return fallback
@@ -187,6 +206,8 @@ func statusCode(status int) string {
 		return "too_large"
 	case http.StatusConflict:
 		return "conflict"
+	case http.StatusUnsupportedMediaType:
+		return "not_image" // the one thing that is refused for its type: files?inline=image
 	}
 	return "failed"
 }

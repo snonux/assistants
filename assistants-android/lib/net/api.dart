@@ -88,6 +88,23 @@ ApiException _unauthorized(HttpReply reply, String code, String serverText) {
       status: 401);
 }
 
+/// The file name of a Content-Disposition header (`filename="x.md"` or
+/// `filename*=UTF-8''x.md`), without any directory; null without one.
+String? dispositionName(String header) {
+  final star = RegExp(r"filename\*=(?:UTF-8|utf-8)''([^;]+)").firstMatch(header);
+  final plain = RegExp(r'filename="?([^";]+)"?').firstMatch(header);
+  var name = plain?.group(1);
+  if (star != null) {
+    try {
+      name = Uri.decodeComponent(star.group(1)!.trim());
+    } on ArgumentError {
+      // Badly escaped: the plain name, if any.
+    }
+  }
+  name = name?.split(RegExp(r'[/\\]')).last.trim();
+  return name == null || name.isEmpty ? null : name;
+}
+
 /// A memory file changed under the editor (409 code "conflict").
 bool isConflict(ApiException e) => e.code == 'conflict';
 
@@ -217,6 +234,55 @@ class ApiClient {
   Future<void> setChatThinking(String bot, String chat, String level) =>
       send('PUT', '${_chat(bot, chat)}/thinking', json: {'thinking': level});
 
+  /// The chat's history entries, as the stream's opening gives them. For
+  /// the entry ids of messages that arrived live (events carry none).
+  Future<List<Json>> messages(String bot, String chat) async =>
+      objects(await getJson('${_chat(bot, chat)}/messages'), 'entries');
+
+  /// Branches the chat at the user message [entry]: a new chat with the
+  /// history before it, and that message for the composer. Level 2.
+  /// Busy (409) while the chat answers.
+  Future<Fork> fork(String bot, String chat, String entry) async =>
+      Fork.fromJson(_object(await send('POST', '${_chat(bot, chat)}/fork', json: {'entry': entry})));
+
+  /// Marks everything in the chat up to now as read. Level 2.
+  Future<ChatInfo> markRead(String bot, String chat) async =>
+      ChatInfo.fromJson(_object(await send('POST', '${_chat(bot, chat)}/read', json: const <String, Object>{})));
+
+  /// The chat as Markdown, [tools] with what the tools did; the name is
+  /// the server's (Content-Disposition), made from the chat's. Level 2.
+  Future<Download> export(String bot, String chat, {bool tools = false}) async {
+    final reply = await send('GET', '${_chat(bot, chat)}/export', query: {'format': 'md', if (tools) 'tools': '1'});
+    return Download(dispositionName(reply.headers['content-disposition'] ?? '') ?? 'chat.md', reply.body);
+  }
+
+  /// The unread chats of all bots, newest first (GET /api/unread). Level 2.
+  Future<List<Json>> unread() async => objects(await getJson('/api/unread'), 'chats');
+
+  // Shares (docs/API.md, "Shares"); only on a server with `shares: true`.
+
+  /// A public link to the chat, or to its [entries] alone. [expiresDays]
+  /// 0: it stays until revoked. Busy (409) while the chat answers.
+  Future<ShareInfo> createShare(String bot, String chat,
+          {List<String>? entries, String title = '', int expiresDays = 0, bool photos = false}) async =>
+      ShareInfo.fromJson(_object(await send('POST', '/api/shares', json: {
+        'bot': bot,
+        'chat': chat,
+        'entries': ?entries,
+        if (title.isNotEmpty) 'title': title,
+        'expires_days': expiresDays,
+        'photos': photos,
+      })));
+
+  Future<List<ShareInfo>> shares() async =>
+      objects(await getJson('/api/shares'), 'shares').map(ShareInfo.fromJson).toList();
+
+  Future<void> revokeShare(String id) => send('DELETE', '/api/shares/${Uri.encodeComponent(id)}');
+
+  /// The address of a share for people: the server's `url`, or its
+  /// `path` behind the address this app talks to.
+  String shareLink(ShareInfo s) => s.url.isNotEmpty ? s.url : endpoint.resolve(s.path).toString();
+
   /// Opens the chat's stream. [since] and [epoch] resume where the last
   /// connection stopped; without them the server sends the whole history.
   Future<WireSocket> openStream(String bot, String chat, {int since = 0, String epoch = ''}) async {
@@ -254,6 +320,10 @@ class ApiClient {
 
   /// GET this with `path` for a file's bytes ([bytes]).
   static const filesPath = '/api/files';
+
+  /// The query that asks [filesPath] for a picture to display (level 2):
+  /// the server answers only what is a PNG, JPEG, GIF or WebP by content.
+  static Map<String, String> inlineImage(String path) => {'path': path, 'inline': 'image'};
 
   /// Uploads one file (multipart field "file").
   Future<Attachment> upload(String name, List<int> bytes, String mime, {Progress? onProgress}) async {

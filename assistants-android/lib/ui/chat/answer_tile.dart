@@ -1,13 +1,22 @@
-import 'package:flutter/material.dart';
+import 'dart:async';
 
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../chat/messages.dart';
 import '../../chat/view.dart';
+import '../../net/api.dart';
+import '../../state/providers.dart';
+import '../auth_image.dart';
+import '../file_viewer.dart';
 import 'markdown_view.dart';
 
-/// One answer: the tool line and the thinking, both folded, then the
-/// text, the memory and source chips, and a quiet line with the model
-/// that wrote it and its speed.
-class AnswerTile extends StatelessWidget {
-  const AnswerTile(this.answer, {super.key, this.onLongPress, this.footer = '', this.onMemory});
+/// One answer: the tool line and the thinking, both folded, the
+/// pictures its tools made, then the text, the memory and source chips,
+/// and a quiet line with the model that wrote it, its speed and the
+/// speaker button.
+class AnswerTile extends ConsumerWidget {
+  const AnswerTile(this.answer, {super.key, this.onLongPress, this.footer = '', this.onMemory, this.readKey});
   final AnswerView answer;
   final VoidCallback? onLongPress;
 
@@ -18,31 +27,46 @@ class AnswerTile extends StatelessWidget {
   /// Opens the bot's memory at a file ("Remembered → family.md").
   final void Function(String file)? onMemory;
 
+  /// What the reader calls this answer ([Reader.speaking]); null: no
+  /// speaker button (a conversation kept on screen from before).
+  final Object? readKey;
+
   /// Finds the footer line in tests.
   static const footerKey = Key('answer-footer');
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final a = answer;
     final chips = _chips();
+    final images = [for (final row in a.tools) ...row.images];
+    // Only with an engine on the phone, and for an answer with words.
+    final speaker = readKey != null && a.text.trim().isNotEmpty && (ref.watch(ttsAvailableProvider).value ?? false);
     return GestureDetector(
       onLongPress: onLongPress,
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 32, 6),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           if (a.summary.isNotEmpty) ToolLine(a.summary, a.tools),
+          // Outside the folded tool line: a picture the bot made is the
+          // answer, not a detail of how it was made.
+          if (images.isNotEmpty && ref.watch(level2Provider)) ToolPictures(images),
           if (a.thinking.isNotEmpty) Folded(label: 'Thought about it', child: Text(a.thinking, style: theme.textTheme.bodySmall)),
-          if (a.text.isNotEmpty) MarkdownView(a.text),
+          if (a.text.isNotEmpty) MarkdownView(a.text, live: a.live),
           if (chips.isNotEmpty) Wrap(spacing: 6, children: chips),
           if (a.stopped) Text('Stopped', style: theme.textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
           if (a.error.isNotEmpty) QuietBox(a.error),
-          if (footer.isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 2),
-              child: Text(footer,
-                  key: footerKey, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
-            ),
+          if (footer.isNotEmpty || speaker)
+            Row(children: [
+              Flexible(
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(footer,
+                      key: footerKey, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
+                ),
+              ),
+              if (speaker) SpeakerButton(readKey: readKey!, text: a.text),
+            ]),
         ]),
       ),
     );
@@ -221,4 +245,60 @@ class QuietBox extends StatelessWidget {
       ]),
     );
   }
+}
+
+/// Reads an answer aloud; a second tap stops it.
+class SpeakerButton extends ConsumerWidget {
+  const SpeakerButton({super.key, required this.readKey, required this.text});
+  final Object readKey;
+  final String text;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final reader = ref.watch(readerProvider);
+    return ListenableBuilder(
+      listenable: reader,
+      builder: (context, _) {
+        final speaking = reader.isSpeaking(readKey);
+        return IconButton(
+          tooltip: speaking ? 'Stop reading' : 'Read aloud',
+          visualDensity: VisualDensity.compact,
+          iconSize: 18,
+          color: speaking ? Theme.of(context).colorScheme.primary : Theme.of(context).colorScheme.outline,
+          icon: Icon(speaking ? Icons.stop_circle_outlined : Icons.volume_up_outlined),
+          onPressed: () => reader.toggle(readKey, text),
+        );
+      },
+    );
+  }
+}
+
+/// The pictures a tool made (`details.images` of its result), loaded
+/// from the agent's home with the app's login. A tap shows one full
+/// screen, with Share and Save.
+class ToolPictures extends ConsumerWidget {
+  const ToolPictures(this.images, {super.key});
+  final List<ToolImage> images;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) => Padding(
+        padding: const EdgeInsets.symmetric(vertical: 6),
+        child: Wrap(spacing: 6, runSpacing: 6, children: [
+          for (final i in images)
+            InkWell(
+              onTap: () => unawaited(openServerFile(context, ref,
+                  path: ApiClient.filesPath, query: ApiClient.inlineImage(i.path), name: i.name, image: true)),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(8),
+                child: SizedBox.square(
+                  dimension: images.length == 1 ? 240 : 140,
+                  child: AuthImage(ApiClient.filesPath,
+                      query: ApiClient.inlineImage(i.path),
+                      semanticLabel: i.name,
+                      fallback: const ColoredBox(color: Colors.black12, child: Center(child: Icon(Icons.image_outlined)))),
+                ),
+              ),
+            ),
+        ]),
+      );
 }

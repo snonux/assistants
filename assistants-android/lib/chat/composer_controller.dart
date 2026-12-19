@@ -10,12 +10,21 @@ import 'package:flutter/widgets.dart';
 
 import '../models/catalog.dart';
 import '../net/api.dart';
+import '../offline/queue.dart';
 import '../platform/image_prep.dart';
 import '../platform/pickers.dart';
 import '../ui/format.dart';
 
 class DraftAttachment {
   DraftAttachment(this.file) : key = UniqueKey();
+
+  /// A file the server already has (a branched message's): nothing to
+  /// upload, and no bytes here to show.
+  DraftAttachment.uploaded(Attachment a)
+      : key = UniqueKey(),
+        file = PickedFile(a.name, Uint8List(0), a.mime),
+        uploaded = a,
+        progress = 1;
 
   final Key key;
   PickedFile file;
@@ -26,7 +35,11 @@ class DraftAttachment {
   String error = '';
   Future<void>? task;
 
-  bool get isImage => file.isImage;
+  bool get isImage => uploaded?.isImage ?? file.isImage;
+  /// The upload failed because the server could not be reached, not
+  /// because it refused the file.
+  bool unreachable = false;
+
   bool get done => uploaded != null;
   bool get failed => error.isNotEmpty;
 }
@@ -108,7 +121,26 @@ class ComposerController extends ChangeNotifier {
       });
     } on ApiException catch (e) {
       a.error = e.message;
+      a.unreachable = classify(e) == Failure.unreachable;
     }
+    _changed();
+  }
+
+  /// The attachments for the offline queue, as they are right now: what
+  /// is uploaded by its id, the rest as bytes to upload later. Does not
+  /// wait for uploads in flight: without a server they only time out.
+  List<QueuedFile> forQueue() => [
+        for (final a in attachments)
+          a.uploaded != null ? QueuedFile.uploaded(a.uploaded!) : QueuedFile.local(a.file.name, a.file.mime, a.file.bytes),
+      ];
+
+  /// An upload failed for want of a server (and none was refused).
+  bool get stranded => attachments.any((a) => a.unreachable) && !attachments.any((a) => a.failed && !a.unreachable);
+
+  /// Attaches a file that is on the server already, by its id: what an
+  /// edited message was sent with.
+  void addUploaded(Attachment a) {
+    attachments.add(DraftAttachment.uploaded(a));
     _changed();
   }
 
@@ -128,6 +160,7 @@ class ComposerController extends ChangeNotifier {
 
   void retry(DraftAttachment a) {
     a.error = '';
+    a.unreachable = false;
     a.progress = 0;
     a.task = _upload(a);
     _changed();

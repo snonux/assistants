@@ -68,6 +68,8 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
     // Kept alive from the start, so the server's "Editor keys" are read
     // when the app connects, not when the first text field opens.
     ref.listen(editorKeysProvider, (_, _) {});
+    // And the offline queue's retries, whichever screen is open.
+    ref.watch(queueRunnerProvider);
     return MaterialApp(
       navigatorKey: _navigator,
       title: 'Assistants',

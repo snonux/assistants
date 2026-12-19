@@ -80,7 +80,7 @@ kubectl create secret generic assistants-keys \
   --from-literal=ollama-api-key="$OLLAMA_API_KEY"
 
 helm install assistants deploy/helm/assistants \
-  --set image.repository=registry.example.org/assistants --set image.tag=0.3.1 \
+  --set image.repository=registry.example.org/assistants --set image.tag=0.4.0 \
   --set secret.existingSecret=assistants-keys \
   --set persistence.enabled=true \
   --set ingress.enabled=true --set 'ingress.hosts[0]=assistants.example.org'
@@ -106,8 +106,38 @@ ends the run and gives queued text back. A failed upload can be tried
 again on its chip. Where the browser has speech recognition (Chrome,
 Edge, Safari), a microphone button dictates into the message box; the
 browser does the recognising, not this server. Under a message of yours
-are two buttons: copy it, or ask it again (it is sent once more, as a
-new message).
+are its buttons: copy it, ask it again, or edit it. Editing never
+rewrites a chat: it opens a branch that ends before the message, with
+the message back in the box ("Branched from …" at the top links to the
+chat it came from). Asking the last question again sends it once more;
+an older one is asked in a branch. Up in the empty message box edits
+your last message.
+
+*Pictures.* An SVG document in an answer's code block is shown as a
+picture, with its source, an SVG and a PNG download under it. It is
+drawn as an image, never as part of the page, and a document that is
+too large or declares entities stays code. Pictures a tool made in the
+bot's home appear under its tool line.
+
+*Reading aloud.* Where the browser has speech synthesis, every answer
+has a speaker button (again, or Esc, stops it), and "Read answers
+aloud" in the side panel reads each answer as it is written, sentence
+by sentence; "Voice" beside it picks the voice and the speed. These are
+choices of the browser they are made in. Code is not read out ("code
+block"), nor are addresses.
+
+*The chat's menu* (the dots in the head) exports the chat as Markdown,
+with or without what the tools did, prints it (the browser's print
+dialog saves a PDF: the conversation alone, without the page around
+it), and shares it. Sharing makes a public, read-only link to a copy of
+an answer with its question, or of the whole chat, for a time you
+choose; "Shared links" in the side panel lists them and revokes them.
+(Only where the server has shares on.)
+
+*Unread.* A chat with an answer you have not seen has a dot in the
+list, its bot too, and the tab's title starts with their number.
+Opening the chat marks it read, in every client. The usage line under
+the lists shows today's cost where the providers report it.
 
 `/clear` starts the conversation over with an empty context (the old
 chat goes to the trash; Undo brings it back and opens it again). Picking another model in
@@ -159,7 +189,7 @@ Undo, redo and one register (also copied to the clipboard) are its own.
   `x X D dd d`, `s S C cc c`, `yy Y y`, `p P`, `r J ~ u Ctrl-r .`;
   objects `iw aw i" a" i( a( i[ a[ i{ a{`; visual `v V` with `d x y c s`.
 - Helix: `h j k l w b e W B E f t F T gh gl gs gg ge x % ; Alt-;` select,
-  `v` extends; `i a I A o O d c y p P r u U J ~`; `mi` `ma` with `( [ { " ' w`.
+  `v` extends; `i a I A o O d D c y p P r u U J ~`; `mi` `ma` with `( [ { " ' w`.
 
 **Terminal.** `go install github.com/snonux/assistants/cmd/assistants@latest`
 
@@ -177,6 +207,13 @@ assistants bots create Chef --model provider/id --thinking low --tools noshell
 assistants bots edit Chef --persona   # in $EDITOR; also duplicate, delete, avatar
 assistants skills list                # and prompts: list, show, edit, rm
 assistants files bots                 # what the bots wrote; -o saves a file
+assistants chats Ada                  # • marks a chat with an answer you have not seen
+assistants unread                     # the unread chats of all bots; prints nothing when none (status bars)
+assistants fork Ada last              # branch before your last message: prints the new chat and the text
+assistants export Ada last -o chat.md # the chat as Markdown; --tools adds what the tools did
+assistants share Ada last             # a public link to the last answer (--all, --entry ID, --days 7, --photos)
+assistants shares                     # list the links; shares rm <id> revokes one
+assistants ask --speak "the weather?" # read the answer aloud when it is complete
 assistants logout                     # forget the stored password
 ```
 
@@ -202,7 +239,43 @@ day's requests and tokens against the limits. The text of an unsent
 message stays with its chat and survives a restart. When the server
 refuses the password, the chat asks for it and goes on.
 
-In the chat, Ctrl-E or `/edit` writes the message in `$VISUAL` or
+Editing a sent message never rewrites a chat: Up in an empty message
+box (or `/edit`) opens a branch, a new chat that ends before your last
+message, with that message and its files in the box; the old chat stays
+and the branch says where it came from. In Ctrl-X, `e` does this for
+any of your messages, `r` asks a question again (an older one in a
+branch), `s` shares the answer and `v` reads it aloud.
+
+A picture in an answer (an SVG block) is one line, `▣ SVG picture
+240×160 (1.2 kB)`; Ctrl-O shows its source. `/save [n] [path]` writes
+it to a file, `/open [n]` shows it: an SVG is first drawn to a PNG with
+`rsvg-convert` (it is never handed to the desktop as it is, where a
+browser would run its scripts), a picture a tool made is fetched and
+opened with `xdg-open` (`open` on macOS). `n` counts the chat's
+pictures from the top; without it the last one is meant.
+
+`/speak` reads the last answer aloud, `/speak on` every new answer when
+it is complete, Esc stops the reading. The text goes to the standard
+input of `spd-say -e` or `espeak-ng --stdin` (`say` on macOS),
+whichever is installed, or of the command in the config file, an
+argument list that no shell ever sees:
+`speak_command = ["espeak-ng", "--stdin", "-v", "en"]`. Code is read as
+"code block", a table as "Table, 3 rows", links by their text.
+
+`/export [--tools] [path]` saves the chat as Markdown (into the
+directory the client runs in, like `/files`' Ctrl-S; never over an
+existing file). `/share` makes a public, read-only link to the last
+answer with its question (`/share chat`: the whole chat; `--days N`
+lets it end; `--photos` copies the pictures into it), shows it and
+copies it; anyone with the link can read it. `/shares` lists the links
+and revokes one with `d`. A dot in the sidebar and in Ctrl-K marks a
+chat with an answer you have not seen (per bot: how many); opening the
+chat, or watching the answer arrive, marks it read for all clients.
+`/usage` and the sidebar's usage line show the day's cost where the
+providers report it. All of this needs a server of 0.4.0; an older one
+is said to be too old.
+
+In the chat, Ctrl-E or `/editor` writes the message in `$VISUAL` or
 `$EDITOR`. The message box has the same Vi or Helix keys as the web UI
 and takes the same setting from the server: `/keys vi` (or `helix`,
 `standard`) changes it there, for all clients. `editor_keys = "vi"` in
@@ -257,6 +330,9 @@ Environment of the server container:
 | `OLLAMA_API_KEY`, `OPENROUTER_API_KEY` | | at least one |
 | `ASSISTANTS_DAILY_REQUESTS` | 3000 | LLM requests per UTC day, 0 for no cap |
 | `ASSISTANTS_DAILY_TOKENS` | 30000000 | tokens per UTC day, 0 for no cap |
+| `ASSISTANTS_MAX_COST_USD` | 5 | what the per-request-billed providers (OpenRouter) may charge per UTC day, as far as they report it; 0 for no cap. Reached: those models answer 429 until midnight, the others go on |
+| `ASSISTANTS_SHARES` | on | `off`: no public share links (`/s/…` answers 404) |
+| `ASSISTANTS_PUBLIC_URL` | (none) | the address other people reach the server at; share links are made with it. Without it a link uses the address of the client that made it |
 | `ASSISTANTS_DEBUG_REQUESTS` | (off) | a directory the proxy writes every model request to (whole conversations): for debugging what is sent, e.g. whether prompt caches can hit |
 | `ASSISTANTS_MAX_PROCS` | 5 | idle pi processes kept (a few hundred MB each) |
 | `ASSISTANTS_LISTEN` | `:8080` | |

@@ -2,13 +2,16 @@
 
 import { api, type Attachment, type Bot, type ChatInfo, type Command, type Model, type Upload } from "./api.js";
 import { Composer } from "./composer.js";
-import { add, chooseDialog, clear, h, iconButton, toast } from "./dom.js";
-import { avatar, safeItem, signature, type ItemActions } from "./render.js";
+import { add, chooseDialog, clear, h, iconButton, menuButton, saveBlob, toast, type MenuItem } from "./dom.js";
+import { avatar, carryNodes, dropItem, safeItem, signature, type ItemActions } from "./render.js";
+import { SHARE_CHAT, shareDialog } from "./sharing.js";
+import { LiveReader, speaker } from "./speak.js";
 import { ChatStream, type Dialog, type StreamEvents } from "./stream.js";
 import { sidebarToggle } from "./settings.js";
 // The words of a chat are in texts.ts: the other clients copy them.
-import { ASK_AGAIN, CHAT_DELETED, CLEARED, earlierConversation, NO_ANSWER, readingConversation, RECONNECTING, SIM_HINT, switchChoices, switchTitle, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
-import { carryOver, contextText, modelLabel, type Item } from "./transcript.js";
+import { ASK_AGAIN, branchedFrom, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NO_ANSWER, PRINT_CHAT, readingConversation, RECONNECTING, SIM_HINT, switchChoices, switchTitle, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
+import { answerText, carryOver, contextText, modelLabel, sameItem, Transcript, type Item } from "./transcript.js";
+import { setTitle } from "./unread.js";
 import { chatThinking, shared } from "./util.js";
 
 export interface ChatHost {
@@ -16,7 +19,27 @@ export interface ChatHost {
 	navigate(hash: string, replace?: boolean): void;
 	refreshLists(): void; // the sidebar's bots and chats
 	showSidebar(): void;
+	// What the server can do: its API level (fork, export and read
+	// marks came with 2) and whether it makes public links.
+	api: number;
+	shares: boolean;
+	chats: ChatInfo[]; // the chats of the bot in view, as the sidebar lists them
+	// openBranch opens a chat that was just forked off and hands it the
+	// message it was forked at.
+	openBranch(bot: string, chat: string, hand: Handover): void;
 }
+
+// Handover is the message a branch starts with: put into the message
+// box to be changed (Edit), or sent as it is (Ask again).
+export interface Handover {
+	text: string;
+	attachments: Attachment[];
+	send: boolean;
+}
+
+// NOT_SAVED: a message whose place in the chat's file cannot be found
+// (yet): it cannot be forked at or shared.
+const NOT_SAVED = "This message is not saved yet. Try again in a moment.";
 
 const STARTERS: { label: string; text: string; photo?: boolean }[] = [
 	{ label: "What can you do?", text: "What can you do?" },
@@ -44,6 +67,12 @@ export class ChatView implements StreamEvents, ItemActions {
 	private list = h("div", { class: "messages", role: "log", "aria-label": "Conversation" });
 	private statusEl = h("div", { class: "status-line", "aria-live": "polite" });
 	private banner = h("div", { class: "banner hidden", role: "status" });
+	// "Branched from …", for a chat that was forked off another.
+	private branchEl = h("div", { class: "branch-line hidden" });
+	private reader = new LiveReader(); // reads the answer in flight aloud, if the user wants that
+	private reading: Item | null = null; // the answer the reader is being fed
+	private unseen = false; // an answer arrived while the page was hidden: not read yet
+	private branching = false; // a fork is being asked for: one at a time
 	private pill: HTMLButtonElement;
 	private titleEl = h("b", {});
 	private subEl = h("span", {});
@@ -72,6 +101,8 @@ export class ChatView implements StreamEvents, ItemActions {
 	private running = false;
 	private clock = 0;
 	private follow = true;
+	private pinnedTop = 0; // where the list was put or last seen: see scrolled
+	private touching = false; // a finger is on the list: it is not moved from under it
 	private model: string;
 	private connected = false;
 
@@ -81,7 +112,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.thinking = bot.thinking || "off";
 		this.composer = new Composer({
 			send: (text, uploads, followUp) => void this.send(text, uploads, followUp),
-			stop: () => this.stream?.abort(),
+			stop: () => this.stop(),
 			newChat: () => this.newChat(),
 			clearChat: () => void this.clearConversation(),
 			model: () => this.currentModel(),
@@ -90,14 +121,18 @@ export class ChatView implements StreamEvents, ItemActions {
 			commands: () => this.commands,
 			models: () => host.models,
 			draftKey: () => `draft:${this.chatID ?? `new:${bot.id}`}`,
+			editLast: () => this.editLast(),
 		});
 		this.pill = h("button", { class: "new-pill hidden", type: "button", onclick: () => this.toBottom() }, "↓ New");
 		this.el = h("div", { class: "main-inner", style: "display:flex;flex-direction:column;flex:1;min-height:0" },
-			this.header(), this.banner,
+			this.header(), this.banner, this.branchEl,
 			h("div", { class: "messages-wrap" }, this.list, this.pill), this.statusEl, this.composer.el);
 		this.el.style.setProperty("--accent", bot.accent || "#4f6bed");
 		this.list.addEventListener("scroll", () => this.scrolled());
+		this.list.addEventListener("touchstart", () => (this.touching = true), { passive: true });
+		for (const end of ["touchend", "touchcancel"]) this.list.addEventListener(end, () => (this.touching = false), { passive: true });
 		this.drop();
+		document.addEventListener("visibilitychange", this.shown);
 		this.fillModels();
 		api.commands(bot.id).then((c) => (this.commands = withLocal(c)), () => {});
 		if (chatID) this.open(chatID);
@@ -110,6 +145,9 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.destroyed = true;
 		this.stream?.close();
 		this.composer.destroy();
+		speaker.stop(); // what was being read belonged to this chat
+		document.removeEventListener("visibilitychange", this.shown);
+		for (const d of this.drawn.values()) dropItem(d.el);
 		clearInterval(this.clock);
 		cancelAnimationFrame(this.frame);
 		window.removeEventListener("dragover", this.dragOver);
@@ -134,7 +172,47 @@ export class ChatView implements StreamEvents, ItemActions {
 			this.modelSelect, this.thinkingSelect,
 			iconButton("plus", "New chat", () => this.newChat()),
 			iconButton("brain", `What ${b.name} remembers`, () => this.host.navigate(`#/b/${b.id}/memory`)),
-			iconButton("gear", `Edit ${b.name}`, () => this.host.navigate(`#/b/${b.id}/edit`)));
+			iconButton("gear", `Edit ${b.name}`, () => this.host.navigate(`#/b/${b.id}/edit`)),
+			menuButton("Chat menu", "chat-menu-button", () => this.menu()));
+	}
+
+	// menu: what can be done with the chat as a whole. Export and
+	// sharing need the chat on the server (and a server that can);
+	// printing needs only what is on screen.
+	private menu(): MenuItem[] {
+		const items: MenuItem[] = [];
+		if (this.chatID && this.host.api >= 2) {
+			items.push({ label: EXPORT_MD, cls: "export-md", run: () => void this.exportMarkdown(false) });
+			items.push({ label: EXPORT_MD_TOOLS, cls: "export-md-tools", run: () => void this.exportMarkdown(true) });
+		}
+		items.push({ label: PRINT_CHAT, cls: "print-chat", run: () => this.print() });
+		if (this.chatID && this.host.shares) items.push({ label: SHARE_CHAT, cls: "share-chat", run: () => this.shareChat() });
+		return items;
+	}
+
+	// exportMarkdown downloads the chat as the server writes it out.
+	private async exportMarkdown(tools: boolean): Promise<void> {
+		if (!this.chatID) return;
+		try {
+			const file = await api.exportChat(this.bot.id, this.chatID, tools);
+			saveBlob(file.blob, file.name || `${(this.subEl.textContent || "chat").replace(/[\\/:*?"<>|]+/g, " ").trim() || "chat"}.md`);
+		} catch (err) {
+			toast((err as Error).message);
+		}
+	}
+
+	// print hands the conversation to the browser's print dialog, which
+	// is also its "save as PDF". The style sheet's print rules leave
+	// only the transcript on the page. Pictures that were not loaded
+	// yet, because they were never scrolled to, are asked for now.
+	private print(): void {
+		for (const img of this.list.querySelectorAll<HTMLImageElement>("img[loading=lazy]")) img.loading = "eager";
+		window.print();
+	}
+
+	private shareChat(): void {
+		if (!this.chatID) return;
+		shareDialog({ bot: this.bot.id, chat: this.chatID, chatName: this.subEl.textContent ?? "" });
 	}
 
 	private fillModels(): void {
@@ -264,8 +342,10 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.phase("");
 		this.connected = false;
 		this.banner.classList.add("hidden");
+		this.branchEl.classList.add("hidden");
+		this.unseen = false;
 		this.subEl.textContent = "New chat";
-		document.title = `${this.bot.name} · assistants`;
+		setTitle(`${this.bot.name} · assistants`);
 		this.host.navigate(`#/b/${this.bot.id}/new`, true);
 		this.draw();
 		this.toBottom();
@@ -351,8 +431,15 @@ export class ChatView implements StreamEvents, ItemActions {
 			return;
 		}
 		this.follow = true;
+		speaker.stop(); // the user speaks now: the old answer is not read on
 		this.stream?.prompt(text, attachments, followUp);
 		this.toBottom();
+	}
+
+	// take is what a branch starts with (see Handover).
+	take(hand: Handover): void {
+		if (hand.send) void this.post(hand.text, hand.attachments, false);
+		else this.composer.fill(hand.text, hand.attachments);
 	}
 
 	// --- ItemActions ---
@@ -367,11 +454,94 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.stream?.prompt(item.text, item.attachments);
 	}
 
-	// askAgain sends an earlier message once more, with its files, as a
-	// new message at the end: the conversation is not rewound. From what
-	// "Start fresh" left on screen it asks the new model the old question.
+	// askAgain asks a question once more, with its files. The last one
+	// goes out again as a new message at the end: the conversation is
+	// not rewound. An older one would be answered out of its place
+	// there, with everything said since in the context, so it is asked
+	// in a branch that ends before it (where the server can fork). From
+	// what "Start fresh" left on screen it asks the new model the old
+	// question.
 	askAgain(item: Item): void {
-		void this.post(item.text, item.attachments, false);
+		if (this.canBranch(item) && item !== this.lastQuestion()) void this.branch(item, true);
+		else void this.post(item.text, item.attachments, false);
+	}
+
+	// canBranch: can the chat be forked at this message? It must be a
+	// confirmed message of the chat that is open (not one carried over
+	// from an earlier conversation), on a server that forks.
+	canBranch(item: Item): boolean {
+		return this.host.api >= 2 && this.chatID !== null && item.state === undefined && this.stream?.transcript.items.includes(item) === true;
+	}
+
+	// edit opens a branch of the chat that ends before the message, with
+	// the message in the box to be changed. The chat itself stays as it is.
+	edit(item: Item): void {
+		void this.branch(item, false);
+	}
+
+	private lastQuestion(): Item | undefined {
+		return this.stream?.transcript.items.filter((i) => i.role === "user" && i.state === undefined).pop();
+	}
+
+	// editLast is ArrowUp in the empty message box.
+	private editLast(): boolean {
+		const last = this.lastQuestion();
+		if (!last || !this.canBranch(last)) return false;
+		this.edit(last);
+		return true;
+	}
+
+	// entriesOf finds the session entries of an item. The history has
+	// them; a message this page watched arrive has none (events carry
+	// no entry ids), so the history is loaded to find it there.
+	private async entriesOf(item: Item): Promise<string[]> {
+		if (item.entries?.length || !this.chatID || !this.stream) return item.entries ?? [];
+		const history = await api.messages(this.bot.id, this.chatID);
+		const fresh = new Transcript();
+		fresh.reset(history.entries ?? []);
+		const found = sameItem(this.stream.transcript.items, item, fresh.items);
+		if (found?.entries?.length) item.entries = found.entries;
+		return item.entries ?? [];
+	}
+
+	// branch forks the chat at a message of the user and opens the new
+	// chat with that message: in the box (Edit) or sent (Ask again).
+	// While the chat answers the server refuses, and says so.
+	private async branch(item: Item, send: boolean): Promise<void> {
+		const chat = this.chatID;
+		if (!chat || this.branching) return;
+		this.branching = true;
+		try {
+			const [entry] = await this.entriesOf(item);
+			if (!entry) return toast(NOT_SAVED);
+			const fork = await api.fork(this.bot.id, chat, entry);
+			if (this.destroyed || this.chatID !== chat) return; // the user moved on: the branch is in the list
+			this.host.openBranch(this.bot.id, fork.chat.id, { text: fork.text, attachments: fork.attachments ?? [], send });
+		} catch (err) {
+			toast((err as Error).message);
+		} finally {
+			this.branching = false;
+		}
+	}
+
+	canShare(item: Item): boolean {
+		return this.host.shares && this.chatID !== null && item.state === undefined && this.stream?.transcript.items.includes(item) === true;
+	}
+
+	// share offers a public link to an answer, with the question it answers.
+	share(item: Item): void {
+		if (!this.chatID) return;
+		shareDialog({ bot: this.bot.id, chat: this.chatID, chatName: this.subEl.textContent ?? "", answer: () => this.answerEntries(item) });
+	}
+
+	// answerEntries: the entries of an answer and of the question before
+	// it, in the chat's order.
+	private async answerEntries(item: Item): Promise<string[]> {
+		const items = this.stream?.transcript.items ?? [];
+		const question = items.slice(0, items.indexOf(item)).reverse().find((i) => i.role === "user" && i.state === undefined);
+		const answer = await this.entriesOf(item);
+		if (!answer.length) throw new Error(NOT_SAVED);
+		return [...(question ? await this.entriesOf(question) : []), ...answer];
 	}
 
 	discard(item: Item): void {
@@ -412,12 +582,53 @@ export class ChatView implements StreamEvents, ItemActions {
 
 	info(chat: ChatInfo, model: string): void {
 		this.subEl.textContent = chat.name || "New chat";
-		document.title = `${chat.name || this.bot.name} · assistants`;
+		setTitle(`${chat.name || this.bot.name} · assistants`);
+		this.drawBranch(chat.forked_from);
+		// Opening a chat is reading it.
+		if (chat.unread) void this.seen().then(() => this.host.refreshLists());
 		// The level before the model: modelChanged draws both.
 		this.thinking = chatThinking(chat, this.bot);
 		this.drawThinking();
 		if (model) this.modelChanged(model);
 	}
+
+	// drawBranch says where a forked chat came from, with a link to
+	// that chat while it exists. Its name is in the sidebar's list, or
+	// asked for; a chat that is gone has neither name nor link.
+	private drawBranch(from: string | undefined): void {
+		this.branchEl.classList.toggle("hidden", !from);
+		if (!from) return;
+		const show = (name: string | null) => {
+			clear(this.branchEl);
+			if (name === null) return add(this.branchEl, branchedFrom(""));
+			const full = branchedFrom(name);
+			add(this.branchEl, full.slice(0, full.length - name.length), h("a", { class: "branch-link", href: `#/b/${this.bot.id}/c/${from}` }, name));
+		};
+		const listed = this.host.chats.find((c) => c.id === from);
+		if (listed) return show(listed.name || "a chat");
+		show(null);
+		this.branchEl.classList.add("hidden"); // nothing is said until it is known
+		api.chat(this.bot.id, from).then((c) => show(c.name || "a chat"), () => show(null)).finally(() => {
+			if (!this.destroyed && this.chatID) this.branchEl.classList.remove("hidden");
+		});
+	}
+
+	// seen tells the server that the newest answer of this chat was
+	// read: it is on a page that is in view. With the page hidden it
+	// is only noted, and told when the page is looked at again (shown).
+	private async seen(): Promise<void> {
+		if (this.host.api < 2 || !this.chatID) return;
+		if (document.visibilityState !== "visible") {
+			this.unseen = true;
+			return;
+		}
+		this.unseen = false;
+		await api.markRead(this.bot.id, this.chatID).catch(() => {}); // the next answer or visit tries again
+	}
+
+	private shown = (): void => {
+		if (document.visibilityState === "visible" && this.unseen) void this.seen().then(() => this.host.refreshLists());
+	};
 
 	modelSet(model: string): void {
 		this.modelChanged(model);
@@ -477,8 +688,11 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.toDraft();
 	}
 
+	// settled: the answer is complete. It is read if the page is in
+	// view; the lists are asked for after the mark, so that the chat
+	// does not show up as unread for one round.
 	settled(): void {
-		this.host.refreshLists();
+		void this.seen().finally(() => this.host.refreshLists());
 	}
 
 	// --- drawing ---
@@ -489,6 +703,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		const items = t ? [...this.carried, ...t.items] : this.carried;
 		if (items.length === 0) {
 			if (!this.list.querySelector(".welcome")) {
+				for (const d of this.drawn.values()) dropItem(d.el);
 				clear(this.list);
 				this.drawn.clear();
 				this.list.appendChild(this.welcome());
@@ -498,10 +713,32 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.list.querySelector(".welcome")?.remove();
 		this.list.querySelector(".stub")?.remove();
 		this.place(items);
+		this.readAloud(t);
 		this.stub(t?.unanswered());
 		if (this.showWanted()) return;
-		if (this.follow) this.list.scrollTop = this.list.scrollHeight;
-		else if (this.running) this.pill.classList.remove("hidden");
+		if (this.follow && !this.touching) this.pin();
+		else if (this.running && !this.follow) this.pill.classList.remove("hidden");
+	}
+
+	// readAloud feeds the answer in flight to the reader, and tells it
+	// when that answer is complete. The reader itself decides whether
+	// anything is said (the setting, a gesture, a stop by the user).
+	private readAloud(t: Transcript | undefined): void {
+		const last = t?.items.filter((i) => i.role === "assistant").pop();
+		if (last?.live) {
+			this.reading = last;
+			this.reader.feed(last.key, answerText(last), false);
+		} else if (this.reading) {
+			this.reader.feed(this.reading.key, answerText(this.reading), true);
+			this.reading = null;
+		}
+	}
+
+	// pin puts the list at its end and remembers where that was, so that
+	// scrolled can tell the person's scrolling from the list's own.
+	private pin(): void {
+		this.list.scrollTop = this.list.scrollHeight;
+		this.pinnedTop = this.list.scrollTop;
 	}
 
 	// place puts the items' elements into the list, drawing those that
@@ -518,6 +755,8 @@ export class ChatView implements StreamEvents, ItemActions {
 				// the ones after it from being placed.
 				const el = safeItem(item, this.bot, this);
 				keepOpen(d?.el, el);
+				carryNodes(d?.el, el);
+				if (d) dropItem(d.el);
 				d?.el.remove();
 				d = { sig, el };
 				this.drawn.set(item.key, d);
@@ -525,7 +764,7 @@ export class ChatView implements StreamEvents, ItemActions {
 			const at = this.list.children[n] ?? null;
 			if (at !== d.el) this.list.insertBefore(d.el, at);
 		});
-		for (const [key, d] of this.drawn) if (!keep.has(key)) { d.el.remove(); this.drawn.delete(key); }
+		for (const [key, d] of this.drawn) if (!keep.has(key)) { dropItem(d.el); d.el.remove(); this.drawn.delete(key); }
 	}
 
 	// stub: a question nothing answered. The run was interrupted (a
@@ -565,21 +804,34 @@ export class ChatView implements StreamEvents, ItemActions {
 		}
 	}
 
+	// scrolled decides whether the list follows the answer. Any move up
+	// by the person stops it at once, however small: an answer that is
+	// being written pins the list many times a second, and waiting for a
+	// distance from the end (as this did) pulled the text away from
+	// under a slow finger or a single wheel step. Following starts again
+	// at the end of the list, or with the pill.
 	private scrolled(): void {
-		const gap = this.list.scrollHeight - this.list.scrollTop - this.list.clientHeight;
-		this.follow = gap < 80;
+		const top = this.list.scrollTop;
+		const gap = this.list.scrollHeight - top - this.list.clientHeight;
+		if (gap < 8) this.follow = true;
+		else if (top < this.pinnedTop - 1) this.follow = false;
+		this.pinnedTop = top;
 		if (this.follow) this.pill.classList.add("hidden");
+		else if (this.running) this.pill.classList.remove("hidden");
 	}
 
 	private toBottom(): void {
 		this.follow = true;
 		this.pill.classList.add("hidden");
-		this.list.scrollTop = this.list.scrollHeight;
+		this.pin();
 	}
 
 	// --- for the page's keyboard shortcuts (main.ts) ---
 
+	// stop is Esc and the Stop button: the answer ends, and so does
+	// what is being read aloud.
 	stop(): void {
+		speaker.stop();
 		this.stream?.abort();
 	}
 

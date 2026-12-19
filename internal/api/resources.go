@@ -325,12 +325,62 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 	}
 	defer f.Close()
 	if st.IsDir() {
+		if r.URL.Query().Has("inline") {
+			failNotImage(w)
+			return
+		}
 		s.listDir(w, rel)
+		return
+	}
+	if r.URL.Query().Has("inline") {
+		serveInlineImage(w, r, f, st)
 		return
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", path.Base(rel)))
 	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	http.ServeContent(w, r, "", st.ModTime(), f)
+}
+
+// maxInlineImage is the largest picture served for display.
+const maxInlineImage = 20 << 20
+
+// inlineTypes are the picture formats served with their own type: the
+// ones a browser draws and never runs. An SVG is not among them, it can
+// carry script; clients fetch its text and draw it under their own
+// rules.
+var inlineTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
+
+func failNotImage(w http.ResponseWriter) {
+	fail(w, http.StatusUnsupportedMediaType, errors.New("this file is not a picture that can be shown (PNG, JPEG, GIF or WebP up to 20 MB)"))
+}
+
+// serveInlineImage is files?inline=image: a picture a bot made, for a
+// client to show in the conversation. The type is taken from the file's
+// first bytes, never from its name: a bot names its files, and an HTML
+// page called chart.png must not be served as anything a browser would
+// open. nosniff keeps the browser to the type that is sent, and the
+// sandbox policy stays as for a download.
+func serveInlineImage(w http.ResponseWriter, r *http.Request, f io.ReadSeeker, st fs.FileInfo) {
+	if r.URL.Query().Get("inline") != "image" || st.Size() > maxInlineImage {
+		failNotImage(w)
+		return
+	}
+	head := make([]byte, 512)
+	n, _ := io.ReadFull(f, head)
+	kind := http.DetectContentType(head[:n])
+	if _, err := f.Seek(0, io.SeekStart); err != nil || !inlineTypes[kind] {
+		failNotImage(w)
+		return
+	}
+	w.Header().Set("Content-Type", kind)
+	w.Header().Set("Content-Disposition", "inline")
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Content-Security-Policy", "default-src 'none'; sandbox")
+	// The person's own data: their browser may keep it, a proxy on the
+	// way may not. ServeContent answers a revalidation by the file's
+	// time with 304.
+	w.Header().Set("Cache-Control", "private, max-age=300")
 	http.ServeContent(w, r, "", st.ModTime(), f)
 }
 

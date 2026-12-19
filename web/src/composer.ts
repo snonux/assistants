@@ -1,7 +1,7 @@
 // The composer: text, attachments, slash-command suggestions. It is
 // never disabled: what is typed while the bot answers is queued.
 
-import { api, type Command, type Model, type Upload } from "./api.js";
+import { api, type Attachment, type Command, type Model, type Upload } from "./api.js";
 import { add, clear, h, icon, iconButton, toast } from "./dom.js";
 import { canDictate, Dictation, joinDictated } from "./dictate.js";
 import { ModalBinding } from "./modalbind.js";
@@ -26,6 +26,10 @@ export interface ComposerHost {
 	commands(): Command[];
 	models(): Model[];
 	draftKey(): string;
+	// editLast: ArrowUp in the empty box asks for the user's last
+	// message back, to change it (a branch of the chat). false: there
+	// is none to edit, and the key stays the box's.
+	editLast?(): boolean;
 }
 
 const MAX_BYTES = 25 << 20;
@@ -119,6 +123,23 @@ export class Composer {
 		this.text.setSelectionRange(this.text.value.length, this.text.value.length);
 	}
 
+	// fill replaces what the box holds with a message that was sent
+	// before (Edit): its text, and its files as they are on the server,
+	// so nothing is uploaded again. The cursor goes to the end.
+	fill(text: string, attachments: Attachment[]): void {
+		for (const f of this.files) if (f.preview?.startsWith("blob:")) URL.revokeObjectURL(f.preview);
+		this.files = attachments.map((a) => ({
+			file: new File([], a.name),
+			upload: { id: a.id, name: a.name, kind: a.kind, mime: "", size: 0 },
+			preview: a.kind === "image" ? api.uploadURL(a.id) : undefined,
+		}));
+		this.text.value = text;
+		this.drawTray();
+		this.changed();
+		this.text.focus();
+		this.text.setSelectionRange(text.length, text.length);
+	}
+
 	private changed(): void {
 		this.grow();
 		localStorage.setItem(this.host.draftKey(), this.text.value);
@@ -152,6 +173,14 @@ export class Composer {
 		// The popup's keys came first. Now the modal layer (Vi, Helix)
 		// may take the key: Esc that leaves insert mode must not also
 		// stop the run.
+		// Up in an empty box brings the last message back to edit it,
+		// where keys type (standard keys, or the insert mode of Vi and
+		// Helix): in a command mode Up and k move, as they always do.
+		if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing && !this.modal.commandMode
+			&& this.text.value === "" && this.files.length === 0 && this.host.editLast?.()) {
+			e.preventDefault();
+			return;
+		}
 		if (this.modal.key(e)) return;
 		// Enter sends with a keyboard; on a touch keyboard it is a new
 		// line and the button sends. Alt+Enter: after the run finishes.
@@ -188,7 +217,8 @@ export class Composer {
 		// What is still being said belonged to the message that just went.
 		this.dictation?.cancel();
 		this.text.value = "";
-		for (const f of this.files) if (f.preview) URL.revokeObjectURL(f.preview);
+		// Only what this page made: a file put back by Edit is shown from the server.
+		for (const f of this.files) if (f.preview?.startsWith("blob:")) URL.revokeObjectURL(f.preview);
 		this.files = [];
 		this.drawTray();
 		this.changed();

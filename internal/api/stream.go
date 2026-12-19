@@ -104,7 +104,7 @@ func (s *Server) opening(botID, chatID string, snap chats.Snapshot) map[string]a
 	if entries == nil {
 		entries = []sessions.Entry{}
 	}
-	rec["type"], rec["chat"], rec["entries"] = "history", sess.Info, entries
+	rec["type"], rec["chat"], rec["entries"] = "history", s.marked(sess.Info), entries
 	rec["model"] = s.modelInEffect(botID, snap.Model, sess.Info.Model)
 	return rec
 }

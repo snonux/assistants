@@ -128,8 +128,13 @@ func runBots(args []string, stdin io.Reader, out, stderr io.Writer) error {
 
 func botsCommand(src source, list []bots.Bot, args []string, out io.Writer) error {
 	if args[0] == "list" {
+		unread := unreadBots(src)
 		for _, b := range list {
-			fmt.Fprintf(out, "%s  %-20s %s\n", b.ID, b.Name, b.Model)
+			mark := ""
+			if n := unread[b.ID]; n > 0 {
+				mark = fmt.Sprintf("  • %d unread", n)
+			}
+			fmt.Fprintf(out, "%s  %-20s %s%s\n", b.ID, b.Name, b.Model, mark)
 		}
 		return nil
 	}
@@ -152,6 +157,38 @@ func botsCommand(src source, list []bots.Bot, args []string, out io.Writer) erro
 		return printChats(src, bot, out)
 	}
 	return fmt.Errorf("unknown command: bots %s", args[0])
+}
+
+// unreadSource is a source that knows what has not been read: the
+// API. The files a bot reads directly carry no read marks.
+type unreadSource interface {
+	BotList() ([]client.BotSummary, error)
+	ChatList(botID string) ([]client.ChatInfo, error)
+}
+
+// unreadBots is the number of unread chats per bot id; empty when the
+// source cannot say (or an older server does not).
+func unreadBots(src source) map[string]int {
+	counts := map[string]int{}
+	if us, ok := src.(unreadSource); ok {
+		list, _ := us.BotList()
+		for _, b := range list {
+			counts[b.ID] = b.Unread
+		}
+	}
+	return counts
+}
+
+// unreadChats is the set of a bot's unread chat ids.
+func unreadChats(src source, botID string) map[string]bool {
+	unread := map[string]bool{}
+	if us, ok := src.(unreadSource); ok {
+		list, _ := us.ChatList(botID)
+		for _, c := range list {
+			unread[c.ID] = c.Unread
+		}
+	}
+	return unread
 }
 
 func printMemory(src source, bot *bots.Bot, out io.Writer) error {
@@ -187,10 +224,14 @@ func printChats(src source, bot *bots.Bot, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	unread := unreadChats(src, bot.ID)
 	for _, c := range chats {
 		name := c.Name
 		if name == "" {
 			name = c.Preview
+		}
+		if unread[c.ID] {
+			name += "  • unread" // at the end: the columns scripts read stay where they were
 		}
 		fmt.Fprintf(out, "%s  %s  %3d messages  %s\n", c.ID, c.Modified.Format("2006-01-02 15:04"), c.Messages, name)
 	}

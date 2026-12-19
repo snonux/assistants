@@ -64,7 +64,38 @@ func budgetLine(info *client.Info) string {
 	case used >= 1:
 		return "Today's budget is used up. It resets at " + info.ResetsAt.Local().Format("15:04") + "."
 	}
-	return fmt.Sprintf("Today: %d of %d requests", info.Usage.Requests, info.Limits.Requests)
+	return fmt.Sprintf("Today: %d of %d requests", info.Usage.Requests, info.Limits.Requests) + costPart(info)
+}
+
+// costPart adds what the providers charged today to the usage line,
+// when they charged anything (a server before level 2 does not say).
+func costPart(info *client.Info) string {
+	if info.Usage.CostUSD == nil || *info.Usage.CostUSD <= 0 {
+		return ""
+	}
+	return " · " + dollars(*info.Usage.CostUSD)
+}
+
+// dollars writes an amount: cents for what is worth cents, more
+// digits for the fractions of a cent that single requests cost.
+func dollars(v float64) string {
+	if v > 0 && v < 0.01 {
+		return fmt.Sprintf("$%.4f", v)
+	}
+	return fmt.Sprintf("$%.2f", v)
+}
+
+// costText is the cost for /usage: shown whenever the server reports
+// it, against the day's cap when there is one.
+func costText(info *client.Info) string {
+	if info.Usage.CostUSD == nil {
+		return ""
+	}
+	text := ", " + dollars(*info.Usage.CostUSD)
+	if info.Limits.CostUSD > 0 {
+		text += " of " + dollars(info.Limits.CostUSD)
+	}
+	return text
 }
 
 // usageText is /usage: requests and tokens against their limits, and
@@ -79,8 +110,8 @@ func usageText(info *client.Info) string {
 		}
 		return shortCount(float64(used)) + " of " + shortCount(float64(limit))
 	}
-	text := fmt.Sprintf("Today: %s requests, %s tokens.", of(info.Usage.Requests, info.Limits.Requests), of(info.Usage.Tokens, info.Limits.Tokens))
-	if info.Limits.Requests <= 0 && info.Limits.Tokens <= 0 {
+	text := fmt.Sprintf("Today: %s requests, %s tokens%s.", of(info.Usage.Requests, info.Limits.Requests), of(info.Usage.Tokens, info.Limits.Tokens), costText(info))
+	if info.Limits.Requests <= 0 && info.Limits.Tokens <= 0 && info.Limits.CostUSD <= 0 {
 		return text + " No limit is set."
 	}
 	if !info.ResetsAt.IsZero() {

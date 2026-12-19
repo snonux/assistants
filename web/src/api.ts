@@ -20,6 +20,7 @@ export interface Bot {
 	last_preview?: string;
 	last_role?: string;
 	last_chat?: string;
+	unread?: number; // how many of its chats have an unread answer (API level 2)
 }
 
 export interface ChatInfo {
@@ -36,6 +37,42 @@ export interface ChatInfo {
 	thinking?: string;
 	running?: boolean;
 	run_started?: string;
+	// API level 2:
+	unread?: boolean; // the newest answer is later than the read mark
+	last_answer?: string; // time of the newest assistant message
+	forked_from?: string; // the chat this one was branched from; it may be gone
+}
+
+// What a fork answers: the new chat, and the message it was forked at,
+// for the composer.
+export interface Fork {
+	chat: ChatInfo;
+	text: string;
+	attachments?: Attachment[];
+}
+
+// A public, read-only copy of a chat or of some of its messages.
+export interface Share {
+	id: string;
+	path: string; // "/s/<id>"
+	url?: string; // the whole address, when the server knows its public one
+	title: string;
+	created: string;
+	expires?: string; // absent: it stays until revoked
+	bot?: string;
+	chat?: string;
+	messages?: number;
+	photos?: boolean | number;
+}
+
+// The body of POST /api/shares.
+export interface ShareRequest {
+	bot: string;
+	chat: string;
+	entries?: string[]; // absent: the whole chat
+	title?: string; // absent: the chat's name
+	expires_days: number; // 0: until revoked
+	photos: boolean;
 }
 
 export interface Model {
@@ -162,11 +199,12 @@ export interface Info {
 	name: string;
 	api: number;
 	version: string;
-	usage: { day: string; requests: number; tokens: number };
-	limits: { requests: number; tokens: number };
+	usage: { day: string; requests: number; tokens: number; cost_usd?: number };
+	limits: { requests: number; tokens: number; cost_usd?: number };
 	resets_at: string;
 	providers: Record<string, boolean>;
 	ready: boolean;
+	shares?: boolean; // public links can be made (see "Shares" in docs/API.md)
 }
 
 // The preferences the server keeps, so that they are the same in every
@@ -220,6 +258,39 @@ async function request<T>(method: string, path: string, body?: unknown, raw?: Bo
 	return data as T;
 }
 
+// dispositionName reads the file name out of a Content-Disposition
+// header: the UTF-8 form (filename*=) when there is one, else the
+// quoted or bare one. "" when the header names none.
+export function dispositionName(header: string | null): string {
+	if (!header) return "";
+	const star = /filename\*\s*=\s*(?:UTF-8|utf-8)''([^;]+)/.exec(header);
+	if (star) {
+		try {
+			return decodeURIComponent(star[1]!.trim());
+		} catch { /* badly encoded: the plain name below */ }
+	}
+	const plain = /filename\s*=\s*(?:"([^"]*)"|([^;]+))/.exec(header);
+	return (plain?.[1] ?? plain?.[2] ?? "").trim();
+}
+
+// fetchFile loads a download into memory, with the page's credential
+// (the cookie) and the server's own words when it refuses: a plain
+// link would save the error's JSON under the file's name.
+async function fetchFile(path: string): Promise<{ blob: Blob; name: string }> {
+	let res: Response;
+	try {
+		res = await fetch(path, { credentials: "same-origin" });
+	} catch {
+		throw new ApiError(0, "The server cannot be reached.");
+	}
+	if (res.status === 401) onUnauthorized();
+	if (!res.ok) {
+		const body = await res.json().catch(() => undefined) as { error?: string; code?: string } | undefined;
+		throw new ApiError(res.status, body?.error ?? `The server answered ${res.status}.`, body?.code ?? "");
+	}
+	return { blob: await res.blob(), name: dispositionName(res.headers.get("Content-Disposition")) };
+}
+
 const enc = encodeURIComponent;
 
 export const api = {
@@ -252,6 +323,18 @@ export const api = {
 	// How much the model reasons in this chat, from the next message on.
 	setThinking: (bot: string, chat: string, thinking: string) => request<void>("PUT", `/api/bots/${bot}/chats/${chat}/thinking`, { thinking }),
 	restoreChat: (bot: string, chat: string) => request<void>("POST", `/api/bots/${bot}/chats/${chat}/restore`),
+	// --- API level 2 (callers check info.api first) ---
+	// The chat's history without opening its stream: for the entry ids
+	// of messages this page watched arrive (events carry none).
+	messages: (bot: string, chat: string) => request<ChatInfo & { entries: Entry[] }>("GET", `/api/bots/${bot}/chats/${chat}/messages`),
+	fork: (bot: string, chat: string, entry: string) => request<Fork>("POST", `/api/bots/${bot}/chats/${chat}/fork`, { entry }),
+	// Everything up to now is read.
+	markRead: (bot: string, chat: string) => request<ChatInfo>("POST", `/api/bots/${bot}/chats/${chat}/read`, {}),
+	exportChat: (bot: string, chat: string, tools: boolean) => fetchFile(`/api/bots/${bot}/chats/${chat}/export?format=md${tools ? "&tools=1" : ""}`),
+	createShare: (req: ShareRequest) => request<Share>("POST", "/api/shares", req),
+	shares: async () => (await request<{ shares: Share[] }>("GET", "/api/shares")).shares ?? [],
+	revokeShare: (id: string) => request<void>("DELETE", `/api/shares/${enc(id)}`),
+
 	commands: async (bot: string) => (await request<{ commands: Command[] }>("GET", `/api/bots/${bot}/commands`)).commands,
 
 	models: async () => (await request<{ models: Model[] }>("GET", "/api/models")).models,
@@ -265,6 +348,9 @@ export const api = {
 	},
 	files: (path: string) => request<{ path: string; entries: FileEntry[] }>("GET", `/api/files?path=${enc(path)}`),
 	fileURL: (path: string) => `/api/files?path=${enc(path)}`,
+	// A picture of the home, served with its type for an <img> (level 2;
+	// 415 for anything that is not a PNG, JPEG, GIF or WebP).
+	inlineImageURL: (path: string) => `/api/files?path=${enc(path)}&inline=image`,
 
 	resources: async (kind: "skills" | "prompts") => (await request<Record<string, Resource[]>>("GET", `/api/${kind}`))[kind] ?? [],
 	putResource: (kind: "skills" | "prompts", name: string, content: string) => request<void>("PUT", `/api/${kind}/${enc(name)}`, { content }),

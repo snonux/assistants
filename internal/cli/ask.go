@@ -24,6 +24,7 @@ type askOptions struct {
 	bot, chat, model, name string
 	files                  stringList
 	asJSON, asJSONL, quiet bool
+	speak                  bool // read the answer aloud when it is complete
 	timeout                time.Duration
 	prompt                 string
 	// stdin is the piped text that goes up as the attachment stdin.txt;
@@ -54,6 +55,7 @@ func parseAsk(args []string, stdin io.Reader, stderr io.Writer) (*askOptions, er
 	fs.BoolVar(&o.asJSONL, "jsonl", false, "print the stream's records as JSON lines")
 	fs.BoolVar(&o.quiet, "quiet", false, "no progress and no chat id on stderr")
 	fs.BoolVar(&o.quiet, "q", false, "same as --quiet")
+	fs.BoolVar(&o.speak, "speak", false, "read the answer aloud when it is complete")
 	timeout := fs.String("timeout", "", "stop after this long, e.g. 90s or 5m")
 	words, err := parseInterleaved(fs, args)
 	if err != nil {
@@ -158,6 +160,9 @@ func runAsk(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	r.sig = notifyInterrupt()
 	defer r.stopSignals()
 	err = r.run()
+	if err == nil && o.speak {
+		err = speakAnswer(r.out.text(), r.sig)
+	}
 	if err != nil {
 		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
 	}

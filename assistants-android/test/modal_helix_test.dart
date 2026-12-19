@@ -73,6 +73,27 @@ const cases = <(String, String, String)>[
   ('a|b', 'A', 'I:ab|'),
   ('a|b\nc', 'o', 'I:ab\n|\nc'),
   ('a|b\nc', 'O', 'I:|\nab\nc'),
+  // D: from the cursor (the start of a longer selection) to the end of
+  // the line; the line break stays. The same rows as in
+  // web/test/modal_test.mjs and internal/modal/helix_test.go.
+  ('a|bcd\nx', 'D', 'a|\nx'),
+  ('ab|cd', 'D', 'a|b'),
+  ('|abcd', 'D', '|'),
+  ('ab\n|cd', 'D', 'ab|\n'),
+  ('a |foo bar\nx', 'wD', 'a |\nx'),
+  ('a |foo bar\nx', 'w<A-;>D', 'a |\nx'),
+  ('|ab\ncd\ne', 'xD', '|\ncd\ne'),
+  ('ab|\ncd', 'D', 'ab|\ncd'),
+  ('a\n|\nb', 'D', 'a\n|\nb'),
+  ('|', 'D', '|'),
+  ('a|b\nc', 'dDu', 'a|b\nc'),
+  ('a|bcd\nx', 'Du', 'a|bcd\nx'),
+  ('a|bcd\nx', 'DP', 'a«bc|d\nx'),
+  ('a|bcd\nx\ny', '3D', 'a|\nx\ny'),
+  ('|abcd\nx', 'vlD', '|\nx'),
+  ('a|b\ncd\ne', 'vjD', 'a|\ne'),
+  ('ab|\ncd', 'vD', 'ab|\ncd'),
+  ('a|😀b\nx', 'D', 'a|\nx'),
   // Match mode.
   ('f(a|b)', 'mi(', 'f(«a|b)'),
   ('f(a|b)', 'ma(', 'f«(ab|)'),
@@ -112,6 +133,18 @@ void main() {
   test('d yanks; the register goes to the clipboard', () {
     final r = run(EditorKeys.helix, marked('|foo bar'), 'wd');
     expect([r.state.register, r.yanked], ['foo ', 'foo ']);
+  });
+
+  test('D yanks what it deleted, and nothing when there is nothing', () {
+    final r = run(EditorKeys.helix, marked('a|bcd\nx'), 'D');
+    expect([r.state.register, r.state.linewise, r.yanked, r.state.undo.length], ['bcd', false, 'bcd', 1]);
+    final none = run(EditorKeys.helix, marked('ab|\ncd'), 'D');
+    expect([none.state.register, none.yanked, none.state.undo.length], ['', null, 0]);
+  });
+
+  test('D in insert mode is typed: the key is the text field\'s', () {
+    final r = run(EditorKeys.helix, marked('a|bc', mode: Mode.insert), 'D');
+    expect([r.handled, show(r.state), r.state.mode], [false, 'a|bc', Mode.insert]);
   });
 
   test('pending g and m show in the indicator; Esc drops them', () {

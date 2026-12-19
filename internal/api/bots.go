@@ -57,6 +57,7 @@ type botInfo struct {
 	LastPreview string     `json:"last_preview,omitempty"`
 	LastRole    string     `json:"last_role,omitempty"`
 	LastChat    string     `json:"last_chat,omitempty"` // the chat to continue
+	Unread      int        `json:"unread"`              // chats with an answer nobody has read
 }
 
 func (s *Server) botInfo(b bots.Bot) botInfo {
@@ -67,6 +68,9 @@ func (s *Server) botInfo(b bots.Bot) botInfo {
 	for _, c := range chats {
 		if c.Running {
 			info.Running++
+		}
+		if c.Unread {
+			info.Unread++
 		}
 	}
 	if len(chats) > 0 {
@@ -152,10 +156,18 @@ func (s *Server) patchBot(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("bot")
 	s.Chats.CloseBot(id)
+	// Listed before the delete: afterwards nothing says which chats the
+	// bot had, and their read marks would stay for good.
+	chats, _ := s.Sessions.List(id)
 	if err := s.Bots.Delete(id); err != nil {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
+	ids := make([]string, 0, len(chats))
+	for _, c := range chats {
+		ids = append(ids, c.ID)
+	}
+	s.dropMarks(ids...)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 

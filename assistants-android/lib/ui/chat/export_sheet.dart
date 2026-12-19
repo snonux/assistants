@@ -1,0 +1,79 @@
+/// "Export as Markdown" of the chat's menu: the server writes the file
+/// (GET …/export), the app shares it or saves it.
+library;
+
+import 'dart:async';
+import 'dart:typed_data';
+
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../models/chat.dart';
+import '../../net/api.dart';
+import '../../state/providers.dart';
+import '../file_viewer.dart';
+
+/// Asks whether the tools' details go along, and where the file goes.
+Future<void> showExportSheet(BuildContext context, WidgetRef ref, {required String bot, required String chat}) =>
+    showModalBottomSheet<void>(context: context, builder: (_) => _ExportSheet(bot: bot, chat: chat));
+
+class _ExportSheet extends ConsumerStatefulWidget {
+  const _ExportSheet({required this.bot, required this.chat});
+  final String bot;
+  final String chat;
+
+  @override
+  ConsumerState<_ExportSheet> createState() => _ExportSheetState();
+}
+
+class _ExportSheetState extends ConsumerState<_ExportSheet> {
+  bool _tools = false;
+  bool _working = false;
+
+  /// Loads the export and hands it to the share sheet or to "save as".
+  /// The sheet closes first: both open a system screen over the app.
+  Future<void> _export({required bool share}) async {
+    final api = ref.read(apiProvider);
+    if (api == null || _working) return;
+    final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
+    final saver = ref.read(saverProvider), channel = ref.read(shareProvider);
+    setState(() => _working = true);
+    final Download file;
+    try {
+      file = await api.export(widget.bot, widget.chat, tools: _tools);
+    } on ApiException catch (e) {
+      nav.pop();
+      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+      return;
+    }
+    nav.pop();
+    final bytes = Uint8List.fromList(file.bytes);
+    if (share) return shareBytes(channel, messenger, file.name, bytes, 'text/markdown', subject: file.name);
+    await saveFile(saver, messenger, file.name, bytes, 'text/markdown');
+  }
+
+  @override
+  Widget build(BuildContext context) => SafeArea(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          const ListTile(title: Text('Export as Markdown')),
+          SwitchListTile(
+            title: const Text('With tool details'),
+            subtitle: const Text('What the bot searched, read and ran.'),
+            value: _tools,
+            onChanged: _working ? null : (v) => setState(() => _tools = v),
+          ),
+          ListTile(
+            leading: const Icon(Icons.share_outlined),
+            title: const Text('Share'),
+            enabled: !_working,
+            onTap: () => unawaited(_export(share: true)),
+          ),
+          ListTile(
+            leading: const Icon(Icons.download_outlined),
+            title: const Text('Save to…'),
+            enabled: !_working,
+            onTap: () => unawaited(_export(share: false)),
+          ),
+        ]),
+      );
+}

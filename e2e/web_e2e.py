@@ -18,6 +18,8 @@ the chat, that "?" lists the keyboard shortcuts and they work, and that
 import json
 import sys
 import time
+import urllib.error
+import urllib.request
 
 import devtools
 
@@ -187,12 +189,12 @@ def clear_command(cdp, bot):
 
 
 def message_actions(cdp, bot):
-    """A sent message has its two buttons: copy it, ask it again."""
+    """A sent message has its buttons: ask it again, edit it, copy it."""
     new_chat(cdp, bot)
     say(cdp, 'chestnut')
     mine = '[...document.querySelectorAll(".msg.user")]'
     labels = cdp.js('[...%s[0].querySelectorAll(".msg-foot button")].map(b => b.getAttribute("aria-label")).join("|")' % mine)
-    check(labels == 'Ask again|Copy message', 'a sent message offers to be asked again and copied: %s' % labels)
+    check(labels == 'Ask again|Edit|Copy message', 'a sent message offers to be asked again and copied: %s' % labels)
     cdp.js('{ %s[0].querySelector(".copy-message").click() }' % mine)
     # A headless browser may refuse the clipboard: either way it says so.
     cdp.wait('[...document.querySelectorAll(".toast")].some(t => t.textContent === "Copied" || t.textContent.startsWith("Copying"))',
@@ -465,6 +467,73 @@ def tools_and_stop(cdp, bot):
     check(cdp.js('document.querySelector(".composer .stop").classList.contains("hidden")'), 'nothing runs on after stop')
 
 
+def read_while_writing(cdp, bot):
+    """A small step up during an answer must hold: the list may not be
+    pulled back to the end from under the reader."""
+    new_chat(cdp, bot)
+    send(cdp, 'Write 150 numbered short sentences about tea, one per line. No preamble.')
+    L = 'document.querySelector(".messages")'
+    cdp.wait(f'{L}.scrollHeight > {L}.clientHeight * 2', 'an answer longer than the screen', 90)
+    top = cdp.js(f'{{ const l = {L}; l.scrollTop -= 30; l.scrollTop }}')
+    height = cdp.js(f'{L}.scrollHeight')
+    cdp.wait(f'{L}.scrollHeight > {height} + 200', 'the answer to grow', 60)
+    check(abs(cdp.js(f'{L}.scrollTop') - top) < 2, 'a small scroll up holds while the answer grows')
+    check(cdp.js('!document.querySelector(".new-pill").classList.contains("hidden")'), 'the jump-to-newest pill shows')
+    cdp.js('document.querySelector(".new-pill").click()')
+    time.sleep(0.5)
+    check(cdp.js(f'{{ const l = {L}; l.scrollHeight - l.scrollTop - l.clientHeight < 8 }}'), 'the pill returns to the end')
+    cdp.js('document.querySelector(".composer .stop").click()')
+    time.sleep(1)
+
+
+def branch_share_svg(cdp, bot, base):
+    """Level 2: edit and branch, export, a public share link, an SVG."""
+    new_chat(cdp, bot)
+    say(cdp, 'walnut')
+    say(cdp, 'hazelnut')
+    old = chat_id(cdp)
+    cdp.js('{ document.querySelectorAll(".msg.user")[1].querySelector(".edit-message").click() }')
+    cdp.wait('!!document.querySelector(".branch-line") && document.querySelector(".composer textarea").value.includes("hazelnut")',
+             'the branch with the old text in the composer', 30)
+    check(chat_id(cdp) != old, '"Edit" opens a new chat')
+    check('Branched from' in cdp.js('document.querySelector(".branch-line").innerText'), 'the branch says where it came from')
+    cdp.wait('document.querySelector(".messages").innerText.includes("walnut")', 'the history of the branch', 20)
+    check(cdp.js('document.querySelectorAll(".msg.user").length') == 1, 'the branch has the history before the edited message')
+    cdp.js('{ const t = document.querySelector(".composer textarea"); t.value = ""; t.dispatchEvent(new Event("input", {bubbles: true})) }')
+    send(cdp, 'Draw a small red circle as an SVG in an svg code block. Nothing else.')
+    settled(cdp)
+    cdp.wait('(i => i && i.naturalWidth > 0)(document.querySelector(".svg-figure img.svg-img"))', 'the SVG drawn as a picture', 30)
+    check(cdp.js('document.querySelector(".svg-figure img.svg-img").src.startsWith("blob:")'), 'an SVG answer is shown as a picture, not as markup')
+    check(cdp.js('document.querySelector(".messages svg circle") === null'), 'the SVG is not part of the page')
+    md = cdp.js('fetch("/api/bots/" + /\\/b\\/([^\\/]+)/.exec(location.hash)[1] + "/chats/%s/export?format=md").then(r => r.text())' % chat_id(cdp))
+    check('walnut' in str(md) and 'svg' in str(md), 'the chat exports as Markdown: %s' % str(md)[:200])
+    cdp.js('{ document.querySelector(".chat-menu-button").click() }')
+    cdp.wait('!!document.querySelector(".menu .share-chat")', 'the chat menu', 10)
+    check(cdp.js('!!document.querySelector(".menu .export-md") && !!document.querySelector(".menu .print-chat")'), 'the menu offers export and print')
+    cdp.js('{ document.querySelector(".menu .share-chat").click() }')
+    cdp.wait('!!document.querySelector("dialog.share-dialog .share-create")', 'the share dialog', 10)
+    cdp.js('{ document.querySelector("dialog.share-dialog .share-create").click() }')
+    try:
+        cdp.wait('(i => !!i && i.value.includes("/s/"))(document.querySelector(".share-link"))', 'the share link', 20)
+    except SystemExit:
+        print('share dialog:', cdp.js('JSON.stringify([document.querySelector("dialog.share-dialog")?.innerText, [...document.querySelectorAll(".toast")].map(t => t.textContent)])'))
+        raise
+    link = cdp.js('document.querySelector(".share-link").value')
+    path = link[link.index('/s/'):]
+    shared = cdp.js('fetch("%s/data.json", {credentials: "omit"}).then(r => r.json()).then(d => JSON.stringify(d))' % path)
+    check('walnut' in shared and 'tool' not in json.loads(shared)['messages'][0], 'the link shows the messages without a login')
+    sid = path.split('/')[2]
+    api(cdp, 'DELETE', '/api/shares/' + sid)
+    # From outside the page: a 404 fetched in it would count as a console error.
+    try:
+        urllib.request.urlopen(base + path + '/data.json', timeout=10)
+        gone = False
+    except urllib.error.HTTPError as e:
+        gone = e.code == 404
+    check(gone, 'a revoked link is gone')
+    cdp.js('{ document.querySelector("dialog.share-dialog")?.close() }')
+
+
 def pages(cdp, bot):
     cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/memory' % bot['id'])
     cdp.wait('!!document.querySelector(".page .card")', 'the memory page')
@@ -511,6 +580,8 @@ def main():
             keys_setting(cdp, bot)
             sidebar_toggle(cdp, bot)
             tools_and_stop(cdp, bot)
+            read_while_writing(cdp, bot)
+            branch_share_svg(cdp, bot, base)
             pages(cdp, bot)
             phone(cdp, bot)
             # Taken before the bot is deleted: the page's next refresh of

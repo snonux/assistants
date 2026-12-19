@@ -62,6 +62,9 @@ func (m *Model) sidebarView() string {
 		if b.Running > 0 {
 			name += " ●"
 		}
+		if b.Unread > 0 {
+			name += " •" + itoa(b.Unread) // chats with an answer nobody has seen
+		}
 		preview := m.st.dim.Render(truncate("   "+botPreview(b), sidebarWidth-1))
 		if b.ID == m.botID {
 			lines = append(lines, m.st.sel.Render(truncate(" "+name+" ", sidebarWidth-1)))
@@ -86,7 +89,7 @@ func (m *Model) budgetRows(budget string) []string {
 	room := sidebarWidth - 2
 	if lipgloss.Width(budget) > room && m.info != nil {
 		if used, ok := m.info.Used(); ok && used < 1 {
-			budget = "Today: " + itoa(int(m.info.Usage.Requests)) + " of " + shortCount(float64(m.info.Limits.Requests)) + " requests"
+			budget = "Today: " + itoa(int(m.info.Usage.Requests)) + " of " + shortCount(float64(m.info.Limits.Requests)) + " requests" + costPart(m.info)
 		}
 	}
 	var rows []string
@@ -117,6 +120,10 @@ func chatRow(m *Model, c client.ChatInfo) string {
 		title += " ●"
 	}
 	row := truncate("   "+title, sidebarWidth-1)
+	if c.Unread && c.ID != m.chatID {
+		// The dot takes the place of the indent; unread rows are not dim.
+		return truncate(" • "+title, sidebarWidth-1)
+	}
 	if c.ID == m.chatID {
 		return m.st.accent.Render(row)
 	}

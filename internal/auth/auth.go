@@ -112,6 +112,18 @@ func source(r *http.Request) string {
 type limiter struct {
 	mu      sync.Mutex
 	sources map[string]*bucket
+	// Another allowance than the password's (see Rate); zero values
+	// mean burst and refill.
+	burst  float64
+	refill time.Duration
+}
+
+// rates returns the limiter's allowance.
+func (l *limiter) rates() (float64, time.Duration) {
+	if l.burst > 0 && l.refill > 0 {
+		return l.burst, l.refill
+	}
+	return burst, refill
 }
 
 type bucket struct {
@@ -126,6 +138,7 @@ const (
 )
 
 func (l *limiter) bucketLocked(src string, now time.Time) *bucket {
+	burst, refill := l.rates()
 	if l.sources == nil {
 		l.sources = map[string]*bucket{}
 	}
@@ -152,6 +165,32 @@ func (l *limiter) failed(src string, now time.Time) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
 	l.bucketLocked(src, now).left--
+}
+
+// Rate limits how often one source may ask, for the routes that need no
+// password (the public share links): the same buckets as for password
+// guesses, with an allowance of their own, and every request counts,
+// not only a wrong one. Sources are named as for guesses, so the bots'
+// container is one source here too.
+type Rate struct {
+	limit limiter
+	now   func() time.Time
+}
+
+// NewRate allows each source burst requests at once and one more every
+// refill.
+func NewRate(burst int, refill time.Duration) *Rate {
+	return &Rate{limit: limiter{burst: float64(burst), refill: refill}, now: time.Now}
+}
+
+// Allow counts a request and reports whether its source may make it.
+func (r *Rate) Allow(req *http.Request) bool {
+	src, now := source(req), r.now()
+	if !r.limit.allowed(src, now) {
+		return false
+	}
+	r.limit.failed(src, now) // "failed" takes one from the bucket
+	return true
 }
 
 func (a *Auth) sign(expiry string) string {

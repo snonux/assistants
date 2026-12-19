@@ -10,7 +10,9 @@
   `internal/pirpc` pi's RPC protocol; `internal/runner` the socket
   between the containers; `internal/llmproxy` the key-holding proxy;
   `internal/bots`, `internal/uploads`, `internal/auth`, `internal/skeleton`;
-  `internal/safefile` every server read of the home.
+  `internal/safefile` every server read of the home; `internal/daemon` the
+  server's wiring; `internal/shares` public share links; `internal/speech`
+  the read-aloud text rules (shared fixture in `testdata/`).
 - `internal/client`, `internal/cli`, `internal/tui`: the terminal client.
 - `web/src` TypeScript (no framework, no bundler; `tsc` to `web/dist`),
   `web/static` page and styles, `web/test` node tests.

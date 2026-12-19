@@ -42,7 +42,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		model, cmd := m.handleKey(msg)
 		return model, tea.Batch(cmd, m.draftChanged())
-	case actionMsg, infoMsg, signedInMsg, searchTickMsg, draftTickMsg, clearedMsg, restoredMsg, chatCreatedMsg, uploadedMsg, editorDoneMsg:
+	case actionMsg, infoMsg, signedInMsg, searchTickMsg, draftTickMsg, clearedMsg, restoredMsg, chatCreatedMsg, uploadedMsg, editorDoneMsg, readMsg:
 		return m, m.onDone(msg)
 	case botsMsg, chatsMsg, commandsMsg, modelsMsg:
 		return m, m.onData(cleanData(msg))
@@ -106,6 +106,8 @@ func (m *Model) onDone(msg tea.Msg) tea.Cmd {
 		return m.onUploaded(msg)
 	case editorDoneMsg:
 		return m.onEditorDone(msg)
+	case readMsg:
+		return m.onRead(msg)
 	}
 	return nil
 }
@@ -118,6 +120,10 @@ func (m *Model) onData(msg tea.Msg) tea.Cmd {
 	case chatsMsg:
 		if msg.err == nil {
 			m.chats[msg.bot] = msg.chats
+			if msg.bot == m.botID {
+				m.setBranchNote() // the name of the chat branched from is known now
+				m.refreshView(false)
+			}
 		}
 	case commandsMsg:
 		m.commands[msg.bot] = msg.cmds
@@ -206,13 +212,14 @@ func (m *Model) pickInitial() (botID, chatID string, err error) {
 func (m *Model) openChat(botID, chatID string) tea.Cmd {
 	m.saveDraftNow() // the composer's text stays with the chat that is left
 	m.swapDraft(botID, chatID)
+	m.swapBranchFiles(chatID) // an edited message's files stay with its branch too
 	m.closeConn()
 	m.gen++
 	m.undo, m.earlier, m.freshModel = nil, nil, ""
 	m.botID, m.chatID = botID, chatID
 	m.tr = NewTranscript()
 	m.tr.Now = m.now
-	m.phase, m.thinking, m.unseen = "", "", false
+	m.phase, m.thinking, m.unseen, m.forkedFrom = "", "", false, ""
 	m.outbox = map[string]outgoing{}
 	m.lastEv, m.epoch, m.attempt, m.abortWanted = 0, "", 0, false
 	m.running, m.starting, m.reconnecting, m.fatal = false, false, false, ""

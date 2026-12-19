@@ -32,6 +32,20 @@ class Block {
   }
 }
 
+/// A picture a tool made, in the agent's home (`details.images` of a
+/// tool result): loaded with GET /api/files?path=…&inline=image.
+class ToolImage {
+  const ToolImage(this.path, this.name);
+  final String path;
+  final String name;
+
+  /// The pictures a tool result names; entries without a path are left out.
+  static List<ToolImage> of(Json message) => [
+        for (final i in objects(obj(message, 'details'), 'images'))
+          if (str(i, 'path').isNotEmpty) ToolImage(str(i, 'path'), str(i, 'name', str(i, 'path').split('/').last)),
+      ];
+}
+
 /// What the server measured of one answer (`stats` on an assistant
 /// message, docs/API.md). Every figure is optional: the server leaves
 /// out what it cannot compute, and so null here means "not known".
@@ -130,6 +144,8 @@ class Msg {
     this.stats,
     this.entryId = '',
     this.command = '',
+    this.images = const [],
+    this.timestamp,
   }) : blocks = blocks ?? [];
 
   final String role;
@@ -166,6 +182,12 @@ class Msg {
   /// bashExecution: the command the user ran.
   final String command;
 
+  /// toolResult: the pictures the tool made.
+  final List<ToolImage> images;
+
+  /// When the entry was written; null for a message that arrived live.
+  final DateTime? timestamp;
+
   /// user: what this client's user typed, when the server's copy differs
   /// (a prompt template like /nutrition comes back expanded). Set by the
   /// session that sent it; a reload shows the server's text.
@@ -188,7 +210,7 @@ class Msg {
 
   Iterable<Block> get toolCalls => blocks.where((b) => b.kind == BlockKind.toolCall);
 
-  factory Msg.fromJson(Json m, {String entryId = ''}) {
+  factory Msg.fromJson(Json m, {String entryId = '', DateTime? timestamp}) {
     final content = m['content'];
     return Msg(
       role: str(m, 'role'),
@@ -209,6 +231,8 @@ class Msg {
       stats: AnswerStats.fromMessage(m),
       entryId: entryId,
       command: str(m, 'command'),
+      images: ToolImage.of(m),
+      timestamp: timestamp,
     );
   }
 
@@ -222,7 +246,7 @@ Msg? entryMessage(Json entry) {
   switch (str(entry, 'type')) {
     case 'message':
       final m = obj(entry, 'message');
-      return m.isEmpty ? null : Msg.fromJson(m, entryId: id);
+      return m.isEmpty ? null : Msg.fromJson(m, entryId: id, timestamp: time(entry, 'timestamp'));
     case 'custom_message':
       final m = entry['message'] is Json ? obj(entry, 'message') : entry;
       if (m['display'] == false) return null;

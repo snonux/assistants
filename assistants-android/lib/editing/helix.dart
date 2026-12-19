@@ -49,7 +49,7 @@ ModalKey? _alias(ModalKey k) {
 
 const _single = {
   'h', 'j', 'k', 'l', 'w', 'b', 'e', 'W', 'B', 'E', 'x', '%', ';', 'A-;', 'v', //
-  'i', 'a', 'I', 'A', 'o', 'O', 'd', 'c', 'y', 'p', 'P', 'u', 'U', 'J', '~',
+  'i', 'a', 'I', 'A', 'o', 'O', 'd', 'D', 'c', 'y', 'p', 'P', 'u', 'U', 'J', '~',
 };
 
 /// How many keys the command starting with keys[0] takes; null when

@@ -22,7 +22,14 @@ const maxPopup = 6
 // that may be missing from the bot's list.
 var localCommands = []popupItem{
 	{label: "/new", desc: "Start a new chat (a draft until you send)"},
-	{label: "/edit", desc: "Edit the message in $EDITOR (same as Ctrl-E)"},
+	{label: "/edit", desc: "Edit your last message in a branch (same as ↑ in an empty box)"},
+	{label: "/editor", desc: "Write the message in $EDITOR (same as Ctrl-E)"},
+	{label: "/speak", desc: "Read the last answer aloud; on|off for every new answer", insert: "/speak "},
+	{label: "/open", desc: "Show a picture of this chat in the viewer: /open [n]", insert: "/open "},
+	{label: "/save", desc: "Write a picture of this chat to a file: /save [n] [path]", insert: "/save "},
+	{label: "/export", desc: "Save this chat as Markdown: /export [--tools] [path]", insert: "/export "},
+	{label: "/share", desc: "A public link to the last answer, or /share chat [--days N] [--photos]", insert: "/share "},
+	{label: "/shares", desc: "List the public links; revoke one"},
 	{label: "/keys", desc: "Editor keys: standard, vi or helix (saved for all clients)", insert: "/keys "},
 	{label: "/clear", desc: "Clear this conversation and start with a fresh context (undo with /undo)"},
 	{label: "/undo", desc: "Bring back the chat that was cleared or deleted"},
@@ -39,7 +46,7 @@ var localCommands = []popupItem{
 	{label: "/prompts", desc: "List and edit the prompts (the slash commands)"},
 	{label: "/mem", desc: "The bot's memory files: read, edit, new, delete", insert: "/mem "},
 	{label: "/files", desc: "Browse what the bots have written", insert: "/files "},
-	{label: "/usage", desc: "Today's requests and tokens against the limits"},
+	{label: "/usage", desc: "Today's requests, tokens and cost against the limits"},
 }
 
 // updatePopup recomputes the autocomplete lines from the composer.

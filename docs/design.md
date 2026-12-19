@@ -33,10 +33,19 @@ What follows from that:
 
 - **Keys.** pi's `models.json` points every provider at the proxy on
   `127.0.0.1:8081` with a dummy key. The proxy allows a handful of
-  paths, puts the real key in, and enforces a daily cap on requests and
-  tokens (reserving an estimate per request in flight, and charging an
-  estimate when an answer names no usage, because the bots write the
-  requests).
+  paths, puts the real key in, and enforces a daily cap on requests,
+  tokens and money (reserving an estimate per request in flight, and
+  charging an estimate when an answer names no usage or no cost,
+  because the bots write the requests). It forwards a chat request
+  only for a model that is in `models.json`: without that, every model
+  the provider sells is one `curl` away for a bot, at any price. The
+  body's top level is read key by key for this, not decoded into a
+  struct, so that two spellings of `model` cannot mean one thing to
+  the proxy and another to the provider. And it refuses what a browser
+  sends for a web page (an `Origin` or `Sec-Fetch-Site` header, a
+  `Host` that is not its loopback address): the proxy has no login,
+  and a page opened in the same network namespace is behind its only
+  wall. pi's own requests (node's fetch) carry none of these marks.
 - **Authentication.** The server checks the password itself, also
   behind a reverse proxy: the bots share the pod's network and can
   reach the port on loopback. Wrong guesses are throttled per source,
@@ -79,6 +88,48 @@ What follows from that:
   is resent, and its user message comes back with that id, because the
   text does not identify it (a prompt template arrives expanded).
 
+- Editing an earlier message makes a branch, never a rewrite. pi's
+  `fork` writes a new session file with the history before the message
+  and then switches the process that ran it to the new session, so it
+  is never run on a chat's own pi: a helper process is started on the
+  chat's file for that one command and closed again. A branch at a
+  chat's first message has nothing to copy and no file (pi writes a
+  session with its first answer); it is a draft like any new chat.
+- Which chats are unread is one read mark per chat on the config
+  volume (`state/read.json`), set by the clients. The server does not
+  guess who is looking at what.
+
+## Public share links
+
+Everything else here is behind the password; a share is not, on
+purpose: it is how an answer is shown to somebody who has no account
+and should not get one. So that this one open door leads nowhere:
+
+- A share is a snapshot, made when the link is made, stored on the
+  config volume (`shares/`, files of the server's uid only: the bots
+  can neither write nor read them). Looking at a share reads that
+  snapshot and nothing else: no session file, no file of the agent's
+  home, no running pi.
+- The snapshot is built by an allowlist (`internal/shares`): the text
+  of user messages, with the attachment note cut off, and the text
+  blocks of assistant messages, with the model's display name.
+  Thinking, tool calls and their results, compaction summaries, the
+  system prompt, memory and persona have no way into it. Pictures are
+  copied only when asked for, only if their bytes are a PNG, JPEG, GIF
+  or WebP, and are served under numbers, not names. The ids of the bot
+  and the chat are cut out of the text, and the public data has no ids
+  at all.
+- The id is 128 random bits and the only secret. The pages tell search
+  engines to stay away, send no referrer, are not cached, set no
+  cookie, and the page's policy allows it its own script, style and
+  data and nothing else. The three routes are registered one by one,
+  outside the authenticated mux; they are rate limited per source.
+- A share can expire (checked on every read; a sweep removes the
+  files) and can be revoked. `ASSISTANTS_SHARES=off` removes the door.
+- What it cannot protect: whoever has the link has the text. The user
+  chooses what to share; the server only makes sure it is no more than
+  that.
+
 ## Bots and memory
 
 - A profile is `bots/<uuid>/bot.json` on the config volume. Ids never
@@ -108,5 +159,5 @@ What follows from that:
 ## Not built
 
 Avatar galleries, a shared directory between bots, OCR of scans, push
-notifications, scheduled tasks, MCP, semantic search, forking or
-regenerating an answer, export, a context meter.
+notifications, scheduled tasks, MCP, semantic search, a context meter.
+Regenerating an answer in place: asking again is a branch.

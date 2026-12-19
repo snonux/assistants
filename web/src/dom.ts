@@ -66,6 +66,10 @@ const ICONS: Record<string, string> = {
 	close: '<path d="M6 6l12 12M18 6 6 18"/>',
 	tool: '<path d="M14 6a4 4 0 0 0 5 5l-9 9-4-4 9-9a4 4 0 0 1-1-1z"/>',
 	globe: '<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c3 3 3 15 0 18M12 3c-3 3-3 15 0 18"/>',
+	more: '<circle cx="5" cy="12" r="1.3"/><circle cx="12" cy="12" r="1.3"/><circle cx="19" cy="12" r="1.3"/>',
+	speaker: '<path d="M4 9v6h4l5 4V5L8 9z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
+	share: '<circle cx="6" cy="12" r="2.5"/><circle cx="18" cy="5.5" r="2.5"/><circle cx="18" cy="18.5" r="2.5"/><path d="m8.2 10.8 7.6-4.1M8.2 13.2l7.6 4.1"/>',
+	download: '<path d="M12 4v11M7 11l5 5 5-5M5 20h14"/>',
 	mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
 };
 
@@ -93,6 +97,68 @@ export function iconButton(name: string, label: string, onclick: EventListener, 
 	const b = h("button", { class: `icon-button ${cls}`.trim(), type: "button", title: label, "aria-label": label, onclick });
 	b.appendChild(icon(name));
 	return b;
+}
+
+// download saves what is behind an address under a name, the one way
+// this page hands out files: a click on a link with "download". A blob
+// address is never opened in a tab, where its content would be a
+// document of this origin.
+export function download(url: string, name: string): void {
+	const a = h("a", { href: url, download: name, class: "hidden" });
+	document.body.appendChild(a);
+	a.click();
+	a.remove();
+}
+
+// saveBlob is download for data this page holds.
+export function saveBlob(blob: Blob, name: string): void {
+	const url = URL.createObjectURL(blob);
+	download(url, name);
+	setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+export interface MenuItem {
+	label: string;
+	cls: string;
+	run(): void;
+}
+
+// menuButton is a button that opens a small list of actions under it.
+// The list is made when it opens (items()), so it says what is possible
+// right then; it closes with a choice, a click elsewhere or Esc.
+export function menuButton(label: string, cls: string, items: () => MenuItem[]): HTMLElement {
+	const wrap = h("span", { class: "menu-wrap" });
+	let menu: HTMLElement | null = null;
+	const close = () => {
+		menu?.remove();
+		menu = null;
+		button.setAttribute("aria-expanded", "false");
+		document.removeEventListener("pointerdown", outside, true);
+		document.removeEventListener("keydown", esc, true);
+	};
+	const outside = (e: Event) => { if (!wrap.contains(e.target as Node)) close(); };
+	const esc = (e: KeyboardEvent) => {
+		if (e.key !== "Escape") return;
+		e.stopPropagation(); // the menu's Esc, not "stop the answer"
+		close();
+		button.focus();
+	};
+	const open = () => {
+		menu = h("div", { class: "menu", role: "menu" });
+		for (const item of items()) {
+			menu.appendChild(h("button", { type: "button", role: "menuitem", class: item.cls, onclick: () => { close(); item.run(); } }, item.label));
+		}
+		wrap.appendChild(menu);
+		button.setAttribute("aria-expanded", "true");
+		document.addEventListener("pointerdown", outside, true);
+		document.addEventListener("keydown", esc, true);
+		menu.querySelector("button")?.focus();
+	};
+	const button = iconButton("more", label, () => (menu ? close() : open()), cls);
+	button.setAttribute("aria-haspopup", "menu");
+	button.setAttribute("aria-expanded", "false");
+	wrap.appendChild(button);
+	return wrap;
 }
 
 // toast shows a short notice at the bottom; an optional action button

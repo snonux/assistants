@@ -150,13 +150,15 @@ func (m *Model) renderAssistant(it Item, width int) string {
 }
 
 func (m *Model) renderMarkdown(it Item, width int) string {
+	// An SVG block is shown as one line; Ctrl-O adds its source, as it
+	// adds what the tools did (svg.go).
 	if it.Done {
-		return m.rend.Render(it.Text)
+		return m.rend.Render(pictureMarkdown(it.Text, m.showTools))
 	}
 	done, tail := SplitBlocks(it.Text)
 	var parts []string
 	for _, blk := range done {
-		parts = append(parts, m.rend.Render(blk))
+		parts = append(parts, m.rend.Render(pictureMarkdown(blk, m.showTools)))
 	}
 	if strings.TrimSpace(tail) != "" {
 		parts = append(parts, indentTail(tail, width))
@@ -176,8 +178,18 @@ func indentTail(tail string, width int) string {
 	return tailMargin + strings.ReplaceAll(wrapped, "\n", "\n"+tailMargin)
 }
 
-// renderTool is one dim line per call; Ctrl-O adds the output.
+// renderTool is one dim line per call, and one per picture the call
+// made; Ctrl-O adds the output.
 func (m *Model) renderTool(it Item, width int) string {
+	text := m.renderToolCall(it, width)
+	for _, im := range it.Images {
+		text += "\n" + m.st.dim.Render(truncate("    ▣ "+im.Name+" · /open", width-1))
+	}
+	return text
+}
+
+// renderToolCall is the call's line and, under Ctrl-O, its output.
+func (m *Model) renderToolCall(it Item, width int) string {
 	mark := "·"
 	switch {
 	case it.IsError:

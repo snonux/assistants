@@ -48,6 +48,9 @@ type Attach func(text string, ids []string, vision bool) (string, []pirpc.Image,
 
 // Manager owns the chats.
 type Manager struct {
+	// Acks, when set, keeps delivered prompt ids on disk (see AckLog).
+	Acks *AckLog
+
 	spawner  Spawner
 	bots     *bots.Store
 	sessions *sessions.Store
@@ -127,11 +130,13 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 		return nil, err
 	}
 	m.evict(c)
-	sp := &runner.Spawn{Bot: bot.ID, Model: bot.Model, Thinking: bot.Thinking,
-		ExcludeTools: bot.DisabledTools, Skills: bot.Skills, Web: bot.Web}
+	sp := profileSpawn(bot)
 	file, err := m.sessions.Find(c.BotID, c.ID)
 	if err != nil {
 		sp.SessionID = c.ID // no file yet: a chat without an answer so far
+		if c.presetModel != "" {
+			sp.Model = c.presetModel // set when the chat was made, never changed
+		}
 		return sp, nil
 	}
 	sp.SessionFile = path.Base(file)
@@ -139,13 +144,24 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 	// model is for new chats.
 	if info, err := m.sessions.List(c.BotID); err == nil {
 		for _, in := range info {
-			if in.ID == c.ID && in.Model != "" && in.Model != "/" {
+			if in.ID == c.ID && validModel(in.Model) {
 				sp.Model = in.Model
 			}
 		}
 	}
 	return sp, nil
 }
+
+// profileSpawn is the part of a pi invocation that comes from the bot's
+// profile.
+func profileSpawn(bot *bots.Bot) *runner.Spawn {
+	return &runner.Spawn{Bot: bot.ID, Model: bot.Model, Thinking: bot.Thinking,
+		ExcludeTools: bot.DisabledTools, Skills: bot.Skills, Web: bot.Web}
+}
+
+// validModel reports whether a session names a model ("/" is what a
+// file without a model change reads as).
+func validModel(model string) bool { return model != "" && model != "/" }
 
 // evict stops the least recently used idle processes so that the new
 // one fits. A chat with a run in flight is never stopped, even if that

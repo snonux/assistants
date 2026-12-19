@@ -5,6 +5,7 @@ import (
 
 	"github.com/charmbracelet/bubbles/textinput"
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
 )
 
 // Three small overlays that the commands share, so that the model
@@ -36,6 +37,10 @@ type picker struct {
 	// onEsc, when set, is where Esc leads instead of back to the chat
 	// (a list opened from the bot form goes back to the form).
 	onEsc func() tea.Cmd
+	// detail, when set, is a line about the chosen row under the list:
+	// what is too long for a row and must be read whole (a share's
+	// link). It is wrapped, never cut.
+	detail func(it pickItem) string
 }
 
 const maxPickRows = 10
@@ -131,6 +136,11 @@ func (m *Model) pickerLines() []string {
 	}
 	if len(list) == 0 {
 		lines = append(lines, m.st.dim.Render("  nothing here"))
+	}
+	if p.detail != nil && len(list) > 0 {
+		for _, row := range strings.Split(ansi.Hardwrap(p.detail(list[sel]), max(1, m.mainWidth()-2), true), "\n") {
+			lines = append(lines, "  "+row)
+		}
 	}
 	if p.hint != "" {
 		lines = append(lines, m.st.dim.Render(truncate(p.hint, m.mainWidth())))

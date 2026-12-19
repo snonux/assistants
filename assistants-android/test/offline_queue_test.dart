@@ -1,0 +1,389 @@
+// The offline queue without widgets: what is kept, in which order it
+// goes out, what counts as "unreachable", and that no message is ever
+// sent twice. The sender here is what the background job runs.
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:assistants/net/api.dart';
+import 'package:assistants/net/endpoint.dart';
+import 'package:assistants/net/transport.dart';
+import 'package:assistants/offline/background.dart';
+import 'package:assistants/offline/queue.dart';
+import 'package:assistants/offline/runner.dart';
+import 'package:assistants/offline/sender.dart';
+import 'package:fake_async/fake_async.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fakes.dart';
+
+class Rig {
+  Rig() {
+    fake.addBot('b', 'Bot');
+    fake.addChat('b', 'c1', name: 'One');
+    fake.addChat('b', 'c2', name: 'Two');
+  }
+  final fake = FakeServer();
+  final store = MemoryQueueStore();
+  final files = MemoryQueueFiles();
+  late PendingQueue queue = PendingQueue(store, files);
+  late final api = ApiClient(Endpoint(Uri.parse('https://bots.example.org/'), token: 'tok'), fake);
+
+  Future<SendReport> send() => sendQueue(api, queue);
+
+  /// The user messages the chat has, as the server stored them.
+  List<String> users(String chat) => [
+        for (final e in fake.chat('b', chat)!.entries)
+          if ((e['message'] as Map)['role'] == 'user') (((e['message'] as Map)['content'] as List).first as Map)['text'] as String,
+      ];
+}
+
+class CountingJobs implements BackgroundJobs {
+  final calls = <(bool, BackgroundRetry)>[];
+
+  @override
+  Future<void> sync({required bool wanted, required BackgroundRetry setting}) async => calls.add((wanted, setting));
+}
+
+void main() {
+  group('unreachable or refused', () {
+    ApiException status(int code) => ApiException(ApiFailure.server, 'x', status: code);
+
+    test('no answer, a timeout and a gateway without a server are "unreachable"', () {
+      expect(classify(const ApiException(ApiFailure.network, 'Cannot reach the server')), Failure.unreachable);
+      expect(classify(const TransportException('TLS handshake failed')), Failure.unreachable);
+      for (final code in [408, 429, 502, 503, 504]) {
+        expect(classify(status(code)), Failure.unreachable, reason: '$code');
+      }
+    });
+
+    test('the server\'s own no is "refused"', () {
+      for (final code in [400, 401, 403, 404, 409, 413, 500]) {
+        expect(classify(status(code)), Failure.refused, reason: '$code');
+      }
+      expect(classify(const ApiException(ApiFailure.tokenAuth, 'Wrong password', status: 401)), Failure.refused);
+    });
+  });
+
+  group('the queue', () {
+    test('survives a restart: text, command, follow-up, files and marks', () async {
+      final r = Rig();
+      final m = await r.queue.add(
+        bot: 'b',
+        chat: 'c1',
+        text: '/nutrition lunch',
+        followUp: true,
+        attachments: [QueuedFile.local('meal.jpg', 'image/jpeg', Uint8List.fromList([1, 2, 3]))],
+        model: 'ollama-cloud/text-model',
+        thinking: 'high',
+      );
+      await r.queue.add(bot: 'b', text: 'into a new chat');
+      final again = PendingQueue(r.store, r.files); // the app starts again
+      expect(again.items.map((m) => m.text), ['/nutrition lunch', 'into a new chat']);
+      final back = again.items.first;
+      expect(back.id, m.id);
+      expect(back.followUp, isTrue);
+      expect(back.model, 'ollama-cloud/text-model');
+      expect(back.thinking, 'high');
+      expect(back.files.single.name, 'meal.jpg');
+      expect(await r.files.read(back.files.single.path), [1, 2, 3], reason: 'the file is a copy of its own');
+      expect(again.items.last.chat, '');
+      expect(again.items.last.chatKey, 'new:b');
+    });
+
+    test('an unreadable store is an empty queue', () {
+      final store = MemoryQueueStore()..value = '{not json';
+      expect(PendingQueue(store, MemoryQueueFiles()).isEmpty, isTrue);
+    });
+
+    test('deleting a message deletes its files', () async {
+      final r = Rig();
+      final m = await r.queue.add(bot: 'b', chat: 'c1', text: 'x', attachments: [QueuedFile.local('a.txt', 'text/plain', Uint8List(4))]);
+      await r.queue.remove(m.id);
+      expect(r.files.files, isEmpty);
+      expect(r.store.value, '[]');
+    });
+  });
+
+  group('sending', () {
+    test('every chat in its order; nothing is left', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+      await r.queue.add(bot: 'b', chat: 'c2', text: 'other chat');
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'two');
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'three');
+      final report = await r.send();
+      expect(report.sent, 4);
+      expect(r.users('c1'), ['one', 'two', 'three'], reason: 'a later message never overtakes an earlier one');
+      expect(r.users('c2'), ['other chat']);
+      expect(r.queue.isEmpty, isTrue);
+      expect(r.fake.sockets.every((s) => !s.isOpen), isTrue, reason: 'the sender waits for acks, not answers, and leaves');
+    });
+
+    test('no server: everything stays, and goes out in order when it is back', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'two');
+      r.fake.offline = true;
+      final report = await r.send();
+      expect(report.unreachable, isTrue);
+      expect(r.queue.unreachable, isTrue);
+      expect(r.queue.length, 2);
+      expect(r.queue.items.every((m) => m.state == PendingState.waiting), isTrue);
+      r.fake.offline = false;
+      expect((await r.send()).sent, 2);
+      expect(r.queue.unreachable, isFalse);
+      expect(r.users('c1'), ['one', 'two']);
+    });
+
+    test('a gateway\'s 503 is no refusal', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', text: 'hello');
+      r.fake.failNext = 503;
+      final report = await r.send();
+      expect(report.unreachable, isTrue);
+      expect(r.queue.items.single.state, PendingState.waiting);
+    });
+
+    test('a refused message blocks its own chat only, and says why', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', chat: 'gone', text: 'into a deleted chat');
+      await r.queue.add(bot: 'b', chat: 'gone', text: 'behind it');
+      await r.queue.add(bot: 'b', chat: 'c2', text: 'fine');
+      final report = await r.send();
+      expect(report.refused, 1);
+      expect(report.sent, 1);
+      expect(report.unreachable, isFalse);
+      expect(r.users('c2'), ['fine']);
+      final left = r.queue.items;
+      expect(left.map((m) => m.text), ['into a deleted chat', 'behind it']);
+      expect(left.first.state, PendingState.refused);
+      expect(left.first.error, isNotEmpty);
+      expect(left.last.state, PendingState.waiting, reason: 'it waits behind the refused one');
+      // Another run does not try the refused one again by itself.
+      final before = r.fake.requests.length;
+      await r.send();
+      expect(r.fake.requests.length, before);
+    });
+
+    test('an error record for the prompt is a refusal with the server\'s words', () async {
+      final r = Rig();
+      r.fake.refuses = 'bad';
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'bad');
+      await r.send();
+      final m = r.queue.items.single;
+      expect(m.state, PendingState.refused);
+      expect(m.error, 'The bot has no model');
+      // "Try again" after the reason is gone.
+      r.fake.refuses = null;
+      await r.queue.retry(m.id);
+      expect((await r.send()).sent, 1);
+    });
+
+    test('a new chat is created once, and takes all its messages, model and thinking', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', text: 'first', model: 'ollama-cloud/text-model', thinking: 'high');
+      await r.queue.add(bot: 'b', text: 'second');
+      final created = <(String, String)>[];
+      r.queue.created.stream.listen(created.add);
+      await r.send();
+      final chat = r.fake.chats['b']!.last;
+      expect(r.fake.chats['b']!.length, 3, reason: 'one new chat, not one per message');
+      expect(r.users(chat.id), ['first', 'second']);
+      expect(chat.model, 'ollama-cloud/text-model');
+      expect(chat.thinking, 'high');
+      expect(created, [('b', chat.id)]);
+    });
+
+    test('files are uploaded first and go with the prompt by id', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'look', attachments: [
+        QueuedFile.local('a.jpg', 'image/jpeg', Uint8List.fromList([9, 9])),
+        QueuedFile.local('b.txt', 'text/plain', Uint8List.fromList([7])),
+      ]);
+      r.fake.offline = true;
+      await r.send();
+      expect(r.fake.uploads, isEmpty);
+      r.fake.offline = false;
+      await r.send();
+      expect(r.fake.uploads.length, 2);
+      expect(r.fake.prompts.single['attachments'], ['up1', 'up2']);
+      expect(r.files.files, isEmpty, reason: 'the copies go with the message');
+    });
+
+    test('an upload is not repeated when the run breaks after it', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', chat: 'gone', text: 'look', attachments: [QueuedFile.local('a.txt', 'text/plain', Uint8List(1))]);
+      await r.send(); // uploaded, then the chat is refused
+      expect(r.fake.uploads.length, 1);
+      final again = PendingQueue(r.store, r.files);
+      expect(again.items.single.files.single.uploaded?.id, 'up1', reason: 'stored with the message');
+    });
+  });
+
+  group('never twice', () {
+    /// A message went out, the server ran it, and the ack was lost.
+    Future<Rig> lostAck(String text) async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', chat: 'c1', text: text);
+      r.fake.loseAcks = true;
+      final sending = r.send();
+      await settle();
+      await r.fake.setOffline(true); // the link breaks before any ack
+      expect((await sending).unreachable, isTrue);
+      expect(r.queue.items.single.state, PendingState.waiting, reason: 'it stays queued until its ack');
+      r.fake
+        ..loseAcks = false
+        ..offline = false;
+      return r;
+    }
+
+    test('the server still knows the client_id: the resend is acked, not run', () async {
+      final r = await lostAck('only once');
+      final report = await r.send();
+      expect(report.sent, 1);
+      expect(r.fake.prompts.length, 2, reason: 'sent again with the same id');
+      expect(r.fake.prompts.map((p) => p['client_id']).toSet().length, 1);
+      expect(r.users('c1'), ['only once']);
+      expect(r.queue.isEmpty, isTrue);
+    });
+
+    test('the server and the app restarted: the server kept the id, the resend is acked, not run', () async {
+      final r = await lostAck('only once');
+      await r.fake.restart();
+      r.queue = PendingQueue(r.store, r.files);
+      expect((await r.send()).sent, 1);
+      expect(r.users('c1'), ['only once']);
+      expect(r.queue.isEmpty, isTrue);
+    });
+
+    test('a command, which comes back expanded, is resent like any other message: by its id, not its text', () async {
+      final r = await lostAck('/nutrition');
+      await r.fake.restart();
+      expect((await r.send()).sent, 1);
+      expect(r.users('c1').length, 1);
+      expect(r.queue.isEmpty, isTrue, reason: 'nothing is left for the person to decide');
+    });
+
+    test('the same words as an earlier message are a message of their own', () async {
+      final r = Rig();
+      r.fake.startRun(r.fake.chat('b', 'c1')!, 'yes');
+      r.fake.answer(r.fake.chat('b', 'c1')!, 'ok');
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'yes');
+      expect((await r.send()).sent, 1);
+      expect(r.users('c1'), ['yes', 'yes']);
+    });
+
+    test('a queue stored by an earlier build (its "unsure" state and attempt marks) is read as waiting', () {
+      final store = MemoryQueueStore()
+        ..value = '[{"id":"i1","bot":"b","chat":"c1","text":"x","state":"unsure","attempted":true,"users_before":3}]';
+      final m = PendingQueue(store, MemoryQueueFiles()).items.single;
+      expect(m.state, PendingState.waiting);
+      expect(m.toJson().containsKey('attempted'), isFalse);
+    });
+
+    test('what the background job sent is not sent again by the app that was asleep', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+      final job = PendingQueue(r.store, r.files); // the worker's isolate
+      expect((await sendQueue(r.api, job)).sent, 1);
+      expect(r.queue.length, 1, reason: 'the app has not looked yet');
+      final prompts = r.fake.prompts.length;
+      final report = await r.send();
+      expect(report.sent, 0);
+      expect(r.fake.prompts.length, prompts, reason: 'the stored queue is read before anything goes out');
+      expect(r.queue.isEmpty, isTrue);
+      expect(r.users('c1'), ['one']);
+    });
+
+    test('two runs at once are one', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+      final sender = QueueSender(r.api, r.queue);
+      final both = await Future.wait([sender.run(), sender.run()]);
+      expect(identical(both[0], both[1]), isTrue);
+      expect(r.users('c1'), ['one']);
+    });
+  });
+
+  group('the lock between the app and the worker', () {
+    late Directory dir;
+    setUp(() => dir = Directory.systemTemp.createTempSync('queue-lock'));
+    tearDown(() => dir.deleteSync(recursive: true));
+    File file() => File('${dir.path}/queue.lock');
+
+    test('one holder at a time in this process; free again after release', () async {
+      final app = QueueLock(file()), worker = QueueLock(file());
+      expect(await app.take(), isTrue);
+      expect(await worker.take(), isFalse);
+      await app.release();
+      expect(await worker.take(), isTrue);
+    });
+
+    test('a lock left by a process that died is taken at once, not after it aged', () async {
+      // The app was killed in the middle of a try: its lock stayed.
+      expect(await QueueLock(file(), owner: 4711).take(), isTrue);
+      expect(await QueueLock(file(), owner: 4712).take(), isTrue, reason: 'the queue must not wait minutes after a restart');
+      expect(file().readAsStringSync(), '4712');
+    });
+
+    test('a lock of this process that is too old is from a stopped isolate', () async {
+      final lock = QueueLock(file());
+      expect(await lock.take(), isTrue);
+      file().setLastModifiedSync(DateTime.now().subtract(const Duration(minutes: 6)));
+      expect(await QueueLock(file()).take(), isTrue);
+    });
+  });
+
+  group('the runner', () {
+    test('retries after 5 s, 15 s, 60 s, then every 5 min; the job exists while something waits', () {
+      fakeAsync((clock) {
+        final r = Rig();
+        final jobs = CountingJobs();
+        r.fake.offline = true;
+        final runner = QueueRunner(queue: r.queue, api: () => r.api, jobs: jobs, setting: () => BackgroundRetry.hourly);
+        expect(jobs.calls.last.$1, isFalse);
+        r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+        clock.flushMicrotasks();
+        expect(jobs.calls.last, (true, BackgroundRetry.hourly));
+        int tries() => r.fake.requests.where((q) => q.$1 == 'WS').length;
+        expect(tries(), 0);
+        final at = <int>[];
+        for (final wait in [5, 15, 60, 300, 300]) {
+          clock.elapse(Duration(seconds: wait - 1));
+          final before = tries();
+          clock.elapse(const Duration(seconds: 1));
+          clock.flushMicrotasks();
+          at.add(tries() - before);
+        }
+        expect(at, [1, 1, 1, 1, 1]);
+        r.fake.offline = false;
+        clock.elapse(const Duration(minutes: 5));
+        clock.flushMicrotasks();
+        expect(r.queue.isEmpty, isTrue);
+        expect(r.users('c1'), ['one']);
+        expect(jobs.calls.last.$1, isFalse, reason: 'cancelled when the queue empties');
+        final settled = tries();
+        clock.elapse(const Duration(hours: 1));
+        expect(tries(), settled, reason: 'nothing waits: no timer');
+        runner.dispose();
+      });
+    });
+
+    test('in the background the app itself does not retry', () async {
+      final r = Rig();
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+      final runner = QueueRunner(
+          queue: r.queue, api: () => r.api, jobs: NoBackgroundJobs(), setting: () => BackgroundRetry.off, foreground: () => false);
+      expect(await runner.tryNow(), isNull);
+      expect(r.queue.length, 1);
+      runner.dispose();
+    });
+
+    test('the setting: hourly unless chosen, and Off schedules nothing', () {
+      expect(BackgroundRetry.named(null), BackgroundRetry.hourly);
+      expect(BackgroundRetry.named('sixHours').every, const Duration(hours: 6));
+      expect(BackgroundRetry.named('quarterHour').every, const Duration(minutes: 15));
+      expect(BackgroundRetry.off.every, isNull);
+    });
+  });
+}

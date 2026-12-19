@@ -19,9 +19,23 @@ secret:
   existingSecret: ""
 
 # Daily caps the LLM proxy enforces across all bots (0: no cap).
+# maxCostUSD is in US dollars, counted from what the provider says each
+# request cost (OpenRouter does); when it is reached, models that are
+# billed per request stop until midnight UTC.
 limits:
   dailyRequests: 3000
   dailyTokens: 30000000
+  maxCostUSD: 5
+
+# Share links: public, read-only copies of chats under /s/<random id>,
+# reachable without the password by whoever has the link. Off: no link
+# can be made and existing ones answer 404.
+# publicURL is the address people reach the server at
+# ("https://assistants.example.org"), for the links it hands out; empty:
+# the clients build the link from the address they use themselves.
+shares:
+  enabled: true
+  publicURL: ""
 
 # Time zone for the bots ("Europe/Sofia"); empty is UTC.
 timezone: ""

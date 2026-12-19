@@ -6,7 +6,9 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../models/chat.dart';
 import '../../net/api.dart';
 import '../../state/providers.dart';
+import '../bot_tile.dart';
 import '../format.dart';
+import '../queue_banner.dart';
 
 /// Search waits for a pause in typing this long.
 const searchDebounce = Duration(milliseconds: 300);
@@ -177,12 +179,19 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
 
   Widget _tile(ChatInfo c) => ListTile(
         selected: c.id == widget.currentChat,
-        title: Text(c.title, maxLines: 1, overflow: TextOverflow.ellipsis),
+        // An unread answer: bold, with a dot. Not the chat that is open:
+        // it is being read.
+        title: Text(c.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: _unread(c) ? const TextStyle(fontWeight: FontWeight.bold) : null),
         subtitle: Text(c.lastPreview, maxLines: 1, overflow: TextOverflow.ellipsis),
         leading: c.running
             ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
-            : null,
+            : (_unread(c) ? const UnreadDot() : null),
+        minLeadingWidth: 12,
         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+          if (ref.watch(queueProvider).hasChat(c.id)) const WaitingClock(),
           Text(relativeTime(c.modified), style: Theme.of(context).textTheme.bodySmall),
           PopupMenuButton<String>(
             tooltip: 'Chat actions',
@@ -195,6 +204,8 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
         ]),
         onTap: () => widget.onOpen(c.id),
       );
+
+  bool _unread(ChatInfo c) => c.unread && c.id != widget.currentChat;
 
   Widget _hitList(List<SearchHit> hits) {
     if (hits.isEmpty) return const Center(child: Text('Nothing found.'));

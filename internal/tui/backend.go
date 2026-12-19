@@ -45,6 +45,18 @@ type Backend interface {
 	Memory(botID string) ([]client.MemoryFile, error)
 	PutMemoryIf(botID, name, content, ifVersion string) (string, error)
 	UpdateIndex(botID string, change func(string) string) error
+	// Level 2 of the API. Messages is the settled history: the entry
+	// ids a fork or a share names are only there, not in the stream.
+	Messages(botID, chatID string) (*sessions.Session, error)
+	Fork(botID, chatID, entry string) (*client.Fork, error)
+	MarkRead(botID, chatID string, until time.Time) (*client.ChatInfo, error)
+	Export(botID, chatID string, tools bool) (name string, data []byte, err error)
+	// InlineImage loads a picture a tool made; ext is the extension of
+	// the type the server declared.
+	InlineImage(path string) (data []byte, ext string, err error)
+	CreateShare(req client.ShareRequest) (*client.Share, error)
+	Shares() ([]client.Share, error)
+	RevokeShare(id string) error
 	// Open connects to a chat's stream; since and epoch resume it.
 	Open(ctx context.Context, botID, chatID string, since int64, epoch string) (Conn, error)
 }

@@ -1,0 +1,9 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100">
+  <style>
+    @import url("https://fonts.example.org/css?family=Evil");
+    .a { fill: #b5179e; }
+    .b { fill: url(https://tracker.example.org/p.png); }
+  </style>
+  <circle class="a" cx="50" cy="50" r="40"/>
+  <rect class="b" x="40" y="40" width="20" height="20"/>
+</svg>

@@ -110,7 +110,13 @@ func (r *askRun) run() (err error) {
 	if err = r.prepare(); err != nil {
 		return err
 	}
-	return r.converse()
+	if err = r.converse(); err == nil && r.res.ChatID != "" {
+		// Whoever ran ask has the answer in front of them: without this
+		// every scripted question would show up as an unread chat. An
+		// older server has no such route; nothing depends on it.
+		_, _ = r.c.MarkRead(r.botID, r.res.ChatID, time.Time{})
+	}
+	return err
 }
 
 // finish ends the output: the trailing newline of the answer, the

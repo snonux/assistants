@@ -24,6 +24,11 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	}
+	if msg.Type == tea.KeyEsc {
+		if cmd, stopped := m.stopSpeech(); stopped {
+			return m, cmd // Esc during a reading stops the reading, wherever the screen is
+		}
+	}
 	if m.mem != nil {
 		return m, m.memEditKey(msg) // the memory editor has the whole keyboard
 	}
@@ -107,7 +112,7 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	case "ctrl+r":
 		m.openSearch()
 		return nil, true
-	case "ctrl+e", "ctrl+y", "ctrl+x", "ctrl+l", "alt+m", "ctrl+z":
+	case "ctrl+e", "ctrl+y", "ctrl+x", "ctrl+l", "alt+m", "ctrl+z", "up":
 		return m.messageKey(msg.String())
 	case "ctrl+o":
 		m.showTools = !m.showTools
@@ -138,7 +143,8 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 }
 
 // messageKey handles the shortcuts about a message: writing it,
-// copying one, sending it for later, choosing who answers it.
+// copying one, sending it for later, choosing who answers it, taking
+// the last one back.
 func (m *Model) messageKey(key string) (tea.Cmd, bool) {
 	switch key {
 	case "ctrl+e":
@@ -154,6 +160,14 @@ func (m *Model) messageKey(key string) (tea.Cmd, bool) {
 	case "ctrl+z":
 		if m.undo != nil { // only right after a delete; otherwise the key is not ours
 			return m.undoClear(), true
+		}
+	case "up":
+		// Up in an empty message box takes the last message back for
+		// editing, as shells and chat programs do. Not in normal mode
+		// (the modal core had the key before this) and not with files
+		// waiting, which belong to a message being written.
+		if m.ta.Value() == "" && len(m.atts) == 0 && m.chatID != "" && lastQuestion(m.tr.Items) >= 0 {
+			return m.editLast(), true
 		}
 	}
 	return nil, false
@@ -188,8 +202,7 @@ func (m *Model) scrollKey(key string, composerEmpty bool) bool {
 // answer.
 func (m *Model) ctrlC() tea.Cmd {
 	if m.quitArmed {
-		m.saveDraftNow()
-		m.closeConn()
+		m.shutdown()
 		return tea.Quit
 	}
 	m.quitArmed = true
@@ -326,14 +339,17 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 	case "/keys":
 		return m.keysCommand(arg), true
 	case "/edit":
+		return m.editLast(), true
+	case "/editor":
 		return m.editComposer(), true
+	case "/save", "/open", "/speak", "/export", "/share", "/shares":
+		return m.outputCommand(name, arg), true
 	case "/clear":
 		return m.clearChat(), true
 	case "/undo":
 		return m.undoClear(), true
 	case "/quit", "/exit":
-		m.saveDraftNow()
-		m.closeConn()
+		m.shutdown()
 		return tea.Quit, true
 	case "/attach":
 		if arg == "" {
@@ -342,6 +358,24 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 		return m.attach(expandHome(arg)), true
 	}
 	return nil, false
+}
+
+// outputCommand is the commands that take something out of the chat:
+// a picture, the spoken answer, the chat as a file or as a link.
+func (m *Model) outputCommand(name, arg string) tea.Cmd {
+	switch name {
+	case "/save":
+		return m.savePicture(arg)
+	case "/open":
+		return m.openPicture(arg)
+	case "/speak":
+		return m.speakCommand(arg)
+	case "/export":
+		return m.exportCommand(arg)
+	case "/share":
+		return m.shareCommand(arg)
+	}
+	return m.openShares()
 }
 
 // messageCommand is the commands about one message: send it later,

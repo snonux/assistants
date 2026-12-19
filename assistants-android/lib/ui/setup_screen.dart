@@ -3,11 +3,15 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../chat/reader.dart';
 import '../editing/modal.dart';
 import '../net/endpoint.dart';
 import '../net/server_check.dart';
+import '../platform/tts.dart';
 import '../state/providers.dart';
 import '../storage/store.dart';
+import 'queue_banner.dart';
+import 'shares_screen.dart';
 
 /// The server's address and password; a reverse proxy's login only when
 /// the server sits behind one (collapsed unless one is saved).
@@ -148,7 +152,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             ..._fields(),
             const SizedBox(height: 16),
             if (_url.text.trim().startsWith('http://'))
-              const _Notice(Icons.lock_open, 'http:// sends your token and messages unencrypted.', warn: true),
+              const _Notice(Icons.lock_open, 'http:// sends your password and messages unencrypted.', warn: true),
             if (result != null)
               _Notice(result.ok ? Icons.check_circle_outline : Icons.error_outline, result.message, warn: !result.ok),
             Row(
@@ -159,6 +163,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
               ],
             ),
             if (!widget.firstRun) const EditorKeysSetting(),
+            if (!widget.firstRun) const ReadAloudSetting(),
+            if (!widget.firstRun) const BackgroundRetrySetting(),
+            if (!widget.firstRun) const SharedLinksEntry(),
             if (!widget.firstRun) const SignOut(),
           ],
         ),
@@ -230,6 +237,99 @@ class EditorKeysSetting extends ConsumerWidget {
             onSelectionChanged: (s) => unawaited(_choose(context, ref, s.single)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// "Read aloud": whether live answers are spoken, with which voice and
+/// how fast. Kept on the phone (the engine and its voices are the
+/// phone's). Not shown at all on a phone without a text-to-speech engine.
+class ReadAloudSetting extends ConsumerWidget {
+  const ReadAloudSetting({super.key});
+
+  /// The voices by language, Automatic first.
+  Future<void> _pickVoice(BuildContext context, WidgetRef ref, ReadSettings now) async {
+    final voices = await ref.read(ttsProvider).voices();
+    if (!context.mounted) return;
+    final picked = await showModalBottomSheet<String>(
+      context: context,
+      builder: (sheet) => SafeArea(
+        child: ListView(children: [
+          ListTile(
+            title: const Text('Automatic'),
+            subtitle: const Text('The answer\'s language when the phone has a voice for it, else the phone\'s.'),
+            selected: now.voice.isEmpty,
+            onTap: () => Navigator.pop(sheet, ''),
+          ),
+          for (final v in voices)
+            ListTile(
+              title: Text(v.locale),
+              subtitle: Text(v.name),
+              selected: now.voice == v.id,
+              onTap: () => Navigator.pop(sheet, v.id),
+            ),
+        ]),
+      ),
+    );
+    if (picked != null) await ref.read(readSettingsProvider.notifier).set(now.copyWith(voice: picked));
+  }
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!(ref.watch(ttsAvailableProvider).value ?? false)) return const SizedBox.shrink();
+    final s = ref.watch(readSettingsProvider);
+    final voice = TtsVoice.parse(s.voice);
+    Future<void> set(ReadSettings next) => ref.read(readSettingsProvider.notifier).set(next);
+    return Padding(
+      padding: const EdgeInsets.only(top: 32),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Text('Read aloud', style: Theme.of(context).textTheme.titleMedium),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Read answers aloud'),
+          subtitle: const Text('An answer is spoken as it arrives. The speaker under an answer reads it either way.'),
+          value: s.auto,
+          onChanged: (v) => unawaited(set(s.copyWith(auto: v))),
+        ),
+        ListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Voice'),
+          subtitle: Text(voice == null ? 'Automatic' : '${voice.locale} · ${voice.name}'),
+          trailing: const Icon(Icons.chevron_right),
+          onTap: () => unawaited(_pickVoice(context, ref, s)),
+        ),
+        Text('Speech rate: ${s.rate.toStringAsFixed(1)}×'),
+        Slider(
+          value: s.rate.clamp(ttsMinRate, ttsMaxRate),
+          min: ttsMinRate,
+          max: ttsMaxRate,
+          divisions: 15,
+          label: '${s.rate.toStringAsFixed(1)}×',
+          onChanged: (v) => unawaited(set(s.copyWith(rate: (v * 10).round() / 10))),
+        ),
+      ]),
+    );
+  }
+}
+
+/// "Shared links": the public links made from chats, to open, share
+/// again or revoke. Only on a server that has share links switched on.
+class SharedLinksEntry extends ConsumerWidget {
+  const SharedLinksEntry({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!ref.watch(sharesProvider)) return const SizedBox.shrink();
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: ListTile(
+        contentPadding: EdgeInsets.zero,
+        leading: const Icon(Icons.link),
+        title: const Text('Shared links'),
+        subtitle: const Text('Open, share again or revoke the links you made.'),
+        trailing: const Icon(Icons.chevron_right),
+        onTap: () => openShares(context),
       ),
     );
   }

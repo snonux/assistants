@@ -4,14 +4,27 @@
 import { api, type Attachment, type Bot } from "./api.js";
 import { add, h, icon, iconButton, toast } from "./dom.js";
 import { renderMarkdown } from "./md.js";
-import { ASK_AGAIN, COPIED, COPY_ANSWER, COPY_CODE, COPY_MESSAGE, COPY_REFUSED, DISCARD, NOT_SENT, QUEUED, RETRY, SENDING, STOPPED } from "./texts.js";
-import { answerFigures, speedText, summarise, toolLabel, type Item, type Part, type ToolCall } from "./transcript.js";
+import { canShareSheet, SHARE, SHARE_TEXT, shareSheet } from "./sharing.js";
+import { canSpeak, markReading, READ_ALOUD, toggleReading } from "./speak.js";
+import { dropPictures, svgBlocks } from "./svg.js";
+import { ASK_AGAIN, COPIED, COPY_ANSWER, COPY_CODE, COPY_MESSAGE, COPY_REFUSED, DISCARD, EDIT_MESSAGE, NOT_SENT, QUEUED, RETRY, SENDING, STOPPED } from "./texts.js";
+import { answerFigures, answerText, speedText, summarise, toolLabel, type HomeImage, type Item, type Part, type ToolCall } from "./transcript.js";
 
 export interface ItemActions {
 	retry(item: Item): void; // send a failed user message again, in its place
 	// askAgain sends an earlier message of the user once more, as a new
 	// message at the end. Without the method the button is not drawn.
 	askAgain?(item: Item): void;
+	// edit branches the chat at a message of the user and puts it into
+	// the composer. Drawn only where canBranch says the message can be
+	// forked at (a chat on a server of API level 2, not what "Start
+	// fresh" left on screen).
+	edit?(item: Item): void;
+	canBranch?(item: Item): boolean;
+	// share opens the dialog for a public link to an answer; canShare
+	// says whether this answer can have one (the server has shares on).
+	share?(item: Item): void;
+	canShare?(item: Item): boolean;
 	discard(item: Item): void; // drop a failed bubble
 	openMemory(file: string): void;
 	// answeredBy says which model gave an answer, in the picker's words;
@@ -43,7 +56,7 @@ export function inkFor(hex: string): string {
 
 // signature changes when an item must be drawn again.
 export function signature(item: Item): string {
-	const parts = item.parts.map((p) => (p.kind === "tool" ? `t${p.call.state}${p.call.output.length}` : `${p.kind[0]}${p.text.length}`));
+	const parts = item.parts.map((p) => (p.kind === "tool" ? `t${p.call.state}${p.call.output.length}i${p.call.images?.length ?? 0}` : `${p.kind[0]}${p.text.length}`));
 	return [item.state ?? "", item.live ? 1 : 0, item.error ?? "", item.stopped ? 1 : 0, item.text.length, item.attachments.length, item.stats?.ms ?? "", item.model ?? "", item.requests?.length ?? 0, parts.join(",")].join("|");
 }
 
@@ -83,13 +96,17 @@ function userItem(item: Item, actions: ItemActions): HTMLElement {
 }
 
 // userFoot: what can be done with a message that was sent: ask it
-// again (it goes out once more, as a new message at the end; the
-// answer may differ, or the first one was lost) and copy its text. A
-// bubble still on its way has its own line instead (Retry, Discard).
+// again (it goes out once more; the answer may differ, or the first
+// one was lost), edit it (a branch of the chat with the message back
+// in the composer; the chat itself is never rewritten) and copy its
+// text. A bubble still on its way has its own line instead (Retry,
+// Discard).
 function userFoot(col: HTMLElement, item: Item, actions: ItemActions): void {
 	const foot = h("div", { class: "msg-foot" });
 	const again = actions.askAgain;
-	if (again && (item.text || item.attachments.length)) foot.appendChild(iconButton("retry", ASK_AGAIN, () => again.call(actions, item), "ask-again"));
+	const full = item.text !== "" || item.attachments.length > 0;
+	if (again && full) foot.appendChild(iconButton("retry", ASK_AGAIN, () => again.call(actions, item), "ask-again"));
+	if (actions.edit && full && actions.canBranch?.(item)) foot.appendChild(iconButton("edit", EDIT_MESSAGE, () => actions.edit!(item), "edit-message"));
 	if (item.text) foot.appendChild(iconButton("copy", COPY_MESSAGE, () => copy(item.text), "copy-message"));
 	if (foot.childNodes.length) col.appendChild(foot);
 }
@@ -114,6 +131,10 @@ function assistantItem(item: Item, bot: Bot, actions: ItemActions): HTMLElement 
 	let group: ToolCall[] = [];
 	const flush = () => {
 		if (group.length) body.appendChild(toolGroup(group));
+		// The pictures the tools made, under their group and not inside
+		// it: a picture is the answer, not a detail to unfold.
+		const images = group.flatMap((c) => c.images ?? []);
+		if (images.length) body.appendChild(homeImages(images));
 		group = [];
 	};
 	const lastText = lastIndex(item.parts, "text");
@@ -142,7 +163,49 @@ function markdown(text: string, live: boolean): HTMLElement {
 	for (const block of el.querySelectorAll<HTMLElement>(".code")) {
 		block.appendChild(iconButton("copy", COPY_CODE, () => copy(block.querySelector("code")?.textContent ?? ""), "copy"));
 	}
+	svgBlocks(el);
 	return el;
+}
+
+// homeImages shows pictures from the bot's home. The server sends one
+// only if it is a picture by its content (inline=image; an SVG never);
+// what it refuses becomes the file's name. A click opens the picture
+// in a tab of its own, as the pictures of a message do; beside it the
+// download of the file itself.
+export function homeImages(images: HomeImage[]): HTMLElement {
+	const box = h("div", { class: "tool-images" });
+	for (const i of images) {
+		const src = api.inlineImageURL(i.path);
+		const img = h("img", { src, alt: i.name, loading: "lazy" });
+		const open = h("a", { class: "home-image-open", href: src, target: "_blank", rel: "noopener", title: i.name }, img);
+		img.addEventListener("error", () => open.replaceWith(h("span", { class: "file-chip" }, icon("file"), h("span", {}, i.name))));
+		const save = h("a", { class: "icon-button home-image-download", href: api.fileURL(i.path), download: i.name, title: `Download ${i.name}`, "aria-label": `Download ${i.name}` }, icon("download"));
+		box.appendChild(h("div", { class: "home-image", "data-keep": `home:${i.path}` }, open, save));
+	}
+	return box;
+}
+
+// carryNodes moves what must not be made anew from the old drawing of
+// an item into the new one: a picture (an SVG figure, a picture of the
+// home) would otherwise be decoded again with every token written
+// after it, and flicker. Such elements carry "data-keep", the same
+// value for the same content.
+export function carryNodes(old: HTMLElement | undefined, fresh: HTMLElement): void {
+	if (!old) return;
+	const pool = new Map<string, HTMLElement[]>();
+	for (const el of old.querySelectorAll<HTMLElement>("[data-keep]")) pool.set(el.dataset.keep!, [...(pool.get(el.dataset.keep!) ?? []), el]);
+	for (const el of fresh.querySelectorAll<HTMLElement>("[data-keep]")) {
+		const kept = pool.get(el.dataset.keep!)?.shift();
+		if (!kept) continue;
+		dropPictures(el); // the new one's hold on the picture: the kept one has its own
+		el.replaceWith(kept);
+	}
+}
+
+// dropItem lets go of what a drawn item holds outside the page's tree
+// (the addresses of its SVG pictures), when it leaves the page.
+export function dropItem(el: HTMLElement): void {
+	dropPictures(el);
 }
 
 export function copy(text: string): void {
@@ -206,7 +269,7 @@ function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
 	if (chips.childElementCount) body.appendChild(chips);
 	if (item.error) body.appendChild(h("div", { class: "errbox" }, item.error));
 	if (item.live) return;
-	const text = item.parts.filter((p) => p.kind === "text").map((p) => (p as { text: string }).text).join("\n\n");
+	const text = answerText(item);
 	const foot = h("div", { class: "msg-foot" });
 	if (item.stopped) add(foot, STOPPED);
 	if (item.stats && !item.stopped) add(foot, statsLine(item.stats, item.requests ? answerFigures(item.requests).tokens : 0));
@@ -219,8 +282,23 @@ function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
 	// is a lower bound; the title says so.
 	const speed = speedText(item.requests);
 	if (speed) foot.appendChild(h("span", { class: "msg-model msg-speed", title: "Generation speed, time to the first token (network and provider queue included) and prompt reading speed (at least)" }, speed));
-	if (text) foot.appendChild(iconButton("copy", COPY_ANSWER, () => copy(text)));
+	if (text) answerActions(foot, item, text, actions);
 	if (foot.childNodes.length) body.appendChild(foot);
+}
+
+// answerActions: copy the answer, hear it, hand its text to the
+// system's share sheet, make a public link to it. Each only where it
+// can work: no speaker without speech synthesis, no sheet without
+// navigator.share, no link unless the server makes them.
+function answerActions(foot: HTMLElement, item: Item, text: string, actions: ItemActions): void {
+	foot.appendChild(iconButton("copy", COPY_ANSWER, () => copy(text), "copy-answer"));
+	if (canSpeak()) {
+		const b = iconButton("speaker", READ_ALOUD, () => toggleReading(item.key, text), "read-aloud");
+		markReading(b, item.key);
+		foot.appendChild(b);
+	}
+	if (canShareSheet()) foot.appendChild(iconButton("share", SHARE_TEXT, () => shareSheet({ text }), "share-text"));
+	if (actions.share && actions.canShare?.(item)) foot.appendChild(h("button", { class: "link share-answer", type: "button", onclick: () => actions.share!(item) }, SHARE));
 }
 
 // statsLine: how long the answer took, as this page watched it, and

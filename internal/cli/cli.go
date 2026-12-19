@@ -25,6 +25,7 @@ const usage = `assistants: talk to your bots from the terminal
       --jsonl       print the stream's records as JSON lines
       --quiet       no progress or chat id on stderr
       --timeout 2m  stop the run after this long
+      --speak       read the answer aloud when it is complete (speak_command)
       Piped text alone is the prompt; next to a prompt it is attached as
       stdin.txt:  git diff | assistants ask "explain this"
       Exit codes: 0 ok, 1 failed, 2 usage, 3 auth, 4 server unreachable,
@@ -44,10 +45,20 @@ const usage = `assistants: talk to your bots from the terminal
   assistants skills  list | show <name> | edit <name> | rm <name>
   assistants prompts list | show <name> | edit <name> | rm <name>
   assistants files [path] [-o file]  list the agent's home, or download a file
+  assistants chats [bot]             list the chats; • marks an answer not seen yet
+  assistants unread [--count]        the unread chats of all bots (nothing when none)
+  assistants fork <bot> <chat|last> [--entry ID | --last]
+                                     branch before one of your messages (default: the last);
+                                     prints the new chat's id, then the message's text
+  assistants export <bot> <chat|last> [--tools] [-o file]   the chat as Markdown
+  assistants share <bot> <chat|last> [--entry ID | --last-answer | --all]
+                                     [--days N] [--photos] [--title T]
+                                     make a public link and print it (default: the last answer)
+  assistants shares                  list the links; shares rm <id> revokes one
   assistants version
 
 Settings live in ~/.config/assistants/config.toml (url, password, password_cmd,
-basic_user, basic_pass, basic_pass_cmd, editor_keys); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
+basic_user, basic_pass, basic_pass_cmd, editor_keys, speak_command); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
 ASSISTANTS_BASIC_USER and ASSISTANTS_BASIC_PASS override them. Inside a
 bot's own container, "bots" reads the files directly and needs neither.
 `
@@ -72,6 +83,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = runLibrary(cmd, args, stdout)
 	case "files":
 		err = runFiles(args, stdout, stderr)
+	case "chats", "unread", "fork", "export", "share", "shares":
+		err = runLevel2(cmd, args, stdout, stderr)
 	case "memory":
 		err = runMemory(args, stdin, stdout, stderr)
 	case "bots":

@@ -144,13 +144,20 @@ type Info struct {
 		Day      string `json:"day"`
 		Requests int64  `json:"requests"`
 		Tokens   int64  `json:"tokens"`
+		// CostUSD is what the providers charged today, where they say
+		// (level 2). A pointer: absent on an older server, and then
+		// nothing is shown, where a 0 would claim the day was free.
+		CostUSD *float64 `json:"cost_usd"`
 	} `json:"usage"`
 	// Limits of a day; 0 means no cap.
 	Limits struct {
-		Requests int64 `json:"requests"`
-		Tokens   int64 `json:"tokens"`
+		Requests int64   `json:"requests"`
+		Tokens   int64   `json:"tokens"`
+		CostUSD  float64 `json:"cost_usd"`
 	} `json:"limits"`
 	ResetsAt time.Time `json:"resets_at"`
+	// Shares: public links to chats can be made on this server.
+	Shares bool `json:"shares"`
 }
 
 // Starting reports that the server said it is not ready yet.
@@ -178,6 +185,10 @@ func (i *Info) Used() (share float64, ok bool) {
 	share = float64(i.Usage.Requests) / float64(i.Limits.Requests)
 	if i.Limits.Tokens > 0 {
 		share = max(share, float64(i.Usage.Tokens)/float64(i.Limits.Tokens))
+	}
+	if i.Limits.CostUSD > 0 && i.Usage.CostUSD != nil {
+		// The money cap ends the day as the other two do.
+		share = max(share, *i.Usage.CostUSD/i.Limits.CostUSD)
 	}
 	return share, true
 }
@@ -237,11 +248,21 @@ func (c *Client) PatchBot(id string, fields map[string]any) (*bots.Bot, error) {
 // DeleteBot moves a bot to the trash.
 func (c *Client) DeleteBot(id string) error { return c.json("DELETE", "/api/bots/"+id, nil, nil) }
 
-// ChatInfo is a chat in a list: the session's info, and whether the bot
-// is answering in it right now.
+// ChatInfo is a chat as the server describes it: the session's info,
+// whether the bot is answering in it right now (lists only), and what
+// level 2 of the API added. Those fields are declared here, on the
+// outer struct, so that they are read whether or not sessions.Info
+// knows them too.
 type ChatInfo struct {
 	sessions.Info
 	Running bool `json:"running"`
+	// Unread: the newest answer is later than what was marked read.
+	Unread bool `json:"unread"`
+	// LastAnswer is the time of the newest assistant message; nil: none.
+	LastAnswer *time.Time `json:"last_answer,omitempty"`
+	// ForkedFrom is the chat this one was branched from ("": none; that
+	// chat may be gone).
+	ForkedFrom string `json:"forked_from,omitempty"`
 }
 
 // ChatList lists a bot's chats with their live state, newest first.

@@ -25,7 +25,8 @@ void main() {
       await app.container.read(serverProvider.notifier).save(testServer);
       expect(app.secrets.values['token'], 'tok');
       await tapAndWait(tester, find.byTooltip('Settings'));
-      await tester.ensureVisible(find.text('Sign out'));
+      // Far down the settings by now: the list builds it when scrolled to.
+      await tester.scrollUntilVisible(find.text('Sign out'), 300, scrollable: find.byType(Scrollable).first);
       await tapAndWait(tester, find.text('Sign out'));
       expect(find.text('Sign out?'), findsOneWidget);
       await tapAndWait(tester, find.widgetWithText(FilledButton, 'Sign out'));

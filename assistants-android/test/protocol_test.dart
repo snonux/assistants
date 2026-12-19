@@ -84,8 +84,9 @@ void main() {
     test('step 3: the API level is compared', () async {
       final r = await checkServer(root, FakeServer());
       expect([r.ok, r.message], [true, 'Connected to assistants 0.1.0.']);
-      expect(levelMessage(const ServerInfo(api: 2, version: '0.2.0')), contains('server is newer'));
-      expect(levelMessage(const ServerInfo(api: 0)), contains('server is older'));
+      expect(levelMessage(const ServerInfo(api: 3, version: '0.9.0')), contains('server is newer'));
+      expect(levelMessage(const ServerInfo(api: 1)), contains('server is older'));
+      expect(levelMessage(const ServerInfo(api: 1)), contains('is hidden'));
     });
 
     test('an unreachable server says so', () async {

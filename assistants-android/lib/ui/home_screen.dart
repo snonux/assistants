@@ -12,6 +12,7 @@ import 'bot_tile.dart';
 import 'budget_line.dart';
 import 'library_screen.dart';
 import 'navigation.dart';
+import 'queue_banner.dart';
 import 'setup_screen.dart';
 
 /// How often the list follows the server while the app is in front, and
@@ -82,7 +83,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         onPressed: () => openBotEditor(context),
         child: const Icon(Icons.person_add_alt_1),
       ),
-      body: RefreshIndicator(onRefresh: _refresh, child: _body(info.value)),
+      body: Column(children: [
+        // Above everything, also above "cannot reach the server".
+        const QueueBanner(),
+        Expanded(child: RefreshIndicator(onRefresh: _refresh, child: _body(info.value))),
+      ]),
     );
   }
 
@@ -107,18 +112,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         _Empty('No bots yet.', action: 'Create a bot', onPressed: () => openBotEditor(context)),
       ]);
     }
-    return ListView.builder(
-      itemCount: header.length + bots.length,
-      itemBuilder: (context, i) {
-        if (i < header.length) return header[i];
-        final bot = bots[i - header.length];
-        return BotTile(
-          bot: bot,
-          onTap: () => openBot(context, bot),
-          onNewChat: () => openChat(context, bot.id),
-          onEdit: () => openBotEditor(context, bot: bot),
-        );
-      },
+    final queue = ref.watch(queueProvider);
+    // The clocks follow the queue.
+    return ListenableBuilder(
+      listenable: queue,
+      builder: (context, _) => ListView.builder(
+        itemCount: header.length + bots.length,
+        itemBuilder: (context, i) {
+          if (i < header.length) return header[i];
+          final bot = bots[i - header.length];
+          return BotTile(
+            bot: bot,
+            waiting: queue.hasBot(bot.id),
+            onTap: () => openBot(context, bot),
+            onNewChat: () => openChat(context, bot.id),
+            onEdit: () => openBotEditor(context, bot: bot),
+          );
+        },
+      ),
     );
   }
 }

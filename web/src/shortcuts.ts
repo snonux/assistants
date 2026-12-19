@@ -12,7 +12,8 @@ export const SHORTCUTS: { keys: string; does: string }[] = [
 	{ keys: "Ctrl+K", does: "Search the chats of this bot" },
 	{ keys: "Ctrl+\\", does: "Hide or show the sidebar" },
 	{ keys: "/", does: "Go to the message box" },
-	{ keys: "Esc", does: "Stop the answer" },
+	{ keys: "Esc", does: "Stop the answer, or the reading aloud" },
+	{ keys: "↑", does: "Edit your last message (in the empty message box)" },
 	{ keys: "?", does: "Show this list" },
 ];
 
@@ -64,7 +65,7 @@ export function toggleShortcuts(): void {
 	const list = h("dl", {});
 	for (const s of SHORTCUTS) add(list, h("dt", {}, h("kbd", {}, s.keys)), h("dd", {}, s.does));
 	add(dialog, h("h2", {}, "Keyboard shortcuts"), list,
-		h("p", { class: "small muted" }, "/, Esc and ? are keys of the page: they work while no text box has the focus. In the message box, Esc stops the answer too, and / starts a command."),
+		h("p", { class: "small muted" }, "/, Esc and ? are keys of the page: they work while no text box has the focus. In the message box, Esc stops the answer too, / starts a command, and ↑ in the empty box opens a branch of the chat with your last message to change."),
 		h("div", { class: "row end" }, h("button", { type: "button", onclick: () => dialog.remove() }, "Close")));
 	dialog.addEventListener("close", () => dialog.remove());
 	document.body.appendChild(dialog);

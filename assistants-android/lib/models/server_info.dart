@@ -13,6 +13,9 @@ class ServerInfo {
     this.requestLimit = 0,
     this.tokenLimit = 0,
     this.resetsAt,
+    this.costUsd,
+    this.costLimit = 0,
+    this.shares = false,
   });
 
   final String name;
@@ -29,6 +32,19 @@ class ServerInfo {
   final int requestLimit;
   final int tokenLimit;
   final DateTime? resetsAt;
+
+  /// What the providers charged today, in US dollars, where they say;
+  /// null from a server that does not count it (before level 2). The
+  /// cap is 0 for none.
+  final double? costUsd;
+  final double costLimit;
+
+  /// Share links are switched on (`"shares": true`).
+  final bool shares;
+
+  /// The server has what API level 2 added: fork, export, unread marks,
+  /// `inline=image` on files. Screens hide those on an older server.
+  bool get level2 => api >= 2;
 
   /// With no provider configured, no bot can answer.
   bool get canAnswer => providers.values.any((v) => v);
@@ -50,6 +66,9 @@ class ServerInfo {
       requestLimit: integer(limits, 'requests'),
       tokenLimit: integer(limits, 'tokens'),
       resetsAt: time(j, 'resets_at'),
+      costUsd: usage['cost_usd'] is num ? (usage['cost_usd'] as num).toDouble() : null,
+      costLimit: limits['cost_usd'] is num ? (limits['cost_usd'] as num).toDouble() : 0,
+      shares: flag(j, 'shares'),
     );
   }
 }

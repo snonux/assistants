@@ -1,5 +1,6 @@
 /// Android's share sheet, both ways: content shared into the app (text,
-/// links, images, PDFs, several files) and text shared out of it.
+/// links, images, PDFs, several files) and text or a file shared out of
+/// it.
 ///
 /// MainActivity.kt does the Android side over one method channel. The
 /// shared files are copied into the app's cache there, so this side only
@@ -29,8 +30,12 @@ abstract class ShareChannel {
   /// Shares arriving while the app runs.
   Stream<SharedContent> get incoming;
 
-  /// Opens Android's share sheet with [text].
-  Future<void> shareText(String text);
+  /// Opens Android's share sheet with [text]; [subject] is for apps that
+  /// have one (mail).
+  Future<void> shareText(String text, {String subject = ''});
+
+  /// Opens the share sheet with a file: an exported chat, a picture.
+  Future<void> shareFile(String name, Uint8List bytes, String mime, {String subject = ''});
 }
 
 class AndroidShareChannel implements ShareChannel {
@@ -59,7 +64,14 @@ class AndroidShareChannel implements ShareChannel {
   }
 
   @override
-  Future<void> shareText(String text) => _channel.invokeMethod<void>('shareText', text);
+  Future<void> shareText(String text, {String subject = ''}) =>
+      _channel.invokeMethod<void>('shareText', {'text': text, 'subject': subject});
+
+  /// The bytes go to MainActivity.kt, which writes them into the cache
+  /// and hands the chosen app a content:// address.
+  @override
+  Future<void> shareFile(String name, Uint8List bytes, String mime, {String subject = ''}) =>
+      _channel.invokeMethod<void>('shareFile', {'name': name, 'bytes': bytes, 'mime': mime, 'subject': subject});
 
   /// {"text": "...", "files": [{"path", "name", "mime"}]} from Kotlin.
   Future<SharedContent?> _decode(Object? raw) async {

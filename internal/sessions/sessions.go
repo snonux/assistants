@@ -49,7 +49,17 @@ type Info struct {
 	Messages    int    `json:"messages"`           // user and assistant messages on the active branch
 	Model       string `json:"model"`              // "provider/id" selected last
 	Thinking    string `json:"thinking,omitempty"` // thinking level selected last, "" before any
-	File        string `json:"-"`                  // base name of the session file
+	// LastAnswer is when the newest assistant message was written; nil
+	// before the first. It is what a read mark is compared with.
+	LastAnswer *time.Time `json:"last_answer,omitempty"`
+	// Unread is not in the file: the API sets it from its read marks
+	// (LastAnswer later than what was marked read). It lives here so
+	// that every answer that carries a chat's info has the same shape.
+	Unread bool `json:"unread"`
+	// ForkedFrom is the chat this one was branched from, from the
+	// header pi's fork writes. That chat may be gone.
+	ForkedFrom string `json:"forked_from,omitempty"`
+	File       string `json:"-"` // base name of the session file
 }
 
 // Entry is one entry of the active branch as the clients get it.
@@ -182,6 +192,9 @@ type raw struct {
 	Summary   string          `json:"summary"`
 	Content   json.RawMessage `json:"content"`
 	Display   *bool           `json:"display"`
+	// ParentSession is in the header of a forked session: the path of
+	// the file it was branched from, as the agent container saw it.
+	ParentSession string `json:"parentSession"`
 }
 
 func (s *Store) parse(file string) (*Session, error) {
@@ -201,11 +214,24 @@ func (s *Store) parse(file string) (*Session, error) {
 		return nil, fmt.Errorf("sessions: %s: no session header", file)
 	}
 	created, _ := time.Parse(time.RFC3339Nano, header.Timestamp)
-	sess := &Session{Info: Info{ID: header.ID, Created: created, Modified: st.ModTime(), File: path.Base(file)}}
+	sess := &Session{Info: Info{ID: header.ID, Created: created, Modified: st.ModTime(), File: path.Base(file),
+		ForkedFrom: parentID(header.ParentSession)}}
 	for _, e := range activeBranch(entries) {
 		sess.add(e)
 	}
 	return sess, nil
+}
+
+// parentID takes the chat id out of a header's parentSession, a path
+// that ends in <timestamp>_<id>.jsonl. The agent container wrote it, so
+// only something that is plainly an id is passed on.
+func parentID(parentSession string) string {
+	base := strings.TrimSuffix(path.Base(parentSession), ".jsonl")
+	at := strings.LastIndex(base, "_")
+	if at < 0 || !ValidID(base[at+1:]) {
+		return ""
+	}
+	return base[at+1:]
 }
 
 // MaxFile and maxLine bound what the server reads of a session file.
@@ -348,6 +374,9 @@ func (s *Session) addMessage(e raw) {
 		}
 	}
 	if role == "assistant" {
+		if when, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil {
+			s.LastAnswer = &when
+		}
 		// The figures the file allows: tokens, pi's duration and the
 		// context size. The time to first token was only ever known to
 		// whoever watched the answer arrive.

@@ -1,3 +1,4 @@
+import 'catalog.dart';
 import 'json.dart';
 
 /// A chat (a pi session) as the chat list and the stream's opening show it.
@@ -15,6 +16,9 @@ class ChatInfo {
     this.thinking = '',
     this.running = false,
     this.runStarted,
+    this.unread = false,
+    this.lastAnswer,
+    this.forkedFrom = '',
   });
 
   final String id;
@@ -37,6 +41,16 @@ class ChatInfo {
   final bool running;
   final DateTime? runStarted;
 
+  /// The newest answer is later than what was marked read (level 2).
+  final bool unread;
+
+  /// When the newest assistant message was written; null: none yet.
+  final DateTime? lastAnswer;
+
+  /// The chat this one was branched from; empty for any other chat.
+  /// That chat may be gone.
+  final String forkedFrom;
+
   /// What the list shows as the title: the name, else the first message.
   String get title {
     if (name.isNotEmpty) return name;
@@ -57,6 +71,73 @@ class ChatInfo {
         thinking: str(j, 'thinking'),
         running: flag(j, 'running'),
         runStarted: time(j, 'run_started'),
+        unread: flag(j, 'unread'),
+        lastAnswer: time(j, 'last_answer'),
+        forkedFrom: str(j, 'forked_from'),
+      );
+}
+
+/// What POST …/fork answers: the new chat, and the message it was
+/// branched at, to put into the composer.
+class Fork {
+  const Fork(this.chat, this.text, this.attachments);
+  final ChatInfo chat;
+  final String text;
+  final List<Attachment> attachments;
+
+  factory Fork.fromJson(Json j) => Fork(
+        ChatInfo.fromJson(obj(j, 'chat')),
+        str(j, 'text'),
+        objects(j, 'attachments').map(Attachment.fromJson).toList(),
+      );
+}
+
+/// A file as the server hands it out for keeping: an exported chat.
+class Download {
+  const Download(this.name, this.bytes);
+  final String name;
+  final List<int> bytes;
+}
+
+/// A share link (docs/API.md, "Shares"): a public, read-only snapshot
+/// of a chat or of some of its messages.
+class ShareInfo {
+  const ShareInfo({
+    required this.id,
+    this.path = '',
+    this.url = '',
+    this.title = '',
+    this.created,
+    this.expires,
+    this.messages = 0,
+    this.photos = false,
+  });
+
+  final String id;
+
+  /// `/s/<id>`, under the server's address.
+  final String path;
+
+  /// The whole address, when the server knows its public one; else empty.
+  final String url;
+  final String title;
+  final DateTime? created;
+
+  /// Null for a share that stays until it is revoked.
+  final DateTime? expires;
+  final int messages;
+  final bool photos;
+
+  factory ShareInfo.fromJson(Json j) => ShareInfo(
+        id: str(j, 'id'),
+        path: str(j, 'path'),
+        url: str(j, 'url'),
+        title: str(j, 'title'),
+        created: time(j, 'created'),
+        expires: time(j, 'expires'),
+        // The count; a server that lists the messages instead is counted.
+        messages: j['messages'] is List ? (j['messages'] as List).length : integer(j, 'messages'),
+        photos: j['photos'] is bool ? j['photos'] as bool : integer(j, 'photos') > 0,
       );
 }
 

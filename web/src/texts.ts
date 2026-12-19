@@ -19,6 +19,7 @@ export const DISCARD = "Discard";
 // --- actions on a message ---
 
 export const ASK_AGAIN = "Ask again"; // send an earlier message once more, as a new one
+export const EDIT_MESSAGE = "Edit"; // branch the chat at a message of the user and change it
 export const COPY_MESSAGE = "Copy message";
 export const COPY_ANSWER = "Copy answer";
 export const COPY_CODE = "Copy code";
@@ -89,6 +90,20 @@ export const COMMAND_FAILED = "That did not work."; // a failed command, likewis
 export const PROCESS_DIED = "The assistant stopped unexpectedly.";
 export const CLEARED = "Conversation cleared"; // the notice after /clear, with UNDO
 export const UNDO = "Undo";
+
+// --- a chat branched from another (Edit, Ask again on an older message) ---
+
+// branchedFrom is the quiet line at the top of a branch; name is the
+// chat it came from, "" when that chat is gone.
+export function branchedFrom(name: string): string {
+	return name ? `Branched from ${name}` : "Branched from a chat that no longer exists";
+}
+
+// --- the chat's menu ---
+
+export const EXPORT_MD = "Export as Markdown";
+export const EXPORT_MD_TOOLS = "Export as Markdown with tool details";
+export const PRINT_CHAT = "Print / save as PDF";
 
 // --- the question when another model is picked in a chat with messages ---
 

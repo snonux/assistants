@@ -2,19 +2,27 @@
 library;
 
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../chat/reader.dart';
 import '../editing/modal.dart';
 import '../models/bot.dart';
 import '../models/catalog.dart';
+import '../models/json.dart';
 import '../models/server_info.dart';
 import '../net/api.dart';
 import '../net/transport.dart';
+import '../offline/background.dart';
+import '../offline/queue.dart';
+import '../offline/runner.dart';
 import '../platform/image_prep.dart';
+import '../platform/network_watch.dart';
 import '../platform/pickers.dart';
 import '../platform/share_intake.dart';
 import '../platform/speech.dart';
+import '../platform/tts.dart';
 import '../storage/store.dart';
 
 /// Overridden in main() with the loaded store.
@@ -37,6 +45,94 @@ final prepareProvider = Provider<Future<PickedFile> Function(PickedFile)>((ref) 
 final speechProvider = Provider<SpeechInput>((ref) => PlatformSpeech());
 final shareProvider = Provider<ShareChannel>((ref) => AndroidShareChannel());
 
+/// The phone's text-to-speech engine; tests put a recording one here.
+final ttsProvider = Provider<SpeechOutput>((ref) => PlatformTts());
+
+/// Whether there is an engine: without one "Read aloud" is hidden
+/// everywhere.
+final ttsAvailableProvider = FutureProvider<bool>((ref) => ref.watch(ttsProvider).available());
+
+/// "Read answers aloud", voice and rate (Settings); stored on the phone.
+class ReadSettingsNotifier extends Notifier<ReadSettings> {
+  @override
+  ReadSettings build() => ref.read(storeProvider).readSettings();
+
+  Future<void> set(ReadSettings s) async {
+    state = s;
+    await ref.read(storeProvider).setReadSettings(s);
+  }
+}
+
+final readSettingsProvider = NotifierProvider<ReadSettingsNotifier, ReadSettings>(ReadSettingsNotifier.new);
+
+/// The one voice of the app (a [ChangeNotifier]: the speaker buttons
+/// listen to it).
+final readerProvider = Provider<Reader>((ref) {
+  final reader = Reader(ref.watch(ttsProvider), () => ref.read(readSettingsProvider));
+  ref.onDispose(reader.dispose);
+  return reader;
+});
+
+/// The server has what API level 2 added (fork, export, unread marks,
+/// pictures of tools); false until it has said so.
+final level2Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level2 ?? false);
+
+/// Share links are on at the server.
+final sharesProvider = Provider<bool>((ref) => ref.watch(infoProvider).value?.shares ?? false);
+
+/// The offline queue's parts. main() puts the real ones here (files in
+/// the app's storage, WorkManager, the lock shared with the background
+/// job, the network listener); tests and other platforms get these.
+final queueFilesProvider = Provider<QueueFiles>((ref) => MemoryQueueFiles());
+final backgroundJobsProvider = Provider<BackgroundJobs>((ref) => NoBackgroundJobs());
+final queueLockProvider = Provider<Future<QueueLock> Function()?>((ref) => null);
+final networkWatchProvider = Provider<NetworkWatch>((ref) => const NoNetworkWatch());
+
+/// The messages that wait for the server (lib/offline/queue.dart); a
+/// [ChangeNotifier] the banner and the bubbles listen to.
+final queueProvider = Provider<PendingQueue>((ref) {
+  final queue = PendingQueue(PrefsQueueStore(ref.watch(storeProvider).prefs), ref.watch(queueFilesProvider));
+  ref.onDispose(queue.dispose);
+  return queue;
+});
+
+/// "Retry queued messages in the background": hourly unless chosen
+/// otherwise; stored on the phone.
+class BackgroundRetryNotifier extends Notifier<BackgroundRetry> {
+  @override
+  BackgroundRetry build() => BackgroundRetry.named(ref.read(storeProvider).backgroundRetry());
+
+  Future<void> set(BackgroundRetry value) async {
+    state = value;
+    await ref.read(storeProvider).setBackgroundRetry(value.name);
+    await ref.read(queueRunnerProvider).syncJob();
+  }
+}
+
+final backgroundRetryProvider = NotifierProvider<BackgroundRetryNotifier, BackgroundRetry>(BackgroundRetryNotifier.new);
+
+/// Retries the queue while the app is open, and keeps the background
+/// job in step with it. Kept alive by the app from its start.
+final queueRunnerProvider = Provider<QueueRunner>((ref) {
+  final runner = QueueRunner(
+    queue: ref.watch(queueProvider),
+    api: () => ref.read(apiProvider),
+    jobs: ref.watch(backgroundJobsProvider),
+    setting: () => ref.read(backgroundRetryProvider),
+    lock: ref.watch(queueLockProvider),
+    foreground: () => ref.read(foregroundProvider),
+  );
+  // Back in front (the background job may have sent things meanwhile),
+  // or a network came: try at once.
+  ref.listen(foregroundProvider, (_, front) {
+    if (front) unawaited(runner.resumed());
+  });
+  final network = ref.watch(networkWatchProvider).available.listen((_) => unawaited(runner.tryNow()));
+  ref.onDispose(network.cancel);
+  ref.onDispose(runner.dispose);
+  return runner;
+});
+
 class ServerNotifier extends Notifier<ServerSettings?> {
   @override
   ServerSettings? build() => ref.read(initialServerProvider);
@@ -49,6 +145,8 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   /// Sign out: forgets the server and its password; the app is back at
   /// the setup screen.
   Future<void> forget() async {
+    // The queued messages were for that server's chats.
+    await ref.read(queueProvider).clear();
     await ref.read(storeProvider).forget();
     state = null;
   }
@@ -130,14 +228,41 @@ final infoProvider = FutureProvider<ServerInfo>((ref) => requireApi(ref).info())
 /// The bots, refreshed by the home screen's poll without flashing a
 /// spinner: a refresh keeps the old list until the new one is there.
 class BotsNotifier extends AsyncNotifier<List<Bot>> {
+  /// Without a connection at the start the list is the last one the
+  /// server sent, kept in the preferences: old, but the bots and their
+  /// queued messages can be reached. Any other failure is shown.
   @override
-  Future<List<Bot>> build() => requireApi(ref).bots();
+  Future<List<Bot>> build() async {
+    final api = requireApi(ref);
+    try {
+      return await _load(api);
+    } on ApiException catch (e) {
+      final cached = _cached();
+      if (classify(e) != Failure.unreachable || cached == null) rethrow;
+      return cached;
+    }
+  }
+
+  Future<List<Bot>> _load(ApiClient api) async {
+    final raw = objects(await api.getJson('/api/bots'), 'bots');
+    unawaited(ref.read(storeProvider).setBotsCache(jsonEncode(raw)));
+    return raw.map(Bot.fromJson).toList();
+  }
+
+  List<Bot>? _cached() {
+    try {
+      final list = jsonDecode(ref.read(storeProvider).botsCache());
+      return list is List ? list.whereType<Json>().map(Bot.fromJson).toList() : null;
+    } on FormatException {
+      return null;
+    }
+  }
 
   Future<void> refresh() async {
     final api = ref.read(apiProvider);
     if (api == null) return;
     try {
-      final bots = await api.bots();
+      final bots = await _load(api);
       if (ref.mounted) state = AsyncData(bots);
     } on ApiException catch (e, st) {
       if (ref.mounted && !state.hasValue) state = AsyncError(e, st);

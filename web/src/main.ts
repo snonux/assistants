@@ -3,13 +3,15 @@
 
 import { budgetLevel, budgetShare, budgetText } from "./budget.js";
 import { api, ApiError, setUnauthorizedHandler, type Bot, type ChatInfo, type Info, type Model, type SearchHit } from "./api.js";
-import { ChatView } from "./chatview.js";
+import { ChatView, type Handover } from "./chatview.js";
 import { add, clear, h, iconButton, relativeTime, toast } from "./dom.js";
 import { editorKeysSelect } from "./modalbind.js";
-import { botEditor, filesPage, libraryPage, memoryPage } from "./pages.js";
+import { botEditor, filesPage, libraryPage, memoryPage, sharesPage } from "./pages.js";
 import { avatar } from "./render.js";
 import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, syncSettings, themeSelect, toggleSidebar } from "./settings.js";
 import { isTextBox, shortcutOf, toggleShortcuts, type Action } from "./shortcuts.js";
+import { canSpeak, initSpeech, speaker, speechDialog, speechToggle } from "./speak.js";
+import { setUnread, unreadCount } from "./unread.js";
 import { latest } from "./util.js";
 
 const app = document.querySelector<HTMLElement>("#app")!;
@@ -28,10 +30,21 @@ const state = {
 	// A search hit that was clicked: the chat to open and the entry to
 	// show in it, taken up when that chat's view exists (chatRoute).
 	reveal: null as { chat: string; entry: string } | null,
+	// The message a branch starts with, for the view of the chat that
+	// was just forked off (chatRoute).
+	handover: null as { chat: string; hand: Handover } | null,
 };
 
 const host = {
 	get models() { return state.models; },
+	// A server from before the field is level 1: nothing of level 2 is offered.
+	get api() { return state.info?.api ?? 1; },
+	get shares() { return state.info?.shares === true; },
+	get chats() { return state.chats; },
+	openBranch(bot: string, chat: string, hand: Handover): void {
+		state.handover = { chat, hand };
+		location.hash = `#/b/${bot}/c/${chat}`;
+	},
 	navigate(hash: string, replace = false): void {
 		if (replace) history.replaceState(null, "", hash);
 		else location.hash = hash;
@@ -92,9 +105,18 @@ function botRow(bot: Bot): HTMLElement {
 	const answering = (bot.running ?? 0) > 0;
 	const snippet = answering ? h("div", { class: "snippet answering" }, "Answering") :
 		h("div", { class: "snippet" }, bot.last_preview ? `${bot.last_role === "user" ? "You: " : ""}${bot.last_preview}` : "No chats yet");
-	return h("button", { class: `bot-row ${bot.id === state.bot ? "current" : ""}`, type: "button", onclick: () => host.navigate(`#/b/${bot.id}`) },
+	const unread = bot.unread ?? 0;
+	return h("button", { class: `bot-row ${bot.id === state.bot ? "current" : ""} ${unread > 0 ? "unread" : ""}`, type: "button", onclick: () => host.navigate(`#/b/${bot.id}`) },
 		avatar(bot), h("div", { class: "grow" }, h("div", { class: "name" }, bot.name), snippet),
-		h("span", { class: "row-time" }, bot.last_active ? relativeTime(bot.last_active) : ""));
+		h("span", { class: "row-time" }, bot.last_active ? relativeTime(bot.last_active) : "", unreadDot(unread)));
+}
+
+// unreadDot marks a row with answers nobody has read: of a bot, how
+// many of its chats; of a chat, that it is one.
+function unreadDot(n: number): HTMLElement | null {
+	if (n <= 0) return null;
+	const label = n === 1 ? "Unread answer" : `${n} chats with unread answers`;
+	return h("span", { class: "unread-dot", role: "img", "aria-label": label, title: label });
 }
 
 function drawChats(scroll: HTMLElement, bot: Bot): void {
@@ -153,9 +175,9 @@ function chatRow(bot: Bot, chat: ChatInfo): HTMLElement {
 	const actions = h("span", { class: "actions" },
 		iconButton("edit", "Rename", (e) => { e.stopPropagation(); void renameChat(bot, chat); }),
 		iconButton("trash", "Delete", (e) => { e.stopPropagation(); void deleteChat(bot, chat); }));
-	const row = h("div", { class: `chat-row ${chat.id === state.chat ? "current" : ""}`, role: "button", tabindex: 0, onclick: open },
+	const row = h("div", { class: `chat-row ${chat.id === state.chat ? "current" : ""} ${chat.unread ? "unread" : ""}`, role: "button", tabindex: 0, onclick: open },
 		h("div", { class: "grow" }, h("div", { class: "name" }, chat.name || "New chat"), snippet),
-		h("span", { class: "row-time" }, relativeTime(chat.modified)), actions);
+		h("span", { class: "row-time" }, relativeTime(chat.modified), unreadDot(chat.unread ? 1 : 0)), actions);
 	row.addEventListener("keydown", (e) => { if (e.key === "Enter" && e.target === row) open(); });
 	return row;
 }
@@ -189,13 +211,27 @@ function footer(): HTMLElement {
 		h("button", { class: "link", type: "button", onclick: () => void api.logout().then(() => location.reload()) }, "Sign out")));
 	add(foot, h("label", { class: "row editor-keys" }, "Editor keys", h("span", { class: "grow" }), editorKeysSelect((keys) => saveSetting({ editor_keys: keys }, "The editor keys"))));
 	add(foot, h("label", { class: "row editor-keys" }, "Theme", h("span", { class: "grow" }), themeSelect()));
+	if (canSpeak()) foot.appendChild(speechRow());
+	if (host.shares) add(foot, h("div", { class: "row editor-keys" }, h("button", { class: "link shares-link", type: "button", onclick: () => host.navigate("#/shares") }, "Shared links")));
 	// A phone has no keys to list.
 	add(foot, h("div", { class: "row editor-keys only-wide" },
 		h("button", { class: "link shortcuts-link", type: "button", onclick: () => toggleShortcuts() }, "Keyboard shortcuts"), h("span", { class: "grow" }), h("kbd", {}, "?")));
 	return foot;
 }
 
-// budgetLine: today's requests and tokens against the day's caps, in
+// speechRow: "Read answers aloud" and the way to its voice. A choice
+// of this browser (speak.ts says why), so nothing is sent anywhere.
+function speechRow(): HTMLElement {
+	const box = speechToggle();
+	// Not left with the focus: the panel is not redrawn under a control
+	// that has it (refresh), and a ticked box needs no more keys.
+	box.addEventListener("change", () => box.blur());
+	return h("label", { class: "row editor-keys speak-row" }, "Read answers aloud", h("span", { class: "grow" }),
+		h("button", { class: "link speak-voice-link", type: "button", onclick: (e) => { e.preventDefault(); speechDialog(); } }, "Voice"), box);
+}
+
+// budgetLine: today's requests and tokens (and money, where the server
+// reports it) against the day's caps, in
 // amber from 80 % of either, as the Android app shows them; under it
 // the meter of the fuller cap, when there is a cap. A budget that is
 // used up says when it comes back, with the figures as the tooltip.
@@ -204,7 +240,7 @@ function budgetLine(foot: HTMLElement, info: Info): void {
 	const text = budgetText(info);
 	const resets = new Date(info.resets_at).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
 	foot.appendChild(h("div", { class: `budget ${level}`.trim(), title: text }, level === "full" ? `Today's budget is used up. It resets at ${resets}.` : text));
-	if (info.limits.requests <= 0 && info.limits.tokens <= 0) return;
+	if (info.limits.requests <= 0 && info.limits.tokens <= 0 && (info.limits.cost_usd ?? 0) <= 0) return;
 	const meter = h("div", { class: `meter ${level}`.trim() }, h("div", {}));
 	(meter.firstChild as HTMLElement).style.width = `${Math.min(100, budgetShare(info) * 100)}%`;
 	foot.appendChild(meter);
@@ -219,10 +255,18 @@ async function refresh(): Promise<void> {
 	} catch {
 		return; // offline or signed out: the next round tries again
 	}
+	countUnread();
 	// Do not redraw under a user who is typing in the search box or
 	// has the editor keys list open.
 	if (document.activeElement?.closest(".sidebar")?.tagName && ["INPUT", "SELECT"].includes((document.activeElement as HTMLElement).tagName)) return;
 	drawSidebar();
+}
+
+// countUnread writes the number of chats with an unread answer into
+// the tab's title. The chat that is open in a visible page is not
+// counted: it is being read.
+function countUnread(): void {
+	setUnread(unreadCount(state.bots, state.chats, state.view?.chatID ?? "", document.visibilityState === "visible"));
 }
 
 // --- routing ---
@@ -251,6 +295,7 @@ function route(): void {
 	app.classList.toggle("show-main", parts.length > 0);
 	if (parts[0] === "new-bot") return pageRoute("", botEditor(null, host));
 	if (parts[0] === "library") return pageRoute("", libraryPage(host));
+	if (parts[0] === "shares" && host.shares) return pageRoute("", sharesPage(host));
 	if (!bot && parts[0] === "b" && parts[1] && !looked.has(parts[1])) {
 		// A bot this window has not heard of yet (made on another
 		// device a moment ago): ask once before giving up on the address.
@@ -288,6 +333,8 @@ function chatRoute(bot: Bot, chatID: string | null): void {
 	state.view = view;
 	if (state.reveal && state.reveal.chat === chatID) view.reveal(state.reveal.entry);
 	state.reveal = null;
+	if (state.handover && state.handover.chat === chatID) view.take(state.handover.hand);
+	state.handover = null;
 	void refresh();
 }
 
@@ -367,6 +414,7 @@ function runShortcut(action: Action): void {
 		case "composer":
 			return state.view?.focusComposer();
 		case "stop":
+			speaker.stop(); // also where no chat is open: a page beside it
 			return state.view?.stop();
 	}
 }
@@ -391,12 +439,16 @@ function onKey(e: KeyboardEvent): void {
 
 initTheme();
 initSidebar();
+initSpeech();
 app.append(sidebar, main);
 setUnauthorizedHandler(() => showLogin());
 window.addEventListener("hashchange", route);
 // The lists stay fresh while the window is in view: who is answering,
 // who answered on another device.
 setInterval(() => { if (document.visibilityState === "visible" && !document.querySelector(".login")) void refresh(); }, 10000);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") void refresh(); });
+document.addEventListener("visibilitychange", () => {
+	countUnread(); // a hidden page counts the open chat too
+	if (document.visibilityState === "visible") void refresh();
+});
 window.addEventListener("keydown", onKey, true);
 void start();

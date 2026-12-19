@@ -1,6 +1,6 @@
 /// Opening a file of the server: a sent attachment, or a file of the
 /// agent's home. A picture is shown full screen, text is shown as text,
-/// both with "Save"; anything else goes straight to the system's "save
+/// both with "Share" and "Save"; anything else goes straight to the system's "save
 /// as". The bytes come through the API client, since they need the
 /// password.
 library;
@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../net/api.dart';
 import '../platform/pickers.dart';
+import '../platform/share_intake.dart';
 import '../state/providers.dart';
 import 'auth_image.dart';
 
@@ -64,6 +65,16 @@ Future<void> saveFile(FileSaver saver, ScaffoldMessengerState messenger, String 
   }
 }
 
+/// The system's share sheet with a file; says why when it fails.
+Future<void> shareBytes(ShareChannel channel, ScaffoldMessengerState messenger, String name, Uint8List bytes, String mime,
+    {String subject = ''}) async {
+  try {
+    await channel.shareFile(name, bytes, mime, subject: subject);
+  } on Exception catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('$name could not be shared ($e)')));
+  }
+}
+
 /// One file on screen: a picture to zoom, or text to read and select.
 class FileView extends ConsumerWidget {
   const FileView({super.key, required this.name, required this.bytes, required this.mime, this.text});
@@ -79,6 +90,12 @@ class FileView extends ConsumerWidget {
     final text = this.text;
     return Scaffold(
       appBar: AppBar(title: Text(name), actions: [
+        IconButton(
+          tooltip: 'Share',
+          icon: const Icon(Icons.share_outlined),
+          onPressed: () =>
+              unawaited(shareBytes(ref.read(shareProvider), ScaffoldMessenger.of(context), name, bytes, mime)),
+        ),
         IconButton(
           tooltip: 'Save',
           icon: const Icon(Icons.download_outlined),

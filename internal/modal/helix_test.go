@@ -131,6 +131,45 @@ func TestHelixActions(t *testing.T) {
 	})
 }
 
+// D: from the cursor (the start of a longer selection) to the end of
+// the line; the line break stays. The same rows as in
+// web/test/modal_test.mjs and the Android app's modal_helix_test.dart.
+func TestHelixKillToLineEnd(t *testing.T) {
+	runHelix(t, []hxCase{
+		{"D", "abcd\nx", 1, "D", "a\nx", 1, 1},
+		{"D on the last line", "abcd", 2, "D", "ab", 1, 1},
+		{"D the whole text", "abcd", 0, "D", "", 0, 0},
+		{"D after the last line break", "ab\ncd", 3, "D", "ab\n", 2, 2},
+		{"D from the selection's start", "a foo bar\nx", 2, "wD", "a \nx", 2, 2},
+		{"D with the cursor at the start", "a foo bar\nx", 2, "w" + altS + "D", "a \nx", 2, 2},
+		{"D keeps the line break of a selected line", "ab\ncd\ne", 0, "xD", "\ncd\ne", 0, 0},
+		{"D on the line break", "ab\ncd", 2, "D", "ab\ncd", 2, 2},
+		{"D on an empty line", "a\n\nb", 2, "D", "a\n\nb", 2, 2},
+		{"D on empty", "", 0, "D", "", 0, 0},
+		{"D with nothing to delete is no undo step", "ab\nc", 1, "dDu", "ab\nc", 1, 1},
+		{"D u", "abcd\nx", 1, "Du", "abcd\nx", 1, 1},
+		{"D yanks characters", "abcd\nx", 1, "DP", "abcd\nx", 1, 3},
+		{"count is ignored", "abcd\nx\ny", 1, "3D", "a\nx\ny", 1, 1},
+		{"D in select mode", "abcd\nx", 0, "vlD", "\nx", 0, 0},
+		{"D over lines in select mode", "ab\ncd\ne", 1, "vjD", "a\ne", 1, 1},
+		{"D in select mode on the line break", "ab\ncd", 2, "vD", "ab\ncd", 2, 2},
+		{"D in insert mode is typed", "abc", 1, "iD" + esc, "aDbc", 1, 1},
+		{"D non-ASCII", "a😀b\nx", 1, "D", "a\nx", 1, 1},
+	})
+	for _, keys := range []string{"vlD", "vD"} {
+		if s := Feed(at(Helix, "ab\ncd", 2), keys); s.Mode != Normal {
+			t.Errorf("%s leaves select mode, got %v", keys, s.Mode)
+		}
+	}
+	s := Feed(at(Helix, "abcd\nx", 1), "D")
+	if string(s.Register) != "bcd" || s.RegLine || len(s.undo) != 1 {
+		t.Errorf("register %q linewise %v undo %d", string(s.Register), s.RegLine, len(s.undo))
+	}
+	if s = Feed(at(Helix, "ab\ncd", 2), "D"); len(s.Register) != 0 || len(s.undo) != 0 {
+		t.Errorf("nothing deleted: register %q undo %d", string(s.Register), len(s.undo))
+	}
+}
+
 func TestHelixMatchMode(t *testing.T) {
 	runHelix(t, []hxCase{
 		{"mi(", "f(a, b) g", 3, "mi(", "f(a, b) g", 2, 5},

@@ -7,6 +7,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"github.com/snonux/assistants/internal/client"
@@ -38,7 +39,8 @@ basic_user="paul"
 
 func TestConfigFileRoundTripAndMode(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	cfg := Config{URL: "https://x.example", Token: `to"ken\`, BasicUser: "u", BasicPassCmd: "pass show p"}
+	cfg := Config{URL: "https://x.example", Token: `to"ken\`, BasicUser: "u", BasicPassCmd: "pass show p",
+		SpeakCommand: []string{"espeak-ng", "--stdin", `-v "en"`}} // a list survives `assistants login` rewriting the file
 	if err := writeConfigFile(cfg); err != nil {
 		t.Fatal(err)
 	}
@@ -47,7 +49,7 @@ func TestConfigFileRoundTripAndMode(t *testing.T) {
 		t.Errorf("mode = %v, %v", st.Mode(), err)
 	}
 	got, err := readConfigFile()
-	if err != nil || got != cfg {
+	if err != nil || !reflect.DeepEqual(got, cfg) {
 		t.Errorf("got %+v, %v; want %+v", got, err, cfg)
 	}
 }

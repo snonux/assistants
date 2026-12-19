@@ -39,6 +39,16 @@ type Config struct {
 	// web UI or /keys chose); a value here wins on this machine. Not a secret, but it lives here so
 	// one file holds the client's settings.
 	EditorKeys string `json:"-"`
+	// SpeakCommand is the program that reads answers aloud (/speak,
+	// ask --speak), as an argument list:
+	//
+	//	speak_command = ["espeak-ng", "--stdin"]
+	//
+	// The text is piped to it. A list and not a shell line: nothing of
+	// this ever goes through a shell, where a model's text would be
+	// one quote away from being a command. Empty: the first of spd-say,
+	// espeak-ng (say on macOS) that is installed.
+	SpeakCommand []string `json:"-"`
 }
 
 // xdgDir returns $env if set, else ~/<fallback>.
@@ -76,7 +86,14 @@ func stateFile() string {
 // Tables and other value types are not supported and are an error, so
 // a typo does not silently drop a setting.
 func parseTOML(text string) (map[string]string, error) {
-	out := map[string]string{}
+	out, _, err := parseTOMLLists(text)
+	return out, err
+}
+
+// parseTOMLLists is parseTOML that also takes one-line lists of
+// strings (`key = ["a", "b"]`), returned apart from the plain values.
+func parseTOMLLists(text string) (map[string]string, map[string][]string, error) {
+	out, lists := map[string]string{}, map[string][]string{}
 	sc := bufio.NewScanner(strings.NewReader(text))
 	for n := 1; sc.Scan(); n++ {
 		line := strings.TrimSpace(sc.Text())
@@ -85,21 +102,65 @@ func parseTOML(text string) (map[string]string, error) {
 		}
 		key, val, ok := strings.Cut(line, "=")
 		if !ok {
-			return nil, fmt.Errorf("line %d: expected key = \"value\"", n)
+			return nil, nil, fmt.Errorf("line %d: expected key = \"value\"", n)
 		}
-		v, err := parseTOMLString(strings.TrimSpace(val))
+		if val = strings.TrimSpace(val); strings.HasPrefix(val, "[") {
+			list, err := parseTOMLList(val)
+			if err != nil {
+				return nil, nil, fmt.Errorf("line %d: %w", n, err)
+			}
+			lists[strings.TrimSpace(key)] = list
+			continue
+		}
+		v, err := parseTOMLString(val)
 		if err != nil {
-			return nil, fmt.Errorf("line %d: %w", n, err)
+			return nil, nil, fmt.Errorf("line %d: %w", n, err)
 		}
 		out[strings.TrimSpace(key)] = v
 	}
-	return out, sc.Err()
+	return out, lists, sc.Err()
+}
+
+// parseTOMLList parses `["a", 'b']` on one line; a comment may follow.
+func parseTOMLList(v string) ([]string, error) {
+	list := []string{}
+	rest := strings.TrimSpace(v[1:])
+	for !strings.HasPrefix(rest, "]") {
+		s, after, err := scanTOMLString(rest)
+		if err != nil {
+			return nil, fmt.Errorf("in the list: %w", err)
+		}
+		list = append(list, s)
+		rest = strings.TrimSpace(after)
+		if strings.HasPrefix(rest, ",") {
+			rest = strings.TrimSpace(rest[1:])
+		} else if !strings.HasPrefix(rest, "]") {
+			return nil, errors.New("the list must be [\"a\", \"b\"] on one line")
+		}
+	}
+	if tail := strings.TrimSpace(rest[1:]); tail != "" && !strings.HasPrefix(tail, "#") {
+		return nil, errors.New("unexpected text after the list")
+	}
+	return list, nil
 }
 
 // parseTOMLString parses one string value and drops a trailing comment.
 func parseTOMLString(v string) (string, error) {
+	s, rest, err := scanTOMLString(v)
+	if err != nil {
+		return "", err
+	}
+	if rest = strings.TrimSpace(rest); rest != "" && !strings.HasPrefix(rest, "#") {
+		return "", errors.New("unexpected text after the string")
+	}
+	return s, nil
+}
+
+// scanTOMLString reads the quoted string v begins with and returns
+// what follows it.
+func scanTOMLString(v string) (s, rest string, err error) {
 	if len(v) < 2 || (v[0] != '"' && v[0] != '\'') {
-		return "", errors.New("the value must be a quoted string")
+		return "", "", errors.New("the value must be a quoted string")
 	}
 	quote := v[0]
 	end := -1
@@ -114,15 +175,13 @@ func parseTOMLString(v string) (string, error) {
 		}
 	}
 	if end < 0 {
-		return "", errors.New("unterminated string")
-	}
-	if rest := strings.TrimSpace(v[end+1:]); rest != "" && !strings.HasPrefix(rest, "#") {
-		return "", errors.New("unexpected text after the string")
+		return "", "", errors.New("unterminated string")
 	}
 	if quote == '\'' {
-		return v[1:end], nil // a literal string has no escapes
+		return v[1:end], v[end+1:], nil // a literal string has no escapes
 	}
-	return unescapeTOML(v[1:end])
+	s, err = unescapeTOML(v[1:end])
+	return s, v[end+1:], err
 }
 
 // unescapeTOML resolves the escapes of a TOML basic string.
@@ -181,13 +240,16 @@ func readConfigFile() (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
-	kv, err := parseTOML(string(data))
+	kv, lists, err := parseTOMLLists(string(data))
 	if err != nil {
 		return cfg, fmt.Errorf("%s: %w", configFile(), err)
 	}
 	cfg = Config{URL: kv["url"], Token: first(kv["password"], kv["token"]), TokenCmd: first(kv["password_cmd"], kv["token_cmd"]),
 		BasicUser: kv["basic_user"], BasicPass: kv["basic_pass"], BasicPassCmd: kv["basic_pass_cmd"],
-		EditorKeys: kv["editor_keys"]}
+		EditorKeys: kv["editor_keys"], SpeakCommand: lists["speak_command"]}
+	if _, isString := kv["speak_command"]; isString {
+		return cfg, fmt.Errorf("%s: speak_command must be a list, e.g. [\"espeak-ng\", \"--stdin\"] (it is not run by a shell)", configFile())
+	}
 	switch cfg.EditorKeys {
 	case "", "standard", "vi", "helix":
 	default:
@@ -259,6 +321,13 @@ func writeConfigFile(cfg Config) error {
 		if kv.v != "" {
 			fmt.Fprintf(&b, "%s = %s\n", kv.k, quoteTOML(kv.v))
 		}
+	}
+	if len(cfg.SpeakCommand) > 0 { // `assistants login` rewrites the file: the setting must survive it
+		quoted := make([]string, len(cfg.SpeakCommand))
+		for i, arg := range cfg.SpeakCommand {
+			quoted[i] = quoteTOML(arg)
+		}
+		fmt.Fprintf(&b, "speak_command = [%s]\n", strings.Join(quoted, ", "))
 	}
 	if err := os.MkdirAll(filepath.Dir(configFile()), 0o700); err != nil {
 		return err

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../chat/outbox.dart';
 import '../../models/catalog.dart';
+import '../../offline/queue.dart';
 import '../../state/providers.dart';
 import '../auth_image.dart';
 import '../file_viewer.dart';
@@ -20,6 +21,8 @@ class UserBubble extends StatelessWidget {
     this.error = '',
     this.onRetry,
     this.onLongPress,
+    this.localFiles = const [],
+    this.footer,
   });
 
   final String text;
@@ -28,6 +31,13 @@ class UserBubble extends StatelessWidget {
   final String error;
   final VoidCallback? onRetry;
   final VoidCallback? onLongPress;
+
+  /// The names of files that are still on the phone (a message that
+  /// waits in the offline queue): shown as plain chips.
+  final List<String> localFiles;
+
+  /// In place of the state line: what a waiting message says and offers.
+  final Widget? footer;
 
   @override
   Widget build(BuildContext context) {
@@ -47,11 +57,20 @@ class UserBubble extends StatelessWidget {
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 if (attachments.isNotEmpty) AttachmentStrip(attachments),
+                if (localFiles.isNotEmpty)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 6),
+                    child: Wrap(spacing: 6, runSpacing: 6, children: [
+                      for (final name in localFiles)
+                        Chip(avatar: const Icon(Icons.attach_file, size: 16), label: Text(name), visualDensity: VisualDensity.compact),
+                    ]),
+                  ),
                 if (text.isNotEmpty) Text(text, style: TextStyle(color: scheme.onPrimaryContainer)),
               ]),
             ),
           ),
           if (state != null) _StateLine(state: state!, error: error, onRetry: onRetry),
+          ?footer,
         ]),
       ),
     );
@@ -116,5 +135,40 @@ class AttachmentStrip extends ConsumerWidget {
             ),
       ]),
     );
+  }
+}
+
+/// Under a message of the offline queue: why it waits, and Try again,
+/// Edit (back into the composer) and Delete.
+class PendingLine extends StatelessWidget {
+  const PendingLine({super.key, required this.message, required this.onRetry, required this.onEdit, required this.onDelete});
+  final PendingMessage message;
+  final VoidCallback onRetry;
+  final VoidCallback onEdit;
+  final VoidCallback onDelete;
+
+  /// What the line says for [m].
+  static String text(PendingMessage m) => switch (m.state) {
+        PendingState.waiting => 'Waiting for the server',
+        PendingState.refused => 'Could not be sent: ${m.error}',
+      };
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final problem = message.state != PendingState.waiting;
+    final style = theme.textTheme.bodySmall?.copyWith(color: problem ? theme.colorScheme.error : null);
+    const dense = ButtonStyle(visualDensity: VisualDensity.compact, tapTargetSize: MaterialTapTargetSize.shrinkWrap);
+    return Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
+      Row(mainAxisSize: MainAxisSize.min, children: [
+        if (!problem) Padding(padding: const EdgeInsets.only(right: 4), child: Icon(Icons.schedule, size: 14, color: style?.color)),
+        Flexible(child: Text(text(message), style: style, textAlign: TextAlign.right)),
+      ]),
+      Wrap(alignment: WrapAlignment.end, children: [
+        TextButton(style: dense, onPressed: onRetry, child: const Text('Try again')),
+        TextButton(style: dense, onPressed: onEdit, child: const Text('Edit')),
+        TextButton(style: dense, onPressed: onDelete, child: const Text('Delete')),
+      ]),
+    ]);
   }
 }

@@ -14,6 +14,7 @@ import '../models/chat.dart';
 import '../models/json.dart';
 import '../net/api.dart';
 import '../net/transport.dart';
+import '../offline/queue.dart' show Failure, classify;
 import 'outbox.dart';
 import 'phase.dart';
 import 'transcript.dart';
@@ -102,6 +103,16 @@ class ChatSession extends ChangeNotifier {
   int seq = 0;
   String epoch = '';
 
+  /// Takes the messages that cannot go out because the server cannot be
+  /// reached (the offline queue, lib/offline): they leave the outbox.
+  /// Null: they stay here and go out with the next connection, as long
+  /// as the app lives.
+  void Function(List<Outgoing> stranded)? onStranded;
+
+  /// The chat this one was branched from (`forked_from` of its info);
+  /// empty for any other chat.
+  String forkedFrom = '';
+
   final _signals = StreamController<SessionSignal>.broadcast();
   Stream<SessionSignal> get signals => _signals.stream;
 
@@ -157,6 +168,8 @@ class ChatSession extends ChangeNotifier {
       chatId = chat.id;
     } on ApiException catch (e) {
       link = LinkState.draft;
+      // No server: the queue creates the chat when there is one again.
+      if (classify(e) == Failure.unreachable && _strand()) return _changed();
       for (final o in outbox) {
         o.state = SendState.failed;
         o.error = e.message;
@@ -199,7 +212,19 @@ class ChatSession extends ChangeNotifier {
 
   void _transmit(Outgoing o) {
     o.state = SendState.sending;
-    if (isOpen) _socket?.send(jsonEncode(o.toPrompt()));
+    if (!isOpen) return;
+    _socket?.send(jsonEncode(o.toPrompt()));
+  }
+
+  /// Hands the messages still on their way to the offline queue; false
+  /// when there is none to take them, or nothing to hand over.
+  bool _strand() {
+    final take = onStranded;
+    final stranded = outbox.where((o) => o.state == SendState.sending).toList();
+    if (take == null || stranded.isEmpty) return false;
+    outbox.removeWhere(stranded.contains);
+    take(stranded);
+    return true;
   }
 
   /// Sends a failed message again, with its own client_id.
@@ -319,6 +344,9 @@ class ChatSession extends ChangeNotifier {
     error = why;
     link = LinkState.reconnecting;
     final delay = reconnectDelays[_attempt < reconnectDelays.length ? _attempt : reconnectDelays.length - 1];
+    // The first failure may be a blip, and the retry is immediate. A
+    // second one in a row means the server cannot be reached.
+    if (_attempt >= 1) _strand();
     _attempt++;
     _retry = Timer(delay, () => unawaited(_connect()));
     _changed();
@@ -376,6 +404,7 @@ class ChatSession extends ChangeNotifier {
   void _history(Json rec) {
     final chat = ChatInfo.fromJson(obj(rec, 'chat'));
     final running = flag(rec, 'running');
+    if (chat.forkedFrom.isNotEmpty) forkedFrom = chat.forkedFrom;
     transcript.loadHistory(objects(rec, 'entries'),
         running: running, model: str(rec, 'model'), thinking: chat.thinking, name: chat.name, runStarted: time(rec, 'run_started'));
     // The opening's seq is the last event sent so far; the run in

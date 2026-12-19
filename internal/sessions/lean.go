@@ -135,3 +135,13 @@ func splitNote(text string) (string, []Attachment) {
 	}
 	return strings.TrimSpace(text[:at]), list
 }
+
+// Attachments returns the files of a user message as Lean left them:
+// the "attachments" it made of the note. Nil for a message without.
+func Attachments(msg json.RawMessage) []Attachment {
+	var m struct {
+		Attachments []Attachment `json:"attachments"`
+	}
+	_ = json.Unmarshal(msg, &m)
+	return m.Attachments
+}

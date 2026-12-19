@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 200" font-family="sans-serif" font-size="12">
+  <title>Sales per quarter</title>
+  <rect width="320" height="200" fill="#fff"/>
+  <line x1="40" y1="170" x2="300" y2="170" stroke="#333"/>
+  <line x1="40" y1="20" x2="40" y2="170" stroke="#333"/>
+  <rect x="60" y="110" width="40" height="60" fill="#4f6bed"/>
+  <rect x="120" y="80" width="40" height="90" fill="#4f6bed"/>
+  <rect x="180" y="50" width="40" height="120" fill="#4f6bed"/>
+  <rect x="240" y="95" width="40" height="75" fill="#4f6bed"/>
+  <text x="80" y="186" text-anchor="middle">Q1</text>
+  <text x="140" y="186" text-anchor="middle">Q2</text>
+  <text x="200" y="186" text-anchor="middle">Q3</text>
+  <text x="260" y="186" text-anchor="middle">Q4</text>
+  <text x="160" y="14" text-anchor="middle" font-weight="bold">Sales per quarter</text>
+</svg>

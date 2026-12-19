@@ -756,6 +756,18 @@ function hxDelete(s: State, insert: boolean): State {
 	return edit(y, text, Math.min(r.start, hxMax(text)));
 }
 
+// hxKillLine is D: from the start of the selection (the cursor, when it
+// is one character) to the end of the line the selection ends in, so
+// that nothing selected survives. The line break stays, and on it or on
+// an empty line there is nothing to delete: no undo step then. The
+// count is ignored, as in Helix's kill_to_line_end.
+function hxKillLine(s: State): State {
+	const t = s.text, start = hxRange(s).start, end = lineEnd(t, Math.max(s.anchor, s.cursor));
+	if (end <= start) return { ...s, mode: "normal" };
+	const text = t.slice(0, start) + t.slice(end);
+	return { ...edit(yank(s, t.slice(start, end), false), text, Math.min(start, hxMax(text))), mode: "normal" };
+}
+
 // hxPaste: text that ends in a newline goes on lines of its own, as in
 // Helix; what was pasted is selected afterwards.
 function hxPaste(s: State, cmd: Cmd): State {
@@ -796,6 +808,7 @@ const HX_ACTIONS: Record<string, (s: State, cmd: Cmd) => State> = {
 	o: (s) => hxOpen(s, false),
 	O: (s) => hxOpen(s, true),
 	d: (s) => hxDelete(s, false),
+	D: hxKillLine,
 	c: (s) => hxDelete(s, true),
 	y: (s) => ({ ...yank(s, s.text.slice(hxRange(s).start, hxRange(s).end), false), mode: "normal" }),
 	p: hxPaste,

@@ -1,15 +1,22 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../chat/chat_session.dart';
 import '../../chat/composer_controller.dart';
 import '../../chat/messages.dart';
+import '../../chat/outbox.dart';
+import '../../chat/reader.dart';
 import '../../chat/transcript.dart';
+import '../../chat/unread.dart';
+import '../../chat/view.dart';
 import '../../models/bot.dart';
 import '../../models/catalog.dart';
 import '../../net/api.dart';
+import '../../offline/queue.dart';
+import '../../platform/pickers.dart';
 import '../../platform/share_intake.dart';
 import '../../state/providers.dart';
 import '../auth_image.dart';
@@ -18,12 +25,16 @@ import '../format.dart';
 import '../memory_screen.dart';
 import '../model_picker.dart';
 import '../navigation.dart';
+import '../queue_banner.dart';
 import 'attachment_chips.dart';
+import 'branching.dart';
 import 'chat_actions.dart';
 import 'chat_list_drawer.dart';
 import 'command_suggestions.dart';
 import 'composer.dart';
+import 'export_sheet.dart';
 import 'extension_dialogs.dart';
+import 'share_link.dart';
 import 'status_line.dart';
 import 'transcript_list.dart';
 
@@ -39,6 +50,8 @@ class ChatScreen extends ConsumerStatefulWidget {
     this.earlier,
     this.earlierModel = '',
     this.reveal = '',
+    this.compose,
+    this.forkedFrom = '',
   });
   final String botId;
   final String? chatId;
@@ -53,6 +66,14 @@ class ChatScreen extends ConsumerStatefulWidget {
 
   /// The history entry of a search hit: shown once the history is there.
   final String reveal;
+
+  /// A branched message: what the composer starts with, or what is sent
+  /// at once ("Ask again" on an older answer).
+  final Compose? compose;
+
+  /// The chat this one was just branched from, until its own history
+  /// says so.
+  final String forkedFrom;
 
   /// Content shared from another app, put into the composer.
   final SharedContent? shared;
@@ -70,6 +91,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _speech = false;
   bool _listening = false;
   String? _openDialog;
+  late final _marker = ReadMarker(_api, widget.botId);
+  late final PendingQueue _queue = ref.read(queueProvider);
+  StreamSubscription<(String, String)>? _created;
+  bool _wasOpen = false;
+
+  late final Reader _reader = ref.read(readerProvider);
+
+  /// The chat this one was branched from: the id that was asked about,
+  /// and its title (null: it is gone; empty: not known yet).
+  String _branchAsked = '';
+  String? _branchName = '';
 
   @override
   void initState() {
@@ -82,13 +114,96 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     session.start();
     _restoreDraft();
     _fillShared(widget.shared);
+    _fillCompose(widget.compose);
+    _reader; // held from the start: dispose() may not ask for it
+    _queue.addListener(_rebuildOnly);
+    session.onStranded = _stranded;
+    _created = _queue.created.stream.listen(_draftCreated);
+    HardwareKeyboard.instance.addHandler(_escape);
     unawaited(ref.read(speechProvider).available().then((ok) {
       if (mounted) setState(() => _speech = ok);
     }));
     // Back in the foreground: Android may have cut the socket meanwhile.
     ref.listenManual(foregroundProvider, (_, now) {
       if (now) session.reconnectNow();
+      if (now) _sessionChanged();
     });
+    // The server may say only now that it knows read marks.
+    ref.listenManual(level2Provider, (_, _) => _sessionChanged());
+  }
+
+  /// A branched message goes into the composer with its files (they are
+  /// on the server: attached by id), or straight out again.
+  void _fillCompose(Compose? c) {
+    if (c == null) return;
+    if (c.send) return unawaited(session.send(c.text, attachments: c.attachments));
+    composer.text.text = c.text;
+    composer.text.selection = TextSelection.collapsed(offset: c.text.length);
+    c.attachments.forEach(composer.addUploaded);
+  }
+
+  /// Esc on a hardware keyboard silences the reader, before the message
+  /// box sees the key (where it would leave insert mode).
+  bool _escape(KeyEvent event) {
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape || _reader.speaking == null) return false;
+    _reader.stop();
+    return true;
+  }
+
+  /// After every change of the chat: what does not draw. The newest
+  /// answer is marked read while the chat is on screen, a live answer
+  /// is read aloud when that is switched on, and a branched chat asks
+  /// for the name of the chat it came from.
+  void _sessionChanged() {
+    if (!mounted) return;
+    // The stream connected: the server is there, so the queue goes out.
+    if (session.isOpen && !_wasOpen && _queue.waiting > 0) unawaited(ref.read(queueRunnerProvider).tryNow());
+    _wasOpen = session.isOpen;
+    _markRead();
+    _readLive();
+    _askBranch();
+  }
+
+  void _markRead() {
+    final chat = session.chatId;
+    if (chat == null || !session.isOpen || !ref.read(level2Provider) || !ref.read(foregroundProvider)) return;
+    final answers = session.transcript.messages.where((m) => m.role == 'assistant').length;
+    unawaited(_marker.seen(chat, answers).then((told) {
+      // The bot list's count follows.
+      if (told && mounted) unawaited(ref.read(botsProvider.notifier).refresh());
+    }));
+  }
+
+  /// "Read answers aloud": the answer in flight, sentence by sentence.
+  /// The live flag going out says that its last sentence is complete.
+  Object? _liveKey;
+  void _readLive() {
+    if (!ref.read(readSettingsProvider).auto || !(ref.read(ttsAvailableProvider).value ?? false)) return;
+    final items = buildView(session.transcript);
+    final last = items.isEmpty ? null : items.last;
+    final key = answerKey(items.length - 1);
+    if (last is AnswerView && last.live) {
+      _liveKey = key;
+      _reader.feed(key, last.text, done: false);
+    } else if (last is AnswerView && _liveKey == key) {
+      _liveKey = null;
+      _reader.feed(key, last.text, done: true);
+    }
+  }
+
+  String get _forkedFrom => session.forkedFrom.isNotEmpty ? session.forkedFrom : widget.forkedFrom;
+
+  /// The title of the chat this one was branched from; a chat that is
+  /// gone gets a line without a link.
+  void _askBranch() {
+    final from = _forkedFrom;
+    if (from.isEmpty || from == _branchAsked) return;
+    _branchAsked = from;
+    unawaited(_api.chatInfo(widget.botId, from).then<void>((info) {
+      if (mounted) setState(() => _branchName = info.title);
+    }, onError: (Object e) {
+      if (mounted && e is ApiException && e.kind == ApiFailure.notFound) setState(() => _branchName = null);
+    }));
   }
 
   /// Where this chat's unsent text is kept: per chat, and per bot for a
@@ -121,6 +236,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   @override
   void dispose() {
+    HardwareKeyboard.instance.removeHandler(_escape);
+    _queue.removeListener(_rebuildOnly);
+    unawaited(_created?.cancel());
+    // Leaving the chat ends the reading. After this frame: the reader's
+    // listeners are being torn down with it.
+    final reader = _reader;
+    scheduleMicrotask(reader.stop);
     unawaited(_signals?.cancel());
     session.dispose();
     composer.dispose();
@@ -129,6 +251,92 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   void _rebuild() {
     if (mounted) setState(() {});
+    _sessionChanged();
+  }
+
+  void _rebuildOnly() {
+    if (mounted) setState(() {});
+  }
+
+  // ---- The offline queue (lib/offline) -----------------------------------
+
+  /// This chat's messages that wait for the server.
+  List<PendingMessage> get _pending => _queue.forChat(widget.botId, session.chatId ?? '');
+
+  /// The session could not get these out (no server): they wait in the
+  /// queue from now on, under their client_ids: one that was written to
+  /// a connection may have arrived, and the server takes an id only once.
+  void _stranded(List<Outgoing> stranded) {
+    for (final o in stranded) {
+      unawaited(_queue.add(
+        id: o.clientId,
+        bot: widget.botId,
+        chat: session.chatId ?? '',
+        text: o.text,
+        followUp: o.followUp,
+        attachments: o.attachments.map(QueuedFile.uploaded).toList(),
+        model: session.draftModel ?? '',
+        thinking: session.draftThinking ?? '',
+      ));
+    }
+    _queue.setUnreachable(true);
+  }
+
+  /// The queue created the chat this draft's messages were waiting for:
+  /// the screen becomes that chat.
+  void _draftCreated((String, String) created) {
+    final (bot, chat) = created;
+    if (!mounted || bot != widget.botId || session.chatId != null) return;
+    openChat(context, bot, chatId: chat, replace: true);
+  }
+
+  /// Whether a message typed now goes to the queue instead of the
+  /// stream: earlier ones of this chat wait there (the order holds), or
+  /// the chat's connection is down.
+  bool get _offline =>
+      _pending.isNotEmpty ||
+      session.link == LinkState.reconnecting ||
+      (session.chatId == null && _queue.unreachable && !_queue.isEmpty);
+
+  Future<void> _enqueue(String text, bool followUp) async {
+    final files = composer.forQueue();
+    composer.clear();
+    await _queue.add(
+      bot: widget.botId,
+      chat: session.chatId ?? '',
+      text: text,
+      followUp: followUp,
+      attachments: files,
+      model: session.draftModel ?? '',
+      thinking: session.draftThinking ?? '',
+    );
+    _queue.setUnreachable(true);
+  }
+
+  /// The buttons under a waiting message.
+  Future<void> _pendingAction(String action, PendingMessage m) async {
+    switch (action) {
+      case 'retry':
+        await _queue.retry(m.id);
+        await ref.read(queueRunnerProvider).tryNow();
+      case 'delete':
+        await _queue.remove(m.id);
+      case 'edit':
+        // Back into the composer, files and all; then it is no longer queued.
+        for (final f in m.files) {
+          if (f.uploaded != null) {
+            composer.addUploaded(f.uploaded!);
+          } else {
+            try {
+              composer.add(PickedFile(f.name, await _queue.files.read(f.path), f.mime));
+            } on Exception {
+              _snack('${f.name} is no longer on the phone.');
+            }
+          }
+        }
+        composer.restore(m.text);
+        await _queue.remove(m.id);
+    }
   }
 
   Bot get _bot => botById(ref.read(botsProvider).value, widget.botId) ?? Bot(id: widget.botId, name: 'Assistant');
@@ -187,8 +395,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }
     final text = command.isEmpty ? typed : '$command $typed'.trim();
     if (text.isEmpty && composer.attachments.isEmpty) return;
+    _reader.stop(); // the reader gives way to the next question
+    if (_offline) return _enqueue(text, followUp);
     final attachments = await composer.uploads();
     if (!mounted) return;
+    // No server for the upload: the message waits, with its files.
+    if (attachments == null && composer.stranded) return _enqueue(text, followUp);
     if (attachments == null) return _snack('An attachment did not upload. Retry or remove it.');
     composer.clear();
     await session.send(text, attachments: attachments, followUp: followUp);
@@ -196,6 +408,42 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   void _resend(Msg m) => unawaited(session.send(m.shownText, attachments: m.attachments));
+
+  void _stop() {
+    _reader.stop();
+    session.abort();
+  }
+
+  /// Branching needs a chat on a server that can (level 2).
+  bool get _canBranch => session.chatId != null && ref.read(level2Provider);
+
+  /// The last message of the user, for the Up arrow in the empty box.
+  Msg? get _lastUser => session.transcript.messages.where((m) => m.role == 'user').lastOrNull;
+
+  MessageHandlers get _handlers => MessageHandlers(
+        onRetry: _resend,
+        subject: session.transcript.name,
+        onEdit: _canBranch ? (m) => unawaited(branchAt(context, ref, session, m)) : null,
+        onAskAgain: _canBranch ? (m) => unawaited(branchAt(context, ref, session, m, send: true)) : null,
+        onShareLink: session.chatId != null && ref.read(sharesProvider) ? _shareAnswer : null,
+      );
+
+  String get _shareTitle => session.transcript.name.isNotEmpty ? session.transcript.name : _bot.name;
+
+  /// "Share as link…" on an answer: it and its question.
+  void _shareAnswer(Msg question) => unawaited(showShareLinkSheet(
+        context,
+        bot: widget.botId,
+        chat: session.chatId!,
+        title: _shareTitle,
+        entries: () async {
+          final found = await locateEntries(_api, session, question);
+          return found == null || found.answer.isEmpty ? null : [found.question, ...found.answer];
+        },
+      ));
+
+  void _shareChat() =>
+      unawaited(showShareLinkSheet(context, bot: widget.botId, chat: session.chatId!, title: _shareTitle));
 
   void _newChat() => openChat(context, widget.botId, replace: true);
 
@@ -227,11 +475,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// Opens another chat of the bot; [entry] is a search hit's message,
   /// which the chat scrolls to (in this chat too).
-  void _openOther(String chatId, {String entry = ''}) {
+  void _openOther(String chatId, {String entry = '', bool drawer = true}) {
     if (chatId != session.chatId) {
       return openChat(context, widget.botId, chatId: chatId, replace: true, reveal: entry);
     }
-    Navigator.of(context).pop(); // the drawer
+    if (drawer) Navigator.of(context).pop();
     // A new value even for the same hit again, so the list asks again.
     if (entry.isNotEmpty) setState(() => _reveal = _reveal == entry ? '$entry ' : entry);
   }
@@ -336,37 +584,51 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           onNew: _newChat),
       body: Column(children: [
         LinkBanner(session),
-        Expanded(
-          child: TranscriptList(
-            session: session,
-            onAction: (a) => showMessageActions(context, ref, a, onRetry: _resend),
-            onResend: _resend,
-            empty: DraftHint(botName: bot.name, onCamera: _camera, onStarter: _starter),
-            earlier: widget.earlier,
-            earlierModel: widget.earlierModel,
-            models: models,
-            reveal: _reveal.trim(),
-            revealNonce: _reveal,
-            onMemory: (file) => openMemory(context, bot, open: file),
-          ),
-        ),
-        StatusLine(session: session, botName: bot.name, onStop: session.abort),
+        const QueueBanner(),
+        Expanded(child: _transcript(bot, models)),
+        StatusLine(session: session, botName: bot.name, onStop: _stop),
         VisionWarning(composer: composer, models: models, modelId: _modelId, onSwitch: _setModel),
         CommandSuggestions(botId: widget.botId, text: composer.text.text, onPick: _pickCommand),
         AttachmentChips(controller: composer, onEstimateCalories: () => _send(command: '/nutrition')),
-        Composer(
-          controller: composer,
-          onSend: _send,
-          onSendLater: () => _send(followUp: true),
-          onAttach: _attach,
-          onCamera: _camera,
-          onMic: _speech ? _mic : null,
-          listening: _listening,
-          keySet: ref.watch(editorKeysProvider),
-        ),
+        _composer(),
       ]),
     );
   }
+
+  /// The conversation, with this chat's waiting messages at its end.
+  Widget _transcript(Bot bot, List<ModelInfo> models) => TranscriptList(
+      session: session,
+      onAction: (a) => showMessageActions(context, ref, a, _handlers),
+      header: _forkedFrom.isEmpty || _branchName == ''
+          ? null
+          : BranchedLine(
+              name: _branchName ?? '',
+              onOpen: _branchName == null ? null : () => _openOther(_forkedFrom, drawer: false)),
+      onResend: _resend,
+      empty: DraftHint(botName: bot.name, onCamera: _camera, onStarter: _starter),
+      earlier: widget.earlier,
+      earlierModel: widget.earlierModel,
+      models: models,
+      reveal: _reveal.trim(),
+      revealNonce: _reveal,
+      onMemory: (file) => openMemory(context, bot, open: file),
+      pending: _pending,
+      onPending: (action, m) => unawaited(_pendingAction(action, m)),
+    );
+
+  Widget _composer() => Composer(
+      controller: composer,
+      onSend: _send,
+      onSendLater: () => _send(followUp: true),
+      onAttach: _attach,
+      onCamera: _camera,
+      onMic: _speech ? _mic : null,
+      listening: _listening,
+      keySet: ref.watch(editorKeysProvider),
+      onEditLast: ref.watch(level2Provider) && session.chatId != null && _lastUser != null
+          ? () => unawaited(branchAt(context, ref, session, _lastUser!))
+          : null,
+    );
 
   /// A starter chip: its text goes into the composer, and the one about
   /// a meal opens the camera too.
@@ -411,11 +673,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             'memory' => openMemory(context, bot),
             'clear' => unawaited(_clear()),
             'thinking' => unawaited(_pickThinking()),
+            'export' => unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!)),
+            'share' => _shareChat(),
             _ => openBotEditor(context, bot: bot),
           },
           itemBuilder: (_) => [
             PopupMenuItem(value: 'clear', enabled: session.chatId != null, child: const Text('Clear conversation')),
             const PopupMenuItem(value: 'thinking', child: Text('Thinking level')),
+            if (session.chatId != null && ref.read(level2Provider))
+              const PopupMenuItem(value: 'export', child: Text('Export as Markdown')),
+            if (session.chatId != null && ref.read(sharesProvider))
+              const PopupMenuItem(value: 'share', child: Text('Share chat as link…')),
             const PopupMenuItem(value: 'memory', child: Text('Memory')),
             const PopupMenuItem(value: 'edit', child: Text('Edit bot')),
           ],

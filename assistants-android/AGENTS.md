@@ -4,8 +4,18 @@ Flutter client for the assistants server in the repository root; same
 stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
 
 - `../docs/API.md` is the contract. Change the app and the server
-  together, and keep the doc in step. The app speaks API level 1
-  (`appApiLevel` in `lib/net/endpoint.dart`).
+  together, and keep the doc in step. The app speaks API level 2
+  (`appApiLevel` in `lib/net/endpoint.dart`); what a level 1 server
+  lacks is hidden behind `level2Provider` and `info.shares`.
+- An answer's SVG is untrusted: it goes through `inspectSvg` and
+  `cleanSvg` (`lib/chat/svg.dart`) before `flutter_svg` sees it, and
+  only as a string (never a network or file loader).
+- The offline queue (`lib/offline/`) must never send a message twice:
+  one `client_id` per message for every attempt, and a message leaves
+  the queue only on its `ack`. The server takes an id once (it remembers
+  them for 14 days, across restarts), so a resend needs no look into the
+  chat's history; do not add one. Keep `lib/offline/` free of widgets:
+  the WorkManager isolate runs it.
 - The server's password goes in `X-Assistants-Token` (the header keeps
   its old name; users only ever see "password"), never in `Authorization`: that
   header belongs to a reverse proxy's basic auth. No `Origin` is sent; the

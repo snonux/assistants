@@ -80,6 +80,9 @@ type Item struct {
 	// from the history has neither (the session file keeps no times).
 	Started time.Time
 	Took    time.Duration
+	// Images are the pictures the call made (the result's
+	// details.images): files in the agent's home, for /open and /save.
+	Images []ToolImage
 }
 
 // Transcript reduces history entries and stream events to Items.
@@ -121,6 +124,9 @@ type message struct {
 	Command      string          `json:"command"` // bashExecution
 	Output       string          `json:"output"`
 	ExitCode     *int            `json:"exitCode"`
+	// raw is the message as it came: a tool result's details are read
+	// from it (pictures.go).
+	raw json.RawMessage
 }
 
 // block is one element of an assistant message's content array.
@@ -138,6 +144,7 @@ type block struct {
 func parseMessage(raw json.RawMessage) message {
 	var m message
 	_ = json.Unmarshal(raw, &m)
+	m.raw = raw
 	m.ErrorMessage = client.Printable(m.ErrorMessage)
 	m.Provider, m.Model = client.Printable(m.Provider), client.Printable(m.Model)
 	m.ToolName = client.Printable(m.ToolName)
@@ -233,7 +240,7 @@ func (t *Transcript) loadMessage(id string, m message) {
 	case "assistant":
 		t.finishAssistant(-1, id, m)
 	case "toolResult":
-		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError)
+		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError, toolImages(m.raw))
 	case "bashExecution":
 		it := t.ensureTool(id, "bash", mustJSON(map[string]string{"command": m.Command}))
 		it.Output, it.Finished = m.Output, true
@@ -299,12 +306,15 @@ func (t *Transcript) ensureTool(id, name string, args json.RawMessage) *Item {
 }
 
 // endTool pairs a result with its call by id.
-func (t *Transcript) endTool(id, name string, args json.RawMessage, output string, isErr bool) {
+func (t *Transcript) endTool(id, name string, args json.RawMessage, output string, isErr bool, images []ToolImage) {
 	it := t.ensureTool(id, name, args)
 	if !it.Started.IsZero() && it.Took == 0 {
 		it.Took = max(t.now().Sub(it.Started), time.Nanosecond)
 	}
 	it.Output, it.IsError, it.Finished = output, isErr, true
+	if len(images) > 0 {
+		it.Images = images
+	}
 }
 
 // notice appends a client-side line, or replaces the one with the same
@@ -318,6 +328,21 @@ func (t *Transcript) notice(key, text string) {
 		}
 	}
 	t.Items = append(t.Items, Item{Kind: KindNotice, Key: key, Text: text, Done: true})
+}
+
+// NoticeFirst puts a line of the client's own at the top of the
+// transcript ("Branched from …"), or replaces the one with that key.
+func (t *Transcript) NoticeFirst(key, text string) {
+	for i := range t.Items {
+		if t.Items[i].Kind == KindNotice && t.Items[i].Key == key {
+			t.Items[i].Text = client.Printable(text)
+			return
+		}
+	}
+	t.Items = append([]Item{{Kind: KindNotice, Key: key, Text: client.Printable(text), Done: true}}, t.Items...)
+	if t.cur >= 0 {
+		t.cur++ // the streamed item moved down by one
+	}
 }
 
 // Notice adds a line of the client's own to the transcript.
@@ -357,7 +382,7 @@ func (t *Transcript) Apply(ev Event) Result {
 			t.ensureTool(ev.ToolCallID, ev.ToolName, ev.Args).Output = out
 		}
 	case "tool_execution_end":
-		t.endTool(ev.ToolCallID, ev.ToolName, ev.Args, resultText(ev.Result), ev.IsError)
+		t.endTool(ev.ToolCallID, ev.ToolName, ev.Args, resultText(ev.Result), ev.IsError, toolImages(ev.Result))
 	case "compaction_end":
 		// (While it runs, and while the provider is retried, the status
 		// line says so: those are states, not parts of the conversation.)
@@ -460,7 +485,7 @@ func (t *Transcript) messageEnd(m message) {
 	case "user":
 		t.userEnd(m)
 	case "toolResult":
-		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError)
+		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError, toolImages(m.raw))
 	}
 }
 

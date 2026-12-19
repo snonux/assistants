@@ -5,9 +5,11 @@ contact list, chats that stream in as the bot writes, photos and files as
 attachments, sharing from other apps, and dictation. Flutter, with
 Riverpod for state, like [webterm-android](https://github.com/snonux/webterm).
 
-It speaks the API in [`docs/API.md`](../docs/API.md), level 1, and nothing
+It speaks the API in [`docs/API.md`](../docs/API.md), level 2, and nothing
 else: REST for bots, chats, memory, models and uploads, and one websocket
-per open chat.
+per open chat. On a level 1 server what that server does not have
+(branching, unread marks, export, share links, pictures made by tools) is
+hidden.
 
 ## What it does
 
@@ -19,8 +21,12 @@ per open chat.
   daily caps is shown under the title and turns amber at 80 %.
 - **Streaming chats.** The answer is Markdown, rendered as it arrives
   (code blocks scroll sideways and have a copy button, tables scroll,
-  links open in the browser, raw HTML is never rendered). Under a pending
-  answer a status line says what happens ("Waking up…", "Reading the
+  links open in the browser, raw HTML is never rendered). The chat
+  follows a growing answer while it is at its bottom; scrolled up, the
+  text on the screen stays where it is while the answer grows below, and
+  an arrow (marked when something arrived meanwhile) leads back to the
+  newest message and to following. Sending a message does so too. Under
+  a pending answer a status line says what happens ("Waking up…", "Reading the
   conversation, about 24 s…", "Thinking…", "Searching the web…", "The
   provider is busy. Retry 1 of 3 in 4 s…"), with the elapsed time after
   3 s, and Stop. Tool calls fold into one line per answer ("Searched the
@@ -90,10 +96,98 @@ per open chat.
   in its home, read-only; a file is shown or saved.
 - **Skills and prompts** (the book button on the home screen): read,
   change, add and delete the skills and the slash-command prompts.
+- **Pictures in answers.** An SVG in an `svg` code block is drawn as a
+  picture (on white, so a drawing made for a light page is readable in
+  the dark theme); a tap shows it full screen. Under it: "Show source",
+  "Save SVG", "Save PNG" and "Share PNG" (the longer side 1024 px, at
+  most 2048). The drawing is never run: scripts, event handlers and
+  everything it would fetch (`href`, `url(…)`, `@import` that is not a
+  `#fragment` or an embedded `data:image/`) are removed first, and the
+  renderer fetches nothing by itself. A drawing with a `DOCTYPE` or
+  `ENTITY`, over 512 KB, with more than 5000 elements or 200 `<use>`, or
+  one the renderer cannot read, stays a code block with the reason. One
+  that uses `<foreignObject>`, `<filter>` or `<style>` gets the note "May
+  not look exactly as intended". Pictures a tool made (`details.images`)
+  are shown under the tool line.
+- **Read aloud.** A speaker button under every answer reads it with the
+  phone's text-to-speech engine, and stops it; "Read answers aloud" in
+  the settings reads each answer as it is written, sentence by sentence,
+  with a voice ("Automatic" picks one for the answer's language) and a
+  speech rate. Code blocks become "code block", tables "table", links
+  their text (`lib/chat/speech_text.dart`, checked against
+  `../testdata/speech_cases.json`, the cases of all three clients).
+  Reading stops when you send, tap Stop, leave the chat, press Esc, or
+  another app takes the audio. Phones without an engine (common without
+  Google's apps; F-Droid has several) get no speaker button.
+- **Edit and branch.** "Edit" on one of your messages (or Up in the empty
+  message box, for the last one) opens a new chat with the history before
+  that message and the message in the composer; "Ask again" on an older
+  answer does the same and sends at once. The old chat stays as it was;
+  the new one says "Branched from …" on top.
+- **Share and export.** "Share" on any message hands its text to
+  Android's share sheet, "Share picture" its picture. "Share as link…"
+  (an answer with its question) and "Share chat as link…" make a public,
+  read-only page on the server, with a title, an expiry (never, 1, 7 or
+  30 days) and optionally the photos; the link goes to the share sheet.
+  "Anyone with this link can read it." Settings → "Shared links" lists,
+  reopens and revokes them. "Export as Markdown" in the chat's menu
+  shares or saves the chat, with tool details if wanted.
+- **Unread.** Chats with an answer you have not seen are bold with a dot,
+  bots show how many. An answer counts as seen when it settles while its
+  chat is open in front. The app does no background work for this.
+- **Offline.** A message sent while the server cannot be reached waits on
+  the phone and is sent later; see [Offline](#offline).
 - Light and dark follow the system. Icon buttons have TalkBack labels.
 
-The app keeps no background service and shows no notifications: chats
-live on the server, so the app can let Android close its socket.
+The app shows no notifications and keeps no background service. Its only
+background work is the retry of messages that could not be sent, and only
+while there are such messages.
+
+## Offline
+
+When the server cannot be reached (no network, DNS or TLS failure, a
+timeout, a gateway's 502, 503 or 504), Send still works: the message is
+kept on the phone, with its command (`/nutrition …`), its "after this
+answer" mark and its files (copied into the app's private storage and
+uploaded when the message goes). A first message into a new chat waits
+too; the chat is created when it is sent. A refusal by the server itself
+(a wrong password, any other 4xx) is not "offline" and is shown as an
+error, as before.
+
+- The message's bubble reads **Waiting for the server**, with "Try
+  again", "Edit" (back into the message box) and "Delete". While
+  anything waits, a banner in the chat and on the bot list says "Server
+  not reachable · 2 messages waiting", with "Try all again" and, in its
+  menu, "Delete all". Bots and chats with waiting messages carry a
+  small clock.
+- Messages of one chat go out in the order they were written. One that
+  the server refuses for good stays, marked **Could not be sent: …**
+  with the server's reason, and holds back only the later messages of its
+  own chat.
+- **When they are sent.** With the app open: when it starts or returns
+  to the front, when the phone gets a network, when a chat reconnects,
+  and otherwise after 5 s, 15 s, 60 s, then every 5 min. With the app
+  closed: by a periodic WorkManager job that needs a network, exists
+  only while something waits, sends each chat's messages until the
+  server has acknowledged them (it does not wait for the answers) and
+  shows no notification; the answers are there, marked unread, when the
+  app is opened. Settings → "Retry queued messages in the background":
+  Off, every 15 min, hourly (the default), every 6 hours. Android may
+  delay background work to save battery.
+- **Never twice.** Every attempt carries the message's `client_id`, and
+  the server remembers the ids it took for 14 days, also across its own
+  restarts: a repeat is acknowledged without running it. So a message
+  that went out without an acknowledgement coming back is simply sent
+  again. (A server older than API level 2 remembers ids in memory only;
+  there a message can run twice if the server restarts between taking
+  it and the acknowledgement reaching the phone.)
+- **What you can read offline.** The bot list of the last successful
+  load is shown when the app starts without a connection, and a chat
+  that is open stays on screen as it is. Chats are not stored on the
+  phone: opening another chat, the chat list or the search needs the
+  server.
+- The queue is in the app's preferences, its files under the app's
+  private directory; "Sign out" deletes both.
 
 ## Editor keys
 
@@ -162,10 +256,11 @@ unsent texts. A refused password is reported in the server's own words.
 | `lib/net/` | Endpoint and auth headers, the HTTP/websocket transport, the REST client, the three-step server check. |
 | `lib/chat/` | The chat engine: pi messages, the events reducer (`transcript.dart`, used for history and live events alike), the view grouping and tool labels, the outbox, the stream session with reconnect and heartbeat (`chat_session.dart`), the composer's uploads. |
 | `lib/models/` | The API's JSON as Dart types, read leniently. |
-| `lib/platform/` | File, gallery and camera pickers, image downscaling, the share sheet and speech channel. |
+| `lib/offline/` | The offline queue (`queue.dart`), what sends it (`sender.dart`), the retries with the app open (`runner.dart`) and closed (`background.dart`). No widgets. |
+| `lib/platform/` | File, gallery and camera pickers, image downscaling, the share sheet, speech and text-to-speech channels, the network listener. |
 | `lib/state/`, `lib/storage/` | Riverpod providers; preferences and the keystore. |
 | `lib/ui/` | Setup, home, chat (`lib/ui/chat/`), bot editor, memory, the library, the file browser and viewer, share sheet. |
-| `android/.../MainActivity.kt` | The one platform channel: shares in and out, and whether a speech recogniser exists. |
+| `android/.../MainActivity.kt` | The app's platform channels: shares in and out (text, and files through its own `FileProvider`), whether a speech recogniser and a text-to-speech engine exist, audio focus while reading, and "the phone has a network again". |
 | `test/` | Unit tests (reducer, protocol, session) and widget tests on a scripted fake server (`test/fakes.dart`, `test/harness.dart`). |
 | `test_e2e/` | The client code over real sockets against a running server. |
 | `tool/make_icon.py` | Draws the launcher icons from `../assets/logo.svg`. |
@@ -208,6 +303,14 @@ cd android && ./gradlew -q app:dependencies --configuration releaseRuntimeClassp
 
 which must print nothing. `image_picker` declares a disabled Play services
 hint in its manifest; `AndroidManifest.xml` removes it.
+
+Besides the pickers and storage plugins: `flutter_svg` (MIT, pure Dart)
+draws SVG answers; `flutter_tts` (MIT) talks to the phone's own
+text-to-speech engine through `android.speech.tts`; `workmanager` (MIT)
+wraps `androidx.work` (Apache-2.0, part of AndroidX) for the background
+retry of the offline queue; `path_provider` (BSD-3) finds the app's
+private directory. Sharing and the network listener need no plugin: they
+are a few lines in `MainActivity.kt`.
 
 ## Release
 

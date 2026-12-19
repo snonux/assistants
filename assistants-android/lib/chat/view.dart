@@ -11,7 +11,7 @@ import 'transcript.dart';
 enum ToolState { running, done, failed }
 
 class ToolRow {
-  const ToolRow(this.label, this.state, {this.output = '', this.seconds});
+  const ToolRow(this.label, this.state, {this.output = '', this.seconds, this.images = const []});
   final ToolLabel label;
   final ToolState state;
 
@@ -20,6 +20,9 @@ class ToolRow {
 
   /// How long it took, for a call this client watched; null otherwise.
   final int? seconds;
+
+  /// The pictures the tool made (`details.images` of its result).
+  final List<ToolImage> images;
 }
 
 sealed class ViewItem {
@@ -44,6 +47,7 @@ class AnswerView extends ViewItem {
     this.error = '',
     this.stopped = false,
     this.live = false,
+    this.images = const [],
   });
 
   /// Markdown of all the turn's assistant texts.
@@ -80,6 +84,9 @@ class AnswerView extends ViewItem {
 
   /// Still streaming.
   final bool live;
+
+  /// The pictures its tools made, in order.
+  final List<ToolImage> images;
 }
 
 /// A line between messages: a summary of compacted history, an
@@ -129,6 +136,7 @@ AnswerView _answer(List<Msg> msgs, Transcript t, {required bool live}) {
     final took = run?.started != null && run?.ended != null ? run!.ended!.difference(run.started!).inMilliseconds : null;
     rows.add(ToolRow(toolLabel(b.toolName, b.args), _state(b.toolCallId, results, t),
         output: results[b.toolCallId]?.resultText ?? '',
+        images: results[b.toolCallId]?.images ?? const [],
         // At least a second, as the web UI rounds it.
         seconds: took == null ? null : (took / 1000).round().clamp(1, 1 << 31)));
   }
@@ -149,6 +157,7 @@ AnswerView _answer(List<Msg> msgs, Transcript t, {required bool live}) {
     error: last?.stopReason == 'error' ? (last!.errorMessage.isEmpty ? 'The model failed' : last.errorMessage) : '',
     stopped: last?.stopReason == 'aborted',
     live: live,
+    images: [for (final r in rows) ...r.images],
   );
 }
 

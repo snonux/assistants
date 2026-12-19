@@ -317,3 +317,79 @@ dialog.choose .options button { display: grid; gap: .15rem; text-align: left; pa
 @media (prefers-reduced-motion: reduce) {
 	.cursor::after, .answering::after, .spinner, .flash { animation: none; }
 }
+
+/* SVG pictures in answers (svg.ts): the document is shown as an image.
+   The ground is a light checker in both themes: most drawings assume
+   white paper, and dark lines on a dark panel would be lost. */
+.svg-figure, .svg-refused { margin: 0 0 .75rem; }
+.svg-canvas { display: flex; justify-content: center; border: 1px solid var(--line); border-radius: 10px; padding: .5rem; overflow: hidden;
+	background: repeating-conic-gradient(#eceef4 0 25%, #ffffff 0 50%) 0 0 / 18px 18px; }
+.svg-img { display: block; max-width: 100%; max-height: 70vh; min-width: min(8rem, 100%); }
+.svg-actions { display: flex; flex-wrap: wrap; gap: .3rem 1rem; margin: .35rem 0 0; font-size: .82rem; }
+.svg-figure > .code { margin: .5rem 0 0; }
+.svg-reason { margin-bottom: .3rem; }
+
+/* pictures a tool made in the bot's home, under its group of calls */
+.tool-images { display: flex; flex-wrap: wrap; gap: .5rem; margin: 0 0 .6rem; }
+.home-image { display: inline-flex; align-items: flex-start; gap: .2rem; max-width: 100%; }
+.home-image img { display: block; min-width: 0; max-width: min(100%, 420px); max-height: 420px; border-radius: 10px; border: 1px solid var(--line); }
+.home-image-download { min-width: 2.2rem; min-height: 2.2rem; padding: .3rem; }
+
+/* message actions that are words, and the speaker while it reads */
+.msg-foot button.link { font-size: .78rem; opacity: 0; }
+.msg:hover .msg-foot button.link, .msg-foot button.link:focus-visible { opacity: 1; }
+@media (hover: none) { .msg-foot button.link { opacity: 1; } }
+.msg-foot .read-aloud.on { opacity: 1; color: var(--accent); background: var(--panel-2); }
+
+/* a chat that was branched from another says so, quietly, under the head */
+.branch-line { text-align: center; font-size: .8rem; color: var(--muted); padding: .3rem 1rem 0; }
+
+/* unread answers: the row's name in bold and a dot under its time */
+.bot-row.unread .name, .chat-row.unread .name { font-weight: 700; }
+.row-time { display: flex; flex-direction: column; align-items: flex-end; gap: .3rem; }
+.unread-dot { width: .6rem; height: .6rem; border-radius: 50%; background: var(--accent); }
+
+/* the chat's menu (dom.ts menuButton) */
+.menu-wrap { position: relative; display: inline-flex; }
+.menu { position: absolute; right: 0; top: 100%; z-index: 20; min-width: 15rem; display: grid; padding: .25rem; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: var(--shadow); }
+.menu button { border: 0; background: none; text-align: left; border-radius: 8px; padding: .5rem .7rem; white-space: nowrap; }
+.menu button:hover, .menu button:focus-visible { background: var(--panel-2); }
+
+/* reading aloud and sharing: the sidebar's row, the dialogs, the page */
+.speak-row input { width: auto; margin: 0; }
+dialog input[type=range] { width: 100%; }
+.share-dialog label.row { margin-bottom: .6rem; }
+.share-dialog input[type=checkbox] { width: auto; }
+.share-card { display: grid; gap: .3rem; }
+.share-card-link { overflow-wrap: anywhere; }
+
+/* Print, which is also "save as PDF": the conversation alone, on white
+   paper, as wide as the page. Details stay folded (also those that are
+   open on screen: their content is hidden here), code wraps instead of
+   scrolling, pictures are kept whole. */
+@media print {
+	:root:not(#_) {
+		color-scheme: light;
+		--bg: #ffffff; --panel: #ffffff; --panel-2: #eef0f6; --line: #cfd3df; --text: #000000; --muted: #4a5060;
+		--user: #eef0f6; --code: #f4f5f9; --bad: #b3261e; --bad-bg: #fde8e6; --good: #1f7a3d; --warn: #a15c00; --warn-bg: #fff3d6;
+	}
+	html, body { height: auto; }
+	body { background: #fff; }
+	.sidebar, .chat-head, .composer, .status-line, .banner, .branch-line, .new-pill, .stub, .drop-overlay, #toasts, dialog,
+	.msg-foot button, .md .code .copy, .svg-actions, .home-image-download, .login { display: none !important; }
+	#app { display: block; height: auto; }
+	.main, .main > *, .messages-wrap { display: block !important; height: auto; min-height: 0; overflow: visible; }
+	.messages { display: block; overflow: visible; padding: 0; }
+	.msg { margin-bottom: 1rem; }
+	.msg.user .bubble { max-width: 85%; border: 1px solid var(--line); }
+	details.tools > :not(summary), details.thinking > :not(summary), .tool-row details > :not(summary) { display: none !important; }
+	details[open].tools > summary::after, details[open].thinking > summary::after { content: "▸"; }
+	.md pre { overflow: visible; }
+	.md pre, .md pre code { white-space: pre-wrap; overflow-wrap: anywhere; }
+	.md .table-wrap { overflow: visible; }
+	.svg-figure > .code { display: none !important; }
+	.svg-canvas, .svg-img, .attachments img, .home-image, .md table tr { break-inside: avoid; }
+	.svg-img { max-height: 90vh; }
+	.cursor::after { display: none; }
+	a { color: inherit; }
+}

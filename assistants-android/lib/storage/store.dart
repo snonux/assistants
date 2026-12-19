@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../chat/reader.dart';
 import '../editing/modal.dart';
 import '../net/endpoint.dart';
 
@@ -74,6 +75,18 @@ class SettingsStore {
   final SharedPreferences _prefs;
   final SecretStore _secrets;
 
+  /// The preferences themselves: the offline queue keeps its list there.
+  SharedPreferences get prefs => _prefs;
+
+  /// "Retry queued messages in the background" (the setting's name).
+  String? backgroundRetry() => _prefs.getString('queue_background');
+  Future<void> setBackgroundRetry(String name) => _prefs.setString('queue_background', name);
+
+  /// The bot list as the server last sent it, so that the home screen
+  /// has something to show when the app starts without a connection.
+  String botsCache() => _prefs.getString('bots_cache') ?? '';
+  Future<void> setBotsCache(String json) => _prefs.setString('bots_cache', json);
+
   /// The saved server, or null before the first setup. A keystore that
   /// cannot be read leaves the secrets empty: setup then asks again.
   Future<ServerSettings?> load() async {
@@ -112,6 +125,20 @@ class SettingsStore {
 
   Future<void> setEditorKeys(EditorKeys keys) => _prefs.setString(_editorKeysKey, keys.name);
 
+  /// "Read answers aloud", the voice and the speech rate: this device's
+  /// (its engine and its voices), so they are not kept on the server.
+  ReadSettings readSettings() => ReadSettings(
+        auto: _prefs.getBool('read_aloud') ?? false,
+        voice: _prefs.getString('read_voice') ?? '',
+        rate: _prefs.getDouble('read_rate') ?? 1,
+      );
+
+  Future<void> setReadSettings(ReadSettings s) async {
+    await _prefs.setBool('read_aloud', s.auto);
+    await _prefs.setString('read_voice', s.voice);
+    await _prefs.setDouble('read_rate', s.rate);
+  }
+
   /// The unsent text of a chat ([key]: "draft:" and the chat's id, or
   /// "draft:new:" and the bot's id), kept across restarts.
   String draft(String key) => _prefs.getString(key) ?? '';
@@ -130,6 +157,7 @@ class SettingsStore {
     await _secrets.write(_tokenKey, '');
     await _secrets.write(_passwordKey, '');
     await _prefs.remove(_serverKey);
+    await _prefs.remove('bots_cache');
     // Unsent texts belong to that server's chats.
     for (final key in _prefs.getKeys().where((k) => k.startsWith('draft:')).toList()) {
       await _prefs.remove(key);

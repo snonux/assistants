@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'app.dart';
+import 'offline/background.dart';
+import 'platform/network_watch.dart';
 import 'state/providers.dart';
 import 'storage/store.dart';
 
@@ -17,6 +19,12 @@ Future<void> main() async {
     overrides: [
       storeProvider.overrideWithValue(store),
       initialServerProvider.overrideWithValue(server),
+      // The offline queue: its files in the app's storage, its retries
+      // in the background through WorkManager.
+      queueFilesProvider.overrideWithValue(await diskQueueFiles()),
+      backgroundJobsProvider.overrideWithValue(WorkmanagerJobs()),
+      queueLockProvider.overrideWithValue(queueLock),
+      networkWatchProvider.overrideWithValue(AndroidNetworkWatch()),
     ],
     child: const AssistantsApp(),
   ));

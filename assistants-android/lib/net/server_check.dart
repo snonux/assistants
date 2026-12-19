@@ -66,5 +66,5 @@ String levelMessage(ServerInfo info) {
         'everything here works, update the app for the rest.';
   }
   return '$who. The server is older (API level ${info.api}, this app speaks $appApiLevel): '
-      'update the server, or some features will fail.';
+      'what it does not have yet is hidden in the app; update the server for the rest.';
 }

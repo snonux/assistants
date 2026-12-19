@@ -105,3 +105,19 @@ func (c *Client) Data(ctx context.Context, command string) (json.RawMessage, err
 	}
 	return resp.Data, nil
 }
+
+// Fork makes a new session that holds the history before the given
+// user message, and switches this pi to it: from then on the process
+// is the new session's, not the old one's. cancelled means an
+// extension refused.
+func (c *Client) Fork(ctx context.Context, entryID string) (cancelled bool, err error) {
+	resp, err := c.Call(ctx, map[string]any{"type": "fork", "entryId": entryID})
+	if err != nil {
+		return false, err
+	}
+	var data struct {
+		Cancelled bool `json:"cancelled"`
+	}
+	_ = json.Unmarshal(resp.Data, &data)
+	return data.Cancelled, nil
+}

@@ -20,6 +20,7 @@ class Composer extends StatelessWidget {
     this.onMic,
     this.listening = false,
     this.keySet = EditorKeys.standard,
+    this.onEditLast,
   });
 
   final ComposerController controller;
@@ -35,6 +36,10 @@ class Composer extends StatelessWidget {
   /// Null hides the mic (no recogniser on this phone).
   final VoidCallback? onMic;
   final bool listening;
+
+  /// The hardware Up arrow in the empty box: edit the last message
+  /// (null: there is none, or the server cannot branch).
+  final VoidCallback? onEditLast;
 
   /// Vi or Helix keys with a hardware keyboard ("Editor keys").
   final EditorKeys keySet;
@@ -55,6 +60,7 @@ class Composer extends StatelessWidget {
                 controller: controller.text,
                 keySet: keySet,
                 enterSends: true,
+                onUpWhenEmpty: onEditLast,
                 onSend: ({bool followUp = false}) {
                   if (!controller.isEmpty) followUp ? onSendLater() : onSend();
                 },

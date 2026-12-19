@@ -1,10 +1,14 @@
 /// The whole app on a [FakeServer], for widget tests.
 library;
 
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:assistants/app.dart';
 import 'package:assistants/platform/speech.dart';
 import 'package:assistants/state/providers.dart';
 import 'package:assistants/storage/store.dart';
+import 'package:assistants/ui/chat/svg_block.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +19,9 @@ import 'fakes.dart';
 const testServer = ServerSettings(url: 'https://bots.example.org/', token: 'tok');
 
 class App {
-  App(this.fake, this.container, this.picker, this.secrets, this.saver);
+  App(this.fake, this.container, this.picker, this.secrets, this.saver, this.tts, this.share);
+  final FakeTts tts;
+  final FakeShare share;
   final FakeSaver saver;
   final FakeServer fake;
   final ProviderContainer container;
@@ -26,7 +32,7 @@ class App {
 /// Starts the app; [configured] false starts on the setup screen.
 /// [prefs] is what the phone has stored (a second start of the app).
 Future<App> pumpApp(WidgetTester tester,
-    {FakeServer? fake, bool configured = true, Map<String, Object> prefs = const {}}) async {
+    {FakeServer? fake, bool configured = true, Map<String, Object> prefs = const {}, FakeTts? tts}) async {
   // A phone's portrait screen, not the test's default landscape window.
   tester.view.physicalSize = const Size(1080, 2400);
   tester.view.devicePixelRatio = 2.625;
@@ -37,6 +43,10 @@ Future<App> pumpApp(WidgetTester tester,
   final server = fake ?? FakeServer();
   final picker = FakePicker();
   final saver = FakeSaver();
+  // No engine unless the test brings one: most tests are about a phone
+  // as it is without Google's apps.
+  final voice = tts ?? FakeTts(engine: false);
+  final share = FakeShare();
   final container = ProviderContainer(
     retry: (_, _) => null,
     overrides: [
@@ -47,13 +57,16 @@ Future<App> pumpApp(WidgetTester tester,
       saverProvider.overrideWithValue(saver),
       prepareProvider.overrideWithValue((f) async => f),
       speechProvider.overrideWithValue(const NoSpeech()),
-      shareProvider.overrideWithValue(FakeShare()),
+      shareProvider.overrideWithValue(share),
+      ttsProvider.overrideWithValue(voice),
+      // No rasteriser under the fake clock: a PNG is its SVG's text.
+      svgRasterizerProvider.overrideWithValue((svg) async => Uint8List.fromList(utf8.encode('PNG:$svg'))),
     ],
   );
   addTearDown(container.dispose);
   await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const AssistantsApp()));
   await frames(tester);
-  return App(server, container, picker, secrets, saver);
+  return App(server, container, picker, secrets, saver, voice, share);
 }
 
 /// Pumps a few frames, letting the fake server's answers arrive. Not

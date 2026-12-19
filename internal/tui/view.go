@@ -220,13 +220,44 @@ func (m *Model) statusLine() string {
 	}
 	rest := " · " + strings.Join(parts, " · ")
 	if m.notify != "" {
-		// A passing message must be readable whole: when the row has no
-		// room for it beside the rest, it takes the row until it expires.
-		if rest += " · " + m.notify; lipgloss.Width(lead+m.botName()+rest) > m.mainWidth()-2 {
-			rest = " · " + m.notify
-		}
+		return m.statusWithNotice(lead, rest)
 	}
 	return m.statusRender(lead, m.botName(), rest)
+}
+
+// statusWithNotice adds the passing message. It must be readable
+// whole: when the row has no room for it beside the rest, it takes
+// the row until it expires, and without the bot's name when even that
+// is too long. What would not fit even then never gets here: setNotify
+// writes it into the transcript instead (/usage with the cost on 80
+// columns, an error with a long path).
+func (m *Model) statusWithNotice(lead, rest string) string {
+	fits := func(name, rest string) bool { return lipgloss.Width(lead+name+rest) <= m.mainWidth()-2 }
+	switch {
+	case fits(m.botName(), rest+" · "+m.notify):
+		return m.statusRender(lead, m.botName(), rest+" · "+m.notify)
+	case fits(m.botName(), " · "+m.notify):
+		return m.statusRender(lead, m.botName(), " · "+m.notify)
+	}
+	return m.statusRender(lead, "", m.notify)
+}
+
+// longNoticeKey is the transcript line of a message too long for the
+// status line.
+const longNoticeKey = "notice"
+
+// tooLongForStatus reports a message that the status line could not
+// show whole even with the row to itself (see statusWithNotice).
+// Before the first layout nothing is known about the width.
+func (m *Model) tooLongForStatus(text string) bool {
+	if m.width <= 0 || m.tr == nil {
+		return false
+	}
+	lead := ""
+	if ind := m.modeIndicator(); ind != "" {
+		lead = ind + " · "
+	}
+	return lipgloss.Width(lead+text) > m.mainWidth()-2
 }
 
 // statusRender draws the line with the bot's name in its colour. The

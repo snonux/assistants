@@ -102,7 +102,15 @@ func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	}
 	m.tr.Reset(rec.Entries)
 	m.tr.Running = rec.Running
-	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running))
+	if rec.Chat.ForkedFrom != "" {
+		m.forkedFrom = rec.Chat.ForkedFrom
+	}
+	m.setBranchNote()
+	var seen tea.Cmd
+	if rec.Chat.Unread {
+		seen = m.markRead() // its newest answer is on screen now
+	}
+	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running), seen)
 }
 
 // onResumed keeps what the screen has: the events after lastEv follow.
@@ -206,7 +214,8 @@ func (m *Model) onEvent(ev Event) tea.Cmd {
 	case "agent_settled":
 		m.starting = false
 		m.setRunning(false, "")
-		cmds = append(cmds, m.loadChats(m.botID), m.loadBots(false))
+		// The answer arrived under the user's eyes: it is read.
+		cmds = append(cmds, m.loadChats(m.botID), m.loadBots(false), m.markRead())
 	case "model_changed":
 		m.chatModel = ev.Model // the status line shows it; the conversation gets no line for it
 	case "thinking_changed":
@@ -225,6 +234,9 @@ func (m *Model) onEvent(ev Event) tea.Cmd {
 		cmds = append(cmds, m.loadChats(m.botID))
 	}
 	res := m.tr.Apply(ev)
+	if res.Settled {
+		cmds = append(cmds, m.speakNewAnswer(ev.Aborted)) // /speak on; after Apply, which completed the answer
+	}
 	if len(res.Restored) > 0 {
 		m.restoreToComposer(res.Restored)
 	}

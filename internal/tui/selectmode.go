@@ -121,10 +121,38 @@ func (m *Model) selectKey(msg tea.KeyMsg) tea.Cmd {
 			return tea.Batch(leave, m.openMemory(u.text))
 		}
 		return tea.Batch(leave, m.copyToClipboard(u.text), m.setNotify(textCopied+": "+u.what, noticeTime/2))
+	case "e", "r", "s", "v":
+		return m.selectAction(msg.String(), s.units[s.idx])
 	default:
 		return nil
 	}
 	m.showSelected()
+	return nil
+}
+
+// selectAction is what can be done with a chosen message besides
+// copying it: e edits one of the user's own in a branch, r asks its
+// question again, s shares the answer with its question, v reads it
+// aloud. A key that does not fit what is chosen does nothing.
+func (m *Model) selectAction(key string, u selUnit) tea.Cmd {
+	if u.kind != "message" {
+		return nil
+	}
+	if key == "v" {
+		return tea.Batch(m.leaveSelect(), m.speak(answerText(m.allItems(), u.item)))
+	}
+	i, own := m.trIndex(u.item)
+	if !own {
+		return m.setNotify("That message is of the earlier conversation.", noticeTime/2)
+	}
+	switch isUser := m.tr.Items[i].Kind == KindUser; {
+	case key == "e" && isUser && delivered(m.tr.Items[i]):
+		return tea.Batch(m.leaveSelect(), m.branchAt(i, false))
+	case key == "r":
+		return tea.Batch(m.leaveSelect(), m.askAgainAt(i))
+	case key == "s":
+		return tea.Batch(m.leaveSelect(), m.share(questionIndex(m.tr.Items, i), shareOptions{}))
+	}
 	return nil
 }
 
@@ -153,6 +181,13 @@ func (m *Model) selectLines() []string {
 	head := m.st.accent.Render("Copy "+strconv.Itoa(m.sel.idx+1)+"/"+strconv.Itoa(len(m.sel.units))+": "+u.what) +
 		m.st.dim.Render("  ↑/↓ choose · "+verb+" · Esc")
 	lines := []string{truncate(head, m.mainWidth())}
+	if u.kind == "message" {
+		keys := "  r ask again · s share · v read aloud"
+		if u.what == "your message" {
+			keys = "  e edit in a branch ·" + keys[1:]
+		}
+		lines = append(lines, m.st.dim.Render(truncate(keys, m.mainWidth())))
+	}
 	preview := strings.Split(strings.TrimSpace(u.text), "\n")
 	for i, l := range preview {
 		if i == 3 {

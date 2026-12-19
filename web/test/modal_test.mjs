@@ -230,6 +230,25 @@ table("helix: d c y p P", hx, showHx, [
 	["«»", "p", "«»"], ["«»", "P", "«»"], ["«»", "y", "«»"], ["a«bc»d", "y", "a«bc»d"],
 ]);
 
+// D: from the cursor (the start of a longer selection) to the end of
+// the line; the line break stays. The same rows as in
+// internal/modal/helix_test.go and the Android app's modal_helix_test.dart.
+table("helix: D deletes to the end of the line", hx, showHx, [
+	["a«b»cd\nx", "D", "a«\n»x", "normal"], ["ab«c»d", "D", "a«b»", "normal"], ["«a»bcd", "D", "«»", "normal"], ["ab\n«c»d", "D", "ab\n«»"],
+	["a «f»oo bar\nx", "wD", "a «\n»x"], ["a «f»oo bar\nx", "w<A-;>D", "a «\n»x"], ["«a»b\ncd\ne", "xD", "«\n»cd\ne"],
+	["ab«\n»cd", "D", "ab«\n»cd"], ["a\n«\n»b", "D", "a\n«\n»b"], ["«»", "D", "«»"], ["a«b»\nc", "dDu", "a«b»\nc"],
+	["a«b»cd\nx", "Du", "a«b»cd\nx"], ["a«b»cd\nx", "DP", "a«bcd»\nx"], ["a«b»cd\nx\ny", "3D", "a«\n»x\ny"],
+	["«a»bcd\nx", "vlD", "«\n»x", "normal"], ["a«b»\ncd\ne", "vjD", "a«\n»e", "normal"], ["ab«\n»cd", "vD", "ab«\n»cd", "normal"],
+	["a«b»c", "iD<Esc>", "aD«b»c"], ["a«😀»b\nx", "D", "a«\n»x"],
+]);
+
+test("helix: D yanks what it deleted, and nothing when there is nothing", () => {
+	const s = feed(hx("a«b»cd\nx"), "D");
+	assert.deepEqual([s.register, s.linewise, s.clip, s.undo.length], ["bcd", false, "bcd", 1]);
+	const none = feed(hx("ab«\n»cd"), "D");
+	assert.deepEqual([none.register, none.undo.length], ["", 0]);
+});
+
 table("helix: r ~ J u U", hx, showHx, [
 	["a«bc»d", "rX", "a«XX»d"], ["«a\nb»", "rX", "«X\nX»"], ["«»", "rX", "«»"], ["a«bC»d", "~", "a«Bc»d"], ["«»", "~", "«»"],
 	["«a»\n  b\nc", "J", "a« »b\nc"], ["«a\nb\nc»", "J", "a b« »c"], ["«a»", "J", "«a»"], ["«»", "J", "«»"],
@@ -253,7 +272,7 @@ test("non-ASCII: no key splits a character", () => {
 	const texts = ["a😀b 😀😀 c", "e\u0301a\u0308 o\u0302u", "👨‍👩‍👧 x 👍🏽 y", "日本語 テキスト", "😀\n😀😀\n\n😀", "😀"];
 	const vis = ["h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "0", "^", "$", "gg", "G", "f😀", "t😀", "F😀", "T😀", ";", "x", "X", "D", "dd", "dw", "de", "db",
 		"yyp", "ywP", "r😀", "rx", "J", "~", "u", "<C-r>", ".", "vld", "vey", "Vd", "diw", "daw", "s😀<Esc>", "cw😀<Esc>", "i😀<Esc>", "a😀<Esc>", "o😀<Esc>", "p", "P", "2x", "3l"];
-	const hxs = ["h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "f😀", "t😀", "F😀", "T😀", "gh", "gl", "gs", "gg", "ge", "x", "%", ";", "<A-;>", "vll", "d", "c😀<Esc>",
+	const hxs = ["h", "l", "j", "k", "w", "b", "e", "W", "B", "E", "f😀", "t😀", "F😀", "T😀", "gh", "gl", "gs", "gg", "ge", "x", "%", ";", "<A-;>", "vll", "d", "D", "c😀<Esc>",
 		"y", "p", "P", "r😀", "u", "U", "J", "~", "miw", "maw", "i😀<Esc>", "a😀<Esc>", "o😀<Esc>", "O😀<Esc>", "wd", "ed", "bd", "xd"];
 	for (const [set, keys] of [["vi", vis], ["helix", hxs]]) {
 		for (const text of texts) {

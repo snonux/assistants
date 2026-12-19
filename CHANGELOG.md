@@ -1,5 +1,79 @@
 # Changelog
 
+## 0.4.0
+
+- Server, API level 2 (`/api/info` says `"api": 2`):
+  - Branching: `POST …/fork` at one of your messages makes a new chat
+    with the history before it and gives the message back for the
+    composer; the old chat is not touched.
+  - Unread marks per chat, kept on the server (`POST …/read`,
+    `unread` and `last_answer` in chat info, `unread` per bot,
+    `GET /api/unread`). Chats that exist at the upgrade start as read.
+  - Export of a chat as Markdown (`GET …/export?format=md`, `&tools=1`).
+  - Share links: a public, read-only snapshot of a chat or of some
+    messages under `/s/<id>`, with optional pictures and expiry;
+    list and revoke. `ASSISTANTS_SHARES=off` switches them off,
+    `ASSISTANTS_PUBLIC_URL` makes the links whole (chart:
+    `shares.enabled`, `shares.publicURL`).
+  - Pictures the bots make are served for display
+    (`GET /api/files?path=…&inline=image`, by content, never SVG).
+  - The bots know that an SVG in an `svg` code block is shown as a
+    picture.
+- Model proxy: only the models of `models.json` are forwarded; requests
+  that carry the marks of a web page (`Origin`, `Sec-Fetch-Site`, a
+  foreign `Host`) are refused; what the providers charge is counted
+  (`cost_usd` in `/api/info`) and capped per day with
+  `ASSISTANTS_MAX_COST_USD` (default 5, 0 for none; chart:
+  `limits.maxCostUSD`).
+- Terminal client: Up in an empty message box (or `/edit`) edits your
+  last message in a branch; in Ctrl-X `e` edits any of yours, `r` asks
+  again, `s` shares, `v` reads aloud. `/speak` (and `ask --speak`)
+  reads answers through `spd-say`, `espeak-ng` or `speak_command`.
+  SVG answers are one line with `/save` and `/open`; pictures made by
+  tools open with `/open`. `/export`, `/share`, `/shares`; unread dots
+  in the sidebar and the switcher; the day's cost in `/usage`.
+  `/edit` used to open `$EDITOR`: that is `/editor` (and Ctrl-E) now.
+- `assistants chats`, `unread`, `fork`, `export`, `share`, `shares`.
+- Web UI: SVG in an answer is shown as a picture (drawn as an image,
+  never as markup; source, SVG and PNG download under it); a speaker
+  button reads an answer aloud and "Read answers aloud" reads them as
+  they are written (voice and speed per browser); Edit on your own
+  messages and Up in the empty message box open a branch with the
+  message to change, Ask again on an older message asks it in a
+  branch; the chat's menu exports Markdown, prints (or saves a PDF)
+  and shares; "Shared links" lists and revokes; unread dots on chats
+  and bots and the count in the tab's title; today's cost in the usage
+  line; pictures a tool made are shown under it.
+- The public page of a shared link (`/s/<id>`): the messages with the
+  same renderer as the app, light or dark, printable, no script or
+  style inline.
+- `testdata/speech_cases.json`: what is said when an answer is read
+  aloud, one file of cases for the three clients.
+- Android app (API level 2; what an older server lacks is hidden): SVG
+  answers as pictures (cleaned first, never fetched or run; source, Save
+  SVG, Save/Share PNG, full screen); a speaker button and "Read answers
+  aloud" with the phone's text-to-speech engine (voice, rate; hidden
+  without an engine); Edit, Up in the empty message box and Ask again
+  branch the chat; Share on every message (text, picture) through
+  Android's share sheet, "Share as link…", "Share chat as link…" and
+  Settings → "Shared links"; "Export as Markdown"; unread dots and
+  counts; today's cost in the usage line; pictures a tool made under its
+  line; list numbers past 99 keep their width.
+- Android app, offline queue: a message sent while the server cannot be
+  reached waits on the phone ("Waiting for the server", with its files
+  and also into a chat that does not exist yet) and is sent in order
+  when the server answers again: with the app open at once and on a
+  gentle clock, with the app closed by a periodic WorkManager job
+  (Settings → "Retry queued messages in the background": off, 15 min,
+  hourly, 6 hours). No message is sent twice: a resend carries the same
+  `client_id`, which the server takes once (it remembers them for 14
+  days, across restarts). A try that was cut short by the app being
+  killed no longer holds the queue back for five minutes after the next
+  start. The bot list of the last load is
+  shown when the app starts without a connection. New dependencies:
+  `flutter_svg`, `flutter_tts`, `workmanager`, `path_provider` (MIT,
+  MIT, MIT, BSD-3; no Google Play services).
+
 ## 0.3.1
 
 - Terminal client: edit a bot's memory inside the chat (`/mem`), with

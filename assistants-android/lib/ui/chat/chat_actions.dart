@@ -11,10 +11,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../chat/chat_session.dart';
 import '../../chat/composer_controller.dart';
 import '../../chat/messages.dart';
+import '../../chat/svg.dart';
 import '../../models/catalog.dart';
+import '../../net/api.dart';
 import '../../platform/pickers.dart';
 import '../../state/providers.dart';
+import '../auth_image.dart' show errorText;
+import '../file_viewer.dart';
 import '../format.dart';
+import 'svg_block.dart';
 import 'transcript_list.dart';
 
 /// A thin line while the stream is down; nothing while it is up.
@@ -136,41 +141,91 @@ class VisionWarning extends StatelessWidget {
   }
 }
 
-/// Long-press on a message: Copy, Share, Retry.
-void showMessageActions(BuildContext context, WidgetRef ref, MessageAction a, {required void Function(Msg) onRetry}) {
+/// What the message sheet can do beyond copying; null hides the entry
+/// (an older server, a draft, a conversation kept from before).
+class MessageHandlers {
+  const MessageHandlers({required this.onRetry, this.onEdit, this.onAskAgain, this.onShareLink, this.subject = ''});
+
+  /// Sends the question again at the end of the chat.
+  final void Function(Msg) onRetry;
+
+  /// "Edit": branches the chat at the user's message.
+  final void Function(Msg)? onEdit;
+
+  /// "Ask again" on an older answer: branches at its question and sends
+  /// it again.
+  final void Function(Msg)? onAskAgain;
+
+  /// "Share as link…": the answer with its question.
+  final void Function(Msg question)? onShareLink;
+
+  /// The chat's name: the subject of what is shared.
+  final String subject;
+}
+
+/// Long-press on a message: Copy, Share, and what fits it: Read aloud,
+/// Share picture and Share as link for an answer, Edit for one's own
+/// message, Retry or Ask again.
+void showMessageActions(BuildContext context, WidgetRef ref, MessageAction a, MessageHandlers h) {
   final share = ref.read(shareProvider);
+  final reader = ref.read(readerProvider);
+  final speaks = a.isAnswer && a.text.trim().isNotEmpty && (ref.read(ttsAvailableProvider).value ?? false);
+  final question = a.retry;
+  final pictures = a.isAnswer && (svgPictures(a.text).isNotEmpty || (a.images.isNotEmpty && ref.read(level2Provider)));
+  ListTile item(BuildContext sheet, IconData icon, String title, VoidCallback run) => ListTile(
+        leading: Icon(icon),
+        title: Text(title),
+        onTap: () {
+          Navigator.pop(sheet);
+          run();
+        },
+      );
   unawaited(showModalBottomSheet<void>(
     context: context,
+    isScrollControlled: true,
     builder: (sheet) => SafeArea(
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        ListTile(
-          leading: const Icon(Icons.copy),
-          title: const Text('Copy'),
-          onTap: () {
-            unawaited(Clipboard.setData(ClipboardData(text: a.text)));
-            Navigator.pop(sheet);
-          },
-        ),
-        ListTile(
-          leading: const Icon(Icons.share_outlined),
-          title: const Text('Share'),
-          onTap: () {
-            Navigator.pop(sheet);
-            unawaited(share.shareText(a.text));
-          },
-        ),
-        if (a.retry != null)
-          ListTile(
-            leading: const Icon(Icons.refresh),
-            title: const Text('Retry'),
-            onTap: () {
-              Navigator.pop(sheet);
-              onRetry(a.retry!);
-            },
-          ),
-      ]),
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          item(sheet, Icons.copy, 'Copy', () => unawaited(Clipboard.setData(ClipboardData(text: a.text)))),
+          item(sheet, Icons.share_outlined, 'Share', () => unawaited(share.shareText(a.text, subject: h.subject))),
+          if (pictures)
+            item(sheet, Icons.image_outlined, 'Share picture', () => unawaited(sharePicture(context, ref, a, h.subject))),
+          if (speaks)
+            item(sheet, Icons.volume_up_outlined, reader.isSpeaking(a.readKey!) ? 'Stop reading' : 'Read aloud',
+                () => reader.toggle(a.readKey!, a.text)),
+          if (a.isAnswer && !a.live && question != null && h.onShareLink != null)
+            item(sheet, Icons.link, 'Share as link…', () => h.onShareLink!(question)),
+          if (a.own && question != null && h.onEdit != null)
+            item(sheet, Icons.edit_outlined, 'Edit', () => h.onEdit!(question)),
+          if (question != null && a.older && a.isAnswer && h.onAskAgain != null)
+            item(sheet, Icons.refresh, 'Ask again', () => h.onAskAgain!(question))
+          else if (question != null)
+            item(sheet, Icons.refresh, 'Retry', () => h.onRetry(question)),
+        ]),
+      ),
     ),
   ));
+}
+
+/// Shares an answer's picture as a file: its first SVG as a PNG, else
+/// the first picture a tool made. (Each SVG has its own "Share PNG"
+/// under it for the others.)
+Future<void> sharePicture(BuildContext context, WidgetRef ref, MessageAction a, String subject) async {
+  final messenger = ScaffoldMessenger.of(context);
+  final channel = ref.read(shareProvider), api = ref.read(apiProvider);
+  final svgs = svgPictures(a.text);
+  try {
+    if (svgs.isNotEmpty) {
+      final png = await ref.read(svgRasterizerProvider)(svgs.first);
+      return await shareBytes(channel, messenger, '${svgName(svgs.first)}.png', png, 'image/png', subject: subject);
+    }
+    if (a.images.isEmpty || api == null) return;
+    final image = a.images.first;
+    final bytes = Uint8List.fromList(await api.bytes(ApiClient.filesPath, query: ApiClient.inlineImage(image.path)));
+    await shareBytes(channel, messenger, image.name, bytes, mimeOf(image.name, bytes), subject: subject);
+  } on Object catch (e) {
+    messenger.showSnackBar(SnackBar(content: Text('The picture could not be shared (${errorText(e)})')));
+  }
 }
 
 /// The attach menu: any file, or pictures from the gallery.

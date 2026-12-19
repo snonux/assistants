@@ -5,8 +5,10 @@
 // proxy on loopback with a dummy key; the proxy replaces the
 // Authorization header and forwards the few endpoints a chat needs.
 // Anything else (account, billing, key management, other models' APIs)
-// is refused, and a daily cap on requests and tokens bounds what a bot
-// that was talked into a loop can spend.
+// is refused: other paths, models this installation does not offer,
+// and requests a web page made a browser send (guard.go). A daily cap
+// on requests, tokens and money bounds what a bot that was talked into
+// a loop can spend.
 package llmproxy
 
 import (
@@ -14,6 +16,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"math"
 	"net/http"
 	"net/http/httputil"
 	"net/url"
@@ -33,12 +36,17 @@ type upstream struct {
 	base   *url.URL
 	key    string
 	routes []route
+	// metered: the provider bills per request, so the money cap applies.
+	// The other one is a subscription; its models stay usable when the
+	// day's money is spent.
+	metered bool
 }
 
 // Limits are the daily caps; zero means no cap.
 type Limits struct {
 	Requests int64
 	Tokens   int64
+	CostUSD  float64
 }
 
 // Usage is one day's count.
@@ -46,6 +54,10 @@ type Usage struct {
 	Day      string `json:"day"` // UTC date
 	Requests int64  `json:"requests"`
 	Tokens   int64  `json:"tokens"`
+	// CostUSD is what the providers charged, as far as their answers
+	// said (OpenRouter does, per request), or an estimate from the
+	// model's listed price where an answer of a priced model did not.
+	CostUSD float64 `json:"cost_usd"`
 }
 
 // Proxy is the handler. Mount it at "/".
@@ -54,6 +66,8 @@ type Proxy struct {
 	limits    Limits
 	stateFile string // usage survives a restart, or a crash loop would reset the cap
 	now       func() time.Time
+	hosts     []string // the Host values accepted; empty: any
+	catalog   *catalog // the models that may be asked for; nil: any
 
 	mu       sync.Mutex
 	usage    Usage
@@ -66,6 +80,12 @@ type Config struct {
 	OllamaKey     string
 	Limits        Limits
 	StateFile     string
+	// ModelsFile is pi's models.json. Chat requests for a model that is
+	// not in it are refused. Empty (tests): no such check.
+	ModelsFile string
+	// Hosts are the Host headers the proxy answers to (see Hosts).
+	// Empty (tests): any.
+	Hosts []string
 	// Base URLs, overridden in tests.
 	OpenRouterURL string
 	OllamaURL     string
@@ -74,9 +94,12 @@ type Config struct {
 // New builds the proxy. A provider without a key is left out: its paths
 // answer 404.
 func New(cfg Config) *Proxy {
-	p := &Proxy{upstreams: map[string]*upstream{}, limits: cfg.Limits, stateFile: cfg.StateFile, now: time.Now}
+	p := &Proxy{upstreams: map[string]*upstream{}, limits: cfg.Limits, stateFile: cfg.StateFile, now: time.Now, hosts: cfg.Hosts}
+	if cfg.ModelsFile != "" {
+		p.catalog = &catalog{file: cfg.ModelsFile}
+	}
 	if cfg.OpenRouterKey != "" {
-		p.upstreams["openrouter"] = &upstream{base: mustURL(cfg.OpenRouterURL, "https://openrouter.ai/api"), key: cfg.OpenRouterKey, routes: []route{
+		p.upstreams["openrouter"] = &upstream{base: mustURL(cfg.OpenRouterURL, "https://openrouter.ai/api"), key: cfg.OpenRouterKey, metered: true, routes: []route{
 			{"POST", "/v1/chat/completions"}, {"GET", "/v1/models"}, {"GET", "/v1/models/user"},
 		}}
 	}
@@ -118,24 +141,29 @@ func (p *Proxy) rollLocked() {
 }
 
 // admit counts a request and reserves its estimated tokens, or refuses
-// it when a cap is reached. The reservation is what makes the token cap
-// hold against requests in flight: their real usage is known only when
-// their answers end, and without it any number of concurrent requests
-// would pass a cap that is already spent.
-func (p *Proxy) admit(estimate int64) bool {
+// it with a reason when a cap is reached. The reservation is what makes
+// the token cap hold against requests in flight: their real usage is
+// known only when their answers end, and without it any number of
+// concurrent requests would pass a cap that is already spent. The money
+// cap is checked like the request cap, against what is known: requests
+// in flight can overshoot it by what they cost, no further.
+func (p *Proxy) admit(estimate int64, metered bool) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.rollLocked()
 	if p.limits.Requests > 0 && p.usage.Requests >= p.limits.Requests {
-		return false
+		return "the daily LLM budget of this server is used up"
 	}
 	if p.limits.Tokens > 0 && p.usage.Tokens+p.reserved >= p.limits.Tokens {
-		return false
+		return "the daily LLM budget of this server is used up"
+	}
+	if metered && p.limits.CostUSD > 0 && p.usage.CostUSD >= p.limits.CostUSD {
+		return "the daily spending limit of this server is reached: models that are billed per request answer again tomorrow"
 	}
 	p.usage.Requests++
 	p.reserved += estimate
 	p.saveLocked()
-	return true
+	return ""
 }
 
 // settle ends a request: its reservation goes and what it used is
@@ -143,8 +171,8 @@ func (p *Proxy) admit(estimate int64) bool {
 // asked to report it, or one cut off before its last chunk) is charged
 // its estimate: the provider billed it all the same, and counting
 // nothing would let the agent container talk its way past the cap by
-// leaving the usage out.
-func (p *Proxy) settle(estimate, used int64) {
+// leaving the usage out. cost is in USD.
+func (p *Proxy) settle(estimate, used int64, cost float64) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.rollLocked()
@@ -153,6 +181,9 @@ func (p *Proxy) settle(estimate, used int64) {
 		used = estimate
 	}
 	p.usage.Tokens += used
+	// Rounded to a millionth of a cent: sums of binary fractions would
+	// otherwise show as 0.00006416000000000001 in the clients.
+	p.usage.CostUSD = math.Round((p.usage.CostUSD+max(0, cost))*1e8) / 1e8
 	p.saveLocked()
 }
 
@@ -180,6 +211,10 @@ func (p *Proxy) saveLocked() {
 const maxBody = 48 << 20
 
 func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if why := p.fromPage(r); why != "" {
+		refuse(w, http.StatusForbidden, why)
+		return
+	}
 	name, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
 	up := p.upstreams[name]
 	if up == nil && (name == "openrouter" || name == "ollama") {
@@ -193,16 +228,49 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		refuse(w, http.StatusForbidden, "this path is not on the proxy's allowlist")
 		return
 	}
+	body, ok := p.readBody(w, r)
+	if !ok {
+		return
+	}
+	var cost price
+	if r.Method == http.MethodPost && "/"+rest == chatPath {
+		var why string
+		if cost, why = p.checkModel(name, body); why != "" {
+			refuse(w, http.StatusForbidden, why)
+			return
+		}
+	}
 	reserved := estimate(r.ContentLength, 0)
-	if !p.admit(reserved) {
-		refuse(w, http.StatusTooManyRequests, "the daily LLM budget of this server is used up")
+	if why := p.admit(reserved, up.metered); why != "" {
+		refuse(w, http.StatusTooManyRequests, why)
 		return
 	}
-	if !p.readBody(w, r) {
-		p.settle(reserved, 1) // nothing was sent on
-		return
+	p.forward(up, "/"+rest, request{bytes: r.ContentLength, reserved: reserved, price: cost}).ServeHTTP(w, r)
+}
+
+// request is what settling a forwarded request needs to know of it.
+type request struct {
+	bytes    int64 // the body's size
+	reserved int64 // the tokens admit set aside
+	price    price // the model's listed price; zero for a free one and for what is not a chat
+}
+
+// spent is what a finished request is charged: the tokens and the
+// money its answer named, or estimates where it named none.
+func (q request) spent(status int, tokens int64, cost float64, responseBytes int64) (int64, float64) {
+	if status >= 300 {
+		return 1, 0 // a refused request cost nothing worth counting, and must not be charged its estimate
 	}
-	p.forward(up, "/"+rest, r.ContentLength, reserved).ServeHTTP(w, r)
+	if tokens <= 0 {
+		tokens = estimate(q.bytes, responseBytes)
+	}
+	if cost < 0 {
+		// No cost in the answer: the listed price times the sizes. Too
+		// rough for a bill, enough for a cap that cannot be dodged by
+		// asking the provider not to report.
+		cost = (float64(max(0, q.bytes)/4)*q.price.input + float64(max(responseBytes/4, minAnswerTokens))*q.price.output) / 1e6
+	}
+	return tokens, cost
 }
 
 func (u *upstream) allows(method, path string) bool {
@@ -226,15 +294,17 @@ var passHeaders = []string{"Content-Type", "Accept", "X-Session-Id", "X-Session-
 
 // readBody takes the request's body in, bounded, and puts it back with
 // its pictures in formats every provider reads (see asPNG). It answers
-// the client itself when the body is too large or breaks off.
-func (p *Proxy) readBody(w http.ResponseWriter, r *http.Request) bool {
+// the client itself when the body is too large or breaks off. Nothing
+// is counted yet: a request is admitted only after its body was looked
+// at.
+func (p *Proxy) readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
 	if r.Body == nil || r.Method != http.MethodPost {
-		return true
+		return nil, true
 	}
 	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, maxBody))
 	if err != nil {
 		refuse(w, http.StatusRequestEntityTooLarge, "this request is too large for the proxy")
-		return false
+		return nil, false
 	}
 	body = asPNG(body)
 	p.dump(body)
@@ -242,7 +312,7 @@ func (p *Proxy) readBody(w http.ResponseWriter, r *http.Request) bool {
 	r.ContentLength = int64(len(body))
 	r.Header.Del("Transfer-Encoding")
 	r.TransferEncoding = nil
-	return true
+	return body, true
 }
 
 // dump writes a request body to the directory named by
@@ -260,11 +330,10 @@ func (p *Proxy) dump(body []byte) {
 	}
 }
 
-// forward proxies one request. requestBytes and reserved are its size
-// and the tokens admit set aside for it; exactly one of ModifyResponse
-// (through the counter, when the answer's body ends) and ErrorHandler
-// settles that reservation.
-func (p *Proxy) forward(up *upstream, path string, requestBytes, reserved int64) *httputil.ReverseProxy {
+// forward proxies one request. Exactly one of ModifyResponse (through
+// the counter, when the answer's body ends) and ErrorHandler settles
+// the reservation admit made for it.
+func (p *Proxy) forward(up *upstream, path string, q request) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme, pr.Out.URL.Host = up.base.Scheme, up.base.Host
@@ -282,40 +351,44 @@ func (p *Proxy) forward(up *upstream, path string, requestBytes, reserved int64)
 		},
 		FlushInterval: -1, // answers stream token by token
 		ModifyResponse: func(resp *http.Response) error {
-			resp.Body = &tokenCounter{ReadCloser: resp.Body, done: func(used, responseBytes int64) {
-				if used <= 0 && resp.StatusCode < 300 {
-					used = estimate(requestBytes, responseBytes)
-				}
-				if resp.StatusCode >= 300 {
-					used = 1 // a refused request cost nothing worth counting, and must not be charged its estimate
-				}
-				p.settle(reserved, used)
+			resp.Body = &tokenCounter{ReadCloser: resp.Body, done: func(tokens int64, cost float64, responseBytes int64) {
+				used, spent := q.spent(resp.StatusCode, tokens, cost, responseBytes)
+				p.settle(q.reserved, used, spent)
 			}}
 			return nil
 		},
 		ErrorHandler: func(w http.ResponseWriter, _ *http.Request, err error) {
-			p.settle(reserved, 1) // nothing was generated
+			p.settle(q.reserved, 1, 0) // nothing was generated
 			log.Printf("llmproxy: upstream: %v", err)
 			refuse(w, http.StatusBadGateway, "the LLM provider could not be reached")
 		},
 	}
 }
 
-// tokenCounter watches a response go by and reports its token usage.
-// Both providers put the usage object at the end of the answer (the
-// last streamed chunk, or the end of a JSON body), so the tail of the
-// stream is enough and nothing is buffered or re-parsed.
+// tokenCounter watches a response go by and reports its usage: tokens,
+// and the cost where the provider names it. Both providers put the
+// usage object at the end of the answer (the last streamed chunk, or
+// the end of a JSON body), so the tail of the stream is enough and
+// nothing is buffered or re-parsed.
 type tokenCounter struct {
 	io.ReadCloser
 	tail  []byte
 	bytes int64
 	once  sync.Once
-	done  func(tokens, responseBytes int64) // tokens is 0 when the answer named none
+	// tokens is 0 when the answer named none, cost -1.
+	done func(tokens int64, cost float64, responseBytes int64)
 }
 
 const tailSize = 4096
 
-var totalTokensRE = regexp.MustCompile(`"total_tokens"\s*:\s*(\d+)`)
+// The key names are matched with their quotes. Text the model wrote
+// cannot forge them: inside a JSON string its quotes are escaped.
+// ("cost" alone: OpenRouter's usage also has cost_details, with keys
+// of other names.)
+var (
+	totalTokensRE = regexp.MustCompile(`"total_tokens"\s*:\s*(\d+)`)
+	costRE        = regexp.MustCompile(`"cost"\s*:\s*(\d[0-9.eE+-]*)`)
+)
 
 func (t *tokenCounter) Read(p []byte) (int, error) {
 	n, err := t.ReadCloser.Read(p)
@@ -341,6 +414,12 @@ func (t *tokenCounter) report() {
 		if all := totalTokensRE.FindAllSubmatch(t.tail, -1); len(all) > 0 {
 			n, _ = strconv.ParseInt(string(all[len(all)-1][1]), 10, 64)
 		}
-		t.done(n, t.bytes)
+		cost := -1.0
+		if all := costRE.FindAllSubmatch(t.tail, -1); len(all) > 0 {
+			if c, err := strconv.ParseFloat(string(all[len(all)-1][1]), 64); err == nil && c >= 0 {
+				cost = c
+			}
+		}
+		t.done(n, cost, t.bytes)
 	})
 }

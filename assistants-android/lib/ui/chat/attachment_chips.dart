@@ -39,12 +39,17 @@ class AttachmentChips extends StatelessWidget {
 
   Widget _chip(BuildContext context, DraftAttachment a) {
     final theme = Theme.of(context);
-    final status = a.failed
-        ? a.error
-        : a.done
-            // A document without text (a scan): the bot gets no words from it.
-            ? '${fileSize(a.file.bytes.length)}${a.uploaded!.extracted ? '' : ' (no text found)'}'
-            : 'Uploading ${(a.progress * 100).round()} %';
+    // No server is no fault of the file: it waits with its message
+    // (the offline queue) and is uploaded when that is sent.
+    final problem = a.failed && !a.unreachable;
+    final status = a.unreachable
+        ? 'Uploads when the server is back'
+        : a.failed
+            ? a.error
+            : a.done
+                // A document without text (a scan): the bot gets no words from it.
+                ? '${_size(a)}${a.uploaded!.extracted ? '' : ' (no text found)'}'
+                : 'Uploading ${(a.progress * 100).round()} %';
     return Padding(
       key: a.key,
       padding: const EdgeInsets.all(4),
@@ -56,7 +61,7 @@ class AttachmentChips extends StatelessWidget {
             child: Text(a.file.name, maxLines: 1, overflow: TextOverflow.ellipsis),
           ),
           Text(status,
-              style: theme.textTheme.labelSmall?.copyWith(color: a.failed ? theme.colorScheme.error : null)),
+              style: theme.textTheme.labelSmall?.copyWith(color: problem ? theme.colorScheme.error : null)),
         ]),
         onPressed: a.failed ? () => controller.retry(a) : null,
         deleteButtonTooltipMessage: 'Remove ${a.file.name}',
@@ -65,8 +70,15 @@ class AttachmentChips extends StatelessWidget {
     );
   }
 
+  /// The size of the file here, or as the server said it; "attached"
+  /// for a branched message's file, of which neither is known.
+  String _size(DraftAttachment a) {
+    final bytes = a.file.bytes.isNotEmpty ? a.file.bytes.length : a.uploaded?.size ?? 0;
+    return bytes > 0 ? fileSize(bytes) : 'attached';
+  }
+
   Widget _thumb(DraftAttachment a) {
-    if (a.isImage) {
+    if (a.isImage && a.file.bytes.isNotEmpty) {
       return ClipRRect(
         borderRadius: BorderRadius.circular(4),
         child: Image.memory(a.file.bytes, width: 28, height: 28, fit: BoxFit.cover,

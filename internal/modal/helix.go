@@ -8,10 +8,12 @@ package modal
 //	         x (select the line, again extends), % (all), ; (collapse),
 //	         Alt-; (flip anchor and cursor)
 //	select   v toggles extend mode: motions extend instead of replace
-//	actions  i a I A o O  d c y  p P  r{char}  u U  J  ~
+//	actions  i a I A o O  d c y  D  p P  r{char}  u U  J  ~
 //	match    mi{c} ma{c} for ( [ { " ' and w
 //
 // I goes to the first non-blank of the line, as in Helix itself.
+// D deletes from the cursor to the end of the line (Vi's D; Helix has it
+// as kill_to_line_end, which people bind to D).
 // There is no "." in Helix mode (the spec lists it for Vi only).
 
 // execHelix runs one parsed command.
@@ -168,6 +170,8 @@ func helixAction(s State, c cmd) State {
 		return redo(s)
 	case "d", "c", "y":
 		return helixOp(s, rune(c.key[0]))
+	case "D":
+		return helixKillLine(s)
 	case "p", "P":
 		return helixPut(s, c.key == "p")
 	case "J":
@@ -219,6 +223,31 @@ func helixOp(s State, op rune) State {
 	if op == 'c' {
 		return enterInsert(s, lo)
 	}
+	s.Cursor = clampNormal(s.Text, lo)
+	s.Anchor = s.Cursor
+	return s
+}
+
+// helixKillLine is D: delete from the start of the selection (the
+// cursor, when it is one character) to the end of the line the
+// selection ends in, so that nothing selected survives. The line break
+// stays; on it or on an empty line there is nothing to delete, and no
+// undo step is made. The count is ignored, as in Helix's
+// kill_to_line_end.
+func helixKillLine(s State) State {
+	s = s.leaveSelect()
+	if len(s.Text) == 0 {
+		return s
+	}
+	lo, hi := s.Selection()
+	end := lineEnd(s.Text, hi)
+	if end <= lo {
+		return s
+	}
+	s.Register = append([]rune(nil), s.Text[lo:end]...)
+	s.RegLine = false
+	s.checkpoint()
+	s.Text = replace(s.Text, lo, end, nil)
 	s.Cursor = clampNormal(s.Text, lo)
 	s.Anchor = s.Cursor
 	return s

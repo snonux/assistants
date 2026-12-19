@@ -1,10 +1,18 @@
 package org.buetow.assistants
 
+import android.content.Context
 import android.content.Intent
+import android.media.AudioAttributes
+import android.media.AudioFocusRequest
+import android.media.AudioManager
+import android.net.ConnectivityManager
+import android.net.Network
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
 import android.speech.SpeechRecognizer
+import android.speech.tts.TextToSpeech
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
@@ -16,9 +24,22 @@ import java.io.File
  * speech.dart):
  * - "initial": what the app was started with by the share sheet, once;
  * - "shared" (to Dart): a share that arrives while the app runs;
- * - "shareText": opens the share sheet with a message's text;
+ * - "shareText": opens the share sheet with a text (a message, a link):
+ *   the text itself, or {"text", "subject"};
+ * - "shareFile": {"name", "mime", "bytes", "subject"}: the share sheet
+ *   with a file (an exported chat, a picture), handed out through
+ *   [ShareFileProvider] from the cache;
  * - "speechAvailable": whether the phone has a speech recogniser, asked
  *   without needing the microphone permission.
+ *
+ * A second channel (lib/platform/tts.dart) is for reading aloud:
+ * - "available": whether a text-to-speech engine is installed;
+ * - "focus" and "abandon": audio focus while the app speaks;
+ * - "focusLost" (to Dart): another app took the audio, a call came in.
+ *
+ * A third (lib/platform/network_watch.dart) tells the app when the
+ * phone gets a network, so that queued messages are tried at once:
+ * "watch" starts listening, "available" (to Dart) is the news.
  *
  * Shared files are copied into the cache, so Dart reads plain paths and
  * the other app's temporary grant to its content:// URI may lapse.
@@ -26,13 +47,132 @@ import java.io.File
 class MainActivity : FlutterActivity() {
     private var channel: MethodChannel? = null
     private var pending: Map<String, Any>? = null
+    private var ttsChannel: MethodChannel? = null
+    private var focusRequest: Any? = null
+    private var networkChannel: MethodChannel? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /** Losing the audio to another app, for good or for a moment, stops the reading. */
+    private val focusListener = AudioManager.OnAudioFocusChangeListener { change ->
+        if (change == AudioManager.AUDIOFOCUS_LOSS || change == AudioManager.AUDIOFOCUS_LOSS_TRANSIENT) {
+            ttsChannel?.invokeMethod("focusLost", null)
+        }
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         channel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL).also {
             it.setMethodCallHandler(::onCall)
         }
+        ttsChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, TTS_CHANNEL).also {
+            it.setMethodCallHandler(::onTtsCall)
+        }
+        networkChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NETWORK_CHANNEL).also {
+            it.setMethodCallHandler { call, result ->
+                if (call.method == "watch") {
+                    watchNetwork()
+                    result.success(null)
+                } else {
+                    result.notImplemented()
+                }
+            }
+        }
         if (pending == null) pending = readShare(intent)
+    }
+
+    /** Reports every network that becomes the default one, on the UI thread. */
+    private fun watchNetwork() {
+        if (networkCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                runOnUiThread { networkChannel?.invokeMethod("available", null) }
+            }
+        }
+        try {
+            (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager)
+                .registerDefaultNetworkCallback(callback)
+            networkCallback = callback
+        } catch (e: Exception) {
+            // Without it the queue is retried on its timer only.
+        }
+    }
+
+    override fun onDestroy() {
+        networkCallback?.let {
+            try {
+                (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)
+            } catch (e: Exception) {
+                // Already gone.
+            }
+        }
+        networkCallback = null
+        super.onDestroy()
+    }
+
+    private fun onTtsCall(call: MethodCall, result: MethodChannel.Result) {
+        when (call.method) {
+            "available" -> result.success(ttsAvailable())
+            "focus" -> result.success(requestFocus())
+            "abandon" -> {
+                abandonFocus()
+                result.success(null)
+            }
+            else -> result.notImplemented()
+        }
+    }
+
+    /** An engine is installed (the manifest's <queries> lets the app see it). */
+    private fun ttsAvailable(): Boolean = packageManager
+        .queryIntentServices(Intent(TextToSpeech.Engine.INTENT_ACTION_TTS_SERVICE), 0).isNotEmpty()
+
+    /** Before Android 8 there is no focus request object: the app just speaks. */
+    private fun requestFocus(): Boolean {
+        if (Build.VERSION.SDK_INT < 26) return true
+        val audio = getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        abandonFocus()
+        val attributes = AudioAttributes.Builder()
+            .setUsage(AudioAttributes.USAGE_ASSISTANT)
+            .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+            .build()
+        val request = AudioFocusRequest.Builder(AudioManager.AUDIOFOCUS_GAIN_TRANSIENT_MAY_DUCK)
+            .setAudioAttributes(attributes)
+            .setOnAudioFocusChangeListener(focusListener)
+            .build()
+        focusRequest = request
+        return audio.requestAudioFocus(request) == AudioManager.AUDIOFOCUS_REQUEST_GRANTED
+    }
+
+    private fun abandonFocus() {
+        val request = focusRequest ?: return
+        focusRequest = null
+        if (Build.VERSION.SDK_INT < 26) return
+        (getSystemService(Context.AUDIO_SERVICE) as AudioManager).abandonAudioFocusRequest(request as AudioFocusRequest)
+    }
+
+    /** The share sheet for [send], with a subject for mail apps. */
+    private fun share(send: Intent, subject: String?) {
+        if (!subject.isNullOrBlank()) send.putExtra(Intent.EXTRA_SUBJECT, subject)
+        startActivity(Intent.createChooser(send, null))
+    }
+
+    /**
+     * Writes the file into the cache and shares its content:// address.
+     * The last share's file can go by then.
+     */
+    private fun shareFile(call: MethodCall) {
+        val dir = File(cacheDir, "share_out")
+        dir.deleteRecursively()
+        dir.mkdirs()
+        val file = File(dir, sanitize(call.argument<String>("name") ?: "file"))
+        file.writeBytes(call.argument<ByteArray>("bytes") ?: ByteArray(0))
+        val uri = FileProvider.getUriForFile(this, "$packageName.share", file)
+        val send = Intent(Intent.ACTION_SEND)
+            .setType(call.argument<String>("mime") ?: "application/octet-stream")
+            .putExtra(Intent.EXTRA_STREAM, uri)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        // Lets the chooser show a preview of what it is about to send.
+        send.clipData = android.content.ClipData.newRawUri(file.name, uri)
+        share(send, call.argument<String>("subject"))
     }
 
     private fun onCall(call: MethodCall, result: MethodChannel.Result) {
@@ -42,11 +182,16 @@ class MainActivity : FlutterActivity() {
                 pending = null
             }
             "shareText" -> {
-                val send = Intent(Intent.ACTION_SEND)
-                    .setType("text/plain")
-                    .putExtra(Intent.EXTRA_TEXT, call.arguments as? String ?: "")
-                startActivity(Intent.createChooser(send, null))
+                val text = call.arguments as? String ?: call.argument<String>("text") ?: ""
+                val subject = if (call.arguments is Map<*, *>) call.argument<String>("subject") else null
+                share(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, text), subject)
                 result.success(null)
+            }
+            "shareFile" -> try {
+                shareFile(call)
+                result.success(null)
+            } catch (e: Exception) {
+                result.error("share_failed", e.message, null)
             }
             "speechAvailable" -> result.success(SpeechRecognizer.isRecognitionAvailable(this))
             else -> result.notImplemented()
@@ -133,8 +278,17 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "org.buetow.assistants/platform"
+        private const val TTS_CHANNEL = "org.buetow.assistants/tts"
+        private const val NETWORK_CHANNEL = "org.buetow.assistants/network"
 
         /** The server's upload limit (25 MB) with a little slack. */
         private const val MAX_BYTES = 26L * 1024 * 1024
     }
 }
+
+/**
+ * Hands the files of cache/share_out to the app chosen in the share
+ * sheet (res/xml/share_paths.xml). A class of its own, since plugins
+ * declare androidx's FileProvider for theirs.
+ */
+class ShareFileProvider : FileProvider()

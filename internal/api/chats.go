@@ -24,6 +24,10 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/bots/{bot}/chats/{chat}/model", s.putModel)
 	mux.HandleFunc("PUT /api/bots/{bot}/chats/{chat}/thinking", s.putThinking)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/restore", s.restoreChat)
+	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/fork", s.forkChat)
+	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/read", s.readChat)
+	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/export", s.exportChat)
+	mux.HandleFunc("GET /api/unread", s.unread)
 	mux.HandleFunc("GET /api/bots/{bot}/commands", s.botCommands)
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/commands", s.getCommands)
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/stream", s.stream)
@@ -60,7 +64,7 @@ func (s *Server) chatList(botID string, onDisk []sessions.Info) []chatInfo {
 	live := s.Chats.Live(botID)
 	list := make([]chatInfo, 0, len(infos))
 	for _, info := range infos {
-		item := chatInfo{Info: info}
+		item := chatInfo{Info: s.marked(info)}
 		if l, ok := live[info.ID]; ok {
 			item.Running, item.RunStarted = true, &l.RunStarted
 		}
@@ -97,7 +101,7 @@ func (s *Server) getChat(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	writeJSON(w, sess.Info)
+	writeJSON(w, s.marked(sess.Info))
 }
 
 func (s *Server) getMessages(w http.ResponseWriter, r *http.Request) {
@@ -106,6 +110,7 @@ func (s *Server) getMessages(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
+	sess.Info = s.marked(sess.Info)
 	writeJSON(w, sess)
 }
 
@@ -188,6 +193,7 @@ func (s *Server) deleteChat(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
+	s.dropMarks(chatID)
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
@@ -206,6 +212,9 @@ func (s *Server) restoreChat(w http.ResponseWriter, r *http.Request) {
 				fail(w, http.StatusInternalServerError, err)
 				return
 			}
+			// Its mark went with the delete. Whoever takes a chat back
+			// has seen it: it does not return as unread.
+			s.markRead(chatID, time.Time{})
 			writeJSON(w, map[string]bool{"ok": true})
 			return
 		}

@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -35,10 +36,17 @@ type fakePi struct {
 	queued    []string // steering messages not delivered yet, as pi holds them
 	steering  []string // the same queue by kind, for the order of delivery
 	followUps []string
+	// fork plays pi's fork command: it gets the entry id and returns the
+	// id of the session it "made" (get_state reports it from then on).
+	fork    func(entryID string) string
+	session string
+	seen    []string // the commands received, by type; read after exited
 }
 
-func newFakePi() *fakePi {
-	f := &fakePi{closed: make(chan struct{}), exited: make(chan struct{})}
+func newFakePi() *fakePi { return newForkingPi(nil) }
+
+func newForkingPi(fork func(string) string) *fakePi {
+	f := &fakePi{closed: make(chan struct{}), exited: make(chan struct{}), fork: fork}
 	f.in, f.inW = io.Pipe()
 	f.out, f.outW = io.Pipe()
 	go f.run()
@@ -72,12 +80,18 @@ func (f *fakePi) run() {
 		if err != nil {
 			return
 		}
-		var cmd struct{ ID, Type, Message, StreamingBehavior string }
+		var cmd struct{ ID, Type, Message, StreamingBehavior, EntryID string }
 		_ = json.Unmarshal(line, &cmd)
+		f.seen = append(f.seen, cmd.Type)
 		ok := func(data string) {
 			f.emit(`{"id":"` + cmd.ID + `","type":"response","command":"` + cmd.Type + `","success":true,"data":` + data + `}`)
 		}
 		switch {
+		case cmd.Type == "fork" && f.fork != nil:
+			f.session = f.fork(cmd.EntryID)
+			ok(`{"text":"pi's own idea of the text","cancelled":false}`)
+		case cmd.Type == "get_state":
+			ok(`{"sessionId":"` + f.session + `"}`)
 		case cmd.Type == "clear_queue":
 			queued, _ := json.Marshal(f.queued)
 			f.queued = nil
@@ -128,12 +142,13 @@ type fakeSpawner struct {
 	mu     sync.Mutex
 	spawns []*runner.Spawn
 	procs  []*fakePi
+	fork   func(entryID string) string // what the processes do on a fork command
 }
 
 func (s *fakeSpawner) Spawn(sp *runner.Spawn) (Proc, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	p := newFakePi()
+	p := newForkingPi(s.fork)
 	s.spawns, s.procs = append(s.spawns, sp), append(s.procs, p)
 	return p, nil
 }
@@ -160,6 +175,13 @@ func (noHome) Rename(string, string) error { return nil }
 
 func setup(t *testing.T) (*Manager, *fakeSpawner, *bots.Bot) {
 	t.Helper()
+	m, sp, bot, _ := setupIn(t)
+	return m, sp, bot
+}
+
+// setupIn is setup that also says where the home is.
+func setupIn(t *testing.T) (*Manager, *fakeSpawner, *bots.Bot, string) {
+	t.Helper()
 	dir := t.TempDir()
 	store, err := bots.NewStore(dir, noHome{})
 	if err != nil {
@@ -172,7 +194,7 @@ func setup(t *testing.T) (*Manager, *fakeSpawner, *bots.Bot) {
 	root, _ := os.OpenRoot(dir)
 	t.Cleanup(func() { root.Close() })
 	sp := &fakeSpawner{}
-	return NewManager(sp, store, sessions.NewStore(root), nil), sp, bot
+	return NewManager(sp, store, sessions.NewStore(root), nil), sp, bot, dir
 }
 
 // next reads events until one of the wanted type arrives.
@@ -696,5 +718,36 @@ func TestCloseWaitsForPi(t *testing.T) {
 	}
 	if _, err := c.Prompt(context.Background(), "again", nil, false); err == nil {
 		t.Error("a deleted chat took a prompt")
+	}
+}
+
+// A prompt that was delivered is not run again when its id comes back
+// after the server forgot the chat (a restart, an idle drop).
+func TestOnceSurvivesARestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "acks.json")
+	m, _, bot := setup(t)
+	m.Acks = OpenAckLog(path)
+	c, _ := m.Create(bot.ID)
+	runs := 0
+	deliver := func() (string, error) { runs++; return "run", nil }
+	if d, err := c.Once("id-1", deliver); err != nil || d != "run" {
+		t.Fatal(d, err)
+	}
+	// The same chat id in a new manager, as after a restart.
+	m2, _, _ := setup(t)
+	m2.Acks = OpenAckLog(path)
+	c2 := m2.get(bot.ID, c.ID, true)
+	if d, err := c2.Once("id-1", deliver); err != nil || d != "run" || runs != 1 {
+		t.Fatalf("resend after a restart: %q %v, delivered %d times", d, err, runs)
+	}
+	if _, err := c2.Once("id-2", deliver); err != nil || runs != 2 {
+		t.Fatalf("another id must run: %v, %d", err, runs)
+	}
+	// A failed delivery is not remembered.
+	if _, err := c2.Once("id-3", func() (string, error) { return "", errors.New("no") }); err == nil {
+		t.Fatal("want the error")
+	}
+	if _, ok := m2.Acks.seenBefore(c.ID, "id-3"); ok {
+		t.Error("a failed delivery was remembered")
 	}
 }

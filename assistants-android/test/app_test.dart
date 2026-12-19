@@ -19,6 +19,14 @@ Future<void> fillSetup(WidgetTester tester, {String token = 'tok', String user =
 
 void main() {
   group('server setup', () {
+    testWidgets('an http:// address warns in the words of the form: "password", never "token"', (tester) async {
+      await pumpApp(tester, configured: false);
+      await tester.enterText(find.widgetWithText(TextFormField, 'Server address'), 'http://bots.example.org');
+      await frames(tester);
+      expect(find.text('http:// sends your password and messages unencrypted.'), findsOneWidget);
+      expect(find.textContaining('token'), findsNothing);
+    });
+
     testWidgets('Test tells the proxy login, the token and the API level apart', (tester) async {
       final fake = FakeServer()..proxyUser = 'me';
       fake.proxyPassword = 'pw';
@@ -33,10 +41,10 @@ void main() {
       await tapAndWait(tester, find.text('Test'));
       expect(find.textContaining('Wrong password, or too many wrong tries'), findsOneWidget);
 
-      app.fake.info['api'] = 2;
+      app.fake.info['api'] = 3;
       await fillSetup(tester, user: 'me', password: 'pw');
       await tapAndWait(tester, find.text('Test'));
-      expect(find.textContaining('The server is newer (API level 2'), findsOneWidget);
+      expect(find.textContaining('The server is newer (API level 3'), findsOneWidget);
 
       // The proxy's basic auth and the token travel in separate headers.
       final headers = fake.requests.last.$3;

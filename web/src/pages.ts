@@ -5,6 +5,7 @@ import { api, type Bot, type MemoryFile, type Model, type Resource } from "./api
 import { add, clear, confirmDialog, h, icon, iconButton, toast } from "./dom.js";
 import { current, INDEX, indexLine, isConflict, precondition, updateIndex, withIndexLine, withoutIndexLine } from "./memory.js";
 import { attachModal } from "./modalbind.js";
+import { sharesList } from "./sharing.js";
 import { sidebarToggle } from "./settings.js";
 import { avatar } from "./render.js";
 import { THINKING_LEVELS, thinkingLabel } from "./texts.js";
@@ -379,5 +380,15 @@ export function filesPage(bot: Bot, host: PageHost): HTMLElement {
 		body.appendChild(list);
 	};
 	void show(root);
+	return el;
+}
+
+// --- shared links ---
+
+// sharesPage lists the public links that are open, to copy or revoke.
+export function sharesPage(host: PageHost): HTMLElement {
+	const { el, body } = page("Shared links", host, "#/");
+	body.classList.add("shares-page");
+	void sharesList(body);
 	return el;
 }
