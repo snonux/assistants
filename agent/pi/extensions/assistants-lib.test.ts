@@ -159,10 +159,10 @@ test("deepQuestion and sourceLimit", () => {
 
 test("a deep research run: the cap holds, every step names the next", () => {
 	const run = new Research("Heat pumps in old houses?", 3, "2026-12-19");
-	assert.equal(run.notesFile, "research/heat-pumps-in-old-houses-notes.md");
-	assert.equal(run.reportFile, "research/2026-12-19-heat-pumps-in-old-houses.md");
+	assert.match(run.reportFile, /^research\/2026-12-19-heat-pumps-in-old-houses-[a-f0-9]+\.md$/);
+	assert.equal(run.notesFile, run.reportFile.replace(/\.md$/, "-notes.md"));
 	assert.match(run.briefing(), /3 sources in total/);
-	assert.match(run.briefing(), /research\/2026-12-19-heat-pumps-in-old-houses\.md/);
+	assert.ok(run.briefing().includes(run.reportFile));
 	assert.equal(run.note("1. cost 2. noise"), "## Plan\n\n1. cost 2. noise\n\n");
 
 	assert.ok(run.take("search"));
@@ -176,7 +176,7 @@ test("a deep research run: the cap holds, every step names the next", () => {
 	assert.match(run.afterFetch(first), /source \[1\]\. Next: call research_note .* 1 web calls left\./);
 	assert.equal(run.note("They cost 12k."), "## [1] Heat pumps explained\n\nhttps://www.example.org/heat?x=1\n\nThey cost 12k.\n\n");
 	assert.equal(run.note("And are quiet."), "And are quiet.\n\n", "a second note on the same page has no second heading");
-	assert.match(run.afterNote(), /Note saved under source \[1\] in research\/heat-pumps-in-old-houses-notes\.md\. Your plan has 2 sub-questions and you have notes on 1 page: at least 1 sub-question has no note yet\. 1 web calls left\. Next: search or read for the next sub-question\.$/);
+	assert.ok(run.afterNote().endsWith("Note saved under source [1] in " + run.notesFile + ". Your plan has 2 sub-questions and you have notes on 1 page: at least 1 sub-question has no note yet. 1 web calls left. Next: search or read for the next sub-question."));
 
 	assert.ok(run.take());
 	const second = run.addSource("https://study.example/", "");
@@ -187,7 +187,7 @@ test("a deep research run: the cap holds, every step names the next", () => {
 	assert.equal(run.take(), false);
 	assert.equal(run.used, 3);
 	assert.match(run.refusal(), /^Source limit reached: write the report now\./);
-	assert.match(run.refusal(), /write the report to research\/2026-12-19-heat-pumps-in-old-houses\.md with the write tool/);
+	assert.ok(run.refusal().includes("write the report to " + run.reportFile + " with the write tool"));
 	assert.match(run.afterNote(), /No web calls left\. Next: Read research\//);
 });
 
@@ -225,9 +225,9 @@ test("a report always ends with the numbered pages that were read", () => {
 	assert.equal(run.withSources(bullet), `${bullet}\n\n${list}`);
 	const linkedCaveat = "# Report\n\n## Sources\n\n- [Index](https://a.example/)\n- [Annual report](https://a.example/1) excludes late-night services.";
 	assert.equal(run.withSources(linkedCaveat), `${linkedCaveat}\n\n${list}`);
-	assert.ok(run.isReport("./research/2026-12-19-x.md"));
-	assert.ok(!run.isReport("research/x-notes.md"));
-	assert.match(run.afterReport(), /summary of 3 to 5 sentences and name the file research\/2026-12-19-x\.md/);
+	assert.ok(run.isReport("./" + run.reportFile));
+	assert.ok(!run.isReport(run.notesFile));
+	assert.ok(run.afterReport().includes("summary of 3 to 5 sentences and name the file " + run.reportFile));
 	assert.match(run.briefing(), /Do not write the list of sources yourself/);
 	// A citation of a source that does not exist is named, once.
 	run.withSources("# Report\n\nA [1], b [2][4], c [0] and a [3](http://link.example).");
@@ -236,12 +236,33 @@ test("a report always ends with the numbered pages that were read", () => {
 	assert.doesNotMatch(run.afterReport(), /cites/);
 });
 
+test("same-day research runs have separate reports and notes", () => {
+	const first = new Research("News", 5, "2026-01-01");
+	const second = new Research("News", 5, "2026-01-01");
+	assert.notEqual(second.reportFile, first.reportFile);
+	assert.notEqual(second.notesFile, first.notesFile);
+	assert.ok(!second.isReport(first.reportFile));
+});
+
+test("next-day research starts a new notes file", () => {
+	const first = new Research("News", 5, "2026-01-01");
+	const second = new Research("News", 5, "2026-01-02");
+	assert.notEqual(second.notesFile, first.notesFile);
+});
+
+test("a stale file cannot settle research before a successful report write", () => {
+	const run = new Research("News", 1, "2026-01-01");
+	assert.ok(run.reminder(true));
+	run.afterReport();
+	assert.equal(run.reminder(true), null);
+	assert.ok(run.reminder(false));
+});
+
 test("a run without a report is sent back, twice at most", () => {
 	const run = new Research("x", 5, "2026-12-19");
 	run.addSource("https://a.example/", "A");
 	run.addSource("https://b.example/", "B"); // enough read: only the report is missing
-	assert.equal(run.reminder(true), null);
-	assert.match(run.reminder(false) ?? "", /research\/2026-12-19-x\.md does not exist/);
+	assert.ok(run.reminder(false)?.includes(run.reportFile));
 	assert.ok(run.reminder(false));
 	assert.equal(run.reminder(false), null);
 });
@@ -265,7 +286,7 @@ test("the report is refused until enough pages were read", () => {
 
 	assert.ok(run.take("search"));
 	assert.equal(run.reportRefusal(), "You have read 0 pages. Read at least 3 before the report: call web_fetch on the best search results, then research_note after each.");
-	assert.match(run.reminder(false) ?? "", /^The research is not finished: You have read 0 pages\. Read at least 3 .* Then write the report to research\/2026-12-19-x\.md/);
+	assert.match(run.reminder(false) ?? "", /^The research is not finished: You have read 0 pages\. Read at least 3 .* Then write the report to research\/2026-12-19-x-[a-f0-9]+\.md/);
 	assert.ok(run.take());
 	run.addSource("https://a.example/", "A");
 	assert.match(run.reportRefusal() ?? "", /^You have read 1 page\. Read at least 3/);
@@ -278,7 +299,7 @@ test("the report is refused until enough pages were read", () => {
 	assert.equal(run.reportRefusal(), null);
 	assert.equal(run.shortfall(), "");
 	run.note("more");
-	assert.match(run.afterNote(), /4 web calls left\. Next: search or read for the next sub-question, or write the report if every sub-question is answered\. Read research\/x-notes\.md, then write/);
+	assert.ok(run.afterNote().includes("4 web calls left. Next: search or read for the next sub-question, or write the report if every sub-question is answered. Read " + run.notesFile + ", then write"));
 	assert.doesNotMatch(run.afterReport(), /could be read/);
 	assert.match(run.reminder(false) ?? "", /^The report is not written yet/);
 });
@@ -292,7 +313,7 @@ test("a budget spent on pages that failed lets an honest report through", () => 
 	run.addSource("https://a.example/", "A");
 	assert.ok(run.reportRefusal(), "one page of two, and a call left");
 	assert.ok(run.take());
-	assert.match(run.fetchFailed("timeout"), /That was your last web call\. Next: Read research\/x-notes\.md, then write the report/);
+	assert.ok(run.fetchFailed("timeout").includes("That was your last web call. Next: Read " + run.notesFile + ", then write the report"));
 	assert.equal(run.reportRefusal(), null, "nothing left to read with");
 	assert.equal(run.withSources("# R\n\nText [1]."), "# R\n\nText [1].\n\n## Sources\n\n1. [A](https://a.example/)\n\nOnly 1 source could be read.\n");
 	assert.match(run.afterReport(), /Only 1 source could be read\. That line was added to the report: say so in your summary too\. Next: answer the user/);
