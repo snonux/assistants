@@ -25,22 +25,37 @@ String tempRowEnds(TempOpen c, {DateTime? now}) {
   return expires == null ? 'Ends when nothing is said in it for a while' : 'Ends ${endsIn(expires, now: now)} if nothing is said';
 }
 
-/// Shows the sheet; answers the chat "Open" was chosen on, if one was.
-/// [notice] is the server's sentence that led here (429
-/// `temporary_limit`); [current] the temporary chat on screen, which
-/// has no "Open".
-Future<TempOpen?> showTemporaryChats(BuildContext context, {String? notice, String? current}) =>
-    showModalBottomSheet<TempOpen>(
+/// How the sheet closed: a chat to open, or a slot that was freed so
+/// the create the limit refused can be tried again.
+class TemporarySheetResult {
+  const TemporarySheetResult.open(TempOpen this.chat) : retryCreate = false;
+  const TemporarySheetResult.retryCreate()
+      : chat = null,
+        retryCreate = true;
+  final TempOpen? chat;
+  final bool retryCreate;
+}
+
+/// Shows the sheet; answers the chat "Open" was chosen on, or that a
+/// slot was freed when [retryOnLimit] is set. [notice] is the server's
+/// sentence that led here (429 `temporary_limit`); [current] the
+/// temporary chat on screen, which has no "Open". [retryOnLimit] is
+/// for that refused create: a successful End then closes the sheet so
+/// the same create can be tried again.
+Future<TemporarySheetResult?> showTemporaryChats(BuildContext context,
+        {String? notice, String? current, bool retryOnLimit = false}) =>
+    showModalBottomSheet<TemporarySheetResult>(
       context: context,
       isScrollControlled: true,
       showDragHandle: true,
-      builder: (_) => TemporaryChatsSheet(notice: notice, current: current),
+      builder: (_) => TemporaryChatsSheet(notice: notice, current: current, retryOnLimit: retryOnLimit),
     );
 
 class TemporaryChatsSheet extends ConsumerStatefulWidget {
-  const TemporaryChatsSheet({super.key, this.notice, this.current});
+  const TemporaryChatsSheet({super.key, this.notice, this.current, this.retryOnLimit = false});
   final String? notice;
   final String? current;
+  final bool retryOnLimit;
 
   @override
   ConsumerState<TemporaryChatsSheet> createState() => _TemporaryChatsSheetState();
@@ -73,22 +88,34 @@ class _TemporaryChatsSheetState extends ConsumerState<TemporaryChatsSheet> {
   }
 
   /// Ends one chat, or all of them with [chat] null, and reads the
-  /// list again. One that was gone already (404) is ended too.
+  /// list again. One that was gone already (404) is ended too. When
+  /// this sheet is the way on from a refused create, a successful end
+  /// closes it so that create can be tried again.
   Future<void> _end(TempOpen? chat) async {
     final api = ref.read(apiProvider), open = ref.read(tempChatsProvider);
     if (api == null || _busy) return;
     setState(() => _busy = true);
     final ended = chat == null ? (_list?.chats ?? const <TempOpen>[]) : [chat];
+    var freed = true;
     try {
       chat == null ? await api.endTemporaryChats() : await api.deleteChat(chat.bot, chat.id);
     } on ApiException catch (e) {
-      if (e.kind != ApiFailure.notFound && mounted) setState(() => _error = e.message);
+      if (e.kind != ApiFailure.notFound) {
+        freed = false;
+        if (mounted) setState(() => _error = e.message);
+      }
     }
-    for (final c in ended) {
-      open.forget(c.id);
+    if (freed) {
+      for (final c in ended) {
+        open.forget(c.id);
+      }
     }
     // A place may be free again: the "New temporary chat" entry follows.
     ref.invalidate(infoProvider);
+    if (freed && widget.retryOnLimit) {
+      if (mounted) Navigator.of(context).pop(const TemporarySheetResult.retryCreate());
+      return;
+    }
     await _load();
     if (mounted) setState(() => _busy = false);
   }
@@ -133,7 +160,7 @@ class _TemporaryChatsSheetState extends ConsumerState<TemporaryChatsSheet> {
       subtitle: Text(here ? '${tempRowEnds(c)} · open now' : tempRowEnds(c)),
       contentPadding: const EdgeInsets.only(left: 16, right: 4),
       trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-        if (!here) TextButton(onPressed: () => Navigator.of(context).pop(c), child: const Text('Open')),
+        if (!here) TextButton(onPressed: () => Navigator.of(context).pop(TemporarySheetResult.open(c)), child: const Text('Open')),
         TextButton(onPressed: _busy ? null : () => unawaited(_end(c)), child: const Text('End')),
       ]),
     );

@@ -145,6 +145,78 @@ void main() {
       expect(app.fake.requests.where((r) => r.$1 == 'DELETE' && r.$2.path == '/api/temporary'), hasLength(1));
     });
 
+    testWidgets('too many open: ending one retries the create and opens the new chat', (tester) async {
+      final fake = server();
+      fake.addBot('bob', 'Bob');
+      final app = await openAda(tester, fake);
+      final api = app.container.read(apiProvider)!;
+      await api.createChat('ada', temporary: true);
+      await api.createChat('bob', temporary: true);
+      fake.tempLimit = 2;
+      const full = 'There are already 2 temporary chats. Close one of them first.';
+      await tapAndWait(tester, find.byTooltip('More'));
+      await tapAndWait(tester, find.text('New temporary chat'));
+      await frames(tester);
+      expect(find.text(full), findsOneWidget);
+      final creates = app.fake.chatCreates.length;
+      await tapAndWait(tester, find.descendant(of: find.byKey(const ValueKey('temp-t1-bob')), matching: find.text('End')));
+      await frames(tester);
+      expect(app.fake.deleted, ['t1-bob']);
+      expect(app.fake.chatCreates.length, creates + 1, reason: 'the refused create is tried again');
+      expect(app.fake.chatCreates.last, {'temporary': true});
+      expect(find.byType(TempBanner), findsOneWidget);
+      expect(find.text('Temporary chats'), findsNothing);
+      expect(app.fake.temps['bob'] ?? const [], isEmpty);
+      expect(app.fake.temps['ada'], hasLength(2));
+    });
+
+    testWidgets('too many open: closing the sheet without ending does not create', (tester) async {
+      final fake = server();
+      fake.addBot('bob', 'Bob');
+      final app = await openAda(tester, fake);
+      final api = app.container.read(apiProvider)!;
+      await api.createChat('ada', temporary: true);
+      await api.createChat('bob', temporary: true);
+      fake.tempLimit = 2;
+      await tapAndWait(tester, find.byTooltip('More'));
+      await tapAndWait(tester, find.text('New temporary chat'));
+      await frames(tester);
+      expect(find.text('Temporary chats'), findsOneWidget);
+      final creates = app.fake.chatCreates.length;
+      await tester.tapAt(const Offset(5, 5));
+      await frames(tester);
+      expect(find.text('Temporary chats'), findsNothing);
+      expect(find.byType(TempBanner), findsNothing);
+      expect(app.fake.chatCreates.length, creates, reason: 'canceling is not a retry');
+      expect(app.fake.deleted, isEmpty);
+      expect(app.fake.temps.values.expand((l) => l), hasLength(2));
+    });
+
+    testWidgets('too many open: a retry that is refused again shows the list, and does not loop', (tester) async {
+      final fake = server();
+      fake.addBot('bob', 'Bob');
+      final app = await openAda(tester, fake);
+      final api = app.container.read(apiProvider)!;
+      await api.createChat('ada', temporary: true);
+      await api.createChat('bob', temporary: true);
+      const full = 'There are already 2 temporary chats. Close one of them first.';
+      fake
+        ..tempLimit = 2
+        ..tempError = (429, 'temporary_limit', full);
+      await tapAndWait(tester, find.byTooltip('More'));
+      await tapAndWait(tester, find.text('New temporary chat'));
+      await frames(tester);
+      final creates = app.fake.chatCreates.length;
+      await tapAndWait(tester, find.descendant(of: find.byKey(const ValueKey('temp-t1-bob')), matching: find.text('End')));
+      await frames(tester);
+      expect(app.fake.deleted, ['t1-bob']);
+      expect(app.fake.chatCreates.length, creates + 1);
+      expect(find.text(full), findsOneWidget);
+      expect(find.text('Temporary chats'), findsOneWidget);
+      expect(find.byType(TempBanner), findsNothing);
+      expect(app.fake.chatCreates.length, creates + 1, reason: 'one retry, then wait for the person');
+    });
+
     testWidgets('"Open" in that list goes into the chat, with its history', (tester) async {
       final fake = server();
       final app = await openAda(tester, fake);

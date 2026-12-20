@@ -162,9 +162,11 @@ Future<bool?> askEndOnLeave(BuildContext context) => showDialog<bool>(
 /// "New temporary chat": made on the server at once (its id is needed
 /// for the uploads, and its time runs from then), kept in memory only,
 /// and opened. 429 `temporary_limit` opens the list of the open ones
-/// under the server's sentence, to end some or to go into one; what
-/// else the server refuses (403 `temporary_off`) is shown as it wrote
-/// it. [current] is the temporary chat on screen, if one is.
+/// under the server's sentence, to end some or to go into one; ending
+/// one retries the same create. Canceling, a failed end, a second 429
+/// and a disposed screen leave the person where they were. What else
+/// the server refuses (403 `temporary_off`) is shown as it wrote it.
+/// [current] is the temporary chat on screen, if one is.
 Future<void> openTemporaryChat(BuildContext context, WidgetRef ref, String botId,
     {bool replace = false, String? current}) async {
   final api = ref.read(apiProvider);
@@ -174,23 +176,34 @@ Future<void> openTemporaryChat(BuildContext context, WidgetRef ref, String botId
   final container = ProviderScope.containerOf(context, listen: false);
   void show(String bot, String id, DateTime? expires) {
     open.keep(bot, id, expires);
+    if (!context.mounted) return;
     final route =
         MaterialPageRoute<void>(builder: (_) => ChatScreen(botId: bot, chatId: id, temporary: true, expires: expires));
     unawaited(replace ? nav.pushReplacement(route) : nav.push(route));
   }
 
-  try {
-    final chat = await api.createChat(botId, temporary: true);
-    show(botId, chat.id, chat.expires);
-  } on ApiException catch (e) {
-    // Whether one can be made may have changed: the entry follows.
-    container.invalidate(infoProvider);
-    if (!e.temporaryLimit || !context.mounted) {
-      messenger.showSnackBar(SnackBar(content: Text(e.message)));
+  while (true) {
+    try {
+      final chat = await api.createChat(botId, temporary: true);
+      show(botId, chat.id, chat.expires);
       return;
+    } on ApiException catch (e) {
+      // Whether one can be made may have changed: the entry follows.
+      container.invalidate(infoProvider);
+      if (!context.mounted) return;
+      if (!e.temporaryLimit) {
+        messenger.showSnackBar(SnackBar(content: Text(e.message)));
+        return;
+      }
+      final chosen = await showTemporaryChats(context, notice: e.message, current: current, retryOnLimit: true);
+      if (!context.mounted) return;
+      final openChat = chosen?.chat;
+      if (openChat != null) {
+        show(openChat.bot, openChat.id, openChat.expires);
+        return;
+      }
+      if (chosen?.retryCreate != true) return;
     }
-    final chosen = await showTemporaryChats(context, notice: e.message, current: current);
-    if (chosen != null) show(chosen.bot, chosen.id, chosen.expires);
   }
 }
 
