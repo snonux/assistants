@@ -253,7 +253,8 @@ func newRig(t *testing.T) *rig {
 		t.Fatal(err)
 	}
 	r.bot = &bots.Bot{ID: botID, Name: "Test", Browsing: bots.Browsing{Browser: true, BrowserSubmit: bots.SubmitAsk}}
-	r.caller = &Caller{BotID: botID, ChatID: chatID, Note: r.note, Unattended: func() bool {
+	done := make(chan struct{})
+	r.caller = &Caller{BotID: botID, ChatID: chatID, Note: r.note, RunDone: func() <-chan struct{} { return done }, Unattended: func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		return r.unattended

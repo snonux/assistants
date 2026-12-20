@@ -49,7 +49,7 @@ func newBrowser(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, 
 			if c == nil {
 				return nil
 			}
-			return &browse.Caller{BotID: c.BotID, ChatID: c.ID, Temp: c.Temp, Unattended: c.Unattended, Note: c.Note}
+			return &browse.Caller{BotID: c.BotID, ChatID: c.ID, Temp: c.Temp, Unattended: c.Unattended, RunDone: c.RunDone, Note: c.Note}
 		},
 	}
 	svc.Place = places(srv.HomeRoot, rc, manager)

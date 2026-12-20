@@ -66,7 +66,7 @@ func newBrowserEnv(t *testing.T) *browserEnv {
 			if c == nil {
 				return nil
 			}
-			return &browse.Caller{BotID: c.BotID, ChatID: c.ID, Unattended: c.Unattended, Note: c.Note}
+			return &browse.Caller{BotID: c.BotID, ChatID: c.ID, Unattended: c.Unattended, RunDone: c.RunDone, Note: c.Note}
 		}}
 	b.server.Browser, m.Browser, m.OnEnd = svc, true, svc.Close
 	b.tools = httptest.NewServer(svc.Handler())
