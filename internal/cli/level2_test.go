@@ -61,8 +61,7 @@ func newLevel2Server(t *testing.T) *level2Server {
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/export", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("format") == "html" {
 			if s.markdownOnly {
-				w.WriteHeader(http.StatusBadRequest)
-				io.WriteString(w, `{"error":"The only export format is md.","code":"bad_request"}`)
+				http.Error(w, `{"error":"The only export format is md.","code":"bad_request"}`, http.StatusBadRequest)
 				return
 			}
 			io.WriteString(w, "<!doctype html><p>Newest</p>\n")

@@ -149,7 +149,7 @@ func TestMigrateRetriesUnlistedDirectories(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			defer s.root.Close()
+			defer s.close()
 			if err := s.prepare(); err != nil {
 				t.Fatal(err)
 			}
@@ -201,8 +201,8 @@ func TestMigrationEntriesAllowsAbsentDirectory(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer root.Close()
 	s := &Server{root: root}
+	defer s.close()
 	failures := 0
 	if entries := s.migrationEntries("trash/chats", &failures); len(entries) != 0 || failures != 0 {
 		t.Fatalf("absent directory: got %d entries and %d failures", len(entries), failures)
