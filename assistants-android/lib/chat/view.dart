@@ -101,11 +101,11 @@ class NoteView extends ViewItem {
   final String text;
 }
 
-List<ViewItem> buildView(Transcript t) {
+List<ViewItem> buildView(Transcript t, {DateTime? resetsAt}) {
   final items = <ViewItem>[];
   var answer = <Msg>[];
   void flush({bool live = false}) {
-    if (answer.isNotEmpty) items.add(_answer(answer, t, live: live));
+    if (answer.isNotEmpty) items.add(_answer(answer, t, live: live, resetsAt: resetsAt));
     answer = [];
   }
 
@@ -131,7 +131,7 @@ List<ViewItem> buildView(Transcript t) {
   return items;
 }
 
-AnswerView _answer(List<Msg> msgs, Transcript t, {required bool live}) {
+AnswerView _answer(List<Msg> msgs, Transcript t, {required bool live, DateTime? resetsAt}) {
   final results = {for (final m in msgs.where((m) => m.role == 'toolResult')) m.toolCallId: m};
   final calls = <(String, Json)>[];
   final rows = <ToolRow>[];
@@ -159,7 +159,9 @@ AnswerView _answer(List<Msg> msgs, Transcript t, {required bool live}) {
     model: writer?.modelId ?? '',
     modelName: writer?.model ?? '',
     stats: AnswerStats.ofAnswer([for (final m in assistants) ?m.stats]),
-    error: last?.stopReason == 'error' ? (last!.errorMessage.isEmpty ? 'The model failed' : last.errorMessage) : '',
+    error: last?.stopReason == 'error'
+        ? budgetWithReset(last!.errorMessage.isEmpty ? 'The model failed' : last.errorMessage, resetsAt)
+        : '',
     stopped: last?.stopReason == 'aborted',
     live: live,
     images: [for (final r in rows) ...r.images],

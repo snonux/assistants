@@ -5,6 +5,32 @@ library;
 import '../models/catalog.dart';
 import '../models/json.dart';
 
+/// The server's daily caps, when pi reports the proxy's 429 as an
+/// assistant error: one sentence, never the raw JSON.
+const budgetUsedError = 'The daily LLM budget of this server is used up.';
+const spendingLimitError =
+    'The daily spending limit of this server is reached: models that are billed per request answer again tomorrow.';
+
+/// The proxy's raw 429 (which can be `429: {"message":"..."}`) in the
+/// one sentence the three clients show; any other error as it is.
+String budgetErrorText(String raw) {
+  final low = raw.toLowerCase();
+  if (low.contains('daily llm budget')) return budgetUsedError;
+  if (low.contains('daily spending limit')) return spendingLimitError;
+  return raw;
+}
+
+bool isBudgetError(String text) => text == budgetUsedError || text == spendingLimitError;
+
+/// The budget sentence with the reset time the app already has from
+/// `/api/info`; the sentence itself when there is no usable time.
+String budgetWithReset(String error, DateTime? resetsAt) {
+  if (error != budgetUsedError || resetsAt == null) return error;
+  final local = resetsAt.toLocal();
+  String two(int n) => n.toString().padLeft(2, '0');
+  return "Today's budget is used up. It resets at ${two(local.hour)}:${two(local.minute)}.";
+}
+
 enum BlockKind { text, thinking, toolCall, image }
 
 /// One content block. Mutable: a streaming answer grows block by block.
@@ -244,7 +270,7 @@ class Msg {
       toolName: str(m, 'toolName'),
       isError: flag(m, 'isError'),
       stopReason: str(m, 'stopReason'),
-      errorMessage: str(m, 'errorMessage'),
+      errorMessage: budgetErrorText(str(m, 'errorMessage')),
       provider: str(m, 'provider'),
       model: str(m, 'model'),
       stats: AnswerStats.fromMessage(m),

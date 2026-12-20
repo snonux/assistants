@@ -249,3 +249,17 @@ test("a changed thinking level is remembered and said in a quiet line", async ()
 	assert.equal(t.thinking, "off");
 	assert.deepEqual(t.items.map((i) => `${i.role}:${i.noteKind}:${i.text}`), ["note:info:Thinking: high", "note:info:Thinking: Off (fastest)"]);
 });
+
+test("a budget error is shown once, in plain words", () => {
+	const t = new Transcript();
+	t.addMessage(user("hello"), true);
+	const err = { role: "assistant", content: [], stopReason: "error", errorMessage: '429: {"message":"the daily LLM budget of this server is used up"}' };
+	t.addMessage(err, true);
+	t.settle(false);
+	t.addMessage(err, true); // pi's retry, the same refusal
+	assert.equal(t.items.filter((i) => i.role === "assistant").length, 1);
+	assert.equal(t.items[1].error, "The daily LLM budget of this server is used up.");
+	assert.equal(t.hasBudgetError, true);
+	t.addMessage({ role: "assistant", content: [{ type: "text", text: "later" }], stopReason: "stop" }, true);
+	assert.equal(t.hasBudgetError, false, "a later answer ends the budget phase");
+});

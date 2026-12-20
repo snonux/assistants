@@ -4,7 +4,9 @@ import (
 	"encoding/json"
 	"strings"
 	"testing"
+	"time"
 
+	"git.buetow.org/assistants/internal/client"
 	"git.buetow.org/assistants/internal/sessions"
 )
 
@@ -322,5 +324,49 @@ func TestReducerMatchesEchoByClientIDWhenTextDiffers(t *testing.T) {
 		`{"type":"message_end","client_id":"other","message":{"role":"user","content":[{"type":"text","text":"same"}]}}`)
 	if len(tr.Items) != 3 || tr.Items[1].ClientID != "c2" || tr.Items[1].State != Sending {
 		t.Errorf("items: %+v", tr.Items)
+	}
+}
+
+func TestBudgetErrorIsPlainAndNotRetried(t *testing.T) {
+	tr := NewTranscript()
+	raw := `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"429: {\"message\":\"the daily LLM budget of this server is used up\"}"}}`
+	apply(t, tr,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		raw,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		raw)
+	if len(tr.Items) != 1 {
+		t.Fatalf("the same budget error is shown %d times", len(tr.Items))
+	}
+	if tr.Items[0].Err != textBudgetUsed {
+		t.Errorf("error = %q", tr.Items[0].Err)
+	}
+	if !tr.HasBudgetError() {
+		t.Error("the transcript does not know the daily budget is used up")
+	}
+	m := &Model{tr: tr}
+	if phase := m.phaseAfter(ev(t, `{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000}`)); phase != "" {
+		t.Errorf("a budget error is shown as a retry: %q", phase)
+	}
+	apply(t, tr, `{"type":"message_end","message":{"role":"assistant","content":[{"type":"text","text":"later"}],"stopReason":"stop"}}`)
+	if tr.HasBudgetError() {
+		t.Error("a later answer did not end the budget phase")
+	}
+	if got := budgetErrorText("the daily spending limit of this server is reached: models that are billed per request answer again tomorrow"); got != textSpendingLimit {
+		t.Errorf("spending limit = %q", got)
+	}
+}
+
+func TestBudgetErrorShowsReset(t *testing.T) {
+	info := &client.Info{ResetsAt: time.Date(2026, 12, 20, 2, 0, 0, 0, time.Local)}
+	info.Usage.Requests, info.Limits.Requests = 2999, 3000
+	if got := budgetResetLine(info); got != "Today's budget is used up. It resets at 02:00." {
+		t.Errorf("reset line = %q", got)
+	}
+	tr := NewTranscript()
+	apply(t, tr, `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"429: {\"message\":\"the daily LLM budget of this server is used up\"}"}}`)
+	m := &Model{tr: tr, info: info}
+	if out := m.renderAssistant(tr.Items[0], 100); !strings.Contains(out, "It resets at 02:00.") {
+		t.Errorf("the rendered error has no reset time:\n%s", out)
 	}
 }

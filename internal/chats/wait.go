@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"time"
 
 	"git.buetow.org/assistants/internal/sessions"
@@ -112,10 +113,32 @@ func AnswerError(sess *sessions.Session) error {
 		if m.ErrorMessage == "" {
 			m.ErrorMessage = "the model's answer ended in an error"
 		}
+		if friendly := budgetErrorText(m.ErrorMessage); friendly != "" {
+			return errors.New(friendly)
+		}
 		if r := []rune(m.ErrorMessage); len(r) > 300 {
 			m.ErrorMessage = string(r[:300]) + "…"
 		}
 		return errors.New(m.ErrorMessage)
 	}
 	return errors.New("the assistant gave no answer")
+}
+
+// The server's daily caps, in the words the clients show. pi records a
+// refused request as an assistant error, so a scheduled run's error
+// must be the same sentence the chat shows.
+const (
+	budgetUsedText    = "The daily LLM budget of this server is used up."
+	spendingLimitText = "The daily spending limit of this server is reached: models that are billed per request answer again tomorrow."
+)
+
+func budgetErrorText(s string) string {
+	low := strings.ToLower(s)
+	switch {
+	case strings.Contains(low, "daily llm budget"):
+		return budgetUsedText
+	case strings.Contains(low, "daily spending limit"):
+		return spendingLimitText
+	}
+	return ""
 }

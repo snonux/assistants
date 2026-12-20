@@ -46,3 +46,17 @@ test("the thinking levels and their note", () => {
 	assert.equal(t.thinkingNote("high"), "Thinking: high");
 	assert.equal(t.thinkingNote("off"), "Thinking: Off (fastest)");
 });
+
+test("a budget refusal is one plain sentence, not raw JSON", () => {
+	assert.equal(t.budgetError('429: {"message":"the daily LLM budget of this server is used up"}'), t.BUDGET_USED);
+	assert.equal(t.budgetError("the daily LLM budget of this server is used up"), t.BUDGET_USED);
+	assert.equal(t.budgetError('429: {"message":"the daily spending limit of this server is reached: models that are billed per request answer again tomorrow"}'), t.SPENDING_LIMIT);
+	assert.equal(t.budgetError("some other provider error"), "");
+});
+
+test("a budget error can carry the reset time", () => {
+	assert.equal(t.budgetWithReset(t.BUDGET_USED, ""), t.BUDGET_USED);
+	assert.equal(t.budgetWithReset(t.BUDGET_USED, "not a time"), t.BUDGET_USED);
+	assert.equal(t.budgetWithReset("other", "2026-12-20T02:00:00Z"), "other");
+	assert.match(t.budgetWithReset(t.BUDGET_USED, "2026-12-20T02:00:00Z"), /^Today's budget is used up\. It resets at .+\.$/);
+});

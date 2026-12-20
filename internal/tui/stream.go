@@ -333,6 +333,9 @@ func (m *Model) phaseAfter(ev Event) string {
 	case "compaction_end":
 		return ""
 	case "auto_retry_start":
+		if m.tr != nil && m.tr.HasBudgetError() {
+			return ""
+		}
 		return textProviderBusy(max(1, ev.Attempt), orInt(ev.MaxAttempts, 3), (ev.DelayMs+500)/1000)
 	}
 	if m.running {

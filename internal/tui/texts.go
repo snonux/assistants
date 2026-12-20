@@ -3,6 +3,7 @@ package tui
 import (
 	"fmt"
 	"regexp"
+	"strings"
 )
 
 // The words of a chat. web/src/texts.ts is the reference: the three
@@ -33,7 +34,25 @@ const (
 	textNoProvider = "The server has no LLM API key (OLLAMA_API_KEY or OPENROUTER_API_KEY): the bots cannot answer."
 	textSettingUp  = "Setting up your first assistant…"
 	textUndoHint   = " · /undo or Ctrl-Z brings it back" // the web's Undo button, as keys
+
+	// The server's daily caps, when pi reports the proxy's 429 as an
+	// assistant error: one sentence, never the raw JSON.
+	textBudgetUsed    = "The daily LLM budget of this server is used up."
+	textSpendingLimit = "The daily spending limit of this server is reached: models that are billed per request answer again tomorrow."
 )
+
+// budgetErrorText turns the proxy's raw 429 text into the one sentence
+// the three clients show. "" for every other error.
+func budgetErrorText(s string) string {
+	low := strings.ToLower(s)
+	switch {
+	case strings.Contains(low, "daily llm budget"):
+		return textBudgetUsed
+	case strings.Contains(low, "daily spending limit"):
+		return textSpendingLimit
+	}
+	return ""
+}
 
 func textProviderBusy(attempt, attempts, seconds int) string {
 	return fmt.Sprintf("The provider is busy. Retry %d of %d in %d s…", attempt, attempts, seconds)

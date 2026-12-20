@@ -89,19 +89,20 @@ func TestAnswerError(t *testing.T) {
 	}
 	user := entry(`{"role":"user","content":"hi"}`)
 	good := entry(`{"role":"assistant","stopReason":"stop","content":[]}`)
-	bad := entry(`{"role":"assistant","stopReason":"error","errorMessage":"429 the daily budget is used up"}`)
+	bad := entry(`{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"the daily LLM budget of this server is used up\"}"}`)
 	for name, c := range map[string]struct {
 		entries []sessions.Entry
 		want    string
 	}{
 		"answered":        {[]sessions.Entry{user, good}, ""},
-		"no answer":       {[]sessions.Entry{user}, "gave no answer"},
-		"failed":          {[]sessions.Entry{user, bad}, "429 the daily budget"},
+		"no answer":       {[]sessions.Entry{user}, "the assistant gave no answer"},
+		"failed":          {[]sessions.Entry{user, bad}, "The daily LLM budget of this server is used up."},
+		"spend cap":       {[]sessions.Entry{user, entry(`{"role":"assistant","stopReason":"error","errorMessage":"429: {\"message\":\"the daily spending limit of this server is reached: models that are billed per request answer again tomorrow\"}"}`)}, "The daily spending limit of this server is reached: models that are billed per request answer again tomorrow."},
 		"failed, retried": {[]sessions.Entry{user, bad, good}, ""},
 	} {
 		err := AnswerError(&sessions.Session{Entries: c.entries})
-		if (c.want == "") != (err == nil) || (err != nil && !strings.Contains(err.Error(), c.want)) {
-			t.Errorf("%s: %v", name, err)
+		if (c.want == "") != (err == nil) || (err != nil && err.Error() != c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
 		}
 	}
 }

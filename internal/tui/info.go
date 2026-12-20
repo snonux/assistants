@@ -67,6 +67,15 @@ func budgetLine(info *client.Info) string {
 	return fmt.Sprintf("Today: %d of %d requests", info.Usage.Requests, info.Limits.Requests) + costPart(info)
 }
 
+// budgetResetLine is the budget error with the reset time the server
+// names, whether or not the usage figures have caught up with the cap.
+func budgetResetLine(info *client.Info) string {
+	if info == nil || info.ResetsAt.IsZero() {
+		return ""
+	}
+	return "Today's budget is used up. It resets at " + info.ResetsAt.Local().Format("15:04") + "."
+}
+
 // costPart adds what the providers charged today to the usage line,
 // when they charged anything (a server before level 2 does not say).
 func costPart(info *client.Info) string {

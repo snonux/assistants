@@ -34,6 +34,9 @@ export interface ItemActions {
 	// openFile shows a file a tool wrote (details.files) in the file
 	// viewer. Without the method no file chips are drawn.
 	openFile?(path: string): void;
+	// errorText is the error of an answer as this client shows it (the
+	// server's reset time where it knows it). Without it item.error.
+	errorText?(item: Item): string;
 	// answeredBy says which model gave an answer, in the picker's words;
 	// "" (or no such method) and the answer carries no label.
 	answeredBy?(item: Item): string;
@@ -282,7 +285,7 @@ function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
 	}
 	fileChips(chips, item, actions);
 	if (chips.childElementCount) body.appendChild(chips);
-	if (item.error) body.appendChild(h("div", { class: "errbox" }, item.error));
+	if (item.error) body.appendChild(h("div", { class: "errbox" }, actions.errorText?.(item) ?? item.error));
 	if (item.live) return;
 	const text = answerText(item);
 	const foot = h("div", { class: "msg-foot" });

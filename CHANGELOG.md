@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A daily-budget refusal is one plain sentence, not raw JSON.**
+  When the server's daily request/token/spending cap is reached, the
+  chat shows "The daily LLM budget of this server is used up." (or the
+  spending-limit sentence) once, without the "provider is busy, retry"
+  wording; where the client knows the reset time, it adds it. Scheduled
+  runs report the same sentence.
 - **The browser holds transformed values and closes the channels it
   cannot see.** A request with a body, a `sendBeacon`, or a
   document/XHR/fetch query is held while the tab has filled values even

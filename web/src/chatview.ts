@@ -15,7 +15,7 @@ import { sidebarToggle } from "./settings.js";
 import { scheduleName } from "./schedules.js";
 import { countTemporary } from "./templist.js";
 import { isEndedError, isTemporary, noteTemporary, openTemporary, temporaryExpires } from "./temp.js";
-import { ASK_AGAIN, botLabel, hostedAt, hostGroup, modelAndHost, branchedFrom, greeting, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NEW_TEMP_CHAT, NO_ANSWER, TEMP_LIST, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, TEMP_BACK, TEMP_CHAT, TEMP_END_NOW, TEMP_END_TEXT, TEMP_END_TITLE, TEMP_ENDED, TEMP_LINE, tempExpires, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
+import { ASK_AGAIN, budgetWithReset, botLabel, hostedAt, hostGroup, modelAndHost, branchedFrom, greeting, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NEW_TEMP_CHAT, NO_ANSWER, TEMP_LIST, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, TEMP_BACK, TEMP_CHAT, TEMP_END_NOW, TEMP_END_TEXT, TEMP_END_TITLE, TEMP_ENDED, TEMP_LINE, tempExpires, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
 import { answerText, carryOver, contextText, modelLabel, modelOf, sameItem, Transcript, type Item } from "./transcript.js";
 import { setTitle } from "./unread.js";
 import { chatThinking, shared } from "./util.js";
@@ -47,6 +47,8 @@ export interface ChatHost {
 	// the text is the bot's. server: what the commands depend on.
 	command(name: string, arg: string): boolean;
 	server: Server;
+	// When the server's day starts again, for an error that says so.
+	resetsAt: string;
 	// waiting: this chat's bot asks the person something until then (0:
 	// no longer); the sidebar marks the chat (API level 6).
 	waiting(chat: string, until: number): void;
@@ -607,6 +609,12 @@ export class ChatView implements StreamEvents, ItemActions {
 	}
 
 	// --- ItemActions ---
+
+	// The error of an answer, with the reset time the server's info
+	// gives when the daily budget is what stopped it.
+	errorText(item: Item): string {
+		return budgetWithReset(item.error ?? "", this.host.resetsAt);
+	}
 
 	answeredBy(item: Item): string {
 		return modelLabel(item, this.host.models);

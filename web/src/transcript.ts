@@ -6,7 +6,7 @@
 
 import type { Attachment, Block, Entry, Message, Stats } from "./api.js";
 import { browserAction } from "./confirm.js";
-import { COMPACTED, thinkingNote } from "./texts.js";
+import { budgetError, COMPACTED, thinkingNote } from "./texts.js";
 
 export interface ToolCall {
 	id: string;
@@ -131,6 +131,14 @@ export class Transcript {
 	// version changes whenever the items changed in a way that needs a
 	// repaint of more than the last item.
 	version = 0;
+
+	// hasBudgetError is true once this chat shows the server's daily
+	// cap. pi's automatic retry is not a provider being busy then, so
+	// the stream does not show "Retry n of m" for it.
+	get hasBudgetError(): boolean {
+		const last = this.last("assistant");
+		return last?.error !== undefined && budgetError(last.error) !== "";
+	}
 	// The chat's thinking level, once a change of it was seen in the
 	// stream. (What it was when the chat was opened is in the chat's info.)
 	thinking?: string;
@@ -294,6 +302,10 @@ export class Transcript {
 	}
 
 	private addAssistant(m: Message, live: boolean, entry?: string): void {
+		const budget = m.stopReason === "error" ? budgetError(m.errorMessage ?? "") : "";
+		// pi retries a refused request, and every attempt ends in the
+		// same error. Show it once: a retry adds no new bubble.
+		if (budget && this.last("assistant")?.error === budget) return;
 		let item = this.last("assistant");
 		// History: consecutive assistant messages of one run (text, tool
 		// calls, text) are one item too; a user message starts a new one.
@@ -310,7 +322,7 @@ export class Transcript {
 		if (at >= 0) item.parts.length = at;
 		for (const b of blocks) this.addBlock(item, b);
 		item.parts.push(...after);
-		if (m.stopReason === "error") item.error = m.errorMessage || "The model returned an error.";
+		if (m.stopReason === "error") item.error = budget || m.errorMessage || "The model returned an error.";
 		if (m.stopReason === "aborted") item.stopped = true;
 		if (m.model) [item.provider, item.model] = [m.provider, m.model];
 		if (m.stats) (item.requests ??= []).push(m.stats);

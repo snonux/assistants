@@ -66,10 +66,15 @@ class TranscriptList extends StatefulWidget {
     this.header,
     this.pending = const [],
     this.onPending,
+    this.resetsAt,
   });
 
   final ChatSession session;
   final void Function(MessageAction) onAction;
+
+  /// When the server's day starts again (`/api/info`), for the error
+  /// that says the daily budget is used up.
+  final DateTime? resetsAt;
 
   /// Sends a user message of the chat again.
   final void Function(Msg) onResend;
@@ -270,7 +275,7 @@ class _TranscriptListState extends State<TranscriptList> {
   }
 
   List<Widget> _children() {
-    final items = buildView(session.transcript);
+    final items = buildView(session.transcript, resetsAt: widget.resetsAt);
     _noteUnseen(items);
     final out = <Widget>[...?_earlier()];
     final lastUser = _render(items, out, retry: true);
@@ -287,7 +292,7 @@ class _TranscriptListState extends State<TranscriptList> {
     final t = widget.earlier;
     if (t == null) return null;
     final out = <Widget>[];
-    _render(buildView(t), out, retry: false);
+    _render(buildView(t, resetsAt: widget.resetsAt), out, retry: false);
     return [...out, _Divider('Earlier conversation with ${widget.earlierModel}, not in the context')];
   }
 

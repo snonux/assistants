@@ -52,6 +52,7 @@ const host = {
 	// A server from before the field is level 1: nothing of level 2 is offered.
 	get api() { return state.info?.api ?? 1; },
 	get shares() { return state.info?.shares === true; },
+	get resetsAt() { return state.info?.resets_at ?? ""; },
 	// Level 3: the server can make pictures (an image model and its key).
 	get images() { return state.info?.images?.enabled === true; },
 	get bots() { return state.bots; },

@@ -1,3 +1,4 @@
+import 'package:assistants/chat/messages.dart';
 import 'package:assistants/chat/phase.dart';
 import 'package:assistants/chat/transcript.dart';
 import 'package:assistants/chat/view.dart';
@@ -266,4 +267,23 @@ void main() {
     expect(t.running, isTrue);
     expect(t.phase.label('Ada'), 'Thinking…');
   });
+
+test('a budget error is one plain sentence and not a retry', () {
+  final t = Transcript();
+  final raw = {
+    'role': 'assistant',
+    'content': [],
+    'stopReason': 'error',
+    'errorMessage': '429: {"message":"the daily LLM budget of this server is used up"}',
+  };
+  t.apply({'type': 'message_end', 'message': raw});
+  t.apply({'type': 'message_end', 'message': raw});
+  expect(t.messages.where((m) => m.role == 'assistant'), hasLength(1));
+  expect(t.messages.last.errorMessage, budgetUsedError);
+  final answer = buildView(t, resetsAt: DateTime(2026, 12, 20, 2, 0)).whereType<AnswerView>().single;
+  expect(answer.error, "Today's budget is used up. It resets at 02:00.");
+  t.apply({'type': 'auto_retry_start', 'attempt': 1, 'maxAttempts': 3, 'delayMs': 2000});
+  expect(t.phase.kind, PhaseKind.idle);
+  expect(budgetErrorText('the daily spending limit of this server is reached'), spendingLimitError);
+});
 }

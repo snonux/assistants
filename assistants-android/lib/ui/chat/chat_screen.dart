@@ -987,6 +987,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       earlier: widget.earlier,
       earlierModel: widget.earlierModel,
       models: models,
+      resetsAt: ref.watch(infoProvider).value?.resetsAt,
       reveal: _reveal.trim(),
       revealNonce: _reveal,
       onMemory: (file) => openMemory(context, bot, open: file),

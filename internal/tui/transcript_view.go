@@ -150,7 +150,13 @@ func (m *Model) renderAssistant(it Item, width int) string {
 		out = append(out, m.renderMarkdown(it, width))
 	}
 	if it.Err != "" {
-		out = append(out, m.st.errText.Render(ansi.Wrap("error: "+it.Err, width-1, "")))
+		err := it.Err
+		if err == textBudgetUsed {
+			if line := budgetResetLine(m.info); line != "" {
+				err = line // the reset time the server's info names
+			}
+		}
+		out = append(out, m.st.errText.Render(ansi.Wrap("error: "+err, width-1, "")))
 	}
 	return strings.Join(out, "\n")
 }

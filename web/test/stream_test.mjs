@@ -305,3 +305,15 @@ test("a chat that said it is temporary in its opening ends with a 404 as well", 
 	await tick();
 	assert.deepEqual([s.seen.ended, s.seen.gone], [["no such chat"], []]);
 });
+
+test("a budget error is not shown as a retryable provider failure", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history());
+	s.socket().deliver({ seq: 1, event: { type: "agent_start" } });
+	s.socket().deliver({ seq: 2, event: { type: "message_end", message: { role: "assistant", content: [], stopReason: "error", errorMessage: '429: {"message":"the daily LLM budget of this server is used up"}' } } });
+	s.socket().deliver({ seq: 3, event: { type: "auto_retry_start", attempt: 1, maxAttempts: 3, delayMs: 2000 } });
+	assert.equal(s.stream.transcript.items.at(-1).error, "The daily LLM budget of this server is used up.");
+	assert.equal(s.seen.phases.some((p) => p.includes("Retry")), false, s.seen.phases.join(" | "));
+	s.stream.close();
+});

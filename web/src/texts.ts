@@ -274,3 +274,29 @@ export function hostGroup(m: Hosted): string {
 	if (m.simulated) return "Simulated Mac Studio (slow)";
 	return m.host?.label || oldHosted(m, 0, "", "") || "Other";
 }
+
+// --- a model provider's refusal that is not a failure to retry ---
+
+// The server's daily caps, when pi reports the proxy's 429 as an
+// assistant error. budgetError turns that raw text (which can be
+// `429: {"message":"the daily LLM budget..."}`) into one sentence;
+// "" for every other error, which is shown as it is.
+export const BUDGET_USED = "The daily LLM budget of this server is used up.";
+export const SPENDING_LIMIT = "The daily spending limit of this server is reached: models that are billed per request answer again tomorrow.";
+
+export function budgetError(message: string): string {
+	const m = (message || "").toLowerCase();
+	if (m.includes("daily llm budget")) return BUDGET_USED;
+	if (m.includes("daily spending limit")) return SPENDING_LIMIT;
+	return "";
+}
+
+// budgetWithReset adds the reset time the server's info names, for the
+// client that shows it beside the error. Without a usable time the
+// sentence stays as it is.
+export function budgetWithReset(message: string, resetsAt?: string): string {
+	if (message !== BUDGET_USED || !resetsAt) return message;
+	const at = new Date(resetsAt);
+	if (isNaN(at.getTime())) return message;
+	return `Today's budget is used up. It resets at ${at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}.`;
+}

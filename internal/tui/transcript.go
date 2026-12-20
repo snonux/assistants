@@ -111,6 +111,37 @@ func (t *Transcript) now() time.Time {
 // NewTranscript returns an empty transcript.
 func NewTranscript() *Transcript { return &Transcript{cur: -1} }
 
+// HasBudgetError says whether the chat shows the server's daily cap:
+// then pi's automatic retry is not a provider being busy.
+func (t *Transcript) HasBudgetError() bool {
+	err := t.lastAssistantError()
+	return err == textBudgetUsed || err == textSpendingLimit
+}
+
+// lastAssistantError is the error of the newest assistant item, "" if
+// the last item is a user's or there is none.
+func (t *Transcript) lastAssistantError() string {
+	for i := len(t.Items) - 1; i >= 0; i-- {
+		switch t.Items[i].Kind {
+		case KindAssistant:
+			return t.Items[i].Err
+		case KindUser:
+			return ""
+		}
+	}
+	return ""
+}
+
+// lastIsBudgetError reports the newest item is a budget refusal: pi
+// retries it, but the user should see one sentence, not one per try.
+func (t *Transcript) lastIsBudgetError() bool {
+	if len(t.Items) == 0 {
+		return false
+	}
+	it := t.Items[len(t.Items)-1]
+	return it.Kind == KindAssistant && (it.Err == textBudgetUsed || it.Err == textSpendingLimit)
+}
+
 // message is the part of a pi message the reducer reads.
 type message struct {
 	Role         string          `json:"role"`
@@ -148,7 +179,11 @@ func parseMessage(raw json.RawMessage) message {
 	var m message
 	_ = json.Unmarshal(raw, &m)
 	m.raw = raw
-	m.ErrorMessage = client.Printable(m.ErrorMessage)
+	if b := budgetErrorText(client.Printable(m.ErrorMessage)); b != "" {
+		m.ErrorMessage = b
+	} else {
+		m.ErrorMessage = client.Printable(m.ErrorMessage)
+	}
 	m.Provider, m.Model = client.Printable(m.Provider), client.Printable(m.Model)
 	m.ToolName = client.Printable(m.ToolName)
 	m.Command = client.Printable(m.Command)
@@ -263,6 +298,14 @@ func mustJSON(v any) json.RawMessage {
 // tool items right after it.
 func (t *Transcript) finishAssistant(idx int, id string, m message) {
 	text, thinking := m.text()
+	if m.StopReason == "error" && m.ErrorMessage != "" && t.lastAssistantError() == m.ErrorMessage && (idx < 0 || idx == len(t.Items)-1) {
+		// pi retries a refused request; the same sentence is not a new
+		// answer.
+		if idx >= 0 && idx < len(t.Items) {
+			t.Items[idx].Done = true
+		}
+		return
+	}
 	if idx < 0 {
 		t.Items = append(t.Items, Item{Kind: KindAssistant, Key: id})
 		idx = len(t.Items) - 1
@@ -441,6 +484,12 @@ func (t *Transcript) settle(aborted bool) {
 func (t *Transcript) messageStart(m message, clientID string) {
 	switch m.Role {
 	case "assistant":
+		if t.lastIsBudgetError() {
+			// The retry of a refused request: keep the one error.
+			t.cur = len(t.Items) - 1
+			t.Items[t.cur].Done = false
+			return
+		}
 		t.Items = append(t.Items, Item{Kind: KindAssistant})
 		t.cur = len(t.Items) - 1
 	case "user":

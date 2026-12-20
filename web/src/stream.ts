@@ -419,7 +419,10 @@ export class ChatStream {
 				this.update(ev);
 				return;
 			case "message_end":
-				if (typeof ev.message === "object") t.addMessage(ev.message, true, ev.client_id);
+				if (typeof ev.message === "object") {
+					t.addMessage(ev.message, true, ev.client_id);
+					if (t.hasBudgetError) this.on.phase("");
+				}
 				break;
 			case "tool_execution_start":
 				t.toolStart(ev.toolCallId ?? "", ev.toolName ?? "tool", ev.args ?? {});
@@ -483,7 +486,9 @@ export class ChatStream {
 				this.on.changed();
 				return;
 			case "auto_retry_start":
-				this.on.phase(providerBusy(ev.attempt ?? 1, ev.maxAttempts ?? 3, Math.round((ev.delayMs ?? 0) / 1000)));
+				// The daily cap is not a transient provider failure: no
+				// retry wording for it, the error itself says why.
+				this.on.phase(this.transcript.hasBudgetError ? "" : providerBusy(ev.attempt ?? 1, ev.maxAttempts ?? 3, Math.round((ev.delayMs ?? 0) / 1000)));
 				return;
 			case "extension_ui_request":
 				this.ui(ev);

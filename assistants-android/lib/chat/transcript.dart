@@ -141,6 +141,17 @@ class Transcript {
   /// would be wrong while the model thinks about what it read.
   String get toolStatus => phase.kind == PhaseKind.tool ? statuses[toolStatusKey] ?? '' : '';
 
+  /// Whether the newest answer shows the server's daily cap: then
+  /// pi's automatic retry is not a provider being busy. An older one
+  /// does not hide the retry of a later, different failure.
+  bool get hasBudgetError {
+    for (final m in messages.reversed) {
+      if (m.role == 'user') return false;
+      if (m.role == 'assistant') return isBudgetError(m.errorMessage);
+    }
+    return false;
+  }
+
   void _phase(Phase p) {
     if (p.kind != phase.kind || p.tool != phase.tool || p.seconds != phase.seconds || p.attempt != phase.attempt) {
       phaseSince = _now();
@@ -219,12 +230,16 @@ class Transcript {
         messages.add(Msg.note('compaction', 'Earlier messages were summarised to make room.'));
         if (running) _phase(const Phase(PhaseKind.thinking));
       case 'auto_retry_start':
+        if (hasBudgetError) {
+          _phase(Phase.idle);
+          break;
+        }
         _phase(Phase(PhaseKind.retrying,
             seconds: (integer(ev, 'delayMs') / 1000).round(),
             attempt: integer(ev, 'attempt', 1),
             attempts: integer(ev, 'maxAttempts', 3)));
       case 'auto_retry_end':
-        _phase(const Phase(PhaseKind.thinking));
+        _phase(hasBudgetError ? Phase.idle : const Phase(PhaseKind.thinking));
     }
     return const [];
   }
@@ -247,7 +262,21 @@ class Transcript {
   List<Effect> _messageEnd(Json m, String clientId) {
     if (m.isEmpty) return const [];
     final msg = Msg.fromJson(m);
-    if (msg.role == 'assistant') live = null;
+    if (msg.role == 'assistant') {
+      live = null;
+      if (isBudgetError(msg.errorMessage)) _phase(Phase.idle);
+      // pi retries a refused request; the same sentence is not a new
+      // answer. The last error is what the answer view shows.
+      if (msg.stopReason == 'error' && isBudgetError(msg.errorMessage)) {
+        for (final old in messages.reversed) {
+          if (old.role == 'user') break;
+          if (old.role == 'assistant') {
+            if (isBudgetError(old.errorMessage)) return const [];
+            break;
+          }
+        }
+      }
+    }
     messages.add(msg);
     if (msg.role == 'toolResult') _toolResult(msg);
     return msg.role == 'user' ? [UserArrived(msg, clientId)] : const [];
