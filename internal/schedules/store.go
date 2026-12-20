@@ -60,9 +60,8 @@ type Run struct {
 	Status string    `json:"status"`          // ok, failed, timeout, skipped
 	Chat   string    `json:"chat,omitempty"`  // the chat it made, if it got that far
 	Error  string    `json:"error,omitempty"` // why it is not ok, for a person
-	// Finished is when the run ended. Absent for a run that was not
-	// started (skipped), for one the server died in, and for runs
-	// recorded before the field existed.
+	// Finished is when the run ended, or when startup recovered it
+	// after a crash. Skipped runs and older records may omit it.
 	Finished *time.Time `json:"finished,omitempty"`
 	// Model is the model the run's chat was started with: the
 	// schedule's own, or the bot's at that moment. Absent for a run
