@@ -41,17 +41,21 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
     final api = ref.read(apiProvider);
     if (api == null || _working) return;
     final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
+    final route = ModalRoute.of(context);
     final saver = ref.read(saverProvider), channel = ref.read(shareProvider);
     setState(() => _working = true);
     final Download file;
     try {
       file = await api.export(widget.bot, widget.chat, tools: _tools, html: widget.html);
     } on ApiException catch (e) {
+      if (!mounted || route?.isCurrent != true) return;
       nav.pop();
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
       widget.onError?.call(e);
       return;
     }
+    // The route stops being current as soon as its exit animation starts.
+    if (!mounted || route?.isCurrent != true) return;
     nav.pop();
     final bytes = Uint8List.fromList(file.bytes);
     final mime = widget.html ? 'text/html' : 'text/markdown';

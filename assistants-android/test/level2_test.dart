@@ -3,6 +3,7 @@
 /// older server hides them.
 library;
 
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:assistants/chat/branch.dart';
@@ -12,6 +13,7 @@ import 'package:assistants/chat/unread.dart';
 import 'package:assistants/models/server_info.dart';
 import 'package:assistants/net/api.dart';
 import 'package:assistants/net/endpoint.dart';
+import 'package:assistants/net/transport.dart';
 import 'package:assistants/ui/auth_image.dart';
 import 'package:assistants/ui/bot_tile.dart';
 import 'package:assistants/ui/budget_line.dart';
@@ -43,8 +45,9 @@ Json assistant(String text) => {
     };
 
 /// Ada's chat "Trip" with two questions and answers in its history.
-Future<(App, FakeChat)> openTrip(WidgetTester tester, {int api = 2, bool auto = true, FakeTts? tts}) async {
-  final fake = FakeServer()..autoAnswer = auto;
+Future<(App, FakeChat)> openTrip(WidgetTester tester, {int api = 2, bool auto = true, FakeTts? tts, FakeServer? fake}) async {
+  fake ??= FakeServer();
+  fake.autoAnswer = auto;
   fake.info['api'] = api;
   fake.addBot('ada', 'Ada', lastActive: DateTime.now(), lastChat: 'c1');
   final chat = fake.addChat('ada', 'c1', name: 'Trip');
@@ -60,6 +63,18 @@ Future<(App, FakeChat)> openTrip(WidgetTester tester, {int api = 2, bool auto = 
 }
 
 TextField composerOf(WidgetTester tester) => tester.widget<TextField>(find.widgetWithText(TextField, 'Message'));
+
+class _DelayedExportServer extends FakeServer {
+  final exportResponse = Completer<HttpReply?>();
+
+  @override
+  Future<HttpReply> request(String method, Uri url,
+      {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
+    final reply = await super.request(method, url, headers: headers, body: body, onProgress: onProgress);
+    if (method == 'GET' && url.path.endsWith('/export')) return await exportResponse.future ?? reply;
+    return reply;
+  }
+}
 
 Finder inDrawer(String text) => find.descendant(of: find.byType(Drawer), matching: find.text(text));
 
@@ -194,6 +209,48 @@ void main() {
       await tapAndWait(tester, find.text('Save to…'));
       expect(app.fake.exports.single, {'format': 'html'});
       expect(utf8.decode(app.saver.saved['Trip.html']!), startsWith('<!doctype html>'));
+    });
+
+    for (final (action, error, waitForDismissal) in [
+      ('Save to…', false, true),
+      ('Share', false, false),
+      ('Save to…', true, true),
+    ]) {
+      testWidgets('dismissing the export ignores the pending ${error ? 'error' : action}', (tester) async {
+        final fake = _DelayedExportServer();
+        final (app, _) = await openTrip(tester, fake: fake);
+        final navigator = tester.state<NavigatorState>(find.byType(Navigator));
+        await tapAndWait(tester, find.byTooltip('More'));
+        await tapAndWait(tester, find.text('Export as Markdown'));
+        await tapAndWait(tester, find.text(action));
+        expect(fake.exports, hasLength(1));
+        expect(app.saver.saved, isEmpty);
+        expect(app.share.files, isEmpty);
+
+        await tester.binding.handlePopRoute();
+        if (waitForDismissal) await frames(tester);
+        fake.exportResponse.complete(error ? HttpReply(500, utf8.encode('{"error":"Export failed"}')) : null);
+        await frames(tester);
+        expect(find.text('Export failed'), findsNothing);
+        expect(app.saver.saved, isEmpty);
+        expect(app.share.files, isEmpty);
+        expect(tester.state<NavigatorState>(find.byType(Navigator)), same(navigator));
+        await tapExposed(tester, find.byTooltip('More'));
+        expect(find.text('Export as Markdown'), findsOneWidget);
+      });
+    }
+
+    testWidgets('the active export sheet reports a server error', (tester) async {
+      final fake = _DelayedExportServer();
+      final (app, _) = await openTrip(tester, fake: fake);
+      await tapAndWait(tester, find.byTooltip('More'));
+      await tapAndWait(tester, find.text('Export as Markdown'));
+      await tapAndWait(tester, find.text('Save to…'));
+      fake.exportResponse.complete(HttpReply(500, utf8.encode('{"error":"Export failed"}')));
+      await frames(tester);
+      expect(find.text('Export failed'), findsOneWidget);
+      expect(app.saver.saved, isEmpty);
+      expect(app.share.files, isEmpty);
     });
 
     test('the file name comes from Content-Disposition, without directories', () {
