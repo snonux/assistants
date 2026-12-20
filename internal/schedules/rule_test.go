@@ -80,6 +80,33 @@ func TestNextInTheGapAndTheOverlap(t *testing.T) {
 	if got := strings.Join(runs, ", "); got != "10-25 02:30 CET, 10-26 02:30 CET, 10-27 02:30 CET" {
 		t.Errorf("autumn: %s", got)
 	}
+
+	loc = zone(t, "America/New_York")
+	for after, want := range map[string]string{
+		"2026-03-08 00:00": "2026-03-08 03:30",
+		"2026-03-08 01:45": "2026-03-08 03:30",
+		"2026-03-08 03:30": "2026-03-09 02:30",
+	} {
+		if got := r.next(time.Time{}, at(t, loc, after), loc); !got.Equal(at(t, loc, want)) {
+			t.Errorf("after %s: %s, want %s", after, got, want)
+		}
+	}
+}
+
+func TestOnceInTheGap(t *testing.T) {
+	loc := zone(t, "America/New_York")
+	for input, want := range map[string]string{
+		"2026-03-08 02:30:15":       "2026-03-08T03:30:15-04:00",
+		"2026-03-08T02:30:15-04:00": "2026-03-08T01:30:15-05:00",
+	} {
+		r := Rule{Kind: Once, At: input}
+		if err := r.normalize(loc); err != nil {
+			t.Fatal(err)
+		}
+		if r.At != want {
+			t.Errorf("%s: got %s, want %s", input, r.At, want)
+		}
+	}
 }
 
 func TestNextWeekdays(t *testing.T) {
