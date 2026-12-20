@@ -207,6 +207,10 @@ class ChatSession extends ChangeNotifier {
   Timer? _heartbeat;
   Timer? _cacheTimer;
   bool _caching = false;
+
+  /// A refresh asked for while [api.messages] is in flight: one trailing
+  /// fetch after the current one, for the latest settled history.
+  bool _cacheAgain = false;
   int _attempt = 0;
   int _generation = 0;
   bool _disposed = false;
@@ -840,8 +844,13 @@ class ChatSession extends ChangeNotifier {
 
   /// The latest messages are fetched once things settle, so the next
   /// offline start has them. A failed fetch leaves the older cache.
+  /// A later settle during that fetch is kept and run once afterwards.
   void _cacheSoon() {
     if (cache == null || chatId == null || temporary) return;
+    if (_caching) {
+      _cacheAgain = true;
+      return;
+    }
     _cacheTimer?.cancel();
     _cacheTimer = Timer(const Duration(milliseconds: 500), () => unawaited(_cacheNow()));
   }
@@ -849,7 +858,11 @@ class ChatSession extends ChangeNotifier {
   Future<void> _cacheNow() async {
     final store = cache;
     final id = chatId;
-    if (store == null || id == null || temporary || _caching) return;
+    if (store == null || id == null || temporary) return;
+    if (_caching) {
+      _cacheAgain = true;
+      return;
+    }
     final generation = store.cacheGeneration;
     _caching = true;
     try {
@@ -862,6 +875,10 @@ class ChatSession extends ChangeNotifier {
       // The server went away: the cache of the last opening stays.
     } finally {
       _caching = false;
+      // A trailing fetch would still use this session's API after a server change.
+      final again = _cacheAgain && !_disposed && store.cacheCurrent(generation);
+      _cacheAgain = false;
+      if (again) unawaited(_cacheNow());
     }
   }
 
