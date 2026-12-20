@@ -2,8 +2,8 @@ apiVersion: v2
 name: assistants
 description: Personal LLM bots with a web UI, an Android app and a terminal client
 type: application
-version: 0.7.0
-appVersion: "0.7.0"
+version: 0.7.1
+appVersion: "0.7.1"
 home: https://git.buetow.org/assistants
 sources:
   - https://git.buetow.org/assistants

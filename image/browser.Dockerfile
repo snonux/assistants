@@ -21,6 +21,7 @@ WORKDIR /src
 COPY go.mod go.sum ./
 COPY cmd/assistants-browserd cmd/assistants-browserd
 COPY internal/browser internal/browser
+COPY internal/secrettext internal/secrettext
 RUN CGO_ENABLED=0 go build -trimpath -ldflags=-s -o /out/assistants-browserd ./cmd/assistants-browserd
 
 FROM ${BASE}
