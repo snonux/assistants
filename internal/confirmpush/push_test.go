@@ -91,3 +91,47 @@ func TestRelayMustBeAnHTTPSOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOpenRejectsInvalidRegistry(t *testing.T) {
+	const origin = "https://relay.example.test"
+	for name, contents := range map[string]string{
+		"malformed JSON":       "{",
+		"missing public key":   `{"Private":"private","Devices":{}}`,
+		"missing private key":  `{"Public":"public","Devices":{}}`,
+		"missing device table": `{"Public":"public","Private":"private"}`,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			path := filepath.Join(dir, "devices.json")
+			if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if relay, err := Open(origin, dir); relay != nil || err == nil {
+				t.Fatal("opened an invalid approval registry")
+			}
+			got, err := os.ReadFile(path)
+			if err != nil || string(got) != contents {
+				t.Fatalf("opening an invalid registry modified it: %q, %v", got, err)
+			}
+		})
+	}
+}
+
+func TestOpenRejectsInvalidRegistryPaths(t *testing.T) {
+	const origin = "https://relay.example.test"
+	dir := t.TempDir()
+	path := filepath.Join(dir, "devices.json")
+	if err := os.Mkdir(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if relay, err := Open(origin, dir); relay != nil || err == nil {
+		t.Fatal("opened a directory as the approval registry")
+	}
+	path = filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(path, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if relay, err := Open(origin, path); relay != nil || err == nil {
+		t.Fatal("opened an approval registry under a regular file")
+	}
+}

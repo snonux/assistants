@@ -31,6 +31,10 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	log.Fatal(http.ListenAndServe(os.Args[1], fixtureHandler(priv, pub)))
+}
+
+func fixtureHandler(priv, pub string) http.Handler {
 	var mu sync.Mutex
 	var device webpush.Subscription
 	mux := http.NewServeMux()
@@ -80,5 +84,5 @@ func main() {
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		fmt.Fprint(w, `{"bots":[],"chats":[],"models":[],"settings":{}}`)
 	})
-	log.Fatal(http.ListenAndServe(os.Args[1], mux))
+	return mux
 }
