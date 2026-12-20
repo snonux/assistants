@@ -95,7 +95,7 @@ func TestLoginUnreachableAndAPILevels(t *testing.T) {
 	if exitCode(err) != exitUnreachable || !strings.Contains(out, "cannot reach") {
 		t.Errorf("unreachable: %v\n%s", err, out)
 	}
-	newer := loginServer(t, "", "", "t", 7)
+	newer := loginServer(t, "", "", "t", 8)
 	out, err = doLogin(t, newer.URL+"\n\nt\n")
 	if err != nil || !strings.Contains(out, "update assistants") {
 		t.Errorf("newer server: %v\n%s", err, out)

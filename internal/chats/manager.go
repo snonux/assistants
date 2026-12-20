@@ -185,6 +185,9 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 		if c.presetModel != "" {
 			sp.Model = c.presetModel // set when the chat was made, never changed
 		}
+		if c.presetThinking != "" {
+			sp.Thinking = c.presetThinking // "off" is a level, not the bot's
+		}
 		return sp, nil
 	}
 	sp.SessionFile = path.Base(file)

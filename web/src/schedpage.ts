@@ -9,7 +9,7 @@ import { api, type Bot, type Model, type Schedule, type ScheduleList, type Sched
 import { add, clear, confirmDialog, h, toast } from "./dom.js";
 import { attachModal } from "./modalbind.js";
 import { field, page, type PageHost } from "./pages.js";
-import { changedFields, DAYS, DEFAULT_KEEP, disabledReason, formOf, KINDS, lastRunText, modelName, modelOptions, nextRunText, NO_TASK_MODEL, ruleOf, ruleProblem, runLine, scheduleName, tasksHash, type RuleForm } from "./schedules.js";
+import { changedFields, DAYS, DEFAULT_KEEP, disabledReason, formOf, KINDS, lastRunText, modelName, modelOptions, nextRunText, NO_TASK_MODEL, NO_TASK_THINKING, ruleOf, ruleProblem, runLine, scheduleName, tasksHash, thinkingOptions, type RuleForm } from "./schedules.js";
 import { botLabel, SCHEDULED_TASKS } from "./texts.js";
 
 export interface ScheduleHost extends PageHost {
@@ -89,6 +89,7 @@ class SchedulePage {
 			this.bot ? null : h("div", { class: "small muted schedule-bot" }, botLabel(s.bot_name, s.bot_role)),
 			h("div", { class: "schedule-summary" }, s.summary),
 			s.model ? h("div", { class: "small muted schedule-model" }, `Model: ${modelName(this.host.models, s.model)}`) : null,
+			s.thinking ? h("div", { class: "small muted schedule-thinking" }, `Thinking: ${s.thinking === "off" ? "Off (fastest)" : s.thinking}`) : null,
 			off ? h("div", { class: "small schedule-off" }, off) : null,
 			s.next_run ? h("div", { class: "small muted schedule-next" }, nextRunText(s.next_run, this.data.timezone)) : null,
 			this.lastRun(s),
@@ -207,7 +208,7 @@ interface EditorOptions {
 	bot: Bot | null; // null: the page of all bots, where a new task chooses one
 	bots: Bot[];
 	models: Model[];
-	api: number; // the server's level: a task has a model from 5 on
+	api: number; // the server's level: a task has a model from 5 on, a thinking level from 7 on
 	timezone: string;
 	done(): void; // saved or cancelled: back to the list
 }
@@ -223,6 +224,7 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 	const owner = botSelect(o);
 	const rule = ruleBuilder(formOf(s?.rule, o.timezone), o.timezone);
 	const model = o.api >= 5 ? modelPicker(o, owner) : null;
+	const thinking = o.api >= 7 ? thinkingPicker(o, owner) : null;
 	const keep = h("input", { type: "number", class: "schedule-keep", min: 1, max: 500, step: 1 });
 	keep.value = String(s?.keep ?? DEFAULT_KEEP);
 	const enabled = h("input", { type: "checkbox", class: "schedule-on" });
@@ -230,7 +232,7 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 	const error = h("div", { class: "errbox schedule-error hidden", role: "alert" });
 	const save = h("button", { type: "button", class: "primary schedule-save" }, s ? "Save" : "Create task");
 	save.addEventListener("click", async () => {
-		const now = { title: title.value.trim(), prompt: prompt.value, form: rule.form(), keep: Number(keep.value) || DEFAULT_KEEP, enabled: enabled.checked, model: model?.value };
+		const now = { title: title.value.trim(), prompt: prompt.value, form: rule.form(), keep: Number(keep.value) || DEFAULT_KEEP, enabled: enabled.checked, model: model?.value, thinking: thinking?.value };
 		const problem = now.prompt.trim() ? ruleProblem(now.form) : "Write what the bot is asked each time.";
 		error.textContent = problem;
 		error.classList.toggle("hidden", !problem);
@@ -238,7 +240,7 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 		save.disabled = true;
 		try {
 			if (s) await api.putSchedule(s.bot, s.id, changedFields(s, now, o.timezone));
-			else await api.createSchedule(owner?.value || o.bot!.id, { title: now.title, prompt: now.prompt, rule: ruleOf(now.form), keep: now.keep, enabled: now.enabled, ...(now.model ? { model: now.model } : {}) });
+			else await api.createSchedule(owner?.value || o.bot!.id, { title: now.title, prompt: now.prompt, rule: ruleOf(now.form), keep: now.keep, enabled: now.enabled, ...(now.model ? { model: now.model } : {}), ...(now.thinking ? { thinking: now.thinking } : {}) });
 			o.done();
 		} catch (err) {
 			save.disabled = false;
@@ -253,6 +255,8 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 		h("div", { class: "field" }, h("div", { class: "label" }, "When"), rule.el),
 		model ? field("Model", model, "The bot's default is whatever model the bot has when the task runs.")
 			: h("div", { class: "field schedule-no-model" }, h("div", { class: "label" }, "Model"), h("div", { class: "help" }, NO_TASK_MODEL)),
+		thinking ? field("Thinking", thinking, "The bot's default is whatever thinking level the bot has when the task runs. Off is a level of its own.")
+			: h("div", { class: "field schedule-no-thinking" }, h("div", { class: "label" }, "Thinking"), h("div", { class: "help" }, NO_TASK_THINKING)),
 		field("Chats to keep", keep, "Older result chats of this task go to the trash. One you wrote in stays."),
 		h("div", { class: "field" }, h("div", { class: "checks" }, h("label", {}, enabled, h("span", {}, h("b", {}, "On"), " It runs at its times.")))),
 		error, h("div", { class: "row" }, save, h("button", { type: "button", class: "schedule-cancel", onclick: () => o.done() }, "Cancel")));
@@ -279,6 +283,24 @@ function modelPicker(o: EditorOptions, owner: HTMLSelectElement | null): HTMLSel
 		const botModel = o.bots.find((b) => b.id === botID)?.model ?? o.bot?.model ?? "";
 		clear(select);
 		for (const opt of modelOptions(o.models, botModel, current)) select.appendChild(h("option", { value: opt.value, disabled: opt.disabled }, opt.label));
+		select.value = chosen;
+	};
+	fill();
+	owner?.addEventListener("change", fill);
+	return select;
+}
+
+// thinkingPicker: the thinking level the task's runs use. Its first
+// entry is the bot's default, named with the level that bot has now.
+function thinkingPicker(o: EditorOptions, owner: HTMLSelectElement | null): HTMLSelectElement {
+	const select = h("select", { class: "schedule-thinking", "aria-label": "Thinking" });
+	const current = o.schedule?.thinking ?? "";
+	const fill = () => {
+		const chosen = select.options.length ? select.value : current;
+		const botID = o.schedule?.bot ?? owner?.value ?? o.bot?.id;
+		const botThinking = o.bots.find((b) => b.id === botID)?.thinking ?? o.bot?.thinking ?? "";
+		clear(select);
+		for (const opt of thinkingOptions(botThinking, current)) select.appendChild(h("option", { value: opt.value, disabled: opt.disabled }, opt.label));
 		select.value = chosen;
 	};
 	fill();

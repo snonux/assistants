@@ -21,12 +21,14 @@ type world struct {
 	loc  *time.Location
 	runs []string // "name|prompt" of every run made
 	// models are the models the runs were asked to use ("" for the
-	// bot's own); gone and botModel answer the Model and BotModel deps.
-	models   []string
-	gone     map[string]string
-	botModel string
-	err      error  // what the next runs end with
-	inRun    func() // called while a run is in flight
+	// bot's own); thinkings the thinking levels ("" for the bot's);
+	// gone and botModel answer the Model and BotModel deps.
+	models    []string
+	thinkings []string
+	gone      map[string]string
+	botModel  string
+	err       error  // what the next runs end with
+	inRun     func() // called while a run is in flight
 	// The other side of the dependencies.
 	budget    string
 	trashed   []string
@@ -49,9 +51,10 @@ func (w *world) open() {
 	}
 	store.now = func() time.Time { return w.now }
 	w.s = NewScheduler(store, Deps{
-		Run: func(ctx context.Context, bot, name, prompt, model string, made func(string)) (string, error) {
+		Run: func(ctx context.Context, bot, name, prompt, model, thinking string, made func(string)) (string, error) {
 			w.runs = append(w.runs, name+"|"+prompt)
 			w.models = append(w.models, model)
+			w.thinkings = append(w.thinkings, thinking)
 			made(fmt.Sprintf("chat-%d", len(w.runs)))
 			if w.inRun != nil {
 				w.inRun()

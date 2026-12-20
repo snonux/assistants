@@ -142,7 +142,7 @@ void main() {
       await openEdit(tester);
       await tapAndWait(tester, find.byType(TaskModelField));
       expect(tester.widget<ModelTile>(find.widgetWithText(ModelTile, 'Text Model')).selected, isTrue);
-      await tapAndWait(tester, find.textContaining('Bot\'s default'));
+      await tapAndWait(tester, find.descendant(of: find.byType(BottomSheet), matching: find.textContaining('Bot\'s default')));
       await tapAndWait(tester, find.text('Save'));
       expect(app.fake.scheduleWrites.last['model'], '');
       await frames(tester);

@@ -24,7 +24,8 @@ assistants bots avatar Chef --generate "a friendly cook, flat colours"   # previ
 assistants schedules                  # the scheduled tasks of all bots (schedules Ada: one bot's; --json)
 assistants schedules add Ada --title "Morning news" --rule "daily 07:30" What happened overnight?
 assistants schedules add Ada --rule "every 6 hours" --model ollama-cloud/kimi-k3:cloud Check the feeds   # its own model
-assistants schedules edit Ada "Morning news" --model ""   # back to the bot's model; also --title, --rule, --keep, --prompt
+assistants schedules add Ada --rule "daily 07:30" --thinking off Morning news   # off is a level, not the bot's
+assistants schedules edit Ada "Morning news" --model ""   # back to the bot's model; also --title, --rule, --keep, --prompt, --thinking
 assistants schedules runs Ada "Morning news"   # its past runs: when, result, model, duration, chat (--json)
 assistants schedules run Ada "Morning news"   # run it now and wait; also on, off, rm (by id or title)
 assistants skills list                # and prompts: list, show, edit, rm
@@ -114,7 +115,8 @@ on or off, `r` runs it now (the list is asked until the run is over),
 past runs (Enter there opens a run's chat). The editor is a
 form like the bot's: title, prompt (a line, or Ctrl-E for `$EDITOR` and
 several lines), when, the model ("Bot's default (currently …)" first:
-whatever the bot has when the task runs), and how many result chats to
+whatever the bot has when the task runs), the thinking level (the same
+default, and Off as a level of its own), and how many result chats to
 keep. When is typed
 in words, `daily 07:30`, `weekdays mon,wed 07:30` (without days: Monday
 to Friday), `every 6 hours`, `once 2026-12-24 18:00`; what cannot be

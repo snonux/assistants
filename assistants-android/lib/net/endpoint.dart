@@ -3,11 +3,11 @@ library;
 
 import 'dart:convert';
 
-/// The API level this app speaks (docs/API.md, "API, level 6"). Compared
+/// The API level this app speaks (docs/API.md, "API, level 7"). Compared
 /// with `api` of GET /api/info by the server test. What a level added is
-/// only used when the server has it (`ServerInfo.level2`, `level3`, `level4`, `level5`, `level6`): the
+/// only used when the server has it (`ServerInfo.level2`, `level3`, `level4`, `level5`, `level6`, `level7`): the
 /// app works with an older server, without those features.
-const appApiLevel = 6;
+const appApiLevel = 7;
 
 /// The app's version, as /about says it: the versionName of
 /// pubspec.yaml (a test holds the two together).

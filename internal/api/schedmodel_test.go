@@ -76,7 +76,7 @@ func TestScheduledRunModel(t *testing.T) {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 		var id string
-		_, _ = deps.Run(ctx, b.ID, name, "hello", own, func(chat string) { id = chat })
+		_, _ = deps.Run(ctx, b.ID, name, "hello", own, "", func(chat string) { id = chat })
 		c, err := e.server.Chats.Open(b.ID, id)
 		if err != nil {
 			t.Fatal(err)

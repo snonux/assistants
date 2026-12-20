@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -30,6 +31,10 @@ const (
 	// MaxRuns is how many past runs of a schedule are remembered.
 	MaxRuns = 50
 )
+
+// ThinkingLevels are the levels a schedule may name, the same as a
+// bot's profile. Empty is not among them: that is the bot's level.
+var ThinkingLevels = []string{"off", "minimal", "low", "medium", "high"}
 
 // Statuses of a run.
 const (
@@ -80,12 +85,17 @@ type Schedule struct {
 	// Model is the model ("provider/id") the runs' chats use. Empty,
 	// as in every schedule stored before the field existed: the bot's
 	// own model, as its profile names it when a run starts.
-	Model   string     `json:"model,omitempty"`
-	Enabled bool       `json:"enabled"`
-	Keep    int        `json:"keep"` // result chats kept; older ones go to the trash
-	Created time.Time  `json:"created"`
-	NextRun *time.Time `json:"next_run,omitempty"` // absent: none is planned
-	LastRun *Run       `json:"last_run,omitempty"`
+	Model string `json:"model,omitempty"`
+	// Thinking is the thinking level the runs' chats use. Empty, as in
+	// every schedule stored before the field existed: the bot's own
+	// level, as its profile names it when a run starts. "off" is a
+	// level of its own, not that default.
+	Thinking string     `json:"thinking,omitempty"`
+	Enabled  bool       `json:"enabled"`
+	Keep     int        `json:"keep"` // result chats kept; older ones go to the trash
+	Created  time.Time  `json:"created"`
+	NextRun  *time.Time `json:"next_run,omitempty"` // absent: none is planned
+	LastRun  *Run       `json:"last_run,omitempty"`
 	// Failures counts the failed runs in a row.
 	Failures int `json:"failures"`
 	// DisabledBy says why the server switched the schedule off itself:
@@ -273,6 +283,8 @@ type Change struct {
 	// Model "" goes back to the bot's default. Whether the server has
 	// the model is the caller's to check (package api knows the list).
 	Model *string `json:"model"`
+	// Thinking "" goes back to the bot's default. "off" is a level.
+	Thinking *string `json:"thinking"`
 }
 
 // apply puts a change into a schedule and checks the result. It reports
@@ -293,6 +305,9 @@ func (c Change) apply(e *entry, loc *time.Location) (retime bool, err error) {
 	}
 	if c.Model != nil {
 		e.Model = strings.TrimSpace(*c.Model)
+	}
+	if err := applyThinking(e, c.Thinking); err != nil {
+		return false, err
 	}
 	switch {
 	case e.Prompt == "":
@@ -317,6 +332,21 @@ func (c Change) apply(e *entry, loc *time.Location) (retime bool, err error) {
 		e.Enabled = *c.Enabled
 	}
 	return retime, nil
+}
+
+// applyThinking stores a thinking level, or clears it. Empty is the
+// bot's level when a run starts; any other word must be one the bots
+// themselves offer.
+func applyThinking(e *entry, thinking *string) error {
+	if thinking == nil {
+		return nil
+	}
+	level := strings.ToLower(strings.TrimSpace(*thinking))
+	if level != "" && !slices.Contains(ThinkingLevels, level) {
+		return invalid("The thinking level is one of %s.", strings.Join(ThinkingLevels, ", "))
+	}
+	e.Thinking = level
+	return nil
 }
 
 // planLocked sets the next run of a schedule whose timing is new.

@@ -35,7 +35,7 @@ Json wrote(String id, String path, {bool error = false}) => {
     };
 
 void main() {
-  test('the app speaks API level 6', () => expect(appApiLevel, 6));
+  test('the app speaks API level 7', () => expect(appApiLevel, 7));
 
   group('/api/info', () {
     final info = ServerInfo.fromJson({

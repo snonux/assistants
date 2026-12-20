@@ -5,5 +5,5 @@ package version
 // use an endpoint added later.
 const (
 	Version = "0.6.0"
-	API     = 6
+	API     = 7
 )

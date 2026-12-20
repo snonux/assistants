@@ -158,6 +158,9 @@ func scheduleDesc(s client.Schedule, zone *time.Location) string {
 	if s.Model != "" {
 		parts = append(parts, "model "+oneLine(client.Printable(s.Model)))
 	}
+	if s.Thinking != "" {
+		parts = append(parts, "thinking "+oneLine(client.Printable(s.Thinking)))
+	}
 	switch {
 	case s.Running:
 		parts = append(parts, "running…")

@@ -59,8 +59,9 @@ const abortWait = 15 * time.Second
 // model ("provider/id") is what the chat's process is started with; ""
 // leaves it to the bot's profile as it is at this moment (spawnFor
 // reads the profile when the process starts, and nothing is copied
-// before).
-func (m *Manager) RunOnce(ctx context.Context, botID, name, prompt, model string, made func(chatID string)) (string, error) {
+// before). thinking is the same for the thinking level: "" is the
+// bot's, and "off" is a level of its own.
+func (m *Manager) RunOnce(ctx context.Context, botID, name, prompt, model, thinking string, made func(chatID string)) (string, error) {
 	c, err := m.Create(botID)
 	if err != nil {
 		return "", err
@@ -73,6 +74,9 @@ func (m *Manager) RunOnce(ctx context.Context, botID, name, prompt, model string
 	c.presetName = name // taken with the first message, as a branch's name is
 	if validModel(model) {
 		c.presetModel = model // the process starts with it, as a branch's does
+	}
+	if thinking = strings.ToLower(strings.TrimSpace(thinking)); thinking != "" {
+		c.presetThinking = thinking
 	}
 	c.mu.Unlock()
 	if _, err := c.Prompt(ctx, prompt, nil, false); err != nil {
