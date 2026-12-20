@@ -185,6 +185,35 @@ class Terminal(unittest.TestCase):
                 self.tmux('kill-session', check=False)
                 time.sleep(0.2)
 
+    def test_workspace_after_server_listing(self):
+        self.cli('bots', 'edit', self.bot, '--tools', 'full')
+        folder = self.home / 'demo'
+        folder.mkdir()
+        (self.home / 'Notes').symlink_to(folder)
+        self.tmux('new-session', '-d', '-x', '120', '-y', '40', CLIENT, 'chat', '-b', self.bot)
+        self.addCleanup(self.tmux, 'kill-server', check=False)
+        self.wait_screen(self.name + ' ·')
+        self.tmux('send-keys', 'List the files on the server. Is my laptop connected?', 'Enter')
+        self.wait_screen('tok/s', timeout=90)
+        self.tmux('send-keys', '/workspace ' + str(self.home / 'Notes'), 'Enter')
+        self.wait_screen('Enable laptop tools?')
+        self.tmux('send-keys', 'y')
+        self.wait_screen('Laptop demo')
+        for prompt in ('what files are locally here', 'List the files in my local workspace.'):
+            marker = uuid.uuid4().hex[:12]
+            target = folder / (marker + '.txt')
+            target.write_text('apricot')
+            self.tmux('send-keys', prompt, 'Enter')
+            self.wait_screen(marker, timeout=90)
+            deadline = time.monotonic() + 30
+            while 'tok/s' not in self.tmux('capture-pane', '-p').split(marker)[-1]:
+                if time.monotonic() >= deadline:
+                    self.fail(self.tmux('capture-pane', '-p'))
+                time.sleep(0.1)
+            target.unlink()
+        self.tmux('send-keys', '/workspace off', 'Enter')
+        self.wait_screen('Laptop workspace off')
+
     def test_login(self):
         url = self.env.pop('ASSISTANTS_URL')
         password = self.env.pop('ASSISTANTS_PASSWORD')
