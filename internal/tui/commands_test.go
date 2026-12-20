@@ -216,6 +216,49 @@ func TestCompletionTabCycles(t *testing.T) {
 	}
 }
 
+// After Tab completes a command that takes an argument, the popup is
+// often empty while the cycle is still active. Down and Up used to
+// divide by that empty list and panic the client.
+func TestCompletionArrowsAfterTabWithEmptyPopup(t *testing.T) {
+	for _, key := range []string{"down", "up", "ctrl+p", "ctrl+n"} {
+		t.Run(key, func(t *testing.T) {
+			d := newDriver(t, 100)
+			d.open()
+			d.typeText("/rename")
+			d.key("tab")
+			if d.m.ta.Value() != "/rename " {
+				t.Fatalf("tab: %q", d.m.ta.Value())
+			}
+			if len(d.m.popup) != 0 || d.m.cycle == nil {
+				t.Fatalf("want empty popup and a live cycle, popup=%d cycle=%v", len(d.m.popup), d.m.cycle != nil)
+			}
+			d.key(key) // must not panic
+			if key != "ctrl+n" && d.m.ta.Value() != "/rename " {
+				t.Errorf("%s changed the composer: %q", key, d.m.ta.Value())
+			}
+		})
+	}
+}
+
+// Down and Up still move the highlighted completion when the popup
+// has lines.
+func TestCompletionPopupArrowsMoveSelection(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.typeText("/")
+	if len(d.m.popup) < 2 {
+		t.Fatalf("need at least two completions: %+v", d.m.popup)
+	}
+	d.key("down")
+	if d.m.popupSel != 1 {
+		t.Errorf("down should move the popup selection, got %d", d.m.popupSel)
+	}
+	d.key("up")
+	if d.m.popupSel != 0 {
+		t.Errorf("up should move the popup selection back, got %d", d.m.popupSel)
+	}
+}
+
 func TestNewCommands(t *testing.T) {
 	d := newDriver(t, 100)
 	d.open()

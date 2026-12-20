@@ -217,10 +217,17 @@ func wordItems(cmd, typed string, words []string, describe func(string) string) 
 func (m *Model) popupKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	switch msg.String() {
 	case "up", "ctrl+p":
-		m.popupSel = (m.popupSel + len(m.popup) - 1) % len(m.popup)
+		// Tab can leave the cycle active after the list has gone empty
+		// (a completed command with an argument). Moving then would
+		// divide by zero.
+		if n := len(m.popup); n > 0 {
+			m.popupSel = (m.popupSel + n - 1) % n
+		}
 		return nil, true
 	case "down", "ctrl+n":
-		m.popupSel = (m.popupSel + 1) % len(m.popup)
+		if n := len(m.popup); n > 0 {
+			m.popupSel = (m.popupSel + 1) % n
+		}
 		return nil, true
 	case "tab":
 		if m.cycle != nil && m.ta.Value() != m.cycleAfter {
@@ -274,6 +281,9 @@ func (m *Model) tabComplete() {
 		it = m.popup[m.popupSel] // the first Tab is as it was: the chosen line
 		m.cycleSel = (m.popupSel + 1) % len(m.cycle)
 	} else {
+		if len(m.cycle) == 0 {
+			return // an empty cycle has no line to insert
+		}
 		it = m.cycle[m.cycleSel]
 		m.cycleSel = (m.cycleSel + 1) % len(m.cycle)
 	}

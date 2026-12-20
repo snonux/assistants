@@ -320,6 +320,7 @@ func keyMsg(s string) tea.KeyMsg {
 		"up": {Type: tea.KeyUp}, "down": {Type: tea.KeyDown}, "backspace": {Type: tea.KeyBackspace},
 		"alt+enter": {Type: tea.KeyEnter, Alt: true},
 		"ctrl+c":    {Type: tea.KeyCtrlC}, "ctrl+b": {Type: tea.KeyCtrlB}, "ctrl+n": {Type: tea.KeyCtrlN},
+		"ctrl+p": {Type: tea.KeyCtrlP},
 		"ctrl+k": {Type: tea.KeyCtrlK}, "ctrl+r": {Type: tea.KeyCtrlR}, "ctrl+o": {Type: tea.KeyCtrlO},
 		"ctrl+t": {Type: tea.KeyCtrlT}, "pgup": {Type: tea.KeyPgUp}, "pgdown": {Type: tea.KeyPgDown},
 		"ctrl+l": {Type: tea.KeyCtrlL}, "ctrl+x": {Type: tea.KeyCtrlX}, "ctrl+d": {Type: tea.KeyCtrlD},
