@@ -10,6 +10,7 @@ import 'auth_image.dart';
 import 'bot_editor.dart';
 import 'bot_tile.dart';
 import 'budget_line.dart';
+import 'group_chat_screen.dart';
 import 'library_screen.dart';
 import 'navigation.dart';
 import 'queue_banner.dart';
@@ -84,6 +85,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     }
     return Scaffold(
       appBar: AppBar(title: const Text('Assistants'), actions: [
+        if (info.value?.groupChat == true)
+          IconButton(tooltip: 'Group chat', icon: const Icon(Icons.groups_outlined), onPressed: _openGroupChat),
         IconButton(
             tooltip: 'Skills and prompts',
             icon: const Icon(Icons.menu_book_outlined),
@@ -101,6 +104,12 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
         Expanded(child: RefreshIndicator(onRefresh: _refresh, child: _body(info.value))),
       ]),
     );
+  }
+
+  void _openGroupChat() {
+    final api = ref.read(apiProvider);
+    if (api == null) return;
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => GroupChatScreen(api: api))));
   }
 
   Widget _body(ServerInfo? info) {
