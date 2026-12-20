@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- **The browser holds transformed values and closes the channels it
+  cannot see.** A request with a body, a `sendBeacon`, or a
+  document/XHR/fetch query is held while the tab has filled values even
+  when the page changed those values before sending. A script installed
+  before the page's own refuses WebSocket, WebRTC, workers, worklets
+  and `sendBeacon` to every host that is not on the development allow
+  list (empty in a normal pod); `sendBeacon` to an allowed host goes
+  through the held `fetch` path.
 - **The server's tool routes fail closed on the caller's Linux user.**
   They refuse a ticket whose user the runner has not named, a caller
   the kernel cannot identify, a server that does not know whether bots

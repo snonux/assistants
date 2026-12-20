@@ -86,6 +86,7 @@ func (t *tab) initSession(s string, waiting bool) error {
 		p cdp.M
 	}{
 		{"Page.enable", nil},
+		{"Page.addScriptToEvaluateOnNewDocument", cdp.M{"source": pageGuard(t.m.rules.allow)}},
 		{"Network.enable", nil},
 		{"Fetch.enable", cdp.M{"patterns": []cdp.M{{"urlPattern": "*", "requestStage": "Request"}}}},
 		{"Target.setAutoAttach", cdp.M{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true}},

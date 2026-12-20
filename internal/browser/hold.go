@@ -31,17 +31,17 @@ import (
 //
 // What this does NOT cover, stated plainly:
 //
-//   - WebSocket messages, WebRTC data channels and navigator.sendBeacon
-//     are not requests Fetch pauses reliably; a page that sends typed
-//     values over them is not held.
-//   - Requests made by workers (dedicated, shared, service) run outside
-//     the page's sessions and are not seen.
-//   - A page that transforms a value before sending it (hashes it,
-//     encrypts it, base64-encodes it, splits it) is recognised only by
-//     the submit click, not by its content.
+//   - The page guard (guard.go) refuses WebSockets, WebRTC, workers
+//     and sendBeacon to every host that is not on the development
+//     allow list, and WebRTC always. A normal pod has an empty allow
+//     list. On an allow-listed host those channels are allowed as the
+//     development exception they are, and their messages are not held.
+//   - A value the page transformed before sending (hash, encryption,
+//     base64, split) is held when it goes in a request body, a beacon,
+//     or a query of a document/XHR/fetch, but not in a header, a
+//     cookie or a static sub-resource's address.
 //   - Values shorter than three characters are not looked for (a "1"
 //     is in every address); they are covered by the submit click only.
-//   - Request headers and cookies are not searched.
 //
 // The pod's NetworkPolicy and the address rules bound where data can
 // go; the hold decides when. It is a guard against a model sending a
@@ -221,6 +221,33 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 		}
 	}
 	r.matched = matchValues(filled, r.u.String(), r.body, sendsBody(r.method) && strings.HasPrefix(r.ctype, "multipart/"))
+	// A page can change a value before it sends it (hash, encrypt,
+	// base64, split), so its text need not contain what was typed. While
+	// anything is filled, a request that could carry such a value is
+	// held even when nothing was recognised, and the person is shown
+	// the request. The search's own results page is the exception: its
+	// address carries the word the person already agreed to send.
+	blind := len(filled) > 0 && ((sendsBody(r.method) && (hasBody || r.body != "")) ||
+		r.resType == "Ping" ||
+		((r.resType == "Document" || r.resType == "XHR" || r.resType == "Fetch") && r.u.RawQuery != ""))
+	if blind {
+		if len(r.matched) == 0 {
+			return true
+		}
+		// A body may carry one value that was recognised and another
+		// that was transformed. The names of what else it carries are
+		// the clue; a GET's extra query parameters are not (a results
+		// page's links carry them after the person said yes).
+		if sendsBody(r.method) {
+			sent := map[string]bool{}
+			for _, v := range r.matched {
+				sent[v.value] = true
+			}
+			if len(otherFields(r, sent)) > 0 {
+				return true
+			}
+		}
+	}
 	fresh := false
 	for _, v := range r.matched {
 		// What the person already agreed to send to this site passes:

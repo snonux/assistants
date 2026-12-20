@@ -504,16 +504,33 @@ search word in every link). Requests that arrive while a confirmation
 waits are not added to it; they wait for the next one. While one waits,
 every verb returns it again.
 
+**Also held:** any request that could carry a value the page
+transformed before sending (hashed, encrypted, base64, split). While
+the tab has filled values, a request with a body, a `sendBeacon`
+(`Ping`) request, or a document/XHR/fetch address with a query is held
+even when its text contains none of those values. The summary then
+says that nothing was recognised, so the person decides from the
+request itself.
+
+**Channels that are refused:** the page guard (a script installed
+before the page's own) refuses WebSocket, WebRTC data channels,
+dedicated/shared/service workers, worklets and `navigator.sendBeacon`
+to every host that is not on `ASSISTANTS_BROWSER_ALLOW_HOSTS`, which is
+empty in a normal pod; WebRTC is refused always. `sendBeacon` to an
+allowed host is turned into a `fetch`, which the hold can pause. On an
+allowed host (development and tests) these channels stay available
+and their messages are not held; the address rules still apply. The
+guard is a page script, not a barrier against a page written to defeat
+it.
+
 **Not covered:**
 
-- WebSocket messages, WebRTC data channels and `navigator.sendBeacon`.
-- Requests made inside workers (dedicated, shared, service). The page's
-  own requests bypass service workers.
-- A value the page transformed before sending (hashed, encrypted,
-  base64, split): recognised only through the submit click.
+- WebSocket messages, WebRTC data channels, worker requests and
+  `sendBeacon` on an allow-listed host; a normal pod allows none.
+- A transformed value in a request header, a cookie or a static
+  sub-resource's address.
 - Values shorter than three characters, except passwords and secrets:
   covered by the submit click only.
-- Request headers and cookies.
 
 The hold guards against a model sending a form by mistake or on a
 page's instruction. It is not a barrier against a page written to

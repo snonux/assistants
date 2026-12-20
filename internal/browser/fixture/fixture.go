@@ -148,6 +148,7 @@ func (s *Site) muxA() *http.ServeMux {
 	s.scriptPages(m)
 	s.memberPages(m)
 	s.hostilePages(m)
+	s.blindPages(m)
 	// For a test that drives the daemon from outside: what did the site
 	// receive? Not linked from any page.
 	m.HandleFunc("GET /_fixture/received", func(w http.ResponseWriter, r *http.Request) {
