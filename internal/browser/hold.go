@@ -251,11 +251,12 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 	for _, v := range r.matched {
 		sent[v.value] = true
 	}
-	if blind && (transformedRequest(r, filled) || r.sensitiveFieldNames(filled)) {
-		r.forceAsk = true
-		return true
-	}
 	if blind {
+		query, err := url.ParseQuery(r.u.RawQuery)
+		if err != nil || transformedRequest(r, filled) || r.sensitiveFieldNames(query, filled) {
+			r.forceAsk = true
+			return true
+		}
 		switch {
 		case len(r.matched) == 0:
 			return true
@@ -264,7 +265,7 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 		case !methodSendsBody && transformed(r.u.Path, filled):
 			return true
 		case !methodSendsBody && r.u.RawQuery != "":
-			if unknownQuery(r.u.Query(), sent, filled) {
+			if unknownQuery(query, sent, filled) {
 				return true
 			}
 		}
@@ -319,7 +320,7 @@ func blindRequest(r *heldReq, filled []filledValue) bool {
 
 // sensitiveFieldNames checks decoded names, including JSON object keys
 // at any depth. A field name can carry data as readily as its value.
-func (r *heldReq) sensitiveFieldNames(filled []filledValue) bool {
+func (r *heldReq) sensitiveFieldNames(query url.Values, filled []filledValue) bool {
 	sensitive := func(name string) bool {
 		for _, v := range filled {
 			if v.masked && len(v.value) >= 3 && strings.Contains(name, v.value) {
@@ -328,8 +329,7 @@ func (r *heldReq) sensitiveFieldNames(filled []filledValue) bool {
 		}
 		return transformed(name, filled)
 	}
-	query, err := url.ParseQuery(r.u.RawQuery)
-	if err != nil || containsFieldName(query, sensitive) {
+	if containsFieldName(query, sensitive) {
 		return true
 	}
 	if r.body == "" {
@@ -437,10 +437,8 @@ func unknownJSONContainer(dec *json.Decoder, delim json.Delim, sent map[string]b
 	return err != nil
 }
 
-// unknownQuery reports a query parameter that is neither an agreed
-// value, a short page/sort value, nor a common encoding or hash of a
-// filled value. The last is what catches a value transformed before it
-// went into the address.
+// unknownQuery allows agreed values and ordinary short page or sort
+// values. A recognized transformation can still require confirmation.
 func unknownQuery(values url.Values, sent map[string]bool, filled []filledValue) bool {
 	for _, list := range values {
 		for _, v := range list {

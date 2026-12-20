@@ -32,8 +32,12 @@ func TestSensitiveFieldNamesChecksDecodedNames(t *testing.T) {
 		{name: "ordinary JSON keys", contentType: "application/json", body: `{"settings":{"theme":"private label"}}`},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
-			r := &heldReq{u: &url.URL{RawQuery: tt.query}, body: tt.body, ctype: tt.contentType}
-			if got := r.sensitiveFieldNames(filled); got != tt.hold {
+			query, err := url.ParseQuery(tt.query)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := &heldReq{body: tt.body, ctype: tt.contentType}
+			if got := r.sensitiveFieldNames(query, filled); got != tt.hold {
 				t.Errorf("sensitive name = %t, want %t", got, tt.hold)
 			}
 		})
