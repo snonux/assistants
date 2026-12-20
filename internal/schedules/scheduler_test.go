@@ -269,6 +269,30 @@ func TestMissedRunApprovalSurvivesRestartAndRunsOnce(t *testing.T) {
 	}
 }
 
+func TestDeletingMissedRunQuestionDismissesItAcrossRestart(t *testing.T) {
+	w := newWorld(t)
+	w.create(daily("morning", "07:00"))
+	w.now = w.now.Add(2 * time.Hour)
+	w.s.Recover()
+	var chat string
+	w.s.deps.AskMissed = func(_ Schedule, id string, _, _ time.Time) error {
+		chat = id
+		return nil
+	}
+	w.pass(0)
+	if chat == "" {
+		t.Fatal("no question to delete")
+	}
+	w.s.ForgetChats(chat)
+	w.open()
+	w.s.Recover()
+	notice, handled, err := w.s.AnswerMissed("bot-1", chat, "run missed")
+	w.pass(0)
+	if err != nil || !handled || !strings.Contains(notice, "already been answered") || len(w.runs) != 0 {
+		t.Fatalf("deleted question could still queue work: %q, %v, %v, %v", notice, handled, err, w.runs)
+	}
+}
+
 func TestOnce(t *testing.T) {
 	w := newWorld(t)
 	if _, err := w.s.Create("bot-1", Change{Prompt: ptr("x"), Rule: &Rule{Kind: Once, At: "2026-12-19 05:00"}}); !errors.Is(err, ErrInvalid) {
