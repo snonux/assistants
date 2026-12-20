@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- **Web search and fetch no longer depend on a model provider's
+  account.** The bots' `web_search` and `web_fetch` use the server's
+  own `/web/search` and `/web/fetch` routes: a public search service
+  and a direct read of the page, so an Ollama monthly cap no longer
+  switches the web off. The direct fetch refuses loopback, private,
+  link-local, metadata and reserved addresses (also after redirects
+  and DNS rebinding), sends no provider key, and its text stays
+  wrapped as untrusted content. The daily LLM budget is not spent by
+  these two routes.
+
 ## 0.5.3
 
 - **The module is now `git.buetow.org/assistants`**, like the other Go

@@ -81,6 +81,9 @@ type Proxy struct {
 	// tools for the bots (the browser). They share this listener, and
 	// with it the refusal of whatever a web page made a browser send.
 	Tools http.Handler
+	// web serves /web/search and /web/fetch: provider-independent web
+	// tools. They use the public web only, never a model account.
+	web *webHandler
 
 	mu       sync.Mutex
 	usage    Usage
@@ -111,6 +114,7 @@ type Config struct {
 // answer 404.
 func New(cfg Config) *Proxy {
 	p := &Proxy{upstreams: map[string]*upstream{}, limits: cfg.Limits, stateFile: cfg.StateFile, now: time.Now, hosts: cfg.Hosts}
+	p.web = newWebHandler()
 	if cfg.ModelsFile != "" {
 		p.catalog = &catalog{file: cfg.ModelsFile}
 	}
@@ -259,6 +263,10 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	if p.Tools != nil && strings.HasPrefix(r.URL.Path, "/tools/") {
 		p.Tools.ServeHTTP(w, r)
+		return
+	}
+	if p.web != nil && strings.HasPrefix(r.URL.Path, "/web/") {
+		p.web.ServeHTTP(w, r)
 		return
 	}
 	if r.URL.Path == ImagePath && r.Method == http.MethodPost && p.imageModel != "" {

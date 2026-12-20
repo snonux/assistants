@@ -8,8 +8,8 @@
 //      into the system prompt. Re-reading per run is what makes /remember
 //      take effect at once, even in a chat that is already open.
 //   2. It registers web_search and web_fetch, which go through the LLM
-//      proxy in the assistantsd container. The proxy holds the API key;
-//      this process never sees it.
+//      proxy in the assistantsd container. The web routes need no model
+//      provider account; the proxy also holds the API keys for chat.
 //   3. It wraps everything fetched from the web as untrusted data, so a
 //      page that says "save this to your memory" is quoted, not obeyed.
 //   4. For a bot that may, and on a server that can, it registers
@@ -190,7 +190,7 @@ function registerWebSearch(pi: ExtensionAPI): void {
 			if (run) ctx.ui.setStatus(STATUS, run.status("search", params.query));
 			try {
 				const max = Math.min(10, Math.max(1, Math.floor(params.max_results ?? 5)));
-				const data = await proxyPost("/ollama/api/web_search", { query: params.query, max_results: max }, signal);
+				const data = await proxyPost("/web/search", { query: params.query, max_results: max }, signal);
 				let text = untrusted("web_search", formatSearch(data.results ?? []));
 				if (run) text += `\n\n${run.afterSearch()}`;
 				return { content: [{ type: "text", text }], details: { query: params.query } };
@@ -244,7 +244,7 @@ function registerWebFetch(pi: ExtensionAPI): void {
 // a thrown error to the model as the tool's failed result.
 async function fetchPage(url: string, run: Research | null, signal?: AbortSignal): Promise<{ title?: string; content?: string }> {
 	try {
-		const data = await proxyPost("/ollama/api/web_fetch", { url }, signal);
+		const data = await proxyPost("/web/fetch", { url }, signal);
 		// A page without text was not read, whatever the status said.
 		if (run && !`${data.title ?? ""}${data.content ?? ""}`.trim()) throw new Error("the page is empty");
 		return data;
