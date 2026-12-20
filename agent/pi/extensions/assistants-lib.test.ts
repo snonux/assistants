@@ -3,7 +3,8 @@
 // it too, through internal/skeleton.
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, symlinkSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -26,12 +27,30 @@ import {
 	Research,
 	slug,
 	sourceLimit,
+	temporaryFile,
+	temporaryWriteAllowed,
 	strayCitations,
 	WEB_CAP,
 	whoLine,
 } from "./assistants-lib.ts";
 
 const agentDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+test("temporary artifacts use a chat's workspace and keep existing links inside it", () => {
+	const cwd = mkdtempSync(join(tmpdir(), "assistants-workspace-"));
+	try {
+		assert.ok(temporaryWriteAllowed(cwd, "images/drawing.png"));
+		assert.ok(temporaryWriteAllowed(cwd, "~/note.txt"));
+		assert.equal(temporaryWriteAllowed(cwd, "../kept.txt"), false);
+		symlinkSync("../kept.txt", join(cwd, "link"));
+		assert.equal(temporaryWriteAllowed(cwd, "link"), false);
+		assert.deepEqual(temporaryFile("chat-a", cwd, "images/drawing.png"),
+			{ path: "temporary/chat-a/images/drawing.png", name: "drawing.png" });
+		assert.equal(temporaryFile("chat-a", cwd, "../kept.txt"), null);
+	} finally {
+		rmSync(cwd, { recursive: true, force: true });
+	}
+});
 
 test("slug: short, ASCII, never empty", () => {
 	assert.equal(slug("A red bicycle, leaning on a white wall in Paris!", "picture"), "a-red-bicycle-leaning-on-a");

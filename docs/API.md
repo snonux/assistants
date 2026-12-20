@@ -363,10 +363,12 @@ write it there with its file tools: a `write` or `edit` on `MEMORY.md`
 or `memory/…` is a failed tool call whose text says so, and the bot is
 told at the start that the chat is temporary. Asked to remember
 something, it answers that it cannot in a temporary chat. (What the
-bot does with its shell is not fenced; see `docs/design.md`.) Files it
-writes because the person asked for a file, and pictures it makes, are
-kept in its home as always and arrive in `details.files` and
-`details.images`.
+bot does with its shell is not fenced; see `docs/design.md`.) The
+working directory is the chat's scratch workspace. Its file tools
+write there, and pictures are generated there. The result gives
+`details.files` or `details.images` with a path of the form
+`temporary/<chat>/<file>`. The existing file route serves those files
+with `Cache-Control: no-store` while the chat is live, then returns 404.
 
 **How it ends.** Three ways, and after each of them nothing of the
 chat is left on the server:
@@ -1080,7 +1082,7 @@ link answers 404).
 | `GET /api/models` | `{"models":[{"id","name","provider","vision","reasoning","simulated","available","reason","context_window","web_builtin"}]}`. A model without `vision` gets no image: the bot is told it cannot see it, so warn before sending. `available: false`: the server has no key for the provider. `simulated`: paced like a Mac Studio, slow on purpose. From 0.5.0 on also where the model is hosted (see below): `"host":{"id","label","short","kind"}`, `"hosted"`, `"hosted_short"` |
 | `GET /api/settings` | `{"editor_keys":"standard","sidebar_hidden":false,"theme":"system","theme_light":"light","theme_dark":"dark"}`: the person's preferences, kept on the server so that they follow to every client, browser and address |
 | `PUT /api/settings` | the fields to change, for example `{"editor_keys":"vi"}` → the settings as they are now; a field that is not sent stays. 400 for an `editor_keys` that is not `standard`, `vi` or `helix`, and for a theme the server does not know |
-| `GET /api/files?path=` | the agent's home: a directory as `{"path","entries":[{"name","dir","size","modified"}]}`, a file as a download. With `&inline=image` a file that is a PNG, JPEG, GIF or WebP by its content (up to 20 MB) is served with its type for display; anything else is 415 `not_image`. An SVG is never served inline: clients fetch its text and draw it themselves |
+| `GET /api/files?path=` | the agent's home: a directory as `{"path","entries":[{"name","dir","size","modified"}]}`, a file as a download. `temporary/<chat>/<file>` serves a [temporary workspace](#temporary-chats) file while the chat lives, with `no-store`. With `&inline=image` a file that is a PNG, JPEG, GIF or WebP by its content (up to 20 MB) is served with its type for display; anything else is 415 `not_image`. An SVG is never served inline: clients fetch its text and draw it themselves |
 | `GET /api/skills`, `GET /api/prompts` | `{"skills":[{"name","content"}]}`, `{"prompts":[…]}` |
 | `PUT /api/skills/{name}`, `PUT /api/prompts/{name}` | `{"content"}` |
 | `DELETE /api/skills/{name}`, `DELETE /api/prompts/{name}` | |

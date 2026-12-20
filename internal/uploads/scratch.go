@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"git.buetow.org/assistants/internal/pirpc"
+	"git.buetow.org/assistants/internal/safefile"
 )
 
 // MaxScratchBytes caps the uploads of one temporary chat together. The
@@ -93,6 +94,28 @@ func (s *Scratch) Open(id string) (*Upload, []byte, error) {
 		return nil, nil, fs.ErrNotExist
 	}
 	return s.store(chatID).Open(id)
+}
+
+// OpenWorkspace serves files from a living chat's workspace, through a
+// root scoped to that chat. Uploads and session files use separate routes.
+func (s *Scratch) OpenWorkspace(chatID, name string) (*os.File, fs.FileInfo, error) {
+	s.mu.Lock()
+	_, live := s.used[chatID]
+	s.mu.Unlock()
+	if !live {
+		return nil, nil, fs.ErrNotExist
+	}
+	chat, err := s.root.OpenRoot(chatID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer chat.Close()
+	work, err := chat.OpenRoot("workspace")
+	if err != nil {
+		return nil, nil, err
+	}
+	defer work.Close()
+	return safefile.Open(work, name)
 }
 
 // Attach is Store.Attach for one temporary chat. Only that chat's own

@@ -182,13 +182,12 @@ func (s *Server) agentDir(bot string, uid int) (string, error) {
 // are ignored, so nothing a bot writes into its own directory is loaded
 // as instructions or code.
 func (s *Server) command(sp *Spawn, uid int, scratch, agentDir string) (*exec.Cmd, error) {
-	botDir := filepath.Join(s.Home, "bots", sp.Bot)
 	sessions, err := s.sessionDir(sp, uid)
 	if err != nil {
 		return nil, err
 	}
 	cmd := exec.Command(s.PiBin, s.args(sp, agentDir, sessions)...)
-	cmd.Dir = botDir
+	cmd.Dir = s.workingDir(sp)
 	cmd.Env = s.env(sp, scratch)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	// A process pi left behind can hold pi's stderr open; without this
@@ -239,9 +238,8 @@ func (s *Server) args(sp *Spawn, agentDir, sessions string) []string {
 
 // sessionDir is where pi keeps the chat's session file: the bot's
 // sessions directory, or for a temporary chat a directory of its own in
-// the scratch, made as the bot's. The working directory stays the bot's
-// either way: a temporary chat is the same bot, with its persona and
-// its memory to read.
+// the scratch, made as the bot's. Temporary work and runtime files
+// live beside it so the runner can drop them with the chat.
 func (s *Server) sessionDir(sp *Spawn, uid int) (string, error) {
 	parent, gate, dir := s.root, "bots/"+sp.Bot, "sessions"
 	full := filepath.Join(s.Home, gate, dir)
@@ -257,23 +255,43 @@ func (s *Server) sessionDir(sp *Spawn, uid int) (string, error) {
 		return "", err
 	}
 	defer root.Close()
-	return full, s.sw.as(s.bot(uid), func() error { return root.MkdirAll(dir, 0o755) })
+	return full, s.sw.as(s.bot(uid), func() error {
+		if sp.Temp {
+			for _, name := range []string{"tmp", "run"} {
+				if err := root.MkdirAll(name, 0o700); err != nil {
+					return err
+				}
+			}
+			if err := root.MkdirAll("workspace", 0o755); err != nil {
+				return err
+			}
+		}
+		return root.MkdirAll(dir, 0o755)
+	})
+}
+
+func (s *Server) workingDir(sp *Spawn) string {
+	if sp.Temp {
+		return filepath.Join(s.Temp, sp.SessionID, "workspace")
+	}
+	return filepath.Join(s.Home, "bots", sp.Bot)
 }
 
 // env is pi's whole environment: nothing is inherited, so a variable
 // that reaches the runner by mistake does not reach a bot's bash.
-// HOME is the bot's own directory, and what programs keep outside it
-// (temporary files, sockets, caches) has a place in the bot's scratch:
-// nothing a bot writes without being asked lands where another bot
-// could read it.
+// HOME is the working directory. Temporary files and sockets for
+// temporary chats follow their workspace into the per-chat scratch.
 func (s *Server) env(sp *Spawn, scratch string) []string {
 	web := "1"
 	if !sp.Web {
 		web = "0"
 	}
+	if sp.Temp {
+		scratch = filepath.Join(s.Temp, sp.SessionID)
+	}
 	env := []string{
 		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + filepath.Join(s.Home, "bots", sp.Bot),
+		"HOME=" + s.workingDir(sp),
 		"TMPDIR=" + filepath.Join(scratch, "tmp"),
 		"XDG_RUNTIME_DIR=" + filepath.Join(scratch, "run"),
 		"LANG=C.UTF-8",
@@ -284,6 +302,10 @@ func (s *Server) env(sp *Spawn, scratch string) []string {
 		"ASSISTANTS_PROXY=" + s.Proxy,
 		"ASSISTANTS_WEB=" + web,
 		"ASSISTANTS_BOT_PROFILE=" + filepath.Join(s.Config, "bots", sp.Bot, "bot.json"),
+	}
+	if sp.Temp {
+		env = append(env, "ASSISTANTS_TEMP_CHAT="+sp.SessionID,
+			"ASSISTANTS_BOT_HOME="+filepath.Join(s.Home, "bots", sp.Bot))
 	}
 	// The time zone, so the bots tell the user's date and time.
 	if tz := os.Getenv("TZ"); tz != "" {

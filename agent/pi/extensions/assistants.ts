@@ -60,6 +60,8 @@ import {
 	sourceLimit,
 	TEMPORARY_REFUSAL,
 	TEMPORARY_RULE,
+	temporaryFile,
+	temporaryWriteAllowed,
 	WEB_CAP,
 	whoLine,
 } from "./assistants-lib.ts";
@@ -79,6 +81,8 @@ const SOURCES = sourceLimit(process.env.ASSISTANTS_RESEARCH_SOURCES);
 // "1": this chat is a temporary one (the runner says so; see
 // registerTemporary).
 const TEMPORARY = process.env.ASSISTANTS_TEMPORARY === "1";
+const TEMP_CHAT = process.env.ASSISTANTS_TEMP_CHAT ?? "";
+const BOT_HOME = process.env.ASSISTANTS_BOT_HOME;
 // "1": this bot has the browser tool; VAULT: also saved logins. TICKET
 // names this chat to the server's tool routes. It is no secret of the
 // server's: it opens those routes for this chat and nothing else.
@@ -347,14 +351,16 @@ function registerImageTool(pi: ExtensionAPI): void {
 			aspect: Type.Optional(Type.String({ description: "Shape: square (default), landscape, portrait, wide or tall" })),
 		}),
 		async execute(_id, params, signal, _onUpdate, ctx) {
+			if (TEMPORARY && !TEMP_CHAT) throw new Error("This temporary chat has no workspace for pictures.");
 			const { aspect, note } = aspectOf(params.aspect);
 			ctx.ui.setStatus(STATUS, "Making a picture…");
 			try {
 				const picture = await requestImage(String(params.prompt ?? ""), aspect, signal);
 				const file = imageFile(String(params.prompt ?? ""), dateStamp(new Date()), picture.ext, (name) => existsSync(join(ctx.cwd, name)));
+				if (TEMPORARY && !temporaryWriteAllowed(ctx.cwd, file)) throw new Error("The picture could not be written in this temporary chat's workspace.");
 				mkdirSync(join(ctx.cwd, dirname(file)), { recursive: true });
 				writeFileSync(join(ctx.cwd, file), picture.data);
-				const shown = homeFile(HOME, ctx.cwd, file);
+				const shown = artifactFile(ctx.cwd, file);
 				return { content: [{ type: "text", text: imageDone(file, note) }], details: { images: shown ? [shown] : [] } };
 			} finally {
 				ctx.ui.setStatus(STATUS, undefined);
@@ -471,7 +477,7 @@ function registerFileDetails(pi: ExtensionAPI): void {
 	pi.on("tool_result", async (event, ctx) => {
 		if (event.isError || (event.toolName !== "write" && event.toolName !== "edit")) return;
 		const given = (event.input as { path?: unknown }).path;
-		const file = homeFile(HOME, ctx.cwd, given);
+		const file = artifactFile(ctx.cwd, given);
 		if (!file) return;
 		const details = { ...((event.details as object | undefined) ?? {}), files: [file] };
 		const isReport = research !== null && event.toolName === "write" && research.isReport(relative(ctx.cwd, resolve(ctx.cwd, String(given))));
@@ -482,6 +488,10 @@ function registerFileDetails(pi: ExtensionAPI): void {
 
 // ---- Temporary chats -----------------------------------------------------
 
+function artifactFile(cwd: string, given: unknown) {
+	return TEMPORARY ? temporaryFile(TEMP_CHAT, cwd, given) : homeFile(HOME, cwd, given);
+}
+
 // registerTemporary keeps the file tools off the bot's memory in a
 // temporary chat: a write or edit there is refused before it runs, with
 // a sentence the model can pass on. Reading stays: the bot is the same
@@ -490,8 +500,11 @@ function registerTemporary(pi: ExtensionAPI): void {
 	pi.on("tool_call", async (event, ctx) => {
 		if (event.toolName !== "write" && event.toolName !== "edit") return;
 		const given = (event.input as { path?: unknown }).path;
-		if (!isMemoryPath(HOME, ctx.cwd, given)) return;
-		return { block: true, reason: TEMPORARY_REFUSAL };
+		if (isMemoryPath(HOME, ctx.cwd, given) || isMemoryPath(BOT_HOME ?? HOME, ctx.cwd, given)) {
+			return { block: true, reason: TEMPORARY_REFUSAL };
+		}
+		if (TEMP_CHAT && temporaryWriteAllowed(ctx.cwd, given)) return;
+		return { block: true, reason: "Write files in this temporary chat's workspace. Use a relative path." };
 	});
 }
 
@@ -520,7 +533,7 @@ export default function (pi: ExtensionAPI) {
 		const who = whoLine(profile.name, profile.role);
 		const name = who ? `${who}\n\n` : "";
 		const persona = (profile.persona ?? "").slice(0, PERSONA_CAP);
-		const memory = readCapped(join(ctx.cwd, "MEMORY.md"), MEMORY_CAP);
+		const memory = readCapped(join(BOT_HOME ?? ctx.cwd, "MEMORY.md"), MEMORY_CAP);
 
 		// Sections, not a replaced prompt: pi then sends only what changed
 		// (the memory index, usually) as a patch message at the end of the
@@ -543,6 +556,8 @@ export default function (pi: ExtensionAPI) {
 		// What a page says is data, like what web_fetch returns.
 		options.sections.browser = BROWSER && TICKET ? BROWSER_RULE : null;
 		// Last, and only in a temporary chat: nothing is remembered.
-		options.sections.temporary = TEMPORARY ? TEMPORARY_RULE : null;
+		options.sections.temporary = TEMPORARY
+			? `${TEMPORARY_RULE}${BOT_HOME ? ` Work in this chat's workspace. Read the bot's memory index and topics at ${BOT_HOME}/MEMORY.md and ${BOT_HOME}/memory/.` : ""}`
+			: null;
 	});
 }

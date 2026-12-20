@@ -384,6 +384,10 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusBadRequest, errors.New("Bad path."))
 		return
 	}
+	if strings.HasPrefix(rel, "temporary/") {
+		s.temporaryFile(w, r, strings.TrimPrefix(rel, "temporary/"))
+		return
+	}
 	// (Not a plain open: a FIFO a bot left there would block it.)
 	f, st, err := safefile.OpenOrDir(s.HomeRoot, rel)
 	if err != nil {
@@ -399,6 +403,26 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 		s.listDir(w, rel)
 		return
 	}
+	serveFile(w, r, f, st, rel)
+}
+
+func (s *Server) temporaryFile(w http.ResponseWriter, r *http.Request, rel string) {
+	chatID, name, ok := strings.Cut(rel, "/")
+	if !ok || s.TempUploads == nil || s.Chats.TemporaryByID(chatID) == nil {
+		fail(w, http.StatusNotFound, fs.ErrNotExist)
+		return
+	}
+	f, st, err := s.TempUploads.OpenWorkspace(chatID, name)
+	if err != nil {
+		fail(w, http.StatusNotFound, fs.ErrNotExist)
+		return
+	}
+	defer f.Close()
+	w.Header().Set("Cache-Control", "no-store")
+	serveFile(w, r, f, st, name)
+}
+
+func serveFile(w http.ResponseWriter, r *http.Request, f *os.File, st fs.FileInfo, rel string) {
 	if r.URL.Query().Has("inline") {
 		serveInlineImage(w, r, f, st)
 		return
@@ -447,7 +471,9 @@ func serveInlineImage(w http.ResponseWriter, r *http.Request, f io.ReadSeeker, s
 	// The person's own data: their browser may keep it, a proxy on the
 	// way may not. ServeContent answers a revalidation by the file's
 	// time with 304.
-	w.Header().Set("Cache-Control", "private, max-age=300")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "private, max-age=300")
+	}
 	http.ServeContent(w, r, "", st.ModTime(), f)
 }
 
