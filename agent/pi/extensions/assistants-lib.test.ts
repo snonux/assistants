@@ -3,6 +3,9 @@
 // it too, through internal/skeleton.
 import { test } from "node:test";
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import {
 	aspectOf,
 	browserArgs,
@@ -10,6 +13,7 @@ import {
 	browserStatus,
 	dateStamp,
 	deepQuestion,
+	deepRequest,
 	DEEP_WEB_CAP,
 	fetchCap,
 	homeFile,
@@ -26,6 +30,8 @@ import {
 	WEB_CAP,
 	whoLine,
 } from "./assistants-lib.ts";
+
+const agentDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 
 test("slug: short, ASCII, never empty", () => {
 	assert.equal(slug("A red bicycle, leaning on a white wall in Paris!", "picture"), "a-red-bicycle-leaning-on-a");
@@ -122,6 +128,10 @@ test("deepQuestion and sourceLimit", () => {
 	assert.equal(deepQuestion("/research heat pumps"), null);
 	assert.equal(deepQuestion("what is /deepresearch?"), null);
 	assert.equal(deepQuestion("/deepresearcher x"), null);
+	assert.equal(deepQuestion("/deepresearch --depth 6 heat pumps in old houses"), "heat pumps in old houses");
+	assert.deepEqual(deepRequest("/deepresearch --depth 6 heat pumps in old houses"), { question: "heat pumps in old houses", depth: 6 });
+	assert.deepEqual(deepRequest("/deepresearch heat pumps --depth 8"), { question: "heat pumps", depth: 8 });
+	assert.deepEqual(deepRequest("/deepresearch heat pumps in old houses"), { question: "heat pumps in old houses", depth: null });
 	assert.equal(sourceLimit(undefined), 25);
 	assert.equal(sourceLimit("6"), 6);
 	assert.equal(sourceLimit("0"), 25);
@@ -284,6 +294,62 @@ test("a model that will not read gets its report after three refusals, with the 
 	for (let i = 0; i < 3; i++) assert.ok(run.reportRefusal());
 	assert.equal(run.reportRefusal(), null);
 	assert.match(run.withSources("# R"), /## Sources\n\nNo sources could be read\./);
+});
+
+// pageBudget is the number a local or simulated model takes from the
+// skill, the prompt and the run's briefing: the first concrete "N
+// pages" it is given. A skill that still says "three pages" wins over
+// a later instruction, which is why those texts have to agree.
+function pageBudget(...texts: string[]): number {
+	for (const text of texts) {
+		const m = /(?:at least |read )(?:(\d+)|three) pages/i.exec(text);
+		if (m) return m[1] ? Number(m[1]) : 3;
+	}
+	return 3;
+}
+
+// fakeLocalModel plays a local or simulated model: it reads the skill,
+// the prompt and the briefing, then fetches pages until that count,
+// writing a note after each. It never calls a real model or the web.
+function fakeLocalModel(run: Research): number {
+	const skill = readFileSync(join(agentDir, "skills", "research", "SKILL.md"), "utf8");
+	const prompt = readFileSync(join(agentDir, "prompts", "deepresearch.md"), "utf8");
+	const want = pageBudget(skill, prompt, run.briefing());
+	run.note("1. cost 2. savings 3. radiators 4. subsidies");
+	while (run.sources.length < want && run.left() > 0) {
+		if (!run.take("search") || !run.take()) break;
+		const n = run.sources.length + 1;
+		run.addSource(`https://example.org/p${n}`, `Page ${n}`);
+		run.note(`fact from page ${n}`);
+		if (!run.mustRead() && run.sources.length >= want) break;
+	}
+	return run.sources.length;
+}
+
+test("a local model reads past three pages when a depth is requested", () => {
+	const asked = deepQuestion("/deepresearch --depth 6 heat pumps in old houses");
+	assert.equal(asked, "heat pumps in old houses");
+	const run = new Research(asked ?? "", 25, "2026-12-21", 6);
+	assert.equal(run.minPages(), 6);
+	assert.match(run.briefing(), /at least 6 pages/);
+	const pages = fakeLocalModel(run);
+	assert.ok(pages > 3, `a requested depth of 6 read ${pages} pages`);
+	assert.equal(pages, 6);
+	assert.equal(run.reportRefusal(), null);
+});
+
+test("unspecified depth still asks a local model for three pages", () => {
+	const asked = deepQuestion("/deepresearch heat pumps in old houses");
+	assert.equal(asked, "heat pumps in old houses");
+	const run = new Research(asked ?? "", 25, "2026-12-21");
+	assert.equal(run.minPages(), 3);
+	assert.equal(fakeLocalModel(run), 3);
+});
+
+test("requested depth is held to half the source cap", () => {
+	const run = new Research("heat pumps", 8, "2026-12-21", 20);
+	assert.equal(run.minPages(), 4, "half of 8, the other half kept for searches");
+	assert.equal(fakeLocalModel(run), 4);
 });
 
 test("the bot is told its name, and its role when it has one", () => {

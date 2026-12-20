@@ -515,16 +515,18 @@ is not left to it:
 - notes go through one tool, `research_note(text)`, which files them
   under the page they belong to; the model never has to append to a
   file;
-- the report is refused until pages were read: three, or half the cap
-  when that is less. In a real run a model searched once, fetched
-  nothing and wrote a report that cited "[1, 3, 4]". Now the `write`
-  answers "You have read 0 pages. Read at least 3 before the report:
-  …", and the last web calls are kept for pages (a search that would
-  leave too few is refused, uncounted). Two ways out, both honest: a
-  budget spent on pages that failed, and three refusals in a row (a
-  model that will not read is not made to by a fourth, and it would
-  otherwise write the same long report for ever). The report then
-  says "Only N sources could be read.";
+- the report is refused until pages were read: three when the user
+  named no depth, the `--depth N` they asked for otherwise, and never
+  more than half the cap (the other half is searches). In a real run
+  a model searched once, fetched nothing and wrote a report that
+  cited "[1, 3, 4]". Now the `write` answers "You have read 0 pages.
+  Read at least 3 before the report: …", and the last web calls are
+  kept for pages (a search that would leave too few is refused,
+  uncounted). Two ways out, both honest: a budget spent on pages
+  that failed, and three refusals in a row (a model that will not
+  read is not made to by a fourth, and it would otherwise write the
+  same long report for ever). The report then says "Only N sources
+  could be read.";
 - the report's list of sources is the pages that were really fetched,
   written by the extension, always: a list the model made up is
   replaced, a missing one is added, and a page that could not be

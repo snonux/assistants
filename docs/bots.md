@@ -9,9 +9,16 @@ read and edit all of it under "What … remembers".
 Skills (`agent/skills/`) teach a bot a procedure and are switched on per
 bot: `nutrition`, `research`, `bots` (asking the other bots). Prompts
 (`agent/prompts/`) are the slash commands: `/remember`, `/memory`,
-`/bots`, `/nutrition`, `/research`. Both can be edited in the web UI;
-your own survive upgrades, and built-in ones you have not touched are
-updated with the image.
+`/bots`, `/nutrition`, `/research`, `/deepresearch`. Both can be edited
+in the web UI; your own survive upgrades, and built-in ones you have
+not touched are updated with the image.
+
+`/deepresearch <question>` reads pages, keeps notes and writes a
+report. `/deepresearch --depth N <question>` asks for N pages; without
+`--depth` the run still asks for three. N is held to half the source
+cap (`ASSISTANTS_RESEARCH_SOURCES`, chart `research.maxSources`),
+because the other half of that cap is searches. Local and simulated
+models follow that page count.
 
 ## Models
 

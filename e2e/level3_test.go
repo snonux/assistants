@@ -307,7 +307,8 @@ func TestNoImageToolWithoutTheSwitch(t *testing.T) {
 
 // Deep research: the procedure is followed and ends with a report that
 // rests on pages that were read (E2E_DEEP_PAGES, 3 unless the cap is
-// under 6), lists exactly those as its sources and has a chip to open
+// under 6; a run started with --depth N asks for N, held to half the
+// cap), lists exactly those as its sources and has a chip to open
 // it. Slow and it searches the web for real, so it runs only when
 // asked for (E2E_DEEP=1), with each of E2E_MODELS. Start the server
 // with a small ASSISTANTS_RESEARCH_SOURCES (8) for it.

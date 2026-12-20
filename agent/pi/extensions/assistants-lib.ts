@@ -177,10 +177,36 @@ export function hostOf(url: string): string {
 // ---- Deep research -----------------------------------------------------
 
 // deepQuestion returns the question of a "/deepresearch <question>"
-// input, or null for any other input.
+// input, or null for any other input. A leading or trailing "--depth N"
+// is not part of the question: it is the page count the run must reach.
 export function deepQuestion(input: string): string | null {
+	const req = deepRequest(input);
+	return req ? req.question : null;
+}
+
+// deepRequest is the question and the optional page depth of a
+// "/deepresearch" input. depth is null when the user named none, so
+// the run keeps the default of three pages.
+export function deepRequest(input: string): { question: string; depth: number | null } | null {
 	const m = /^\s*\/deepresearch(?:\s+([\s\S]*))?$/.exec(input);
-	return m ? (m[1] ?? "").trim() : null;
+	if (!m) return null;
+	return splitDepth((m[1] ?? "").trim());
+}
+
+// splitDepth takes "--depth N" off the start or the end of the
+// question. "depth: N" is accepted too. Bare "depth 8" is left in the
+// question: that can be the topic. A depth below 1 is ignored.
+function splitDepth(text: string): { question: string; depth: number | null } {
+	const start = /^(?:--depth\s*[:=]?|depth\s*[:=])\s*(\d+)(?:\s+|$)([\s\S]*)$/i.exec(text);
+	if (start) return depthOf(start[2], start[1]);
+	const end = /^([\s\S]*?)\s+(?:--depth\s*[:=]?|depth\s*[:=])\s*(\d+)\s*$/i.exec(text);
+	if (end) return depthOf(end[1], end[2]);
+	return { question: text, depth: null };
+}
+
+function depthOf(question: string, raw: string): { question: string; depth: number | null } {
+	const n = Number.parseInt(raw, 10);
+	return { question: question.trim(), depth: Number.isFinite(n) && n >= 1 ? n : null };
 }
 
 export const DEFAULT_SOURCES = 25;
@@ -240,6 +266,7 @@ export const MAX_REFUSALS = 3;
 export class Research {
 	question: string;
 	limit: number;
+	depth: number | null; // pages the user asked for; null: the default
 	notesFile: string;
 	reportFile: string;
 	used = 0; // web_search and web_fetch calls so far
@@ -252,9 +279,10 @@ export class Research {
 	stray: number[] = []; // numbers the report cites that no source has, until told
 	reminders = 0; // how often the run was sent back to write the report
 
-	constructor(question: string, limit: number, today: string) {
+	constructor(question: string, limit: number, today: string, depth: number | null = null) {
 		this.question = question;
 		this.limit = limit;
+		this.depth = typeof depth === "number" && Number.isFinite(depth) && depth >= 1 ? Math.floor(depth) : null;
 		const name = slug(question, "research");
 		this.notesFile = `research/${name}-notes.md`;
 		this.reportFile = `research/${today}-${name}.md`;
@@ -264,10 +292,12 @@ export class Research {
 		return Math.max(0, this.limit - this.used);
 	}
 
-	// minPages is how many pages must be read before the report: three,
-	// or half the budget when that is less (the other half is searches).
+	// minPages is how many pages must be read before the report: the
+	// depth the user asked for, or three when they named none, and
+	// never more than half the budget (the other half is searches).
 	minPages(): number {
-		return Math.min(MIN_PAGES, Math.floor(this.limit / 2));
+		const want = this.depth ?? MIN_PAGES;
+		return Math.min(want, Math.floor(this.limit / 2));
 	}
 
 	// missing is how many pages are still to read before the report.

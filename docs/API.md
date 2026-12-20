@@ -946,7 +946,8 @@ show, 404 for an entry that is gone. A copy of a bot
 ## Deep research, and files the bot wrote
 
 `/deepresearch <question>` is a prompt template like `/research`: the
-client sends it as a prompt, and it needs a bot with `web`. The run
+client sends it as a prompt, and it needs a bot with `web`.
+`/deepresearch --depth N <question>` asks for N pages. The run
 that follows plans sub-questions, searches, reads pages, takes a note
 after each, writes a report and answers with a short summary that
 names the report. It can take many minutes. What a client sees:
@@ -962,9 +963,11 @@ names the report. It can take many minutes. What a client sees:
   every page counts); when they are used up, the tools answer "Source
   limit reached: write the report now." and the run goes on to the
   report. The report must rest on pages that were read: until three
-  were fetched (fewer when the cap is under six: half of it), the
-  `write` of the report is a failed tool call ("You have read 0 pages.
-  Read at least 3 before the report: …") and the run goes on reading.
+  were fetched, or until the `--depth N` the user asked for (never
+  more than half the cap; fewer when the cap is under six: half of
+  it), the `write` of the report is a failed tool call ("You have
+  read 0 pages. Read at least 3 before the report: …") and the run
+  goes on reading.
   A page that could not be fetched is a failed `web_fetch` and no
   source; the result of one that was read has
   `"details":{"url":"…","source":3}`, its number in the report;
