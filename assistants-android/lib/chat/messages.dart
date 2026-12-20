@@ -241,6 +241,9 @@ class Msg {
   /// session that sent it; a reload shows the server's text.
   String typed = '';
 
+  /// The originating outbox ID, only for this client's live messages.
+  String localClientId = '';
+
   /// What a user bubble shows, copies and retries.
   String get shownText => typed.isNotEmpty ? typed : text;
 

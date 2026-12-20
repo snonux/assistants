@@ -13,6 +13,7 @@ import '../../chat/temporary.dart';
 import '../../chat/transcript.dart';
 import '../../chat/unread.dart';
 import '../../chat/view.dart';
+import '../../chat/voice_chat.dart';
 import '../../models/bot.dart';
 import '../../models/catalog.dart';
 import '../../net/api.dart';
@@ -138,6 +139,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   bool _wasOpen = false;
 
   late final Reader _reader = ref.read(readerProvider);
+  late final VoiceChat _voice = VoiceChat(session, ref.read(speechProvider), _reader, _canVoiceListen);
+  bool _voiceVisible = true;
 
   /// The chat this one was branched from: the id that was asked about,
   /// and its title (null: it is gone; empty: not known yet).
@@ -185,6 +188,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _fillShared(widget.shared);
     _fillCompose(widget.compose);
     _reader; // held from the start: dispose() may not ask for it
+    _voice.addListener(_rebuildOnly);
     _queue.addListener(_rebuildOnly);
     // A temporary chat has no queue: its session fails what cannot go out.
     session.onStranded = widget.temporary ? null : _stranded;
@@ -196,6 +200,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // Back in the foreground: Android may have cut the socket meanwhile.
     ref.listenManual(foregroundProvider, (_, now) {
       if (now) session.reconnectNow();
+      if (!now) _voice.stop();
       if (now) _sessionChanged();
       // Looking at the chat again: the card is the notice now.
       if (now) unawaited(_confirmNotes.seen(widget.botId));
@@ -209,6 +214,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (widget.showChats) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _scaffold.currentState?.openEndDrawer());
     }
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _voiceVisible = ModalRoute.isCurrentOf(context) ?? true;
+    if (!_voiceVisible && _voice.active) scheduleMicrotask(_voice.stop);
   }
 
   /// A temporary chat: its files are uploaded for it alone (`?chat=`),
@@ -305,7 +317,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// Esc on a hardware keyboard silences the reader, before the message
   /// box sees the key (where it would leave insert mode).
   bool _escape(KeyEvent event) {
-    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape || _reader.speaking == null) return false;
+    if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return false;
+    if (_voice.active) {
+      _voice.stop();
+      return true;
+    }
+    if (_reader.speaking == null) return false;
     _reader.stop();
     return true;
   }
@@ -323,7 +340,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _followConfirmations();
     _holdSending();
     _markRead();
-    _readLive();
+    if (_voice.active) {
+      _voice.sync();
+    } else {
+      _readLive();
+    }
     _askBranch();
     _askSchedule();
   }
@@ -477,6 +498,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // Leaving the chat ends the reading. After this frame: the reader's
     // listeners are being torn down with it.
     final reader = _reader;
+    _voice.removeListener(_rebuildOnly);
+    _voice.dispose();
+    if (_listening) {
+      _listening = false;
+      unawaited(_voice.input.cancel());
+    }
     scheduleMicrotask(reader.stop);
     if (_hidden) unawaited(_privacy.release());
     unawaited(_signals?.cancel());
@@ -629,6 +656,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// front ("/nutrition" for the calories quick action). [followUp]: it
   /// waits for the end of the answer in flight.
   Future<void> _send({String command = '', bool followUp = false}) async {
+    _voice.stop();
     final typed = composer.text.text.trim();
     // A command of the app (commands.dart) is run here and never sent:
     // /new, /theme, /tasks … With a value, /model and /effort are the
@@ -720,6 +748,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _resend(Msg m) => unawaited(session.send(m.shownText, attachments: m.attachments));
 
   void _stop() {
+    _voice.stop();
     _reader.stop();
     session.abort();
   }
@@ -890,12 +919,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final before = composer.text.text.trim();
     setState(() => _listening = true);
     await speech.listen(
-      onText: (words) => composer.text.text = before.isEmpty ? words : '$before $words',
+      onText: (words) {
+        if (mounted && _listening) composer.text.text = before.isEmpty ? words : '$before $words';
+      },
       onDone: () {
-        if (mounted) setState(() => _listening = false);
+        if (mounted && _listening) setState(() => _listening = false);
       },
     );
   }
+
+  bool _canVoiceListen() =>
+      mounted && _voiceVisible && ref.read(foregroundProvider) && !_listening && !_offline &&
+      session.ended == null && (session.isOpen || session.link == LinkState.draft) &&
+      !session.busy && session.confirmations.isEmpty && _reader.speaking == null;
 
   @override
   Widget build(BuildContext context) {
@@ -921,7 +957,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         key: _scaffold,
         appBar: _appBar(bot, models),
         // Closed again: the next opening starts without /search's words.
-        onEndDrawerChanged: (open) => open ? null : _drawerQuery = '',
+        onEndDrawerChanged: (open) {
+          if (open) {
+            _voice.stop();
+          } else {
+            _drawerQuery = '';
+          }
+        },
         endDrawer: ChatListDrawer(
             botId: widget.botId,
             query: _drawerQuery,
@@ -971,6 +1013,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         VisionWarning(composer: composer, models: models, modelId: _modelId, onSwitch: _setModel),
         CommandSuggestions(botId: widget.botId, text: composer.text.text, onPick: _pickCommand),
         AttachmentChips(controller: composer, onEstimateCalories: () => _send(command: '/nutrition')),
+        if (_voice.active) _voiceControls(),
         _composer(),
       ];
 
@@ -1017,13 +1060,34 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       onSendLater: () => _send(followUp: true),
       onAttach: _attach,
       onCamera: _camera,
-      onMic: _speech ? _mic : null,
+      onMic: _speech && !_voice.active ? _mic : null,
+      onVoice: _speech && !_voice.active && (ref.watch(ttsAvailableProvider).value ?? false) && _canVoiceListen()
+          ? () => unawaited(_voice.listen())
+          : null,
       listening: _listening,
       keySet: ref.watch(editorKeysProvider),
       onEditLast: ref.watch(level2Provider) && _canBranch && _lastUser != null
           ? () => unawaited(branchAt(context, ref, session, _lastUser!))
           : null,
     );
+
+  Widget _voiceControls() {
+    final title = switch (_voice.phase) {
+      VoicePhase.listening => 'Listening…',
+      VoicePhase.waiting => 'Waiting for a reply…',
+      VoicePhase.speaking => 'Reading the reply…',
+      VoicePhase.paused || VoicePhase.off => _voice.note.isEmpty ? 'Voice chat paused' : _voice.note,
+    };
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12),
+      child: Row(children: [
+        Expanded(child: Semantics(liveRegion: true, child: Text(title))),
+        if (_voice.phase == VoicePhase.paused)
+          TextButton(onPressed: _canVoiceListen() ? _voice.listen : null, child: const Text('Resume listening')),
+        IconButton(tooltip: 'Stop voice chat', onPressed: _voice.stop, icon: const Icon(Icons.stop_circle_outlined)),
+      ]),
+    );
+  }
 
   /// A starter chip: its text goes into the composer, and the one about
   /// a meal opens the camera too.

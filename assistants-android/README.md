@@ -121,6 +121,14 @@ marks, export, share links and pictures made by tools.
   Reading stops when you send, tap Stop, leave the chat, press Esc, or
   another app takes the audio. Phones without an engine (common without
   Google's apps; F-Droid has several) get no speaker button.
+- **Hands-free voice chat.** In an empty composer, tap **Start voice
+  chat** and speak in short turns. The app sends the recognised text,
+  reads the bot's completed reply aloud, then listens again. A turn
+  without recognised speech pauses with **Resume listening**. Stop
+  voice chat to silence the reply or discard the current utterance.
+  Leaving the chat or backgrounding the app ends the voice session.
+  Recognition and playback use the phone's configured speech services.
+  Assistants sends the recognised text as an ordinary chat message.
 - **Edit and branch.** "Edit" on one of your messages (or Up in the empty
   message box, for the last one) opens a new chat with the history before
   that message and the message in the composer; "Ask again" on an older

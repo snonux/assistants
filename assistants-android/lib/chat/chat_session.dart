@@ -299,8 +299,8 @@ class ChatSession extends ChangeNotifier {
   /// Sends a message; a draft first becomes a chat on the server.
   /// [followUp]: if the bot is answering, the message waits for the end
   /// of that answer instead of steering it.
-  Future<void> send(String text, {List<Attachment> attachments = const [], bool followUp = false}) async {
-    final o = Outgoing(text, attachments: attachments, followUp: followUp, at: _now());
+  Future<void> send(String text, {List<Attachment> attachments = const [], bool followUp = false, String? clientId}) async {
+    final o = Outgoing(text, attachments: attachments, followUp: followUp, clientId: clientId, at: _now());
     confirmNote = null; // the next message: the last question's outcome has been read
     outbox.add(o);
     _changed();
@@ -764,6 +764,7 @@ class ChatSession extends ChangeNotifier {
         final o = matchArrived(outbox, msg.text, clientId: clientId);
         if (o == null) break;
         outbox.remove(o);
+        msg.localClientId = o.clientId;
         if (o.text.trim() != msg.text.trim()) msg.typed = o.text;
         // The files as well: the server gives them as data only when it
         // finds its attachment note in the text, and behind a template

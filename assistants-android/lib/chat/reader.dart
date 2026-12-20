@@ -46,6 +46,7 @@ class Reader extends ChangeNotifier {
   final _queue = <String>[];
   String _language = '';
   bool _pumping = false;
+  Completer<bool>? _reading;
 
   /// Counts starts and stops, so a sentence that returns late knows it
   /// was overtaken.
@@ -65,11 +66,18 @@ class Reader extends ChangeNotifier {
   /// The speaker button: reads [markdown], or stops when it is being read.
   void toggle(Object key, String markdown) {
     if (_speaking == key) return stop();
+    unawaited(read(key, markdown));
+  }
+
+  /// True once a complete answer has finished playing and released audio.
+  Future<bool> read(Object key, String markdown) {
     _begin(key);
+    final reading = _reading = Completer<bool>();
     _language = guessLanguage(markdown);
     _queue.addAll(speechText(markdown));
     _liveOpen = false;
-    _pump();
+    unawaited(_pump());
+    return reading.future;
   }
 
   /// A live answer grew, or ended ([done]). Complete sentences that
@@ -95,6 +103,7 @@ class Reader extends ChangeNotifier {
   }
 
   void _begin(Object key) {
+    _finishReading(false);
     _run++;
     _queue.clear();
     _live = null;
@@ -113,8 +122,14 @@ class Reader extends ChangeNotifier {
     if (_live != null && _liveOpen) _muted = _live;
     _live = null;
     _speaking = null;
+    _finishReading(false);
     unawaited(out.stop());
     _changed();
+  }
+
+  void _finishReading(bool finished) {
+    _reading?.complete(finished);
+    _reading = null;
   }
 
   bool _disposed = false;
@@ -130,6 +145,7 @@ class Reader extends ChangeNotifier {
     _disposed = true;
     _queue.clear();
     _run++;
+    _finishReading(false);
     unawaited(out.stop());
     super.dispose();
   }
@@ -152,8 +168,11 @@ class Reader extends ChangeNotifier {
     }
     if (_liveOpen) return; // more of the answer is to come
     _live = null;
+    // Give audio back before handing the turn to a microphone.
+    await out.stop();
+    if (run != _run) return;
     _speaking = null;
-    unawaited(out.stop()); // gives the audio back
+    _finishReading(true);
     _changed();
   }
 }

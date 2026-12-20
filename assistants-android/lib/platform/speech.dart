@@ -12,16 +12,24 @@ abstract class SpeechInput {
 
   /// Listens until a pause; [onText] gets the words so far, [onDone] once
   /// at the end.
-  Future<void> listen({required void Function(String text) onText, required void Function() onDone});
+  Future<void> listen({
+    required void Function(String text) onText,
+    required void Function() onDone,
+    bool finalOnly = false,
+  });
 
   Future<void> stop();
+  Future<void> cancel();
 }
 
 class PlatformSpeech implements SpeechInput {
   final _speech = SpeechToText();
   static const _channel = MethodChannel('org.buetow.assistants/platform');
   bool? _supported;
-  bool? _ready;
+  bool _ready = false;
+  int _generation = 0;
+  Future<void> _stopping = Future<void>.value();
+  void Function()? _onDone;
 
   /// SpeechRecognizer.isRecognitionAvailable, through MainActivity.kt:
   /// unlike the plugin's initialize() it needs no permission, so the mic
@@ -37,26 +45,69 @@ class PlatformSpeech implements SpeechInput {
 
   Future<bool> _initialize() async {
     try {
-      return _ready ??= await _speech.initialize();
+      return _ready || (_ready = await _speech.initialize());
     } on Exception {
       return _ready = false;
     }
   }
 
   @override
-  Future<void> listen({required void Function(String text) onText, required void Function() onDone}) async {
-    if (!await _initialize()) return onDone();
+  Future<void> listen({
+    required void Function(String text) onText,
+    required void Function() onDone,
+    bool finalOnly = false,
+  }) async {
+    final generation = ++_generation;
+    _onDone = onDone;
+    bool current() => generation == _generation && _onDone != null;
+    void finish() {
+      if (!current()) return;
+      _onDone = null;
+      onDone();
+    }
+
+    await _stopping;
+    if (!current()) return;
+    final ready = await _initialize();
+    if (!current()) return;
+    if (!ready) return finish();
     _speech.statusListener = (status) {
-      if (status == SpeechToText.doneStatus || status == SpeechToText.notListeningStatus) onDone();
+      // notListening can arrive before Android sends the final words.
+      if (status == SpeechToText.doneStatus) finish();
     };
-    await _speech.listen(
-      onResult: (r) => onText(r.recognizedWords),
-      listenOptions: SpeechListenOptions(partialResults: true, cancelOnError: true),
-    );
+    _speech.errorListener = (_) => finish();
+    try {
+      await _speech.listen(
+        onResult: (r) {
+          if (current() && (!finalOnly || r.finalResult)) onText(r.recognizedWords);
+        },
+        listenOptions: SpeechListenOptions(partialResults: true, cancelOnError: true),
+      );
+    } on Exception {
+      finish();
+    }
   }
 
   @override
   Future<void> stop() => _speech.stop();
+
+  @override
+  Future<void> cancel() {
+    _generation++;
+    final done = _onDone;
+    _onDone = null;
+    _stopping = _cancel();
+    done?.call();
+    return _stopping;
+  }
+
+  Future<void> _cancel() async {
+    try {
+      await _speech.cancel();
+    } on Exception {
+      // The recogniser can already be idle or unavailable.
+    }
+  }
 }
 
 /// No recogniser: what tests and unsupported phones get.
@@ -67,9 +118,15 @@ class NoSpeech implements SpeechInput {
   Future<bool> available() async => false;
 
   @override
-  Future<void> listen({required void Function(String text) onText, required void Function() onDone}) async =>
-      onDone();
+  Future<void> listen({
+    required void Function(String text) onText,
+    required void Function() onDone,
+    bool finalOnly = false,
+  }) async => onDone();
 
   @override
   Future<void> stop() async {}
+
+  @override
+  Future<void> cancel() async {}
 }

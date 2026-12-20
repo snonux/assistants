@@ -18,6 +18,7 @@ class Composer extends StatelessWidget {
     required this.onAttach,
     required this.onCamera,
     this.onMic,
+    this.onVoice,
     this.listening = false,
     this.keySet = EditorKeys.standard,
     this.onEditLast,
@@ -35,6 +36,7 @@ class Composer extends StatelessWidget {
 
   /// Null hides the mic (no recogniser on this phone).
   final VoidCallback? onMic;
+  final VoidCallback? onVoice;
   final bool listening;
 
   /// The hardware Up arrow in the empty box: edit the last message
@@ -75,6 +77,8 @@ class Composer extends StatelessWidget {
               ),
             ),
             _action(context),
+            if (controller.isEmpty && onVoice != null)
+              IconButton(tooltip: 'Start voice chat', icon: const Icon(Icons.record_voice_over_outlined), onPressed: onVoice),
           ],
         ),
       ),
