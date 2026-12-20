@@ -58,6 +58,8 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
 
   bool get _isNew => widget.schedule == null;
 
+  bool get _sendRule => _isNew || jsonEncode(_rule.toJson()) != jsonEncode(_old.rule.toJson());
+
   @override
   void dispose() {
     for (final c in [_title, _prompt, _keep]) {
@@ -72,7 +74,8 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
     if (_message.runes.length > schedulePromptLimit) return 'Shorten the prompt to fit $schedulePromptLimit characters including the command.';
     final keep = int.tryParse(_keep.text.trim());
     if (keep == null || keep < 1 || keep > scheduleKeepMax) return 'Keep 1 to $scheduleKeepMax result chats.';
-    return _rule.problem(now: widget.list.clockNow);
+    // Renaming a completed task does not schedule another run.
+    return _rule.problem(now: _sendRule ? widget.list.clockNow : null);
   }
 
   /// The fields to send. An edit sends the rule only when it changed:
@@ -85,7 +88,7 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
     final fields = _old
         .copyWith(title: _title.text, prompt: _message, rule: _rule, keep: int.parse(_keep.text.trim()))
         .toFields();
-    if (!_isNew && jsonEncode(_rule.toJson()) == jsonEncode(_old.rule.toJson())) fields.remove('rule');
+    if (!_sendRule) fields.remove('rule');
     if (ref.read(level5Provider) && _model != (_isNew ? '' : _old.model)) fields['model'] = _model;
     if (ref.read(level7Provider) && _thinking != (_isNew ? '' : _old.thinking)) fields['thinking'] = _thinking;
     return fields;
