@@ -207,7 +207,7 @@ Future<void> switchBot(BuildContext context, WidgetRef ref, ChatCommandHost host
       child: ListView(shrinkWrap: true, children: [
         for (final b in bots)
           ListTile(
-            leading: BotAvatar(b),
+            leading: BotAvatar(b, named: false),
             title: BotName(b),
             selected: b.id == host.bot.id,
             onTap: () => Navigator.pop(sheet, b),

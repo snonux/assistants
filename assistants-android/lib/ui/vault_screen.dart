@@ -270,7 +270,7 @@ class _VaultEditorScreenState extends ConsumerState<VaultEditorScreen> with _Hid
           decoration: const InputDecoration(
             labelText: 'Sites',
             hintText: 'https://example.org',
-            helperText: 'One address per line, with https://. The login is typed only into a page of exactly these sites. If the site redirects to another host, add that host too.',
+            helperText: 'One address per line, with http:// or https://. The login is typed only into a page of exactly these sites. If the site redirects to another host, add that host too.',
             helperMaxLines: 3,
           ),
         ),

@@ -14,8 +14,10 @@ class BudgetLine extends StatelessWidget {
   final ServerInfo info;
 
   static String text(ServerInfo i) {
+    // Near a cap "3k of 3k" must not hide that a few requests are left.
+    String figure(int used, int limit) => limit > 0 && used < limit && limit - used < 1000 ? '$used' : compact(used);
     String part(int used, int limit, String what) =>
-        limit > 0 ? '${compact(used)} of ${compact(limit)} $what' : '${compact(used)} $what';
+        limit > 0 ? '${figure(used, limit)} of ${compact(limit)} $what' : '${compact(used)} $what';
     return [
       'Today: ${part(i.requests, i.requestLimit, 'requests')}',
       part(i.tokens, i.tokenLimit, 'tokens'),

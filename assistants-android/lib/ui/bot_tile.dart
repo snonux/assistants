@@ -31,7 +31,7 @@ class BotTile extends StatelessWidget {
     final answering = bot.running > 0;
     final preview = bot.lastPreview.isEmpty ? 'No chats yet' : _oneLine(bot.lastPreview);
     return ListTile(
-      leading: BotAvatar(bot),
+      leading: BotAvatar(bot, named: false),
       title: Row(children: [
         Expanded(child: BotName(bot, bold: bot.unread > 0)),
         if (waiting) const WaitingClock(),

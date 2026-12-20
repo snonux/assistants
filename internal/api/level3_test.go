@@ -334,6 +334,10 @@ func TestAvatarBeforeTheBotExists(t *testing.T) {
 	if code := e.do("POST", "/api/avatar/prompt", map[string]string{}, &suggested); code != 200 || !strings.Contains(suggested.Prompt, `"Assistant"`) {
 		t.Errorf("the prompt of a form without a name: %d %q", code, suggested.Prompt)
 	}
+	if code := e.do("POST", "/api/avatar/prompt", map[string]string{"persona": "You are concise."}, &suggested); code != 200 ||
+		!strings.Contains(suggested.Prompt, `"Assistant"`) || strings.Contains(suggested.Prompt, `"Assistant", the user's`) {
+		t.Errorf("a persona alone must stay neutral: %d %q", code, suggested.Prompt)
+	}
 	var gen struct{ Preview, Mime string }
 	if code := e.do("POST", "/api/avatar/generate", map[string]string{"prompt": "a fox"}, &gen); code != 200 || gen.Preview == "" || gen.Mime != "image/png" {
 		t.Fatalf("generate: %d %+v", code, gen)

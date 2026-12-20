@@ -99,7 +99,8 @@ class Composer extends StatelessWidget {
       onContentInserted: controller.addInserted,
     ),
     decoration: InputDecoration(
-      hintText: listening ? 'Listening…' : 'Message',
+      labelText: 'Message',
+      hintText: listening ? 'Listening…' : null,
       border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(24))),
       contentPadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       isDense: true,
@@ -130,9 +131,15 @@ class Composer extends StatelessWidget {
     return Tooltip(
       message: 'Send',
       triggerMode: TooltipTriggerMode.manual,
-      child: GestureDetector(
-        onLongPress: controller.isEmpty ? null : () => _sendMenu(context),
-        child: IconButton(icon: const Icon(Icons.send), onPressed: controller.isEmpty ? null : onSend),
+      child: Semantics(
+        label: 'Send',
+        button: true,
+        enabled: !controller.isEmpty,
+        onTap: controller.isEmpty ? null : onSend,
+        child: GestureDetector(
+          onLongPress: controller.isEmpty ? null : () => _sendMenu(context),
+          child: IconButton(icon: const Icon(Icons.send), onPressed: controller.isEmpty ? null : onSend),
+        ),
       ),
     );
   }

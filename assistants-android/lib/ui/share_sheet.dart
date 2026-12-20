@@ -61,7 +61,7 @@ class _ShareSheet extends ConsumerWidget {
   }
 
   Widget _tile(BuildContext context, Bot b) => ListTile(
-        leading: BotAvatar(b),
+        leading: BotAvatar(b, named: false),
         title: BotName(b), // with its role, as everywhere
         subtitle: Wrap(spacing: 8, children: [
           TextButton(onPressed: () => _open(context, b, continueLast: false), child: const Text('New chat')),

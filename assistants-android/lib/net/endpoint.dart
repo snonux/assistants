@@ -11,7 +11,7 @@ const appApiLevel = 6;
 
 /// The app's version, as /about says it: the versionName of
 /// pubspec.yaml (a test holds the two together).
-const appVersion = '0.5.0';
+const appVersion = '0.6.0';
 
 /// Address and credentials of the server: all a request needs.
 class Endpoint {

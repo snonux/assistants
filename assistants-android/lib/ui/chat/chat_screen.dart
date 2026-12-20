@@ -1075,7 +1075,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final role = bot.role.trim();
     if (role.isNotEmpty) line = '$role · $line';
     return Row(children: [
-      BotAvatar(bot, radius: 16),
+      BotAvatar(bot, radius: 16, named: false),
       const SizedBox(width: 10),
       Expanded(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1161,8 +1161,9 @@ class ContextLine extends StatelessWidget implements PreferredSizeWidget {
   }
 }
 
-/// How long "Conversation cleared" offers Undo.
-const clearUndoWindow = Duration(seconds: 7);
+/// How long "Conversation cleared" offers Undo: enough to reach it
+/// with a screen reader too, not just a sighted tap.
+const clearUndoWindow = Duration(seconds: 20);
 
 /// Undo of a clear: the chat comes back from the trash and replaces the
 /// draft that took its place (this screen is gone by then, hence the

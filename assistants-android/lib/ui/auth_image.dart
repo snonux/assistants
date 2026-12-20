@@ -66,27 +66,33 @@ class AuthImage extends ConsumerWidget {
 
 /// A bot's face: its avatar, or its initial on its accent colour.
 class BotAvatar extends ConsumerWidget {
-  const BotAvatar(this.bot, {super.key, this.radius = 22});
+  const BotAvatar(this.bot, {super.key, this.radius = 22, this.named = true});
   final Bot bot;
   final double radius;
 
+  /// False where the surrounding control already names the bot: the
+  /// picture is decorative then, and the name is not announced twice.
+  final bool named;
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final initial = CircleAvatar(
+    final api = ref.watch(apiProvider);
+    Widget picture = CircleAvatar(
       radius: radius,
       backgroundColor: parseAccent(bot.accent),
       child: Text(bot.initial,
           style: TextStyle(color: Colors.white, fontWeight: FontWeight.w600, fontSize: radius * 0.9)),
     );
-    final api = ref.watch(apiProvider);
-    if (bot.avatarVersion == 0 || api == null) return Semantics(label: bot.name, child: ExcludeSemantics(child: initial));
-    return SizedBox.square(
-      dimension: radius * 2,
-      child: ClipOval(
-        child: AuthImage(api.avatarPath(bot),
-            version: '${bot.avatarVersion}', semanticLabel: bot.name, fallback: initial),
-      ),
-    );
+    if (bot.avatarVersion != 0 && api != null) {
+      picture = SizedBox.square(
+        dimension: radius * 2,
+        child: ClipOval(
+          child: AuthImage(api.avatarPath(bot), version: '${bot.avatarVersion}', semanticLabel: named ? bot.name : null, fallback: picture),
+        ),
+      );
+    }
+    if (!named) return ExcludeSemantics(child: picture);
+    return Semantics(label: bot.name, child: ExcludeSemantics(child: picture));
   }
 }
 
