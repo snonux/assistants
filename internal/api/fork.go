@@ -21,7 +21,7 @@ func (s *Server) forkChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Entry == "" {
-		fail(w, http.StatusBadRequest, errors.New("entry is the id of the message to branch at"))
+		fail(w, http.StatusBadRequest, errors.New("Entry is the id of the message to branch at."))
 		return
 	}
 	if s.refuseTemporary(w, r.PathValue("bot"), r.PathValue("chat"), "A temporary chat cannot be branched: a branch would be a chat that is kept.") {

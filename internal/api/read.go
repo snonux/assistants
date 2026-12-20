@@ -158,7 +158,7 @@ func (s *Server) readChat(w http.ResponseWriter, r *http.Request) {
 	// The body is optional: "read up to now" needs none.
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		fail(w, http.StatusBadRequest, errors.New("until is a time like 2026-12-19T10:00:00Z"))
+		fail(w, http.StatusBadRequest, errors.New("Until is a time like 2026-12-19T10:00:00Z."))
 		return
 	}
 	sess, err := s.history(r.PathValue("bot"), r.PathValue("chat"))

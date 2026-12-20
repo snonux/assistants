@@ -46,6 +46,9 @@ func TestRefusedPasswordAsksAndSignsInWithoutLosingTheScreen(t *testing.T) {
 	var tried []string
 	d.m.opts.SignIn = func(pw string) (string, error) {
 		tried = append(tried, pw)
+		if pw == "guess again" {
+			return "", &client.Error{Status: 401, Code: "auth", Message: "Wrong password, or too many wrong tries: wait a minute."}
+		}
 		if pw != "right" {
 			return "", &client.Error{Status: 401, Code: "auth", Message: "wrong password, or too many wrong tries: wait a minute"}
 		}
@@ -60,10 +63,13 @@ func TestRefusedPasswordAsksAndSignsInWithoutLosingTheScreen(t *testing.T) {
 	d.wantNotView("guess") // not echoed
 	d.key("enter")
 	d.wantView("wrong password, or too many wrong tries: wait a minute. Try again:") // the server's words
+	d.typeText("guess again")
+	d.key("enter")
+	d.wantView("Wrong password, or too many wrong tries: wait a minute. Try again:")
 	opens := len(d.be.opens)
 	d.typeText("right")
 	d.key("enter")
-	if strings.Join(tried, ",") != "guess,right" {
+	if strings.Join(tried, ",") != "guess,guess again,right" {
 		t.Errorf("tried %v", tried)
 	}
 	if d.m.mode != modeChat || len(d.be.opens) != opens+1 || d.be.opens[opens].chat != "c1" {

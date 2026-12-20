@@ -337,7 +337,7 @@ func (s *Server) putMemory(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if !memoryNameRE.MatchString(f.Name) || len(f.Content) > memoryFileCap {
-		fail(w, http.StatusBadRequest, fmt.Errorf("bad memory file %q", f.Name))
+		fail(w, http.StatusBadRequest, fmt.Errorf("Bad memory file %q.", f.Name))
 		return
 	}
 	file := path.Join("bots", b.ID, f.Name)
@@ -350,7 +350,7 @@ func (s *Server) putMemory(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Has("force") {
 		f.If = ""
 	} else if current := contentVersion(s.readHome(file)); f.If != "" && f.If != current && !(f.If == "new" && current == "") {
-		fail(w, http.StatusConflict, errors.New("this file was changed in the meantime, probably by the bot: reload it before saving"))
+		fail(w, http.StatusConflict, errors.New("This file was changed in the meantime, probably by the bot: reload it before saving."))
 		return
 	}
 	if strings.TrimSpace(f.Content) == "" && f.Name != "MEMORY.md" {

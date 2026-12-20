@@ -40,11 +40,11 @@ func (s *Server) upload(w http.ResponseWriter, r *http.Request) {
 	file, header, err := r.FormFile("file")
 	var tooBig *http.MaxBytesError
 	if errors.As(err, &tooBig) {
-		fail(w, http.StatusRequestEntityTooLarge, errors.New("this file is larger than 25 MB"))
+		fail(w, http.StatusRequestEntityTooLarge, errors.New("This file is larger than 25 MB."))
 		return
 	}
 	if err != nil {
-		fail(w, http.StatusBadRequest, errors.New("send the file as multipart field \"file\", at most 25 MB"))
+		fail(w, http.StatusBadRequest, errors.New("Send the file as multipart field \"file\", at most 25 MB."))
 		return
 	}
 	defer file.Close()
@@ -317,7 +317,7 @@ func (s *Server) putResource(w http.ResponseWriter, r *http.Request, kind string
 		return
 	}
 	if !resourceNameRE.MatchString(name) || strings.TrimSpace(body.Content) == "" {
-		fail(w, http.StatusBadRequest, fmt.Errorf("bad name or empty content (names: a-z, 0-9, -)"))
+		fail(w, http.StatusBadRequest, fmt.Errorf("Bad name or empty content (names: a-z, 0-9, -)."))
 		return
 	}
 	file := s.resourceFile(kind, name)
@@ -336,7 +336,7 @@ func (s *Server) putResource(w http.ResponseWriter, r *http.Request, kind string
 func (s *Server) deleteResource(w http.ResponseWriter, r *http.Request, kind string) {
 	name := r.PathValue("name")
 	if !resourceNameRE.MatchString(name) {
-		fail(w, http.StatusBadRequest, errors.New("bad name"))
+		fail(w, http.StatusBadRequest, errors.New("Bad name."))
 		return
 	}
 	target := s.resourceFile(kind, name)
@@ -381,7 +381,7 @@ func (s *Server) files(w http.ResponseWriter, r *http.Request) {
 		rel = "."
 	}
 	if !fs.ValidPath(rel) {
-		fail(w, http.StatusBadRequest, errors.New("bad path"))
+		fail(w, http.StatusBadRequest, errors.New("Bad path."))
 		return
 	}
 	// (Not a plain open: a FIFO a bot left there would block it.)
@@ -419,7 +419,7 @@ const maxInlineImage = 20 << 20
 var inlineTypes = map[string]bool{"image/png": true, "image/jpeg": true, "image/gif": true, "image/webp": true}
 
 func failNotImage(w http.ResponseWriter) {
-	fail(w, http.StatusUnsupportedMediaType, errors.New("this file is not a picture that can be shown (PNG, JPEG, GIF or WebP up to 20 MB)"))
+	fail(w, http.StatusUnsupportedMediaType, errors.New("This file is not a picture that can be shown (PNG, JPEG, GIF or WebP up to 20 MB)."))
 }
 
 // serveInlineImage is files?inline=image: a picture a bot made, for a
