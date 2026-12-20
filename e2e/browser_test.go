@@ -34,7 +34,7 @@ var (
 // browserModels are the two small models the browser must be easy
 // enough for; E2E_BROWSER_MODELS (comma separated) names others.
 func browserModels() []string {
-	return strings.Split(env("E2E_BROWSER_MODELS", "ollama-cloud/gemma4:31b-cloud,openrouter/qwen/qwen4-35b-a3b"), ",")
+	return strings.Split(env("E2E_BROWSER_MODELS", "openrouter/google/gemma-4-31b-it,openrouter/qwen/qwen4-35b-a3b"), ",")
 }
 
 // browserPod returns the pod, or skips the test where it has no
