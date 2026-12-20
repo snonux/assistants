@@ -74,6 +74,9 @@ function presetOf(disabled: string[]): string {
 export function botEditor(bot: Bot | null, host: PageHost, named = "", show = ""): HTMLElement {
 	const draft: Partial<Bot> = bot ? { ...bot } : { name: named, persona: "", model: host.models.find((m) => m.available && !m.simulated)?.id ?? "", thinking: "off", web: true, skills: ["bots"], disabled_tools: [], accent: ACCENTS[0] };
 	const { el, body } = page(bot ? `Edit ${bot.name}` : "Create new bot", host, bot ? `#/b/${bot.id}` : "#/");
+	// A real form: Enter in the name creates the bot, as a person expects.
+	// The fields used to sit in a plain div, so Enter did nothing.
+	const form = h("form", { class: "bot-form", id: "bot-editor" });
 	const name = h("input", { type: "text", class: "bot-name", maxlength: 60, placeholder: "Ada" });
 	name.value = draft.name ?? "";
 	// The role, beside the name everywhere the bot is shown. Only where
@@ -155,14 +158,9 @@ export function botEditor(bot: Bot | null, host: PageHost, named = "", show = ""
 		skills: [...chosen], disabled_tools: preset.value === "custom" ? draft.disabled_tools ?? [] : PRESETS.find((p) => p.id === preset.value)!.disabled,
 		...images.value(), ...browser.value(),
 	});
-	const save = h("button", { class: "primary bot-save", type: "button", onclick: async () => {
-		if (!name.value.trim()) { toast("The bot needs a name."); name.focus(); return; }
-		save.disabled = true; // a second click must not make a second bot
-		await saveBot(bot, collect(), picture.pending(), host);
-		save.disabled = false;
-	} }, bot ? "Save" : "Create bot");
+	const save = wireBotSave(el, form, bot, name, collect, picture.pending, host);
 
-	add(body, picture.el, field("Name", name),
+	add(form, picture.el, field("Name", name),
 		roles ? h("div", { class: "field" }, h("label", {}, ROLE_LABEL), role, h("div", { class: "help" }, ROLE_HELP)) : null,
 		h("div", { class: "field" }, h("label", {}, "Persona"), persona, counter),
 		h("div", { class: "field" }, h("label", {}, "Model"), model, modelHelp), thinkingField,
@@ -173,10 +171,42 @@ export function botEditor(bot: Bot | null, host: PageHost, named = "", show = ""
 		h("div", { class: "field" }, h("div", { class: "label" }, "Colour"), swatches),
 		h("div", { class: "row" }, save, bot ? h("button", { type: "button", onclick: () => host.navigate(`#/b/${bot.id}/files`) }, "Files") : null,
 			bot && host.api >= 3 ? h("button", { type: "button", class: "schedules-link", onclick: () => host.navigate(`#/b/${bot.id}/schedules`) }, SCHEDULED_TASKS) : null));
+	body.appendChild(form);
 	if (bot) body.appendChild(dangerZone(bot, host));
 	// Once the form is in the page: the part that was asked for.
 	if (show === "browser") queueMicrotask(() => { browser.el.scrollIntoView({ block: "start" }); browser.el.querySelector<HTMLElement>("input:not([disabled])")?.focus({ preventScroll: true }); });
+	else if (!bot) queueMicrotask(() => name.focus());
 	return el;
+}
+
+// wireBotSave puts Create bot / Save in the head and at the end of the
+// form. The form is longer than a laptop window: the head button is
+// the one that can be reached without scrolling. The one at the end
+// stays for whoever filled the form from top to bottom.
+function wireBotSave(el: HTMLElement, form: HTMLFormElement, bot: Bot | null, name: HTMLInputElement, collect: () => Partial<Bot>, pending: () => Blob | null, host: PageHost): HTMLButtonElement {
+	const saveLabel = bot ? "Save" : "Create bot";
+	const headSave = h("button", { class: "primary bot-save bot-save-head", type: "submit", form: "bot-editor" }, saveLabel);
+	const save = h("button", { class: "primary bot-save", type: "submit" }, saveLabel);
+	el.querySelector(".chat-head")!.appendChild(headSave);
+	// Enter and a second click can both fire before the buttons disable:
+	// the flag is what keeps one form from making two bots.
+	let saving = false;
+	form.addEventListener("submit", (e) => {
+		e.preventDefault();
+		if (saving) return;
+		saving = true;
+		void submitBot(bot, name, collect, pending, host, [headSave, save]).finally(() => { saving = false; });
+	});
+	return save;
+}
+
+// submitBot is Create bot / Save. A missing name is said, and the
+// buttons stay disabled until the request has answered.
+async function submitBot(bot: Bot | null, name: HTMLInputElement, collect: () => Partial<Bot>, pending: () => Blob | null, host: PageHost, buttons: HTMLButtonElement[]): Promise<void> {
+	if (!name.value.trim()) { toast("The bot needs a name."); name.focus(); return; }
+	for (const b of buttons) b.disabled = true;
+	await saveBot(bot, collect(), pending(), host);
+	for (const b of buttons) b.disabled = false;
 }
 
 // saveBot stores the form: a change of the bot, or a new bot with its

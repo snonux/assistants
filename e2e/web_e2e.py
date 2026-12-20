@@ -1264,6 +1264,11 @@ def new_bot(cdp, info):
     # the next steps use: other groups of this class hold valued inputs too.
     cdp.wait('!!document.querySelector(".page .bot-save") && !!document.querySelector(".page .checks input[value=bots]")', 'the form of a new bot')
     check(cdp.js('!!document.querySelector(".page .avatar-pick")'), 'a new bot can be given a picture from a file')
+    # The form is longer than the window: Create bot in the head is in view without scrolling.
+    check(cdp.js('(() => { const e = document.querySelector(".chat-head .bot-save-head"); if (!e) return false; const r = e.getBoundingClientRect(); return e.textContent === "Create bot" && r.top >= 0 && r.bottom <= innerHeight && r.width > 0; })()'),
+          'Create bot is in the head, in view')
+    check(cdp.js('document.activeElement && document.activeElement.classList.contains("bot-name")'),
+          'the name of a new bot is focused')
     generates = info.get('api', 1) >= 5 and info.get('images', {}).get('enabled', False)
     check(cdp.js('!!document.querySelector(".page .avatar-gen-open")') == generates, 'a new bot\'s picture can be generated where the server makes pictures')
     fill(cdp, '.bot-name', name)
@@ -1311,7 +1316,9 @@ def bot_role(cdp, info):
     check(not named(cdp, name) and cdp.js('location.hash') == '#/new-bot', 'a bot still needs a name')
     fill(cdp, '.bot-name', name)
     fill(cdp, '.bot-role-input', 'Nutritionist')
-    cdp.click('.bot-save')
+    # Enter in the name is how a person finishes a short form.
+    cdp.js('document.querySelector(".bot-name").focus()')
+    cdp.enter()
     cdp.wait('location.hash.includes("/c/") || location.hash.endsWith("/new")', 'the chat of the bot with a role', 30)
     bot = named(cdp, name)[0]
     row = '[...document.querySelectorAll(".bot-row")].find(r => r.querySelector(".name").textContent === %s)' % json.dumps(name)

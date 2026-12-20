@@ -149,6 +149,8 @@ kbd { font: .78rem ui-monospace, Menlo, Consolas, monospace; border: 1px solid v
 /* chat */
 .chat-head { display: flex; align-items: center; gap: .5rem; padding: calc(.4rem + env(safe-area-inset-top)) .6rem .4rem; border-bottom: 1px solid var(--line); background: var(--panel); }
 .chat-head .title { min-width: 0; flex: 1; }
+/* Create bot / Save: the form is longer than the window, so the head keeps the action in view. */
+.chat-head .bot-save-head { flex: none; white-space: nowrap; }
 .chat-head .title b { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-head .title span { display: block; font-size: .8rem; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .chat-head .context-size { font-size: .78rem; color: var(--muted); white-space: nowrap; font-variant-numeric: tabular-nums; }
