@@ -217,6 +217,58 @@ func TestCatchUp(t *testing.T) {
 	}
 }
 
+func TestMissedRunDoesNotStartAfterRestart(t *testing.T) {
+	w := newWorld(t)
+	hourly := w.create(Change{Prompt: ptr("hourly"), Rule: &Rule{Kind: Hours, Hours: 1}})
+	w.now = w.now.Add(5*time.Hour + 10*time.Minute)
+	w.open()
+	w.s.Recover()
+	w.pass(0)
+	if len(w.runs) != 0 {
+		t.Fatal("sent a missed prompt without asking the owner")
+	}
+	if next := w.get(hourly.ID).NextRun; !next.Equal(at(t, w.loc, "2026-12-19 12:00")) {
+		t.Errorf("next = %s, want the next full step", next)
+	}
+}
+
+func TestMissedRunApprovalSurvivesRestartAndRunsOnce(t *testing.T) {
+	w := newWorld(t)
+	w.create(daily("morning", "07:00"))
+	w.now = w.now.Add(26 * time.Hour)
+	w.open()
+	w.s.Recover()
+	var chat string
+	w.s.deps.AskMissed = func(_ Schedule, id string, missed, asked time.Time) error {
+		chat = id
+		if !missed.Equal(at(t, w.loc, "2026-12-19 07:00")) || !asked.Equal(w.now) {
+			t.Fatalf("question times = %s, %s", missed, asked)
+		}
+		return nil
+	}
+	w.pass(0)
+	if chat == "" || len(w.runs) != 0 {
+		t.Fatal("expected a question without a run")
+	}
+	if _, handled, _ := w.s.AnswerMissed("another-bot", chat, "run missed"); handled {
+		t.Fatal("another bot's chat approved the missed run")
+	}
+	if _, handled, err := w.s.AnswerMissed("bot-1", chat, "run missed"); !handled || err != nil {
+		t.Fatalf("approve = %v, %v", handled, err)
+	}
+	// Lose the in-memory queue before its worker claims the job.
+	w.open()
+	w.s.Recover()
+	w.pass(0)
+	if _, handled, err := w.s.AnswerMissed("bot-1", chat, "run missed"); !handled || err != nil {
+		t.Fatalf("retry = %v, %v", handled, err)
+	}
+	w.pass(0)
+	if len(w.runs) != 1 {
+		t.Fatalf("after restart and retry, got %d runs", len(w.runs))
+	}
+}
+
 func TestOnce(t *testing.T) {
 	w := newWorld(t)
 	if _, err := w.s.Create("bot-1", Change{Prompt: ptr("x"), Rule: &Rule{Kind: Once, At: "2026-12-19 05:00"}}); !errors.Is(err, ErrInvalid) {
