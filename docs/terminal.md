@@ -101,6 +101,50 @@ further turns or retry an interrupted import. The server imports the
 answers without running the prompts again. `/new` starts over and `/quit`
 exits. Both discard unsynced turns.
 
+### Laptop files
+
+In interactive chat, use `/workspace ~/project` or start with
+`assistants chat --workspace .` or `assistants direct --workspace .`.
+The terminal shows the directory and asks for approval once. Any bot
+in this chat can then list, search, read, create and edit text files there
+automatically. Use `/workspace status` to see the folder and
+`/workspace off` to revoke access. Switching chats, disconnecting or
+leaving the session also ends access. Run one prompt at a time.
+
+Choose a trusted project with no secrets. Hidden and ignored files are
+included. The terminal skips symlinks, Git internals, common credential
+paths and recognizable keys. These filters cannot identify every secret.
+The model sees tool results. In server chat, the server and bot receive
+them too, and results may stay in history. Direct mode uses OpenRouter.
+Only completed prompts and answers are eligible for manual `/sync`.
+
+Use relative paths within existing directories. Files must be UTF-8 text
+up to 512 KiB. Read before editing or overwriting. The terminal checks
+for intervening changes. Search matches literal text and filenames.
+Long results are truncated. There is no local shell or delete tool.
+Temporary chats, group chat, scheduled jobs and `ask` have no laptop tools.
+
+### Commands you run yourself
+
+Type `!ls` to run a command in the current bot's server environment.
+The bot needs Bash enabled and a regular server chat. Pi saves the command
+and output in that chat with model context excluded. In Direct mode, an explicit `!`
+requires a cached bot selected with `-b` and an available server. It
+creates a separate server chat for the commands. Direct messages and
+laptop files are never sent with them. A server failure does not run
+the command locally.
+
+Type `!!ls` to run a local shell command in either interactive mode. It
+runs as your user, starting in the terminal's working directory or the
+selected workspace. This is a regular shell with your laptop permissions.
+Workspace file restrictions apply only to model tools. Laptop commands
+and output stay in the terminal. Use only commands you trust.
+
+Both shortcuts take a single line and print combined output, with a
+nonzero exit code on failure. Each command starts a new shell, has no
+interactive input and has a time and output limit. Ctrl-C cancels.
+Neither shortcut is a model tool. `assistants ask` has no shell shortcuts.
+
 ### Server chat
 
 The chat does what the web UI does, with keys and commands (`?` lists

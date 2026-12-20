@@ -41,6 +41,9 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 // update handles one message.
 func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
+	case shellDone:
+		m.finishShell(msg)
+		return m, nil
 	case directDone:
 		if msg.err != nil {
 			return m, m.setNotify("Direct mode unavailable. Check your key and run assistants direct refresh.", 2*noticeTime)
@@ -276,6 +279,10 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	if chatID != "" {
 		cmds = append(cmds, m.dial())
 	}
+	if dir := m.opts.Workspace; dir != "" {
+		m.opts.Workspace = ""
+		cmds = append(cmds, m.workspaceCommand(dir))
+	}
 	if parked {
 		cmds = append(cmds, m.setNotify(textTempLeft, 2*noticeTime))
 	}
@@ -283,6 +290,9 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 }
 
 func (m *Model) closeConn() {
+	m.stopShell()
+	m.revokeWorkspace()
+	m.laptop.supported = false
 	if m.conn != nil {
 		c := m.conn
 		m.conn, m.connected = nil, false

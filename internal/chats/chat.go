@@ -43,6 +43,7 @@ type Sub struct {
 // started on demand and may be gone (evicted while idle, crashed, or
 // restarted after a profile edit) while clients stay subscribed.
 type Chat struct {
+	laptop    *laptopRun
 	BotID, ID string
 	// Temp marks a temporary chat (see temp.go). Set when the chat is
 	// made, before anybody else holds it, and never changed.

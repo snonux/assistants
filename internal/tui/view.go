@@ -260,9 +260,9 @@ func (m *Model) statusLine() string {
 // statusLead is what stands before the bot's name: the modal editing
 // mode, and the mark of a temporary chat.
 func (m *Model) statusLead() string {
-	lead := ""
+	lead := m.workspaceLead()
 	if ind := m.modeIndicator(); ind != "" {
-		lead = ind + " · "
+		lead += ind + " · "
 	}
 	switch {
 	case m.tempOver():
@@ -342,7 +342,7 @@ func ActivityText(phase string, waited time.Duration) string {
 }
 
 func (m *Model) showAnimation() bool {
-	return !m.reconnecting && (m.phase == textSending || (m.running || m.starting) && (m.phase != "" || m.statuses[toolStatusKey] != ""))
+	return m.shell.id != "" || !m.reconnecting && (m.phase == textSending || (m.running || m.starting) && (m.phase != "" || m.statuses[toolStatusKey] != ""))
 }
 
 // phaseText is what the bot is doing, with the run's clock: "Waking
@@ -350,6 +350,9 @@ func (m *Model) showAnimation() bool {
 // text streams. folded reports that a simulated model's "prefill ~24s"
 // went into the wording, so it is not shown a second time raw.
 func (m *Model) phaseText() (text string, folded bool) {
+	if m.shell.id != "" {
+		return ActivityText("Running command…", m.now().Sub(m.runStarted)), false
+	}
 	busy := m.running || m.starting
 	if !busy && m.phase == "" {
 		return "", false

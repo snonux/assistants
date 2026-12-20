@@ -40,6 +40,7 @@ var commandSpecs = []commandSpec{
 	{name: "undo", aliases: nil, args: "", group: "terminal", does: "Bring back the chat that was cleared", level: 1, feature: ""},
 	{name: "edit", aliases: nil, args: "", group: "terminal", does: "Edit your last message in a branch", level: 1, feature: ""},
 	{name: "editor", aliases: nil, args: "", group: "terminal", does: "Write the message in $EDITOR", level: 1, feature: ""},
+	{name: "workspace", args: "[path|status|off]", group: "terminal", does: "Manage laptop file access for this chat", level: 1},
 	{name: "attach", aliases: nil, args: "<path>", group: "terminal", does: "Attach a file", level: 1, feature: ""},
 	{name: "later", aliases: nil, args: "<text>", group: "terminal", does: "Send after the answer in flight", level: 1, feature: ""},
 	{name: "retry", aliases: nil, args: "", group: "terminal", does: "Send again what failed or got no answer", level: 1, feature: ""},

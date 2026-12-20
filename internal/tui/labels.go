@@ -32,6 +32,8 @@ func ToolLabel(name string, rawArgs json.RawMessage) string {
 	filePath := str("path", "file_path", "file")
 	var label string
 	switch name {
+	case "local_list", "local_read", "local_write", "local_edit", "local_search":
+		label = "Laptop " + strings.TrimPrefix(name, "local_") + " " + filePath
 	case "web_search":
 		label = "Searched the web: " + str("query", "q")
 	case "web_fetch":

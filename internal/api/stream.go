@@ -28,7 +28,9 @@ const maxMessage = 4 << 20
 
 // clientMessage is what a client sends on the stream.
 type clientMessage struct {
-	Type string `json:"type"` // prompt, abort, dialog, ping
+	Local bool `json:"local"`
+	peer  *chats.Laptop
+	Type  string `json:"type"` // prompt, abort, dialog, ping
 	// prompt
 	ClientID    string   `json:"client_id"` // the client's own id for this message, echoed in the ack
 	Text        string   `json:"text"`
@@ -83,7 +85,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 
 // opening builds the first record of a stream.
 func (s *Server) opening(botID, chatID string, snap chats.Snapshot) map[string]any {
-	rec := map[string]any{"type": "resumed", "running": snap.Running, "seq": snap.Seq, "epoch": snap.Epoch}
+	rec := map[string]any{"local_tools": true, "type": "resumed", "running": snap.Running, "seq": snap.Seq, "epoch": snap.Epoch}
 	if snap.Running {
 		rec["run_started"] = snap.Since // for the elapsed timer of a client that joins late
 	}
@@ -177,7 +179,9 @@ func pump(conn *websocket.Conn, sub *chats.Sub, out <-chan any, done <-chan stru
 }
 
 // readClient handles what the client sends until it disconnects.
-func (s *Server) readClient(conn *websocket.Conn, chat *chats.Chat, out chan<- any, done chan<- struct{}) {
+func (s *Server) readClient(conn *websocket.Conn, chat *chats.Chat, out chan<- any, done chan struct{}) {
+	peer := &chats.Laptop{Out: out, Done: done}
+	defer chat.DropLaptop(peer)
 	defer close(done)
 	reply := func(rec map[string]any) {
 		select {
@@ -189,6 +193,18 @@ func (s *Server) readClient(conn *websocket.Conn, chat *chats.Chat, out chan<- a
 		var msg clientMessage
 		if err := conn.ReadJSON(&msg); err != nil {
 			return
+		}
+		switch msg.Type {
+		case "local_result":
+			peer.Result(msg.ID, msg.Value)
+			continue
+		case "local_off":
+			chat.DropLaptop(peer)
+			continue
+		case "prompt":
+			if msg.Local {
+				msg.peer = peer
+			}
 		}
 		// Each command runs beside the reader: a prompt's answer from pi
 		// can take a while (a dialog first), and an abort must get
@@ -265,7 +281,7 @@ func (s *Server) prompt(ctx context.Context, chat *chats.Chat, msg *clientMessag
 		if strings.TrimSpace(msg.Text) == "" && len(msg.Attachments) == 0 {
 			return "", errors.New("The message is empty.")
 		}
-		return chat.PromptAs(ctx, msg.ClientID, msg.Text, msg.Attachments, msg.FollowUp)
+		return chat.PromptWithLaptop(ctx, msg.ClientID, msg.Text, msg.Attachments, msg.FollowUp, msg.peer)
 	})
 }
 

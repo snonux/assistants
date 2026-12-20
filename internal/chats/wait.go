@@ -12,6 +12,7 @@ import (
 
 // runOverLocked wakes whoever waits for the run in flight to end.
 func (c *Chat) runOverLocked() {
+	c.stopLaptopLocked()
 	c.unattended = false // whoever writes next in this chat is a person
 	if c.over != nil {
 		close(c.over)

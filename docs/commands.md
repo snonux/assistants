@@ -78,6 +78,7 @@ a test, and so is this page (`internal/tui/commands_test.go`).
 | `/undo` | Bring back the chat that was cleared | Terminal |
 | `/edit` | Edit your last message in a branch | Terminal |
 | `/editor` | Write the message in $EDITOR | Terminal |
+| `/workspace [path\|status\|off]` | Manage laptop file access for this chat | Terminal |
 | `/attach <path>` | Attach a file | Terminal |
 | `/later <text>` | Send after the answer in flight | Terminal |
 | `/retry` | Send again what failed or got no answer | Terminal |

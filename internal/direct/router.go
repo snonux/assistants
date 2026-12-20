@@ -14,26 +14,59 @@ import (
 	"time"
 
 	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/workspace"
 )
 
 type message struct {
+	Calls   []call `json:"tool_calls,omitempty"`
+	CallID  string `json:"tool_call_id,omitempty"`
 	Role    string `json:"role"`
 	Content string `json:"content"`
 }
 
 // Complete never shares the server's HTTP client, credentials or tools.
 // The caller only records the exchange once the stream has ended cleanly.
-func Complete(ctx context.Context, key, model, persona string, history []client.Exchange, prompt string, delta func(string)) error {
+func Complete(ctx context.Context, key, model, persona string, history []client.Exchange, prompt string, delta func(string), local *Local) error {
 	system := "Direct chat. You have no tools, server files, memory or ability to perform actions."
+	if local != nil {
+		system = workspace.Rule + " No server files, tools or memory."
+	}
 	if persona != "" {
 		system = persona + "\n" + system
 	}
-	messages := []message{{"system", system}}
+	messages := []message{{Role: "system", Content: system}}
 	for _, x := range history[max(0, len(history)-40):] {
-		messages = append(messages, message{"user", x.Prompt}, message{"assistant", x.Answer})
+		messages = append(messages, message{Role: "user", Content: x.Prompt}, message{Role: "assistant", Content: x.Answer})
 	}
-	messages = append(messages, message{"user", prompt})
-	body, err := json.Marshal(map[string]any{"model": model, "messages": messages, "stream": true})
+	messages = append(messages, message{Role: "user", Content: prompt})
+	seen := map[string]bool{}
+	for round := 0; round < 12; round++ {
+		request := map[string]any{"model": model, "messages": messages, "stream": true}
+		if local != nil {
+			request["tools"] = schemas()
+		}
+		reply := message{Role: "assistant"}
+		if err := send(ctx, key, request, delta, &reply); err != nil {
+			return err
+		}
+		if len(reply.Calls) == 0 {
+			return nil
+		}
+		if local == nil || len(seen)+len(reply.Calls) > 32 || round == 11 {
+			return errors.New("unexpected or excessive tool calls")
+		}
+		messages = append(messages, reply)
+		results, err := local.execute(ctx, reply.Calls, seen)
+		if err != nil {
+			return err
+		}
+		messages = append(messages, results...)
+	}
+	return invalid
+}
+
+func send(ctx context.Context, key string, request map[string]any, delta func(string), reply *message) error {
+	body, err := json.Marshal(request)
 	if err != nil {
 		return err
 	}
@@ -53,23 +86,26 @@ func Complete(ctx context.Context, key, model, persona string, history []client.
 	if res.StatusCode != http.StatusOK {
 		return fmt.Errorf("OpenRouter returned HTTP %d", res.StatusCode)
 	}
-	return readAnswer(res.Body, delta)
+	return streamReply(res.Body, delta, reply)
 }
 
 type event struct {
 	Error   json.RawMessage `json:"error"`
 	Choices []struct {
 		Delta struct {
+			Calls   []call `json:"tool_calls"`
 			Content string `json:"content"`
 		} `json:"delta"`
 		Finish string `json:"finish_reason"`
 	} `json:"choices"`
 }
 
-func readAnswer(r io.Reader, delta func(string)) error {
-	lines := bufio.NewScanner(r)
+func streamReply(r io.Reader, delta func(string), reply *message) error {
+	var content strings.Builder
+	finish := ""
+	lines := bufio.NewScanner(io.LimitReader(r, 32<<20))
 	lines.Buffer(nil, 4<<20)
-	written := 0
+
 	for lines.Scan() {
 		data, ok := strings.CutPrefix(lines.Text(), "data:")
 		if !ok {
@@ -77,7 +113,14 @@ func readAnswer(r io.Reader, delta func(string)) error {
 		}
 		data = strings.TrimSpace(data)
 		if data == "[DONE]" {
-			if written == 0 {
+			reply.Content = content.String()
+			if len(reply.Calls) > 0 {
+				if finish != "tool_calls" {
+					return invalid
+				}
+				return nil
+			}
+			if content.Len() == 0 {
 				return errors.New("OpenRouter returned no text")
 			}
 			return nil
@@ -87,14 +130,22 @@ func readAnswer(r io.Reader, delta func(string)) error {
 			return errors.New("OpenRouter stream failed")
 		}
 		for _, c := range e.Choices {
+			if c.Finish != "" {
+				finish = c.Finish
+			}
+			for _, part := range c.Delta.Calls {
+				if err := reply.merge(part); err != nil {
+					return err
+				}
+			}
 			if c.Finish == "error" {
 				return errors.New("OpenRouter could not complete the answer")
 			}
 			if s := c.Delta.Content; s != "" {
-				written += len(s)
-				if written > 8<<20 {
+				if content.Len()+len(s) > 8<<20 {
 					return errors.New("direct answer exceeds 8 MiB")
 				}
+				content.WriteString(s)
 				delta(s)
 			}
 		}

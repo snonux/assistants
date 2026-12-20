@@ -104,6 +104,9 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	empty := m.ta.Value() == ""
 	switch msg.String() {
 	case "f6":
+		if m.shell.id != "" {
+			return m.setNotify("Wait for the command to finish", noticeTime), true
+		}
 		if m.temp != nil {
 			return m.setNotify("Leave the temporary chat before starting Direct mode.", noticeTime), true
 		}
@@ -111,11 +114,20 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		if err != nil {
 			return m.setNotify(err.Error(), noticeTime), true
 		}
+		if m.laptop.files != nil {
+			m.workspaceCommand("off")
+		}
 		return tea.ExecProcess(exec.Command(exe, "direct", "-b", m.botID), func(err error) tea.Msg { return directDone{err} }), true
-	case "ctrl+c":
+	case "ctrl+c", "esc":
+		if m.shell.cancel != nil {
+			m.shell.cancel()
+			return nil, true
+		}
+		if msg.String() == "esc" {
+			return m.escape(), true
+		}
 		return m.ctrlC(), true
-	case "esc":
-		return m.escape(), true
+
 	case "ctrl+b":
 		m.showSidebar, m.sidebarSet = !m.sidebarVisible(), true
 		m.layout()
@@ -241,6 +253,7 @@ func (m *Model) escape() tea.Cmd {
 	}
 	if (m.running || m.starting) && m.conn != nil {
 		conn := m.conn
+		m.resetLaptopRun()
 		return tea.Batch(func() tea.Msg { return sentMsg{err: conn.Abort()} }, m.setNotify("stopping…", 3*time.Second))
 	}
 	return nil
@@ -306,6 +319,12 @@ func expandHome(p string) string {
 func (m *Model) submit(followUp bool) tea.Cmd {
 	raw := m.ta.Value()
 	text := strings.TrimSpace(raw)
+	if strings.HasPrefix(text, "!") {
+		return m.shellCommand(text)
+	}
+	if (m.shell.id != "" || m.shell.waiting != "") && !strings.HasPrefix(text, "/") {
+		return m.setNotify("Wait for the command to finish", noticeTime)
+	}
 	if text == "" && len(m.atts) == 0 {
 		return nil
 	}
@@ -317,6 +336,9 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 	// The composer is emptied first: a command that opens another chat
 	// files what the composer holds as this chat's draft, and that must
 	// not be the command itself.
+	if m.laptop.files != nil && (m.running || m.starting || len(m.outbox) > 0) && !strings.HasPrefix(text, "/") {
+		return m.setNotify("Wait for the laptop run to finish", noticeTime)
+	}
 	m.ta.Reset()
 	m.resetKeys()
 	m.popup = nil
@@ -339,6 +361,7 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 	typed, arg, _ := strings.Cut(text, " ")
 	arg = strings.TrimSpace(arg)
+
 	spec, ok := findCommand(strings.TrimPrefix(typed, "/"))
 	if !ok || !strings.HasPrefix(typed, "/") {
 		return nil, false
@@ -347,6 +370,8 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 	// the tasks keep the word that was typed, for their usage line.
 	name := "/" + spec.name
 	switch name {
+	case "/workspace":
+		return m.workspaceCommand(arg), true
 	case "/new":
 		return m.openChat(m.botID, ""), true
 	case "/model":
@@ -477,7 +502,7 @@ func (m *Model) sendWith(text string, shown []Attachment, followUp bool) tea.Cmd
 	if followUp {
 		m.tr.MarkFollowUp(clientID)
 	}
-	m.outbox[clientID] = outgoing{text: text, atts: ids, followUp: followUp}
+	m.outbox[clientID] = outgoing{files: m.laptop.files, text: text, atts: ids, followUp: followUp}
 	if !m.running {
 		m.runStarted = m.now()
 		m.phase = textSending
@@ -515,6 +540,7 @@ func (m *Model) onChatCreated(msg chatCreatedMsg) tea.Cmd {
 	if msg.err != nil {
 		// The bubbles stay, marked as not sent: r sends them again, and
 		// with them creates the chat.
+		m.shell.waiting = ""
 		m.draftSent, m.phase = false, ""
 		for id := range m.outbox {
 			m.tr.FailSend(id, errText(msg.err))

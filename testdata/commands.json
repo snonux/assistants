@@ -498,6 +498,18 @@
    ]
   },
   {
+   "name": "workspace",
+   "aliases": [],
+   "args": "[path|status|off]",
+   "group": "terminal",
+   "does": "Manage laptop file access for this chat",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
    "name": "attach",
    "aliases": [],
    "args": "<path>",

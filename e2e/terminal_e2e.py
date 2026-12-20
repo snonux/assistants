@@ -90,6 +90,77 @@ class Terminal(unittest.TestCase):
         self.wait_screen(self.name + ' ·')
         self.assertIn('221', self.cli('bots', 'show', self.bot, chat))
 
+    def test_shell_shortcuts(self):
+        # The server and tmux run in different directories.
+        (self.home / 'laptop-marker').touch()
+        self.cli('bots', 'edit', self.bot, '--tools', 'full')
+        self.tmux('new-session', '-d', '-x', '120', '-y', '36', CLIENT, 'chat', '-b', self.bot)
+        self.addCleanup(self.tmux, 'kill-server', check=False)
+        self.wait_screen(self.name + ' ·')
+        self.tmux('send-keys', '!test ! -f laptop-* && echo server-$((123+456))', 'Enter')
+        self.wait_screen('server-579', timeout=30)
+        self.tmux('send-keys', '!!ls', 'Enter')
+        self.wait_screen('laptop-marker')
+        self.tmux('send-keys', '!!echo local-$((111+222)) >&2; exit 7', 'Enter')
+        self.wait_screen('local-333')
+        self.wait_screen('[exit 7]')
+
+    def test_shell_disabled(self):
+        self.tmux('new-session', '-d', '-x', '120', '-y', '36', CLIENT, 'chat', '-b', self.bot)
+        self.addCleanup(self.tmux, 'kill-server', check=False)
+        self.wait_screen(self.name + ' ·')
+        self.tmux('send-keys', '!ls', 'Enter')
+        self.wait_screen('shell disabled for this bot')
+
+    @unittest.skipUnless(os.getenv('ASSISTANTS_DIRECT_E2E') == '1', 'uses a local OpenRouter key')
+    def test_direct_shell(self):
+        self.env['OPENROUTER_API_KEY'] = os.environ['OPENROUTER_API_KEY']
+        self.cli('bots', 'edit', self.bot, '--tools', 'full')
+        self.cli('direct', 'refresh')
+        self.tmux('new-session', '-d', '-x', '120', '-y', '36', CLIENT, 'direct', '-b', self.bot)
+        self.addCleanup(self.tmux, 'kill-server', check=False)
+        self.wait_screen('›')
+        self.tmux('send-keys', '!echo remote-$((100+23))', 'Enter')
+        self.wait_screen('remote-123', timeout=30)
+        self.tmux('send-keys', '!!echo here-$((4+5))', 'Enter')
+        self.wait_screen('here-9')
+
+    @unittest.skipUnless(os.getenv('ASSISTANTS_DIRECT_E2E') == '1', 'uses a local OpenRouter key')
+    def test_laptop_tools(self):
+        self.env['OPENROUTER_API_KEY'] = os.environ['OPENROUTER_API_KEY']
+        self.cli('direct', 'refresh')
+        folder = self.home / 'demo'
+        folder.mkdir()
+        target = folder / '.example'
+        for mode in ('chat', 'direct'):
+            target.write_text('glacier orange\n')
+            if mode == 'direct':
+                self.addCleanup(self.env.__setitem__, 'ASSISTANTS_URL', self.env['ASSISTANTS_URL'])
+                self.env['ASSISTANTS_URL'] = 'http://127.0.0.1:1'
+            args = ['-b', self.bot] if mode == 'chat' else []
+            self.tmux('new-session', '-d', '-x', '120', '-y', '36', CLIENT, mode,
+                      *args, '--workspace', str(folder))
+            try:
+                self.wait_screen('automatic laptop')
+                self.tmux('send-keys', 'y', *(['Enter'] if mode == 'direct' else []))
+                self.wait_screen('Laptop demo' if mode == 'chat' else '›')
+                self.tmux('send-keys', 'Use local_read on the laptop file .example, then local_edit to '
+                          'replace orange with blue. Preserve all other text. Reply with the result of 165 plus 31 in digits.', 'Enter')
+                deadline = time.monotonic() + 60
+                while target.read_text() != 'glacier blue\n':
+                    if time.monotonic() >= deadline:
+                        self.fail(self.tmux('capture-pane', '-p'))
+                    time.sleep(0.2)
+                self.wait_screen('tok/s' if mode == 'chat' else '196', timeout=30)
+                if mode == 'direct':
+                    self.tmux('send-keys', '!!cat .example', 'Enter')
+                    self.wait_screen('glacier blue')
+                self.tmux('send-keys', '/workspace off', 'Enter')
+                self.wait_screen('Laptop workspace off')
+            finally:
+                self.tmux('kill-session', check=False)
+                time.sleep(0.2)
+
     def test_login(self):
         url = self.env.pop('ASSISTANTS_URL')
         password = self.env.pop('ASSISTANTS_PASSWORD')

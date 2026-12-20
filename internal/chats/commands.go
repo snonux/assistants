@@ -2,6 +2,7 @@ package chats
 
 import (
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -105,6 +106,10 @@ func (c *Chat) Prompt(ctx context.Context, text string, attachments []string, fo
 // own id for the message; it comes back on the message's events (see
 // echoLocked).
 func (c *Chat) PromptAs(ctx context.Context, clientID, text string, attachments []string, followUp bool) (string, error) {
+	return c.PromptWithLaptop(ctx, clientID, text, attachments, followUp, nil)
+}
+
+func (c *Chat) PromptWithLaptop(ctx context.Context, clientID, text string, attachments []string, followUp bool, peer *Laptop) (string, error) {
 	c.commands.RLock()
 	defer c.commands.RUnlock()
 	c.mu.Lock()
@@ -121,7 +126,7 @@ func (c *Chat) PromptAs(ctx context.Context, clientID, text string, attachments 
 	if err != nil {
 		return "", err
 	}
-	behavior, needName, err := c.beginLocked(aborts, followUp)
+	behavior, needName, err := c.beginLocked(aborts, followUp, peer, clientID)
 	if err != nil {
 		return "", err
 	}
@@ -238,11 +243,24 @@ func (c *Chat) nextExpectedLocked() string {
 // should take it. A stop pressed while pi was still starting or the
 // attachments were being read cancels the prompt here: without this
 // check the stop would do nothing and the run would begin after it.
-func (c *Chat) beginLocked(aborts int, followUp bool) (behavior string, needName bool, err error) {
+func (c *Chat) beginLocked(aborts int, followUp bool, peer *Laptop, clientID string) (behavior string, needName bool, err error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.aborts != aborts {
 		return "", false, errStopped
+	}
+	if peer != nil {
+		select {
+		case <-peer.Done:
+			return "", false, errStopped
+		default:
+		}
+	}
+	if peer != nil && (c.Temp || c.unattended || clientID == "" || followUp) {
+		return "", false, errInvalid
+	}
+	if c.running && (peer != nil || c.laptop != nil) {
+		return "", false, errBusy
 	}
 	if c.running {
 		behavior = "steer"
@@ -254,6 +272,9 @@ func (c *Chat) beginLocked(aborts int, followUp bool) (behavior string, needName
 		// the response does, and they belong in the ring.
 		c.running, c.runStart = true, time.Now()
 		c.over, c.died = make(chan struct{}), ""
+		if peer != nil {
+			c.laptop = &laptopRun{peer: peer, prompt: clientID, id: rand.Text(), done: make(chan struct{})}
+		}
 	}
 	c.prompted = true
 	c.lastUsed = time.Now()
@@ -309,6 +330,7 @@ func Title(text string) string {
 func (c *Chat) Abort(ctx context.Context) error {
 	c.mu.Lock()
 	c.aborts++
+	c.stopLaptopLocked()
 	rpc := c.rpc
 	c.mu.Unlock()
 	if rpc == nil {

@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/client"
 	"git.buetow.org/assistants/internal/direct"
+	"git.buetow.org/assistants/internal/workspace"
 )
 
 const defaultDirectModel = "google/gemma-4-31b-it"
@@ -25,6 +26,8 @@ const defaultDirectModel = "google/gemma-4-31b-it"
 var directModelID = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.:/-]+$`)
 
 type directSession struct {
+	shellChat          string
+	files              *workspace.Workspace
 	key, model, server string
 	bot                bots.Bot
 	turns              []client.Exchange
@@ -148,7 +151,11 @@ func (s *directSession) answer(prompt string, timeout time.Duration, w *answerWr
 	}
 	x := client.Exchange{ID: bots.NewID(), Prompt: prompt, Model: s.model, Sent: time.Now().UTC()}
 	w.activity.show("Thinking…")
-	err := direct.Complete(ctx, s.key, s.model, s.bot.Persona, s.turns, prompt, w.delta)
+	var local *direct.Local
+	if s.files != nil {
+		local = &direct.Local{Files: s.files, Activity: func(label string) { w.activity.show(client.Printable(label)) }}
+	}
+	err := direct.Complete(ctx, s.key, s.model, s.bot.Persona, s.turns, prompt, w.delta, local)
 	w.finish()
 	if ctx.Err() != nil {
 		return ctx.Err()

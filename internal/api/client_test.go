@@ -88,3 +88,79 @@ func TestClientStreamAndResume(t *testing.T) {
 		t.Errorf("idle chat: position %d, newest %d", fresh.Seq, rec.LastSeq)
 	}
 }
+
+func TestLaptopStreamPrivateAndRevoked(t *testing.T) {
+	e := newEnv(t)
+	bot := e.bot("Ada")
+	c := client.New(e.srv.URL, testToken)
+	info, err := c.CreateChat(bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chat, err := e.server.Chats.Open(bot.ID, info.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	open := func() *client.Stream {
+		s, err := c.Stream(t.Context(), bot.ID, info.ID, 0, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { s.Close() })
+		if rec, err := s.NextIdle(3 * time.Second); err != nil || !rec.LocalTools {
+			t.Fatal("missing capability", err)
+		}
+		return s
+	}
+	owner, other := open(), open()
+	if err = owner.LaptopPrompt("user", "hold", nil); err != nil {
+		t.Fatal(err)
+	}
+	next := func(s *client.Stream, typ string) *client.Record {
+		for {
+			rec, err := s.NextIdle(3 * time.Second)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if rec.Type == "local_call" && s != owner {
+				t.Fatal("request broadcast")
+			}
+			if rec.Type == typ {
+				return rec
+			}
+		}
+	}
+	next(owner, "ack")
+	result := make(chan string, 1)
+	run := chat.LaptopID()
+	go func() {
+		s, _ := chat.LaptopCall(t.Context(), run, "local_read", []byte(`{"path":"sample"}`))
+		result <- s
+	}()
+	call := next(owner, "local_call")
+	if call.ClientID != "user" || call.CallID == "" {
+		t.Fatal(call)
+	}
+	if err = other.LaptopResult(call.CallID, "wrong"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = other.Prompt("steer", nil); err != nil {
+		t.Fatal(err)
+	}
+	next(other, "error")
+	if err = owner.LaptopResult(call.CallID, "right"); err != nil {
+		t.Fatal(err)
+	}
+	if got := <-result; got != "right" {
+		t.Fatal(got)
+	}
+	owner.Close()
+	deadline := time.Now().Add(2 * time.Second)
+	for chat.LaptopID() != "" && time.Now().Before(deadline) {
+		time.Sleep(time.Millisecond)
+	}
+	if chat.LaptopID() != "" {
+		t.Fatal("grant survived disconnect")
+	}
+	other.Abort()
+}

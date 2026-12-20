@@ -47,6 +47,12 @@ export function readingConversation(seconds: string | number): string {
 // toolPhase is the status while a tool of that name runs.
 export function toolPhase(name: string): string {
 	switch (name) {
+		case "local_read":
+		case "local_write":
+		case "local_edit":
+		case "local_list":
+		case "local_search":
+			return "Working on laptop files…";
 		case "web_search":
 			return "Searching the web…";
 		case "web_fetch":

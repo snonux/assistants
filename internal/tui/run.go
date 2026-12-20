@@ -26,6 +26,10 @@ func Run(opts Options) error {
 	// The mouse stays off so the terminal's own text selection works.
 	p := tea.NewProgram(New(opts), tea.WithAltScreen())
 	final, err := p.Run()
+	if m, ok := final.(*Model); ok {
+		m.stopShell()
+		m.revokeWorkspace()
+	}
 	if err != nil {
 		return fmt.Errorf("terminal: %w", err)
 	}

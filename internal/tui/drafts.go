@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -27,6 +28,9 @@ func (m *Model) saveDraftNow() {
 		return
 	}
 	m.draftSaved = m.ta.Value()
+	if strings.HasPrefix(strings.TrimSpace(m.draftSaved), "!") {
+		m.draftSaved = ""
+	}
 	m.opts.SaveDraft(m.draftKey, m.draftSaved)
 }
 

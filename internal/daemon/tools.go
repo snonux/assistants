@@ -104,6 +104,8 @@ func (t *tools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case r.URL.Path == "/tools/laptop":
+		t.laptop(w, r, ticket)
 	case r.URL.Path == "/tools/mail_send":
 		t.sendMail(w, r, ticket)
 	case r.URL.Path == "/tools/mail":
@@ -334,4 +336,27 @@ func (t *tools) memory(bot string) []memoryFile {
 		files = append(files, memoryFile{Name: name, Content: string(data)})
 	}
 	return files
+}
+
+func (t *tools) laptop(w http.ResponseWriter, r *http.Request, ticket string) {
+	c := t.manager.ByTicket(ticket)
+	var call struct {
+		Run, Name string
+		Args      json.RawMessage
+	}
+	if c == nil || r.Method != "POST" || json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&call) != nil {
+		toolError(w, 400, "invalid laptop request")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if call.Name == "status" {
+		json.NewEncoder(w).Encode(map[string]string{"text": c.LaptopID()})
+		return
+	}
+	reply, err := c.LaptopCall(r.Context(), call.Run, call.Name, call.Args)
+	if err != nil {
+		toolError(w, 403, "laptop unavailable")
+		return
+	}
+	json.NewEncoder(w).Encode(map[string]string{"text": reply})
 }

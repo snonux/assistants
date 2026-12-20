@@ -17,6 +17,7 @@ func runChat(args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("chat", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	var bot, chat, model string
+	dir := fs.String("workspace", "", "offer local project files to this chat")
 	direct := fs.Bool("direct", false, "open a separate OpenRouter conversation without the server")
 	fs.StringVar(&model, "m", "", "OpenRouter model for --direct")
 	fs.StringVar(&bot, "b", "", "bot name or id")
@@ -35,7 +36,7 @@ func runChat(args []string, stderr io.Writer) error {
 		if chat != "" {
 			return usagef("Direct mode starts a separate chat. Omit -c.")
 		}
-		return directChat(bot, model)
+		return directChat(bot, model, *dir)
 	}
 	if model != "" {
 		return usagef("chat -m requires --direct")
@@ -56,7 +57,7 @@ func runChat(args []string, stderr io.Writer) error {
 		return offerDirectOnFailure(bot, err, false)
 	}
 	return tui.Run(tui.Options{
-		Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, Theme: cfg.Theme, ThemeLight: cfg.ThemeLight, ThemeDark: cfg.ThemeDark,
+		Workspace: *dir, Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, Theme: cfg.Theme, ThemeLight: cfg.ThemeLight, ThemeDark: cfg.ThemeDark,
 		SaveTheme: saveTheme, SignOut: signOut, SpeakCommand: cfg.SpeakCommand, Bot: bot, Chat: chat, URL: c.URL,
 		LoadLast: func() (string, string) { st := loadState(); return st.TUI.Bot, st.TUI.Chat },
 		SaveLast: func(bot, chat string) {

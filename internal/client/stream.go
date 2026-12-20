@@ -21,13 +21,17 @@ import (
 // "resumed"), a server notice ("error", "closed"), or a pi event with
 // its sequence number.
 type Record struct {
-	Type    string           `json:"type"`
-	Running bool             `json:"running"`
-	LastSeq int64            `json:"-"`
-	Chat    ChatInfo         `json:"chat"`
-	Entries []sessions.Entry `json:"entries"`
-	Message string           `json:"message"`
-	Epoch   string           `json:"epoch"` // opening: the stream's incarnation
+	LocalTools bool             `json:"local_tools"`
+	CallID     string           `json:"id"`
+	Tool       string           `json:"tool"`
+	Args       json.RawMessage  `json:"args"`
+	Type       string           `json:"type"`
+	Running    bool             `json:"running"`
+	LastSeq    int64            `json:"-"`
+	Chat       ChatInfo         `json:"chat"`
+	Entries    []sessions.Entry `json:"entries"`
+	Message    string           `json:"message"`
+	Epoch      string           `json:"epoch"` // opening: the stream's incarnation
 	// RunStarted is when the run in flight began (opening, running only).
 	RunStarted string `json:"run_started"`
 	Model      string `json:"model"` // opening: the model in effect
@@ -233,3 +237,11 @@ func (s *Stream) write(v any) error {
 
 // Close drops the connection.
 func (s *Stream) Close() error { return s.conn.Close() }
+
+func (s *Stream) LaptopPrompt(id, text string, attachments []string) error {
+	return s.write(map[string]any{"type": "prompt", "local": true, "client_id": id, "text": text, "attachments": attachments})
+}
+func (s *Stream) LaptopResult(id, text string) error {
+	return s.write(map[string]any{"type": "local_result", "id": id, "value": text})
+}
+func (s *Stream) LaptopOff() error { return s.write(map[string]any{"type": "local_off"}) }

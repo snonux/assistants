@@ -16,11 +16,13 @@ import (
 	"git.buetow.org/assistants/internal/client"
 	"git.buetow.org/assistants/internal/sessions"
 	"git.buetow.org/assistants/internal/speech"
+	"git.buetow.org/assistants/internal/workspace"
 )
 
 // Options configure Run and New.
 type Options struct {
-	Backend Backend
+	Workspace string
+	Backend   Backend
 	// Bot and Chat select what to open (name or id). Empty: the last
 	// chat of the last session, else the first bot's newest chat.
 	Bot, Chat string
@@ -69,10 +71,12 @@ const noticeTime = 6 * time.Second
 
 // Model is the Bubble Tea model of the chat screen.
 type Model struct {
-	be   Backend
-	opts Options
-	st   styles
-	now  func() time.Time
+	shell  shellState
+	laptop laptopState
+	be     Backend
+	opts   Options
+	st     styles
+	now    func() time.Time
 
 	width, height int
 
@@ -222,8 +226,9 @@ type Model struct {
 
 // outgoing is a prompt that has not been acknowledged yet.
 type outgoing struct {
-	text string
-	atts []string
+	files *workspace.Workspace
+	text  string
+	atts  []string
 	// followUp: sent during a run, it waits for the run's end instead
 	// of steering it.
 	followUp bool

@@ -13,6 +13,8 @@ const usage = `assistants: talk to your bots from the terminal
   assistants                         open the chat screen (the last chat)
   assistants chat [-b bot] [-c chat] the same, starting with a bot or chat
   assistants direct [-b bot] [-m provider/model]  chat directly through OpenRouter
+      --workspace dir   offer one project folder in interactive chat or direct
+      !command runs in the server chat, !!command on your laptop
   assistants direct refresh | bots   cache bot profiles from the server or list the cache
   assistants ask [flags] ["prompt"]  ask once, print the answer on stdout
       --direct      use OpenRouter without the server (also: chat --direct)

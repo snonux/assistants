@@ -63,11 +63,16 @@ var errClosed error = closedError{}
 
 func (m *Model) handleRecord(rec *client.Record) tea.Cmd {
 	switch rec.Type {
+	case "local_call":
+		return m.laptopCall(rec)
 	case "history":
 		return m.onHistory(rec)
 	case "resumed":
 		return m.onResumed(rec)
 	case "ack":
+		if rec.ClientID == m.laptop.prompt && rec.Disposition != "started" {
+			m.resetLaptopRun()
+		}
 		m.tr.Ack(rec.ClientID, rec.Disposition)
 		delete(m.outbox, rec.ClientID)
 		if !m.running && m.phase == textSending && (rec.Disposition == "builtin" || rec.Disposition == "handled") {
@@ -85,6 +90,7 @@ func (m *Model) handleRecord(rec *client.Record) tea.Cmd {
 // opened is the common part of both opening records.
 func (m *Model) opened(rec *client.Record) {
 	m.reconnecting, m.attempt = false, 0
+	m.laptop.supported = rec.LocalTools
 	m.epoch = rec.Epoch
 	m.setRunning(rec.Running, rec.RunStarted)
 	if rec.Model != "" {
@@ -125,7 +131,12 @@ func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	}
 	// A question asked before this screen was here: the events of the
 	// run replay it, and the list route has it when they do not.
-	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running), seen, note, m.loadConfirms(m.botID, m.chatID))
+	var shell tea.Cmd
+	if text := m.shell.waiting; text != "" {
+		m.shell.waiting = ""
+		shell = m.shellCommand(text)
+	}
+	return tea.Batch(shell, m.flushOutbox(), m.sendWantedAbort(rec.Running), seen, note, m.loadConfirms(m.botID, m.chatID))
 }
 
 // onResumed keeps what the screen has: the events after lastEv follow.
@@ -168,6 +179,9 @@ func (m *Model) sendPrompt(clientID string, out outgoing) tea.Cmd {
 	if conn == nil {
 		return nil
 	}
+	if c, ok := conn.(*client.Stream); ok && out.files != nil {
+		return m.sendLaptop(c, clientID, out)
+	}
 	return func() tea.Msg {
 		_, err := conn.PromptAs(clientID, out.text, out.atts, out.followUp)
 		return sentMsg{err: err}
@@ -177,6 +191,9 @@ func (m *Model) sendPrompt(clientID string, out outgoing) tea.Cmd {
 // onNoticeError is the server's answer to a command of ours that
 // failed (an error notice carrying a client id), or some other error.
 func (m *Model) onNoticeError(rec *client.Record) tea.Cmd {
+	if rec.ClientID != "" && rec.ClientID == m.laptop.prompt {
+		m.resetLaptopRun()
+	}
 	if !m.running {
 		m.phase = ""
 	}
@@ -270,6 +287,7 @@ func (m *Model) setRunning(running bool, since string) {
 	m.running = running
 	m.tr.Running = running
 	if !running {
+		m.resetLaptopRun()
 		m.phase = ""
 		return
 	}
@@ -327,6 +345,9 @@ func (m *Model) phaseAfter(ev Event) string {
 		}
 		return m.phase
 	case "tool_execution_start":
+		if strings.HasPrefix(ev.ToolName, "local_") {
+			return ToolLabel(ev.ToolName, ev.Args)
+		}
 		return ToolPhase(ev.ToolName)
 	case "compaction_start":
 		return textSummarising

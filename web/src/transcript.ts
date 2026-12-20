@@ -597,6 +597,12 @@ export function toolLabel(call: ToolCall): ToolLabel {
 	const a = call.args;
 	const path = str(a.path) || str(a.file_path);
 	switch (call.name) {
+		case "local_read":
+		case "local_write":
+		case "local_edit":
+		case "local_list":
+		case "local_search":
+			return {verb: `Laptop ${call.name.slice(6)}`, detail: path, group: "file"};
 		case "web_search":
 			return { verb: "Searched the web", detail: str(a.query), group: "search" };
 		case "web_fetch":

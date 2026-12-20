@@ -25,6 +25,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/restore", s.restoreChat)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/fork", s.forkChat)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/read", s.readChat)
+	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/shell", s.userShell)
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/export", s.exportChat)
 	mux.HandleFunc("GET /api/unread", s.unread)
 	mux.HandleFunc("GET /api/bots/{bot}/commands", s.botCommands)
@@ -227,4 +228,24 @@ func (s *Server) restoreChat(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	fail(w, http.StatusNotFound, sessions.ErrNotFound)
+}
+
+func (s *Server) userShell(w http.ResponseWriter, r *http.Request) {
+	var body struct {
+		Command string `json:"command"`
+	}
+	if !readJSON(w, r, &body) {
+		return
+	}
+	chat, err := s.Chats.Open(r.PathValue("bot"), r.PathValue("chat"))
+	if err != nil {
+		fail(w, http.StatusNotFound, err)
+		return
+	}
+	data, err := chat.UserShell(r.Context(), body.Command)
+	if err != nil {
+		fail(w, http.StatusBadRequest, err)
+		return
+	}
+	writeJSON(w, data)
 }

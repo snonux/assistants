@@ -675,9 +675,32 @@ The client sends:
 | Message | |
 |---|---|
 | `{"type":"prompt","client_id":"uuid","text":"…","attachments":["id",…],"follow_up":false}` | A message. While a run is in flight it is queued and steers the run (delivered after the current tool calls), or waits for the run's end with `follow_up: true`. The same `client_id` sent again to the same chat (after a lost connection, or hours later by a client that queued it while the server was away) is acked again, not run again: the server remembers delivered ids per chat for 14 days, across restarts. The id is not looked up across chats: the same id in another chat is a new prompt. An `error` with the `client_id` means the prompt was not taken and may be sent again. |
+| `{"type":"local_result","id":"…","value":"…"}` | Terminal reply to its own outstanding laptop call (64 KiB maximum). |
+| `{"type":"local_off"}` | End this connection's active laptop grant. |
 | `{"type":"abort"}` | Stop: the run ends and the queue is cleared. A prompt of this chat that is still on its way is cancelled (`code: stopped`). |
 | `{"type":"dialog","id":"…","value":"…"}` | answer an `extension_ui_request` of method `select`, `input` or `editor`; `"confirmed":bool` for `confirm`; `"cancelled":true` to dismiss |
 | `{"type":"ping"}` | |
+
+The stream opening advertises `local_tools: true` for terminal workspace
+support. A terminal with local permission can send `local: true` on an
+idle regular chat's prompt with a unique client ID. The grant belongs to
+this prompt and WebSocket. The server sends only that connection
+`{"type":"local_call","client_id":"…","id":"…","tool":"local_read","args":{"path":"notes"}}`.
+These are private requests outside the sequence and replay log. Each
+reply ID is single use. Up to 32 requests per run, 30 seconds per reply.
+The approved folder path stays local. The five tools are `local_list`,
+`local_search`, `local_read`, `local_write`, and `local_edit`. Results can
+appear in normal tool history. Disconnect, abort, settlement or
+`local_off` ends routing. Other prompts cannot steer a laptop run.
+Web and Android display the tool events without participating.
+
+`POST /api/bots/{bot}/chats/{chat}/shell` takes `{"command":"ls"}` for
+a user's interactive server shell shortcut. Requires an idle regular
+chat with Bash enabled. Runs via Pi in the bot's runner with a 90-second
+timeout and returns Pi's `output`, `exitCode`, `truncated` and `cancelled`.
+Pi records the command as a bash execution excluded from model context.
+Clients must never automatically retry it. Laptop shell commands have no
+server endpoint.
 
 Dialogs are cancelled when the last client disconnects; a dialog that
 is no longer open answers with an error notice (without `client_id`:

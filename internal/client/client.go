@@ -4,6 +4,7 @@ package client
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -72,7 +73,10 @@ type Error struct {
 func (e *Error) Error() string { return fmt.Sprintf("HTTP %d: %s", e.Status, e.Message) }
 
 func (c *Client) do(method, path string, body io.Reader, contentType string, out any) error {
-	req, err := http.NewRequest(method, c.URL+path, body)
+	return c.doContext(context.Background(), method, path, body, contentType, out)
+}
+func (c *Client) doContext(ctx context.Context, method, path string, body io.Reader, contentType string, out any) error {
+	req, err := http.NewRequestWithContext(ctx, method, c.URL+path, body)
 	if err != nil {
 		return err
 	}
@@ -416,4 +420,18 @@ func (c *Client) RestoreChat(botID, chatID string) error {
 func (c *Client) File(path string) ([]byte, error) {
 	var data []byte
 	return data, c.do("GET", "/api/files?path="+url.QueryEscape(path), nil, "", &data)
+}
+
+type ShellResult struct {
+	Output    string `json:"output"`
+	ExitCode  int    `json:"exitCode"`
+	Truncated bool   `json:"truncated"`
+	Cancelled bool   `json:"cancelled"`
+}
+
+func (c *Client) UserShell(ctx context.Context, bot, chat, command string) (ShellResult, error) {
+	var result ShellResult
+	body, _ := json.Marshal(map[string]string{"command": command})
+	err := c.doContext(ctx, "POST", chatPath(bot, chat)+"/shell", bytes.NewReader(body), "application/json", &result)
+	return result, err
 }

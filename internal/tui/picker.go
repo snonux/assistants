@@ -296,7 +296,9 @@ func (m *Model) confirmKey(msg tea.KeyMsg) tea.Cmd {
 func (m *Model) confirmLines() []string {
 	lines := []string{m.st.accent.Render(m.confirm.question) + m.st.dim.Render("  y yes · any other key no")}
 	if m.confirm.detail != "" {
-		lines = append(lines, m.st.dim.Render(truncate(m.confirm.detail, m.mainWidth())))
+		for _, row := range strings.Split(ansi.Hardwrap(m.confirm.detail, max(1, m.mainWidth()-2), true), "\n") {
+			lines = append(lines, m.st.dim.Render(row))
+		}
 	}
 	return lines
 }

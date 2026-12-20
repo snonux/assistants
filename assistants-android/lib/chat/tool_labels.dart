@@ -34,6 +34,12 @@ final _botsCommand = RegExp(r'^\s*assistants\s+bots\s+(list|memory|search|show)\
 ToolLabel toolLabel(String name, Json args) {
   final path = str(args, 'path', str(args, 'file_path'));
   switch (name) {
+    case 'local_read':
+    case 'local_write':
+    case 'local_edit':
+    case 'local_list':
+    case 'local_search':
+      return ToolLabel('Laptop ${name.substring(6)}', path, 'file');
     case 'web_search':
       return ToolLabel('Searched the web', str(args, 'query'), 'search');
     case 'web_fetch':
