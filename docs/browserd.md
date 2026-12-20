@@ -326,7 +326,7 @@ hold page addresses, typed text and secrets. What the lines say:
  "memory_bytes": 570000000, "memory_working_bytes": 560000000,
  "memory_limit_bytes": 2147483648, "memory_shed_percent": 85,
  "bots": [
-  {"bot": "0b6f…", "running": true, "contexts": 2, "rss_bytes": 906000000,
+  {"bot": "0b6f…", "running": true, "contexts": 2, "rss_bytes": 270000000,
    "last_used": "2026-12-19T10:15:02Z", "idle_seconds": 4},
   {"bot": "c41a…", "running": false, "contexts": 0, "rss_bytes": 0,
    "last_used": "2026-12-19T09:58:40Z", "idle_seconds": 986}]}
@@ -335,12 +335,14 @@ hold page addresses, typed text and secrets. What the lines say:
 `memory_bytes` is the container's cgroup `memory.current`,
 `memory_working_bytes` the same without the inactive file cache (what
 the kernel cannot simply drop; the shedding goes by it),
-`memory_limit_bytes` its `memory.max` (0: none). `rss_bytes` sums the
-resident sets of the bot's Chromium processes and counts shared pages
-once per process: it over-states about threefold (a browser with one
-page shows 770–920 MiB and costs 230–300) and is good for comparing
-bots, not for adding up. A bot that has no browser any more is listed
-for an hour after its last call, for the notes owed to its chats.
+`memory_limit_bytes` its `memory.max` (0: none). `rss_bytes` estimates
+resident memory attributable to the bot's Chromium process group. It
+adds each process's proportional share of resident pages when the
+kernel exposes those counters to the daemon. Otherwise it estimates
+the total from anonymous memory and the largest file and shared-memory
+counts in the group. Eviction still uses the container's working set.
+A bot that has no browser any more is listed for an hour after its
+last call, for the notes owed to its chats.
 
 ## One browser per bot
 

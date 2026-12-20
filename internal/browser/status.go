@@ -24,8 +24,7 @@ type Status struct {
 	// MemoryBytes is the container's memory (cgroup memory.current, the
 	// figure a limit acts on); 0 where there is no cgroup file.
 	MemoryBytes int64 `json:"memory_bytes"`
-	// BrowserRSSBytes sums the resident sets of Chromium's processes.
-	// Shared pages are counted once per process, so it over-states.
+	// BrowserRSSBytes estimates resident memory attributable to Chromium.
 	BrowserRSSBytes int64 `json:"browser_rss_bytes"`
 }
 
@@ -104,32 +103,78 @@ func workingMemory() (used, limit int64) {
 	return max(used, 0), cgroupLimit()
 }
 
-// groupRSS sums VmRSS over the processes of a process group.
+// groupRSS counts each Chromium process's proportional share of resident
+// memory. The daemon may lack permission for smaps across browser UIDs.
 func groupRSS(pgid int) int64 {
-	ents, _ := os.ReadDir("/proc")
-	var total int64
+	return groupRSSAt("/proc", pgid)
+}
+
+func groupRSSAt(root string, pgid int) int64 {
+	ents, _ := os.ReadDir(root)
+	group := strconv.Itoa(pgid)
+	var memory groupMemory
 	for _, e := range ents {
 		if _, err := strconv.Atoi(e.Name()); err != nil {
 			continue
 		}
-		st, err := os.ReadFile("/proc/" + e.Name() + "/stat")
+		proc := filepath.Join(root, e.Name())
+		st, err := os.ReadFile(filepath.Join(proc, "stat"))
 		if err != nil {
 			continue
 		}
 		// pid (comm) state ppid pgrp ...
 		f := strings.Fields(string(st)[strings.LastIndex(string(st), ")")+1:])
-		if len(f) < 3 || f[2] != strconv.Itoa(pgid) {
+		if len(f) < 3 || f[2] != group {
 			continue
 		}
-		status, _ := os.ReadFile("/proc/" + e.Name() + "/status")
-		for _, l := range strings.Split(string(status), "\n") {
-			if v, ok := strings.CutPrefix(l, "VmRSS:"); ok {
-				kb, _ := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(v), "kB")), 10, 64)
-				total += kb << 10
+		memory.addProcess(proc)
+	}
+	if !memory.estimate {
+		return memory.pss
+	}
+	// Use a single measure for the whole group. Adding RSS for unreadable
+	// processes to PSS for readable ones would double-count shared pages.
+	return max(memory.rssPeak, memory.anon+memory.filePeak+memory.sharedPeak)
+}
+
+type groupMemory struct {
+	pss, anon, filePeak, sharedPeak, rssPeak int64
+	estimate                                 bool
+}
+
+func (m *groupMemory) addProcess(proc string) {
+	status, err := os.ReadFile(filepath.Join(proc, "status"))
+	if err != nil {
+		return // the process may have exited since reading stat
+	}
+	rollup, _ := os.ReadFile(filepath.Join(proc, "smaps_rollup"))
+	pss, ok := memoryField(string(rollup), "Pss:")
+	m.pss += pss
+	m.estimate = m.estimate || !ok
+	// Anonymous memory usually belongs to an individual process. Files
+	// and shared objects are often mapped by the entire Chromium group.
+	text := string(status)
+	anon, _ := memoryField(text, "RssAnon:")
+	file, _ := memoryField(text, "RssFile:")
+	shared, _ := memoryField(text, "RssShmem:")
+	rss, _ := memoryField(text, "VmRSS:")
+	m.anon += anon
+	m.filePeak = max(m.filePeak, file)
+	m.sharedPeak = max(m.sharedPeak, shared)
+	m.rssPeak = max(m.rssPeak, rss)
+}
+
+func memoryField(text, field string) (int64, bool) {
+	for _, line := range strings.Split(text, "\n") {
+		if value, ok := strings.CutPrefix(line, field); ok {
+			kb, err := strconv.ParseInt(strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(value), "kB")), 10, 54)
+			if err != nil || kb < 0 {
+				return 0, false
 			}
+			return kb << 10, true
 		}
 	}
-	return total
+	return 0, false
 }
 
 // PoolStatus is what GET /v1/status tells the server: the limits, the
@@ -162,8 +207,7 @@ type BotStatus struct {
 	Bot      string `json:"bot"`
 	Running  bool   `json:"running"`
 	Contexts int    `json:"contexts"`
-	// RSSBytes sums the resident sets of the browser's processes;
-	// shared pages are counted once per process, so it over-states.
+	// RSSBytes estimates resident memory attributable to this browser.
 	RSSBytes    int64     `json:"rss_bytes"`
 	LastUsed    time.Time `json:"last_used"`
 	IdleSeconds int       `json:"idle_seconds"`
