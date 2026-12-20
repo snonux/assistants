@@ -44,6 +44,9 @@ type Confirmation struct {
 	ExpiresIn int             `json:"expires_in_seconds"`
 	Text      string          `json:"text"`
 	Requests  json.RawMessage `json:"requests"`
+	// NoGrant: the daemon says the login's one-request grant must not
+	// cover this question (see the browser's Confirmation).
+	NoGrant bool `json:"no_grant,omitempty"`
 }
 
 // heldRequest is the part of a held request this package reads itself.

@@ -43,6 +43,8 @@ func TestGuardWithEmptyAllowList(t *testing.T) {
   const r = {};
   try { r.wsCtor = WebSocket.prototype.constructor === WebSocket; } catch (e) { r.wsCtor = String(e); }
   try { r.workerCtor = Worker.prototype.constructor === Worker; } catch (e) { r.workerCtor = String(e); }
+  try { r.wsParent = Object.getPrototypeOf(WebSocket.prototype).constructor === WebSocket; } catch (e) { r.wsParent = String(e); }
+  try { r.workerParent = Object.getPrototypeOf(Worker.prototype).constructor === Worker; } catch (e) { r.workerParent = String(e); }
   try { r.beaconProto = Navigator.prototype.sendBeacon.call(navigator, 'http://127.0.0.1:1/x', 'x'); } catch (e) { r.beaconProto = String(e); }
   try { r.beaconOwn = navigator.sendBeacon('http://127.0.0.1:1/x', 'x'); } catch (e) { r.beaconOwn = String(e); }
   try { const w = new WebSocket('ws://127.0.0.1:1/x'); r.ws = w.readyState; } catch (e) { r.ws = 'threw'; }
@@ -61,7 +63,10 @@ func TestGuardWithEmptyAllowList(t *testing.T) {
 		t.Fatalf("answer %q: %v", answer, err)
 	}
 	if got["wsCtor"] != true || got["workerCtor"] != true {
-		t.Errorf("native constructors are reachable: %+v", got)
+		t.Errorf("the guard's constructors are not the ones the page sees: %+v", got)
+	}
+	if got["wsParent"] != false || got["workerParent"] != false {
+		t.Errorf("a native constructor is reachable through the prototype parent: %+v", got)
 	}
 	if got["beaconProto"] != false || got["beaconOwn"] != false {
 		t.Errorf("the native sendBeacon is reachable: %+v", got)

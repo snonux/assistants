@@ -43,11 +43,15 @@ func TestBlindRequestsAreHeld(t *testing.T) {
 		"form with a transformed field": "search=honey&other=aHVudGVyMg",
 		"text/plain":                    "honey aHVudGVyMg",
 		"repeated names":                "search=honey&search=aHVudGVyMg",
+		"repeated JSON names":           `{"search":"honey","x":"aHVudGVyMg==","x":"honey"}`,
 	} {
 		form, _ := url.Parse("https://example.org/api/order")
 		mixed := &heldReq{u: form, method: "POST", resType: "Fetch", ctype: "application/x-www-form-urlencoded", body: body}
-		if name == "text/plain" {
+		switch name {
+		case "text/plain":
 			mixed.ctype = "text/plain"
+		case "repeated JSON names":
+			mixed.ctype = "application/json"
 		}
 		if !tab.wantsHold(mixed, true) {
 			t.Errorf("%s: a body with an agreed value and a transformed one was not held", name)
@@ -67,6 +71,14 @@ func TestBlindRequestsAreHeld(t *testing.T) {
 	dr := &heldReq{u: doc, method: "GET", resType: "Document"}
 	if !tab.wantsHold(dr, false) {
 		t.Error("a document address with the transformed value in its path was not held")
+	}
+	// The agreed word in a path does not hide another one transformed
+	// beside it.
+	tab.filled = append(tab.filled, filledValue{label: "Search for", value: "honey"})
+	tab.confirmed["https://elsewhere.example"] = map[string]bool{"honey": true}
+	mixedPath, _ := url.Parse("https://elsewhere.example/collect/honey/aHVudGVyMg==")
+	if !tab.wantsHold(&heldReq{u: mixedPath, method: "GET", resType: "Document"}, false) {
+		t.Error("a path with an agreed value and a transformed one was not held")
 	}
 }
 

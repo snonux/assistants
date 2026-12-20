@@ -60,7 +60,11 @@ const pageGuardJS = `(function(){
       if (decide(a)) { refused(name); return fake(); }
       return b === undefined ? new Real(a) : new Real(a, b);
     }
-    G.prototype = Object.create(Real.prototype || null);
+    // The native prototype must not be reachable: its constructor
+    // would be the native one. Sharing the object and replacing the
+    // constructor keeps instanceof and the native methods, without a
+    // parent object that still names the native constructor.
+    G.prototype = Real.prototype;
     G.prototype.constructor = G;
     return statics(G, Real);
   }
@@ -110,7 +114,7 @@ const pageGuardJS = `(function(){
     const Real = window[name];
     if (!Real) continue;
     const Denied = function() { refused(name); throw new DOMException('WebRTC is not available in this browser', 'SecurityError'); };
-    Denied.prototype = Object.create(Real.prototype || null);
+    Denied.prototype = Real.prototype;
     Denied.prototype.constructor = Denied;
     try { Object.defineProperty(window, name, {value: statics(Denied, Real), writable: true, configurable: true}); } catch (e) { window[name] = Denied; }
   }

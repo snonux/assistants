@@ -62,7 +62,7 @@ func (s *Service) decide(c *call, held *Confirmation, round int) string {
 	switch {
 	case round >= maxChain:
 		return answerChain
-	case c.sess.takeGrant(held.Requests):
+	case !held.NoGrant && c.sess.takeGrant(held.Requests):
 		return answerSignIn
 	case c.caller.Unattended != nil && c.caller.Unattended():
 		// The policy was applied by the daemon already: what is held

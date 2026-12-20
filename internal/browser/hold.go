@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"bytes"
 	"crypto/md5"
 	"crypto/sha1"
 	"crypto/sha256"
@@ -94,9 +95,12 @@ type heldReq struct {
 	u                      *url.URL
 	body                   string
 	matched                []filledValue
-	timer                  *time.Timer
-	done                   bool // guarded by tab.mu
-	t                      *tab
+	// forceAsk: this request carries something the page transformed,
+	// so the login's one-request grant must not release it unseen.
+	forceAsk bool
+	timer    *time.Timer
+	done     bool // guarded by tab.mu
+	t        *tab
 }
 
 // hold is a set of held requests a person is being asked about.
@@ -112,6 +116,11 @@ type Confirmation struct {
 	ExpiresIn int       `json:"expires_in_seconds"`
 	Requests  []Summary `json:"requests"`
 	Text      string    `json:"text"` // the same, as sentences
+	// NoGrant is set when a request has content the login's one
+	// sign-in grant must not cover (a transformed copy of the password,
+	// say). The caller then asks even where it might otherwise use the
+	// grant. It is the daemon's word; clients do not need it.
+	NoGrant bool `json:"no_grant,omitempty"`
 }
 
 // Summary describes one held request.
@@ -240,6 +249,9 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 	for _, v := range r.matched {
 		sent[v.value] = true
 	}
+	if blind && transformedRequest(r, filled) {
+		r.forceAsk = true
+	}
 	if blind {
 		switch {
 		case len(r.matched) == 0:
@@ -248,6 +260,8 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 			if unknownBody(r, sent) {
 				return true
 			}
+		case transformed(r.u.Path, filled):
+			return true
 		case r.u.RawQuery != "":
 			if unknownQuery(r.u.Query(), sent, filled) {
 				return true
@@ -299,11 +313,7 @@ func unknownBody(r *heldReq, sent map[string]bool) bool {
 		}
 		return unknownValues(values, sent)
 	case strings.Contains(r.ctype, "json"):
-		var v any
-		if json.Unmarshal([]byte(r.body), &v) != nil {
-			return true
-		}
-		return unknownJSON(v, sent)
+		return unknownJSONText([]byte(r.body), sent)
 	case strings.HasPrefix(r.ctype, "multipart/"):
 		// The body is not read whole; only the names of the fields are.
 		return true
@@ -322,28 +332,53 @@ func unknownValues(values url.Values, sent map[string]bool) bool {
 	return false
 }
 
-func unknownJSON(v any, sent map[string]bool) bool {
-	switch x := v.(type) {
+// unknownJSONText reads a JSON body token by token, so a repeated key
+// cannot hide its first value from the check. Object keys are names,
+// not values; every value is looked at.
+func unknownJSONText(body []byte, sent map[string]bool) bool {
+	dec := json.NewDecoder(bytes.NewReader(body))
+	dec.UseNumber()
+	return unknownJSONValue(dec, sent)
+}
+
+func unknownJSONValue(dec *json.Decoder, sent map[string]bool) bool {
+	tok, err := dec.Token()
+	if err != nil {
+		return true
+	}
+	switch x := tok.(type) {
+	case json.Delim:
+		switch x {
+		case '{':
+			for dec.More() {
+				if _, err := dec.Token(); err != nil {
+					return true // the key
+				}
+				if unknownJSONValue(dec, sent) {
+					return true
+				}
+			}
+			_, err := dec.Token()
+			return err != nil
+		case '[':
+			for dec.More() {
+				if unknownJSONValue(dec, sent) {
+					return true
+				}
+			}
+			_, err := dec.Token()
+			return err != nil
+		}
 	case string:
 		return !sent[x]
-	case float64:
-		return !sent[fmt.Sprint(x)]
+	case json.Number:
+		return !sent[x.String()]
 	case bool:
 		return !sent[fmt.Sprint(x)]
-	case []any:
-		for _, one := range x {
-			if unknownJSON(one, sent) {
-				return true
-			}
-		}
-	case map[string]any:
-		for _, one := range x {
-			if unknownJSON(one, sent) {
-				return true
-			}
-		}
+	case nil:
+		return false
 	}
-	return false
+	return true
 }
 
 // unknownQuery reports a query parameter that is neither an agreed
@@ -382,7 +417,7 @@ func isAlphaNum(s string) bool {
 func transformed(text string, filled []filledValue) bool {
 	for _, v := range filled {
 		for _, form := range transformations(v.value) {
-			if form == "" {
+			if form == "" || form == v.value {
 				continue
 			}
 			if len(form) < 8 {
@@ -399,13 +434,21 @@ func transformed(text string, filled []filledValue) bool {
 	return false
 }
 
+// transformedRequest reports whether the request's address or body
+// carries a common encoding or hash of a value the browser typed.
+func transformedRequest(r *heldReq, filled []filledValue) bool {
+	if r.u != nil && transformed(r.u.String(), filled) {
+		return true
+	}
+	return r.body != "" && transformed(r.body, filled)
+}
+
 func transformations(v string) []string {
 	b := []byte(v)
 	out := []string{
 		base64.StdEncoding.EncodeToString(b), base64.RawStdEncoding.EncodeToString(b),
 		base64.URLEncoding.EncodeToString(b), base64.RawURLEncoding.EncodeToString(b),
 		hex.EncodeToString(b), strings.ToUpper(hex.EncodeToString(b)),
-		url.QueryEscape(v), url.PathEscape(v),
 	}
 	for _, sum := range [][]byte{md5sum(b), sha1sum(b), sha256sum(b)} {
 		out = append(out, hex.EncodeToString(sum), base64.StdEncoding.EncodeToString(sum))
@@ -594,20 +637,23 @@ func (t *tab) takeHold() *hold {
 	// else (a transformed copy of it, for one) is asked about on its
 	// own, and the login's one-request grant cannot cover it.
 	if len(reqs) > 1 {
-		var masked, rest []*heldReq
+		var signIn, rest []*heldReq
 		for _, r := range reqs {
-			if hasMasked(r) {
-				masked = append(masked, r)
+			if hasMasked(r) && !r.forceAsk {
+				signIn = append(signIn, r)
 			} else {
 				rest = append(rest, r)
 			}
 		}
-		if len(masked) > 0 && len(rest) > 0 {
-			reqs, t.queue = masked, rest
+		if len(signIn) > 0 && len(rest) > 0 {
+			reqs, t.queue = signIn, rest
 		}
 	}
 	h := &hold{token: randomHex(16), reqs: append([]*heldReq(nil), reqs...)}
 	h.conf = &Confirmation{Token: h.token, ExpiresIn: int(t.m.cfg.HoldTimeout.Seconds())}
+	for _, r := range reqs {
+		h.conf.NoGrant = h.conf.NoGrant || r.forceAsk
+	}
 	for _, r := range h.reqs {
 		h.conf.Requests = append(h.conf.Requests, summarize(r))
 	}
