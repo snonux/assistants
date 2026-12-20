@@ -264,6 +264,57 @@ test("an old server is asked chat by chat", async () => {
 	}
 });
 
+test("a stale empty all-chats answer does not erase a newer stream mark", async () => {
+	const oldFetch = globalThis.fetch;
+	let release;
+	const held = new Promise((r) => { release = r; });
+	let saw;
+	const asked = new Promise((r) => { saw = r; });
+	globalThis.fetch = async () => {
+		saw();
+		await held;
+		return { status: 200, ok: true, headers: { get: () => null }, text: async () => JSON.stringify({ confirmations: [] }) };
+	};
+	const at = NOW + 10000;
+	try {
+		const poll = pollWaiting([], [], "", "", at);
+		await asked;
+		assert.equal(noteWaiting("b1", "c1", at + 60000), true);
+		release();
+		await poll;
+		assert.equal(isWaiting("c1", at), true, "the stream's mark is newer than the empty answer");
+	} finally {
+		globalThis.fetch = oldFetch;
+		noteWaiting("b1", "c1", 0);
+	}
+});
+
+test("a stale nonempty all-chats answer does not resurrect a mark the stream cleared", async () => {
+	const oldFetch = globalThis.fetch;
+	let release;
+	const held = new Promise((r) => { release = r; });
+	let saw;
+	const asked = new Promise((r) => { saw = r; });
+	globalThis.fetch = async () => {
+		saw();
+		await held;
+		return { status: 200, ok: true, headers: { get: () => null }, text: async () => JSON.stringify({ confirmations: [{ ...LOGIN, bot_id: "b1", chat_id: "c1" }] }) };
+	};
+	const at = NOW + 15000;
+	try {
+		assert.equal(noteWaiting("b1", "c1", at + 60000), true);
+		const poll = pollWaiting([], [], "", "", at);
+		await asked;
+		assert.equal(noteWaiting("b1", "c1", 0), true);
+		release();
+		await poll;
+		assert.equal(isWaiting("c1", at), false, "the stream's clear is newer than the list");
+	} finally {
+		globalThis.fetch = oldFetch;
+		noteWaiting("b1", "c1", 0);
+	}
+});
+
 test("the web UI's commands of level 6 are the shared list's", () => {
 	const shared = JSON.parse(readFileSync(new URL("../../testdata/commands.json", import.meta.url), "utf8")).commands;
 	for (const name of ["browser", "vault"]) {
