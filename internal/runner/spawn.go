@@ -10,7 +10,9 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"syscall"
 	"time"
 )
@@ -182,6 +184,12 @@ func (s *Server) agentDir(bot string, uid int) (string, error) {
 // are ignored, so nothing a bot writes into its own directory is loaded
 // as instructions or code.
 func (s *Server) command(sp *Spawn, uid int, scratch, agentDir string) (*exec.Cmd, error) {
+	if sp.Temp {
+		info, err := os.Stat(filepath.Join(s.Config, "pi", "extensions", tempShellExtension))
+		if err != nil || !info.Mode().IsRegular() {
+			return nil, errors.New("temporary shell guard is unavailable")
+		}
+	}
 	sessions, err := s.sessionDir(sp, uid)
 	if err != nil {
 		return nil, err
@@ -201,6 +209,8 @@ func (s *Server) command(sp *Spawn, uid int, scratch, agentDir string) (*exec.Cm
 	}
 	return cmd, nil
 }
+
+const tempShellExtension = "temporary-shell.ts"
 
 func (s *Server) args(sp *Spawn, agentDir, sessions string) []string {
 	ext := filepath.Join(s.Config, "pi", "extensions")
@@ -230,8 +240,16 @@ func (s *Server) args(sp *Spawn, agentDir, sessions string) []string {
 		}
 		args = append(args, "--skill", dir)
 	}
-	for _, tool := range sp.ExcludeTools {
-		args = append(args, "--exclude-tools", tool)
+	excluded := sp.ExcludeTools
+	if sp.Temp {
+		args = append(args, "-e", filepath.Join(ext, tempShellExtension))
+		if !slices.Contains(excluded, "bash") {
+			excluded = append(slices.Clone(excluded), "bash")
+		}
+	}
+	if len(excluded) != 0 {
+		// Pi reads a comma-separated list. A repeated flag replaces it.
+		args = append(args, "--exclude-tools", strings.Join(excluded, ","))
 	}
 	return args
 }

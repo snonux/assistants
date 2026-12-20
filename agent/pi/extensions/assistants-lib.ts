@@ -128,7 +128,7 @@ export function homeFile(home: string, cwd: string, given: unknown): HomeFile | 
 // through write and edit) and asks for the rest, which code cannot
 // hold: a bot has bash.
 export const TEMPORARY_RULE = `This is a temporary chat. The user chose it so that nothing of this conversation is kept: it is not saved and it ends when they close it. So in this chat:
-- Do not save anything to your memory: not to MEMORY.md, not to memory/, not with any tool or shell command. Your memory files are read-only here.
+- Your memory files are read-only here, and Bash is disabled.
 - If the user asks you to remember something, say plainly that you cannot remember things in a temporary chat, and that they can tell you again in a normal chat.
 - Do not write notes or other files about this conversation. Write a file only when the user asks for that file.
 You can still read your memory and use it to answer.`;
@@ -170,8 +170,8 @@ export function temporaryWriteAllowed(cwd: string, given: unknown): boolean {
 // isMemoryPath reports whether a path a tool was given is a bot's
 // memory: MEMORY.md or anything under memory/, of this bot (the working
 // directory) or of any bot in the home. By the path as written, with
-// ".." and "~" resolved: a link made with bash is not seen through,
-// and bash is not fenced at all.
+// ".." and "~" resolved. The temporary workspace guard checks links
+// separately.
 export function isMemoryPath(home: string, cwd: string, given: unknown): boolean {
 	if (typeof given !== "string" || !given.trim()) return false;
 	let cleaned = given.trim().replace(/^@/, "");

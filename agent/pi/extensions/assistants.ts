@@ -25,7 +25,7 @@
 //      details.files, so the clients can offer them to open.
 //   7. In a temporary chat it refuses write and edit on the bot's
 //      memory and tells the model that nothing is to be remembered
-//      there. (bash is not fenced: that part is asked for, not held.)
+//      there. The runner disables Bash for these chats.
 //   8. For a bot that may, and on a server that has one, it registers
 //      the browser tool (and vault, for a bot with saved logins). The
 //      tool is a thin pipe: the arguments go to the server's tool route

@@ -362,8 +362,8 @@ is 413 `too_large` ("this temporary chat has no room for another file
 write it there with its file tools: a `write` or `edit` on `MEMORY.md`
 or `memory/…` is a failed tool call whose text says so, and the bot is
 told at the start that the chat is temporary. Asked to remember
-something, it answers that it cannot in a temporary chat. (What the
-bot does with its shell is not fenced; see `docs/design.md`.) The
+something, it answers that it cannot in a temporary chat. The Bash
+tool and Pi shell commands are disabled in temporary chats. The
 working directory is the chat's scratch workspace. Its file tools
 write there, and pictures are generated there. The result gives
 `details.files` or `details.images` with a path of the form
