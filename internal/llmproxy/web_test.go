@@ -38,11 +38,11 @@ func TestWebToolsShareAdmissionAndReleaseOnCancellation(t *testing.T) {
 			<-r.Context().Done()
 			return nil, r.Context().Err()
 		}
-		return &http.Response{
-			StatusCode: http.StatusOK,
-			Header:     http.Header{"Content-Type": {"text/html"}},
-			Body:       io.NopCloser(strings.NewReader("<p>Example</p>")),
-		}, nil
+		body := "<p>Example</p>"
+		if r.URL.Path == "/search" {
+			body = `{"results":[]}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
 	})
 	cancelFetch := startHeldWebFetch(t, p, started)
 	for path, body := range map[string]string{
@@ -119,12 +119,13 @@ func TestWebToolsWorkWithoutProviderKeys(t *testing.T) {
 		if r.URL.Query().Get("q") != "capital of Bulgaria" {
 			t.Errorf("query: %q", r.URL.Query().Get("q"))
 		}
-		_, _ = io.WriteString(w, `<html><body>
-			<div class="result"><a class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fsofia">Sofia</a>
-			<div class="result__snippet">Sofia is the <b>capital</b>.</div></div>
-			<div class="result"><a class="result__a" href="https://example.net/other">Other</a>
-			<div class="result__snippet">Another result.</div></div>
-			</body></html>`)
+		if r.URL.Query().Get("format") != "json" || r.Header.Get("Authorization") != "" {
+			t.Errorf("search backend request: format=%q, auth present=%v", r.URL.Query().Get("format"), r.Header.Get("Authorization") != "")
+		}
+		_, _ = io.WriteString(w, `{"results":[
+			{"title":"Sofia","url":"https://example.org/sofia","content":"Sofia is the capital."},
+			{"title":"Other","url":"https://example.net/other","content":"Another result."}
+		]}`)
 	}))
 	defer search.Close()
 	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -224,27 +225,23 @@ func TestWebRoutesArePostOnlyAndNotForPages(t *testing.T) {
 	}
 }
 
-func TestParseSearchRSS(t *testing.T) {
-	body := []byte(`<?xml version="1.0"?><rss version="2.0"><channel>
-		<title>Search</title>
-		<item><title>First &amp; best</title><link>https://example.org/a</link><description>A &lt;b&gt;snippet&lt;/b&gt;.</description></item>
-		<item><title>Second</title><link>https://example.net/b</link><description>More.</description></item>
-		<item><title>Third</title><link>https://example.com/c</link><description>Even more.</description></item>
-		</channel></rss>`)
+func TestParseSearchJSONKeepsOnlyDistinctWebResults(t *testing.T) {
+	body := []byte(`{"results":[
+		{"title":"  First & best ", "url":"https://example.org/a#text", "content":"A snippet."},
+		{"title":"Duplicate", "url":"https://example.org/a"},
+		{"title":"Unsafe", "url":"javascript:alert(1)"},
+		{"title":"Second", "url":"https://example.net/b", "content":"More."},
+		{"title":"Third", "url":"https://example.com/c"}
+	]}`)
 	results, err := parseSearchAnswer(body, 2)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(results) != 2 {
-		t.Fatalf("got %d results", len(results))
-	}
-	if results[0].Title != "First & best" || results[0].URL != "https://example.org/a" || !strings.Contains(results[0].Content, "snippet") {
-		t.Errorf("first result: %+v", results[0])
+	if len(results) != 2 || results[0] != (webResult{Title: "First & best", URL: "https://example.org/a", Content: "A snippet."}) || results[1].Title != "Second" {
+		t.Fatalf("unexpected results: %+v", results)
 	}
 }
 
-// A name that resolves to a public and an internal address is refused
-// before any connection is attempted (DNS rebinding).
 func TestWebFetchRefusesMixedDNSAnswers(t *testing.T) {
 	p := New(Config{})
 	dialed := false
@@ -265,17 +262,10 @@ func TestWebFetchRefusesMixedDNSAnswers(t *testing.T) {
 }
 
 func TestSearchResultURLKeepsOnlyWebAddresses(t *testing.T) {
-	for _, in := range []string{
-		"javascript:alert(1)",
-		"//duckduckgo.com/l/?uddg=javascript%3Aalert(1)",
-		"https://duckduckgo.com/l/?uddg=file%3A%2F%2F%2Fetc%2Fpasswd",
-	} {
-		if got := resultURL(in); got != "" {
-			t.Errorf("resultURL(%q) = %q, want refused", in, got)
+	for _, in := range []string{"javascript:alert(1)", "file:///etc/passwd", "https://user@example.com", "/local/path"} {
+		if got := webResultURL(in); got != "" {
+			t.Errorf("webResultURL(%q) = %q, want refused", in, got)
 		}
-	}
-	if got := resultURL("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fx"); got != "https://example.org/x" {
-		t.Errorf("an ordinary result was changed: %q", got)
 	}
 }
 
@@ -301,5 +291,56 @@ func TestWebFetchReportsSourceURLs(t *testing.T) {
 		if rec.Code != http.StatusOK || result.URL != "https://encyclopedia.example/tower/print" || result.Canonical != canonical.want || !strings.Contains(result.Content, "320.75") {
 			t.Fatalf("canonical %q: HTTP %d: %+v", canonical.href, rec.Code, result)
 		}
+	}
+}
+
+func TestWebSearchRejectsEngineErrorsAndNonJSON(t *testing.T) {
+	p := New(Config{})
+	for _, tc := range []struct {
+		body string
+		code int
+	}{
+		{body: `{"results":[],"unresponsive_engines":[["engine","timeout"]]}`, code: 502},
+		{body: `{"results":[]}`, code: 200},
+		{body: `<html><p>Search response unavailable</p></html>`, code: 502},
+	} {
+		p.web.client.Transport = webRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: io.NopCloser(strings.NewReader(tc.body)), Request: r}, nil
+		})
+		rec := post(p, "/web/search", `{"query":"7UP Zero Sugar ingredients"}`)
+		if rec.Code != tc.code {
+			t.Errorf("backend %q: HTTP %d, want %d", tc.body, rec.Code, tc.code)
+		}
+	}
+}
+
+func TestConfiguredSearchBackendKeepsDirectFetchSeparate(t *testing.T) {
+	var followed bool
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/search":
+			if got := r.URL.Query().Get("q"); got != "7UP Zero Sugar състав България" {
+				t.Errorf("query: %q", got)
+			}
+			http.Redirect(w, r, "/should-not-follow", http.StatusFound)
+		default:
+			followed = true
+			t.Error("unexpected request to the configured backend")
+		}
+	}))
+	defer upstream.Close()
+	endpoint, err := url.Parse(upstream.URL + "/search")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := New(Config{SearchURL: endpoint, OllamaKey: "test-unused", OpenRouterKey: "test-unused"})
+	if got := post(p, "/web/search", `{"query":"7UP Zero Sugar състав България"}`).Code; got != 502 {
+		t.Fatalf("search redirect: HTTP %d, want 502", got)
+	}
+	if got := post(p, "/web/fetch", `{"url":`+strconvQuote(upstream.URL+"/private")+`}`).Code; got != 400 {
+		t.Fatalf("private page fetch: HTTP %d, want 400", got)
+	}
+	if followed || p.Usage().Requests != 0 {
+		t.Fatal("search followed a redirect or used a model request")
 	}
 }

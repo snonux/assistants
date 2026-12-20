@@ -45,18 +45,16 @@ What follows from that:
   `Host` that is not its loopback address): the proxy has no login,
   and a page opened in the same network namespace is behind its only
   wall. pi's own requests (node's fetch) carry none of these marks.
-- **Web tools.** `web_search` and `web_fetch` are the proxy's own
-  `/web/search` and `/web/fetch` routes, not a model provider's
-  endpoints: they work without an Ollama or OpenRouter account, and a
-  provider's monthly cap cannot switch the web off. The search goes to
-  a public search service; the fetch reads one public page directly.
-  The fetch applies the browser's address rules in the server
-  (loopback, private, link-local, metadata and reserved addresses are
-  refused, redirects are checked, and the connection goes to the
-  checked address, so DNS rebinding gains nothing), so a bot cannot
-  make the server call its own network. Fetched text reaches the model
-  only inside the `<untrusted-content>` wrapper. Neither route spends
-  the daily LLM budget.
+- **Web tools.** `web_search` and `web_fetch` use the proxy's own
+  `/web/search` and `/web/fetch` routes. Search uses the Mwmbl JSON
+  endpoint by default. Operators can set `ASSISTANTS_WEB_SEARCH_URL`
+  to a SearXNG `/search` URL. The server sends only the query and format
+  to that fixed endpoint and refuses redirects. Search has its own
+  upstream limits and uses no model credits.
+  Fetch reads a public page directly. It rejects loopback, private,
+  link-local, metadata and reserved addresses, checks redirects,
+  and connects only to a checked address. Both tools wrap retrieved
+  text as untrusted content.
 - **Authentication.** The server checks the password itself, also
   behind a reverse proxy: the bots share the pod's network and can
   reach the port on loopback. Wrong guesses are throttled per source,

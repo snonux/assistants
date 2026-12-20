@@ -164,7 +164,7 @@ async function proxyPost(path: string, body: unknown, signal?: AbortSignal): Pro
 }
 
 function formatSearch(results: Array<{ title?: string; url?: string; content?: string }>): string {
-	if (results.length === 0) return "No results.";
+	if (results.length === 0) return "No results. Try a shorter query with the name and region, or fetch a known source directly.";
 	return results
 		.map((r, i) => `${i + 1}. ${r.title ?? "(no title)"}\n${r.url ?? ""}\n${(r.content ?? "").slice(0, 1500)}`)
 		.join("\n\n");

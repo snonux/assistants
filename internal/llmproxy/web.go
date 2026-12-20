@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"encoding/xml"
 	"fmt"
 	"io"
 	"net"
@@ -23,7 +22,7 @@ import (
 // Ollama cap cannot switch the web off. No provider key is used, and
 // fetched text is wrapped as untrusted by the extension.
 const (
-	defaultWebSearchURL = "https://www.bing.com/search?format=rss"
+	defaultWebSearchURL = "https://api.mwmbl.org/api/v2/search/"
 	maxWebBody          = 2 << 20 // bytes of one page or search answer
 	maxWebText          = 48000   // characters returned to the model
 	maxSearchResults    = 10
@@ -44,12 +43,13 @@ type webPage struct {
 }
 
 type webHandler struct {
-	searchURL string
-	allow     map[string]bool // exact host:port, for tests
-	lookup    func(ctx context.Context, host string) ([]netip.Addr, error)
-	dialIP    func(ctx context.Context, network, addr string) (net.Conn, error)
-	client    *http.Client
-	active    chan struct{}
+	searchURL       string
+	searchTransport http.RoundTripper
+	allow           map[string]bool // exact host:port, for tests
+	lookup          func(ctx context.Context, host string) ([]netip.Addr, error)
+	dialIP          func(ctx context.Context, network, addr string) (net.Conn, error)
+	client          *http.Client
+	active          chan struct{}
 }
 
 func newWebHandler() *webHandler {
@@ -204,6 +204,18 @@ func webError(err error) string {
 	return s
 }
 
+// setSearchURL allows a private SearXNG instance chosen by the operator.
+func (h *webHandler) setSearchURL(endpoint *url.URL) {
+	if endpoint == nil {
+		return
+	}
+	h.searchURL = endpoint.String()
+	h.searchTransport = &http.Transport{
+		DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+		ResponseHeaderTimeout: 20 * time.Second,
+	}
+}
+
 func (h *webHandler) search(ctx context.Context, query string, max int) ([]webResult, error) {
 	u, err := url.Parse(h.searchURL)
 	if err != nil {
@@ -211,16 +223,23 @@ func (h *webHandler) search(ctx context.Context, query string, max int) ([]webRe
 	}
 	q := u.Query()
 	q.Set("q", query)
+	q.Set("format", "json")
 	u.RawQuery = q.Encode()
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return nil, err
 	}
-	webHeaders(req)
-	resp, err := h.client.Do(req)
+	req.Header.Set("Accept", "application/json")
+	client := *h.client
+	if h.searchTransport != nil {
+		client.Transport = h.searchTransport
+	}
+	// The configured endpoint is the only private address this tool can
+	// use. An upstream redirect never becomes a second request.
+	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	resp, err := client.Do(req)
 	if err != nil {
-		closeWebResponse(resp)
-		return nil, err
+		return nil, fmt.Errorf("the search service could not be reached")
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
@@ -432,142 +451,32 @@ func cleanWebText(s string) string {
 	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
-// parseSearchAnswer reads the two shapes a search service answers
-// with: RSS (the default Bing route) and DuckDuckGo's HTML results
-// (kept for compatibility and for tests).
+// parseSearchAnswer accepts the SearXNG JSON shape also used by Mwmbl.
 func parseSearchAnswer(body []byte, max int) ([]webResult, error) {
-	trimmed := bytes.TrimSpace(body)
-	if bytes.Contains(trimmed[:min(len(trimmed), 512)], []byte("<rss")) || bytes.Contains(trimmed[:min(len(trimmed), 512)], []byte("<channel>")) {
-		return parseSearchRSS(trimmed, max)
+	var reply struct {
+		Results      []webResult       `json:"results"`
+		Unresponsive []json.RawMessage `json:"unresponsive_engines"`
 	}
-	return parseSearchResults(trimmed, max)
-}
-
-type rssFeed struct {
-	Channel struct {
-		Items []struct {
-			Title       string `xml:"title"`
-			Link        string `xml:"link"`
-			Description string `xml:"description"`
-		} `xml:"item"`
-	} `xml:"channel"`
-}
-
-func parseSearchRSS(body []byte, max int) ([]webResult, error) {
-	var feed rssFeed
-	if err := xml.Unmarshal(body, &feed); err != nil {
-		return nil, err
+	if err := json.Unmarshal(body, &reply); err != nil || reply.Results == nil {
+		return nil, fmt.Errorf("the search service did not return JSON results")
 	}
-	var results []webResult
-	for _, item := range feed.Channel.Items {
+	results := make([]webResult, 0, min(len(reply.Results), max))
+	seen := map[string]bool{}
+	for _, item := range reply.Results {
 		if len(results) >= max {
 			break
 		}
-		title := cleanWebText(item.Title)
-		target := resultURL(item.Link)
-		if title == "" || target == "" {
+		title, target := cleanWebText(item.Title), webResultURL(item.URL)
+		if title == "" || target == "" || seen[target] {
 			continue
 		}
-		results = append(results, webResult{Title: title, URL: target, Content: clipRunes(cleanWebText(item.Description), 1500)})
+		seen[target] = true
+		results = append(results, webResult{Title: clipRunes(title, 500), URL: target, Content: clipRunes(cleanWebText(item.Content), 1500)})
+	}
+	if len(results) == 0 && len(reply.Unresponsive) != 0 {
+		return nil, fmt.Errorf("the upstream search engines did not respond")
 	}
 	return results, nil
-}
-
-func parseSearchResults(body []byte, max int) ([]webResult, error) {
-	doc, err := html.Parse(bytes.NewReader(body))
-	if err != nil {
-		return nil, err
-	}
-	var results []webResult
-	var walk func(*html.Node)
-	walk = func(n *html.Node) {
-		if len(results) >= max {
-			return
-		}
-		if n.Type == html.ElementNode && hasClass(n, "result") {
-			if r, ok := searchResult(n); ok {
-				results = append(results, r)
-			}
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			walk(c)
-		}
-	}
-	walk(doc)
-	return results, nil
-}
-
-func searchResult(n *html.Node) (webResult, bool) {
-	var link, snippet *html.Node
-	var find func(*html.Node)
-	find = func(n *html.Node) {
-		if n.Type == html.ElementNode {
-			if n.Data == "a" && hasClass(n, "result__a") && link == nil {
-				link = n
-			}
-			if hasClass(n, "result__snippet") && snippet == nil {
-				snippet = n
-			}
-		}
-		for c := n.FirstChild; c != nil; c = c.NextSibling {
-			find(c)
-		}
-	}
-	find(n)
-	if link == nil {
-		return webResult{}, false
-	}
-	href := ""
-	for _, a := range link.Attr {
-		if a.Key == "href" {
-			href = a.Val
-		}
-	}
-	target := resultURL(href)
-	title := cleanWebText(nodeText(link))
-	if target == "" || title == "" {
-		return webResult{}, false
-	}
-	content := ""
-	if snippet != nil {
-		content = cleanWebText(nodeText(snippet))
-	}
-	return webResult{Title: title, URL: target, Content: clipRunes(content, 1500)}, true
-}
-
-func hasClass(n *html.Node, class string) bool {
-	for _, a := range n.Attr {
-		if a.Key != "class" {
-			continue
-		}
-		for _, c := range strings.Fields(a.Val) {
-			if c == class {
-				return true
-			}
-		}
-	}
-	return false
-}
-
-// resultURL unwraps DuckDuckGo's redirect links.
-func resultURL(href string) string {
-	href = strings.TrimSpace(href)
-	if strings.HasPrefix(href, "//") {
-		href = "https:" + href
-	}
-	if strings.HasPrefix(href, "/") {
-		href = "https://duckduckgo.com" + href
-	}
-	u, err := url.Parse(href)
-	if err != nil {
-		return ""
-	}
-	if strings.HasSuffix(strings.ToLower(u.Hostname()), "duckduckgo.com") {
-		if target := u.Query().Get("uddg"); target != "" {
-			return webResultURL(target)
-		}
-	}
-	return webResultURL(href)
 }
 
 // webResultURL keeps a search result only if it is an ordinary web
@@ -575,12 +484,13 @@ func resultURL(href string) string {
 // javascript: address to the model and the clients.
 func webResultURL(raw string) string {
 	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" {
+	if err != nil || u.Host == "" || u.User != nil {
 		return ""
 	}
 	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
 		return ""
 	}
+	u.Fragment, u.RawFragment = "", ""
 	return u.String()
 }
 

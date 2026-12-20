@@ -6,9 +6,11 @@ package daemon
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -230,7 +232,12 @@ func newProxy(config, listen string, limits llmproxy.Limits) (*llmproxy.Proxy, e
 	if err := os.MkdirAll(state, 0o755); err != nil {
 		return nil, err
 	}
+	searchURL, err := webSearchEndpoint(os.Getenv("ASSISTANTS_WEB_SEARCH_URL"))
+	if err != nil {
+		return nil, err
+	}
 	cfg := llmproxy.Config{
+		SearchURL:     searchURL,
 		OpenRouterKey: os.Getenv("OPENROUTER_API_KEY"),
 		OllamaKey:     os.Getenv("OLLAMA_API_KEY"),
 		StateFile:     filepath.Join(state, "usage.json"),
@@ -246,6 +253,18 @@ func newProxy(config, listen string, limits llmproxy.Limits) (*llmproxy.Proxy, e
 		log.Print("assistantsd: neither OPENROUTER_API_KEY nor OLLAMA_API_KEY is set: the bots cannot answer")
 	}
 	return llmproxy.New(cfg), nil
+}
+
+func webSearchEndpoint(raw string) (*url.URL, error) {
+	if raw == "" {
+		return nil, nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
+		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return nil, errors.New("ASSISTANTS_WEB_SEARCH_URL must be an HTTP(S) search endpoint without credentials, query, or fragment")
+	}
+	return u, nil
 }
 
 func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.Limits, rc *runner.Client) (*api.Server, *chats.Manager, error) {
