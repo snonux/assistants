@@ -298,6 +298,8 @@ export interface Info {
 	ready: boolean;
 	shares?: boolean; // public links can be made (see "Shares" in docs/API.md)
 	html_export?: boolean;
+	device_pairing?: boolean;
+	chat_import?: boolean;
 	group_chat?: boolean;
 	// API level 3: whether the server can make pictures, and how many of
 	// the day's it has made (limit 0: no cap).

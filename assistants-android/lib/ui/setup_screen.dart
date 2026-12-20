@@ -3,6 +3,8 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../direct/settings.dart';
+import '../direct/controller.dart';
 import '../chat/reader.dart';
 import '../editing/modal.dart';
 import '../net/endpoint.dart';
@@ -82,6 +84,23 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
+    if (_saved != null && _saved.endpoint.base != _settings().endpoint.base) {
+      final direct = ref.read(directProvider);
+      if (direct != null && (direct.keys.enabled || direct.threads.isNotEmpty)) {
+        final change = await showDialog<bool>(
+          context: context,
+          builder: (context) => AlertDialog(
+            title: const Text('Change server?'),
+            content: const Text('This clears the Direct mode keys and local conversations, including unsynced replies.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
+              FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Change server')),
+            ],
+          ),
+        );
+        if (change != true || !mounted) return;
+      }
+    }
     await ref.read(serverProvider.notifier).save(_settings());
     ref.invalidate(botsProvider);
     ref.invalidate(infoProvider);
@@ -177,6 +196,12 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             if (!widget.firstRun) const SharedLinksEntry(),
             if (!widget.firstRun) const SavedLoginsEntry(),
             if (!widget.firstRun) const ThemeSetting(),
+            if (!widget.firstRun)
+              ListTile(
+                title: const Text('Direct mode'),
+                subtitle: const Text('OpenRouter key, model and device pairing'),
+                onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const DirectSettings())),
+              ),
             if (!widget.firstRun) const SignOut(),
           ],
         ),
@@ -449,7 +474,8 @@ Future<void> askSignOut(BuildContext context, WidgetRef ref) async {
     context: context,
     builder: (context) => AlertDialog(
       title: const Text('Sign out?'),
-      content: const Text('The app forgets this server and its password. Your bots and chats stay on the server.'),
+      content: const Text('The app forgets this server and its password. Your bots and chats stay on the server. '
+          'Direct mode keys and unsynced phone conversations will be erased.'),
       actions: [
         TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
         FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Sign out')),

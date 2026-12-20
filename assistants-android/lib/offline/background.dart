@@ -1,4 +1,4 @@
-/// What the app does while it is closed: one periodic WorkManager job
+/// The offline queue and notifications share a periodic WorkManager job
 /// (the workmanager plugin: androidx.work, no Google Play services)
 /// that needs a network and does two things, each when it is switched
 /// on: it retries the offline queue (while something is queued), and
@@ -6,7 +6,8 @@
 /// them (lib/notify/answers.dart). The job exists only while one of
 /// the two has something to do, at the shorter of their intervals.
 ///
-/// The job runs in an isolate of its own, without the app's widgets: it
+/// Direct mode registers a separate job while enabled.
+/// Each job runs in an isolate of its own, without the app's widgets. It
 /// reads the server's address from the preferences and its password
 /// from the keystore-backed storage, as the app does at start.
 library;
@@ -20,6 +21,8 @@ import 'package:path_provider/path_provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:workmanager/workmanager.dart';
 
+import '../direct/keys.dart';
+import '../direct/sync.dart';
 import '../net/api.dart';
 import '../chat/unread.dart';
 import '../net/transport.dart';
@@ -165,7 +168,11 @@ void backgroundDispatcher() {
     WidgetsFlutterBinding.ensureInitialized();
     DartPluginRegistrant.ensureInitialized();
     try {
-      await runInBackground();
+      if (task == 'direct-sync') {
+        await _syncDirect();
+      } else {
+        await runInBackground();
+      }
     } on Object {
       // Never a failed job: WorkManager would retry on its own clock,
       // and the next period comes anyway.
@@ -236,3 +243,15 @@ Future<List<AnswerNote>> checkAnswers(ApiClient api, AnswerNotifier notifier, Ba
 /// The worker's send function, apart from where the queue and the
 /// server come from: every chat's messages in order, each until acked.
 Future<SendReport> sendQueue(ApiClient api, PendingQueue queue) => QueueSender(api, queue).run();
+
+// Direct imports can be pending even when the ordinary prompt queue is
+// empty and notifications are off, so they have a separate periodic job.
+Future<void> _syncDirect() async {
+  final prefs = await SharedPreferences.getInstance();
+  await prefs.reload();
+  const secrets = KeystoreSecrets();
+  final server = await SettingsStore(prefs, secrets).load();
+  if (server == null) return;
+  final api = ApiClient(server.endpoint, IoTransport());
+  await DirectSync(DirectKeys(api, prefs, secrets)).run();
+}

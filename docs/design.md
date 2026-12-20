@@ -13,6 +13,24 @@ bots get pi's tools (read, write, edit, bash, grep, find, ls), web search
 and fetch, skills and prompt templates. One API serves a web UI, an
 Android app and a terminal client.
 
+## Android Direct mode
+
+While the server is unreachable, Android can run a conversation with
+OpenRouter. The user first enables this in Settings. A custom key stays
+on the phone. [Device pairing](API.md#device-provisioning) allows a
+trusted phone to obtain the server's real key over HTTPS, separately
+from chat and bot configuration. A device can use the key independently
+of the proxy and its spending limits. Revoking the device prevents a
+refresh. Rotate the key at OpenRouter if the phone is lost.
+
+Direct messages never enter the prompt queue. An interrupted request
+leaves a local draft. A completed exchange waits in encrypted SQLite
+storage for import, with its own id. The server checks the last visible
+entry before writing a continuation through the runner. A changed chat
+requires a merge or branch decision on the phone. During a merge the
+two sequences stay intact, with a marker between them. The original
+timestamps can therefore go backwards at the boundary.
+
 ## Two containers in one pod
 
 A bot runs arbitrary shell commands and reads web pages that may try to

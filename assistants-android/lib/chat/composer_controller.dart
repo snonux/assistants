@@ -82,9 +82,10 @@ String insertedText(String before, String after) {
 }
 
 class ComposerController extends ChangeNotifier {
-  ComposerController(this.api, {this.prepare = downscaleIfLarge});
+  ComposerController(this.api, {this.prepare = downscaleIfLarge, this.local = false});
 
   final ApiClient api;
+  final bool local;
 
   /// Shrinks an image before upload; tests pass the file through.
   final Future<PickedFile> Function(PickedFile) prepare;
@@ -120,6 +121,11 @@ class ComposerController extends ChangeNotifier {
     }
     if (a.file.bytes.length > uploadLimit) {
       a.error = 'Larger than ${fileSize(uploadLimit)}';
+      return _changed();
+    }
+    if (local) {
+      // The encrypted direct draft owns the bytes until import.
+      a.uploaded = Attachment(id: '', name: a.file.name, mime: a.file.mime, kind: a.file.isImage ? 'image' : 'file');
       return _changed();
     }
     try {

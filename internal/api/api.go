@@ -38,11 +38,14 @@ type Home interface {
 
 // Server holds what the handlers need.
 type Server struct {
-	Auth     *auth.Auth
-	Bots     *bots.Store
-	Sessions *sessions.Store
-	Chats    *chats.Manager
-	Uploads  *uploads.Store
+	DirectKey       string `json:"-"`
+	DeviceProxyCIDR string
+	AgentHome       string
+	Auth            *auth.Auth
+	Bots            *bots.Store
+	Sessions        *sessions.Store
+	Chats           *chats.Manager
+	Uploads         *uploads.Store
 	// TempUploads keeps the files of temporary chats; nil when the
 	// server has no scratch for them.
 	TempUploads *uploads.Scratch
@@ -108,6 +111,10 @@ func (s *Server) Handler() http.Handler {
 	s.confirmPushRoutes(api)
 	s.ouraRoutes(api)
 	s.groupChatRoutes(api)
+	api.HandleFunc("POST /api/bots/{bot}/chats/import", s.importChat)
+	api.HandleFunc("POST /api/devices/pair", s.device)
+	api.HandleFunc("GET /api/devices/openrouter-key", s.device)
+	api.HandleFunc("DELETE /api/devices/current", s.device)
 	api.HandleFunc("GET /api/info", s.info)
 	api.HandleFunc("POST /api/logout", func(w http.ResponseWriter, _ *http.Request) {
 		s.Auth.Logout(w)
@@ -172,7 +179,7 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 // work: without a provider key no bot answers, and until ready there is
 // no bot to talk to. Usage, limits and the reset time draw the budget
 // meter.
-func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
+func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	now := time.Now().UTC()
 	images := llmproxy.ImageInfo{Limit: s.Limits.Images}
 	if s.Pictures != nil {
@@ -183,6 +190,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 		zone = s.Schedules.Location().String()
 	}
 	answer := map[string]any{
+		"device_pairing": s.Config != "" && s.deviceTLS(r), "chat_import": s.Config != "",
 		"name": "assistants", "api": version.API, "version": version.Version,
 		"usage": s.Usage(),
 		"limits": map[string]any{"requests": s.Limits.Requests, "tokens": s.Limits.Tokens, "cost_usd": s.Limits.CostUSD,

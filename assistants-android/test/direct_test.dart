@@ -1,0 +1,164 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
+import 'package:archive/archive.dart';
+import 'package:assistants/direct/database.dart';
+import 'package:assistants/direct/conversation.dart';
+import 'package:assistants/models/bot.dart';
+import 'package:assistants/models/json.dart';
+import 'package:assistants/platform/pickers.dart';
+import 'package:assistants/direct/keys.dart';
+import 'package:assistants/direct/provider.dart';
+import 'package:assistants/direct/sync.dart';
+import 'package:assistants/net/api.dart';
+import 'package:assistants/net/endpoint.dart';
+import 'package:assistants/net/transport.dart';
+import 'package:assistants/storage/store.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:sqflite_common_ffi/sqflite_ffi.dart';
+
+class Server implements Transport {
+  String key = 'first';
+  bool fail = false;
+  final imports = <String>[];
+  @override
+  Future<WireSocket> connect(Uri url, Map<String, String> headers) => throw UnimplementedError();
+  @override
+  Future<HttpReply> request(
+    String method,
+    Uri url, {
+    Map<String, String> headers = const {},
+    List<int>? body,
+    Progress? onProgress,
+  }) async {
+    HttpReply ok(Object value) => HttpReply(200, utf8.encode(jsonEncode(value)));
+    if (url.path.endsWith('pair')) {
+      return ok({'credential': 'device', 'id': '0123456789'});
+    }
+    if (url.path.endsWith('openrouter-key')) {
+      expect(headers['X-Assistants-Device'], 'device');
+      return ok({'key': key});
+    }
+    if (url.path.endsWith('import')) {
+      final j = jsonDecode(utf8.decode(body!));
+      imports.add(j['id']);
+      if (fail) throw const TransportException('lost ack');
+      return ok({'chat': 'server-chat', 'revision': j['id']});
+    }
+    if (url.path.endsWith('messages')) return ok({'entries': []});
+    throw StateError('unexpected path');
+  }
+}
+
+class StubRouter extends OpenRouter {
+  StubRouter(this.interrupt);
+  final bool interrupt;
+  @override
+  Stream<String> complete(String key, String model, List<Json> messages) async* {
+    expect(key, 'custom');
+    expect(messages.first['content'], contains('persona'));
+    expect(messages.last['content'], hasLength(2));
+    yield 'hello';
+    if (interrupt) throw const FormatException('incomplete');
+    yield ' world';
+  }
+}
+
+void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+  late DirectKeys keys;
+  late Server server;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    server = Server();
+    keys = DirectKeys(
+      ApiClient(Endpoint(Uri.parse('https://example.test/')), server),
+      await SharedPreferences.getInstance(),
+      MemorySecrets(),
+    );
+  });
+  test('paired key rotates independently of the manual override', () async {
+    await keys.pair('code');
+    expect(await keys.key(), 'first');
+    await keys.manual('custom');
+    server.key = 'second';
+    await keys.refresh();
+    expect(await keys.key(), 'custom');
+    await keys.manual('');
+    expect(await keys.key(), 'second');
+    await keys.clear();
+    expect(await keys.key(), '');
+  });
+  test('a partial stream remains a draft and only the completed retry is queued', () async {
+    sqfliteFfiInit();
+    final db = await DirectDatabase.open(keys, factory: databaseFactoryFfi);
+    addTearDown(() async {
+      final path = db.db.path;
+      await db.db.close();
+      await databaseFactoryFfi.deleteDatabase(path);
+    });
+    const bot = Bot(id: 'example', name: 'bot', persona: 'persona');
+    var interrupted = true;
+    const id = 'thread:example';
+    final chat = Conversation(db, bot, id, [], '', create: () => StubRouter(interrupted));
+    final file = PickedFile('note.txt', utf8.encode('note'), 'text/plain');
+    Future<void> send() => chat.send('custom', 'provider/model', 'hi', [file], (_) {}, (_) {});
+    await expectLater(send(), throwsFormatException);
+    final first = (await db.read(id))!;
+    expect(first['turns'], isNull);
+    expect((await chat.restoreFiles(obj(first, 'draft'))).single.bytes, file.bytes);
+    interrupted = false;
+    await send();
+    final next = (await db.read(id))!;
+    expect(next.containsKey('draft'), isFalse);
+    expect(objects(next, 'turns').single['answer'], 'hello world');
+    expect(contextFor(objects(next, 'entries')).last['content'], 'hello world');
+    expect(await db.pending(), [id]);
+  });
+  test('stream needs a complete ending', () async {
+    const line = 'data: {"choices":[{"delta":{"content":"hi"}}]}';
+    expect(await parseStream(Stream.fromIterable([': keepalive', line, 'data: [DONE]'])).join(), 'hi');
+    await expectLater(parseStream(Stream.value(line)).join(), throwsFormatException);
+  });
+  test('Office text and spreadsheet shared strings', () {
+    final zip = Archive();
+    void add(String path, String xml) => zip.addFile(ArchiveFile.string(path, xml));
+    add('word/document.xml', '<doc><p>word</p></doc>');
+    add('ppt/slides/slide1.xml', '<root><p>slide</p></root>');
+    add('xl/sharedStrings.xml', '<sst><si>cell</si></sst>');
+    add('xl/worksheets/sheet1.xml', '<sheet><c r="A1" t="s"><v>0</v></c></sheet>');
+    final bytes = ZipEncoder().encode(zip);
+    expect(officeText(bytes, 'docx'), 'word');
+    expect(officeText(bytes, 'pptx'), 'slide');
+    expect(officeText(bytes, 'xlsx'), 'A1 cell');
+  });
+  test('encrypted chunks round-trip and retries keep their import id', () async {
+    sqfliteFfiInit();
+    final db = await DirectDatabase.open(keys, factory: databaseFactoryFfi);
+    addTearDown(() async {
+      final path = db.db.path;
+      await db.db.close();
+      await databaseFactoryFfi.deleteDatabase(path);
+    });
+    await db.putBytes('file:1', Uint8List(350000));
+    expect((await db.bytes('file:1'))!.length, 350000);
+    const id = 'thread:1';
+    await db.save(id, {
+      'id': id,
+      'bot': 'a',
+      'turns': [
+        {'id': 'one'},
+        {'id': 'two'},
+      ],
+    });
+    final sync = DirectSync(keys, storage: Future.value(db));
+    server.fail = true;
+    await expectLater(sync.sendThread(id), throwsA(isA<ApiException>()));
+    expect((await db.read(id))!['turns'], hasLength(2));
+    server.fail = false;
+    await sync.sendThread(id);
+    expect(server.imports, ['one', 'one', 'two']);
+    expect((await db.read(id))!['turns'], isEmpty);
+  });
+}

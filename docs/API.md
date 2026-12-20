@@ -12,6 +12,7 @@ everywhere.
  "usage":{"day":"2026-12-18","requests":212,"tokens":4100000,"cost_usd":0.41,"images":3},
  "limits":{"requests":3000,"tokens":30000000,"cost_usd":5,"images":20},
  "resets_at":"2026-12-19T00:00:00Z",
+ "device_pairing":true,"chat_import":true,
  "shares":true,
  "html_export":true,
  "temporary":true,
@@ -106,7 +107,7 @@ means no cap.
 
 ## Authentication
 
-There is one secret, the server's password. (The header and the login
+The server password authenticates API requests. Device provisioning also requires a pairing code or device credential. (The header and the login
 field call it "token", from before it was the only login.) Every
 `/api/` route except `POST /api/login` needs one of:
 
@@ -148,6 +149,74 @@ are throttled per source: after ten in a row the next guesses are
 refused with 401 for a few seconds each, the right one too. The 401 of a
 reverse proxy's basic auth has no JSON body and a `WWW-Authenticate`
 header: that is how a client tells the two doors apart.
+
+## Android Direct mode
+
+`device_pairing` and `chat_import` are optional capabilities on level 7.
+Missing means unavailable. Only the Android client provisions a key.
+Web and terminal clients read imported conversations as ordinary histories.
+
+### Device provisioning
+
+These routes require HTTPS, the server password in `X-Assistants-Token`
+and no Origin. A session cookie alone is insufficient. The ingress must
+overwrite `X-Forwarded-Proto` with the actual protocol and its source
+address must fall within `ASSISTANTS_DEVICE_PROXY_CIDR` (Helm
+`deviceProxyCIDR`). Leave this empty to reject forwarded requests for
+keys. Restrict it to the TLS terminator. All replies use `Cache-Control:
+no-store`. Keep credentials and response bodies out of logs.
+
+1. Run `assistantsd pair-device` inside the server container as the
+   daemon user. Enter the printed code in Android Settings → Direct mode.
+2. `POST /api/devices/pair` with `{"code":"…"}` consumes the single-use
+   code within five minutes and returns `{"credential":"…","id":"…"}`.
+3. Supply the credential in `X-Assistants-Device` to
+   `GET /api/devices/openrouter-key` for `{"key":"…","revision":"…"}`.
+   An empty key clears the provisioned copy. The key follows the daemon's
+   OPENROUTER_API_KEY at startup. Android refreshes on reconnect and
+   periodically while enabled. A manually selected key takes precedence
+   and stays on the phone.
+4. `DELETE /api/devices/current` with the same headers revokes the
+   calling device and returns `{"ok":true}`. Operators can run
+   `assistantsd list-devices` and `assistantsd revoke-device ID`.
+   An expired code returns 403. A revoked credential returns 403 `device_revoked`.
+
+**A paired phone receives the actual shared key.** Revocation stops
+downloads. Rotate the key at OpenRouter to invalidate existing copies.
+Direct requests send recent conversation text, persona and selected files
+to OpenRouter and bypass the server's usage reporting and daily limits.
+The server password, device credentials and provider keys never enter
+chat history, the bot home or the runner.
+
+### Completed exchanges
+
+`POST /api/bots/{bot}/chats/import` uses normal API authentication.
+Upload files first with `POST /api/uploads`. Submit one completed
+exchange per request, in chronological order.
+
+```json
+{"id":"<exchange UUID>","chat":"<chat UUID>","base":"<entry id>",
+ "prompt":"…","answer":"…","model":"provider/model",
+ "sent":"2026-12-22T09:00:00Z","finished":"2026-12-22T09:00:03Z",
+ "attachments":["<upload UUID>"]}
+```
+
+Omit chat and base to start a new conversation. For continuation,
+base is the last visible history entry id. A successful response is
+200 `{"chat":"<destination UUID>","revision":"<assistant entry id>"}`.
+Retry with the same exchange UUID after a lost response. Use the
+returned chat and revision for the next pair. The server stores receipts
+across restarts and never runs a prompt during import.
+
+A 409 `busy` is retryable. On 409 `conflict`, fetch the latest messages
+and show both continuations. After the user's decision, retry with
+`resolution` set to `merge` or `branch` and `expected` set to the last
+entry id just shown. Merge appends a visible divider and the independent
+continuation. Branch copies history through base and returns a new chat.
+A changed expected head triggers another conflict. On 404 keep the
+local exchanges and offer recovery as a new chat. Temporary conversations
+are never cached or imported. Server tools, browser, memory writes, group
+chats and schedules remain unavailable in Direct mode.
 
 ## Bots
 

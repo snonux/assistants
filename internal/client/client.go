@@ -131,9 +131,11 @@ func (c *Client) json(method, path string, in, out any) error {
 // Info is the server's identity, whether it can work, and today's LLM
 // usage against its limits.
 type Info struct {
-	Name    string `json:"name"`
-	API     int    `json:"api"`
-	Version string `json:"version"`
+	DevicePairing bool   `json:"device_pairing"`
+	ChatImport    bool   `json:"chat_import"`
+	Name          string `json:"name"`
+	API           int    `json:"api"`
+	Version       string `json:"version"`
 	// Ready is false until the starter bot exists. A pointer: a server
 	// too old to say so is taken as ready.
 	Ready *bool `json:"ready"`

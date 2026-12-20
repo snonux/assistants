@@ -273,6 +273,8 @@ func (s *Server) chatExists(botID, chatID string) bool {
 // keeps its file name: that is what restoreChat needs to put it back.
 // Its read mark and its place in a schedule's results go with it.
 func (s *Server) trashChat(botID, chatID string) error {
+	importLock.Lock()
+	defer importLock.Unlock()
 	s.Chats.Close(chatID)
 	file, err := s.Sessions.Find(botID, chatID)
 	if err == nil {

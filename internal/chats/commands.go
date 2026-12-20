@@ -105,6 +105,8 @@ func (c *Chat) Prompt(ctx context.Context, text string, attachments []string, fo
 // own id for the message; it comes back on the message's events (see
 // echoLocked).
 func (c *Chat) PromptAs(ctx context.Context, clientID, text string, attachments []string, followUp bool) (string, error) {
+	c.commands.RLock()
+	defer c.commands.RUnlock()
 	c.mu.Lock()
 	aborts := c.aborts
 	c.mu.Unlock()
@@ -348,6 +350,8 @@ func (c *Chat) AnswerDialog(answer map[string]any) error {
 
 // Rename sets the chat's display name.
 func (c *Chat) Rename(ctx context.Context, name string) error {
+	c.commands.RLock()
+	defer c.commands.RUnlock()
 	rpc, err := c.ensure(ctx)
 	if err != nil {
 		return err
@@ -371,6 +375,8 @@ var ThinkingLevels = []string{"off", "minimal", "low", "medium", "high"}
 // the next message on, and tells the clients. The bot's profile keeps
 // its own level, which new chats start with.
 func (c *Chat) SetThinking(ctx context.Context, level string) error {
+	c.commands.RLock()
+	defer c.commands.RUnlock()
 	level = strings.ToLower(strings.TrimSpace(level))
 	if !slices.Contains(ThinkingLevels, level) {
 		return fmt.Errorf("%w: the thinking level is one of %s", errInvalid, strings.Join(ThinkingLevels, ", "))
@@ -392,6 +398,8 @@ func (c *Chat) SetThinking(ctx context.Context, level string) error {
 // SetModel switches the chat's model ("provider/id") and tells the
 // clients, so every device shows the model that will answer next.
 func (c *Chat) SetModel(ctx context.Context, model string) error {
+	c.commands.RLock()
+	defer c.commands.RUnlock()
 	provider, id, ok := strings.Cut(model, "/")
 	if !ok {
 		return fmt.Errorf("%w: a model is written provider/id", errInvalid)
@@ -414,6 +422,8 @@ func (c *Chat) SetModel(ctx context.Context, model string) error {
 // Compact summarises the conversation so far to free context. The chat
 // counts as busy meanwhile: a prompt sent into a compaction would race it.
 func (c *Chat) Compact(ctx context.Context) error {
+	c.commands.RLock()
+	defer c.commands.RUnlock()
 	rpc, err := c.idle(ctx)
 	if err != nil {
 		return err

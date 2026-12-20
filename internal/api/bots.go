@@ -187,6 +187,8 @@ func (s *Server) patchBot(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
+	importLock.Lock()
+	defer importLock.Unlock()
 	id := r.PathValue("bot")
 	s.Chats.CloseBot(id)
 	// Listed before the delete: afterwards nothing says which chats the

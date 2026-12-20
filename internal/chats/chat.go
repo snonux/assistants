@@ -50,9 +50,11 @@ type Chat struct {
 	group bool // hidden temporary child used for one text-only reply
 	m     *Manager
 
-	mu   sync.Mutex
-	proc Proc
-	rpc  *pirpc.Client
+	// An import must wait for RPC commands even between ensure and delivery.
+	commands sync.RWMutex
+	mu       sync.Mutex
+	proc     Proc
+	rpc      *pirpc.Client
 	// epoch names this incarnation of the chat's event stream. seq starts
 	// again at zero when the server restarts or a swept chat is opened
 	// again; a client that resumes with a seq of another epoch would be

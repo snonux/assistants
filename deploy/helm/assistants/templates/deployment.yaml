@@ -127,6 +127,10 @@ spec:
             - name: ASSISTANTS_SHARES
               value: "off"
             {{- end }}
+            {{- with .Values.deviceProxyCIDR }}
+            - name: ASSISTANTS_DEVICE_PROXY_CIDR
+              value: {{ . | quote }}
+            {{- end }}
             {{- with .Values.shares.publicURL }}
             - name: ASSISTANTS_PUBLIC_URL
               value: {{ . | quote }}

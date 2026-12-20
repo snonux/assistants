@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../direct/banner.dart';
 import '../models/bot.dart';
 import '../models/server_info.dart';
 import '../state/providers.dart';
@@ -101,6 +102,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       body: Column(children: [
         // Above everything, also above "cannot reach the server".
         const QueueBanner(),
+        const DirectBanner(),
         Expanded(child: RefreshIndicator(onRefresh: _refresh, child: _body(info.value))),
       ]),
     );

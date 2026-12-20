@@ -1,1 +1,1 @@
-Get browser approval alerts when Assistants is closed using an optional UnifiedPush distributor such as ntfy. Tap an alert to see the approvals still waiting. Start a hands-free voice conversation from the chat composer.
+Keep chatting when your Assistants server is down. Pair your phone once to use the server’s OpenRouter key, or enter your own in Settings. Direct mode supports photos, PDFs, text and Office documents. Chats sync when the server returns. If both sides changed, choose to merge them or keep a separate branch.

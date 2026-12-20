@@ -17,6 +17,8 @@ class ServerInfo {
     this.costLimit = 0,
     this.shares = false,
     this.htmlExport = false,
+    this.devicePairing = false,
+    this.chatImport = false,
     this.images = const ImageBudget(),
     this.timezone = '',
     this.temporary = false,
@@ -51,6 +53,8 @@ class ServerInfo {
   /// Share links are switched on (`"shares": true`).
   final bool shares;
   final bool htmlExport;
+  final bool devicePairing;
+  final bool chatImport;
 
   /// Whether the server makes pictures, and how many of the day's it
   /// has made (level 3; all off and zero from an older server).
@@ -147,6 +151,8 @@ class ServerInfo {
       costLimit: limits['cost_usd'] is num ? (limits['cost_usd'] as num).toDouble() : 0,
       shares: flag(j, 'shares'),
       htmlExport: flag(j, 'html_export'),
+      devicePairing: flag(j, 'device_pairing'),
+      chatImport: flag(j, 'chat_import'),
       images: ImageBudget.fromJson(obj(j, 'images')),
       timezone: str(j, 'timezone'),
       temporary: flag(j, 'temporary'),

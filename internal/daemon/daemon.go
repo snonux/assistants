@@ -25,6 +25,7 @@ import (
 	"git.buetow.org/assistants/internal/auth"
 	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/devices"
 	"git.buetow.org/assistants/internal/groupchat"
 	"git.buetow.org/assistants/internal/llmproxy"
 	"git.buetow.org/assistants/internal/oura"
@@ -300,10 +301,13 @@ func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.L
 	srv := &api.Server{
 		Auth: auth.New(token), Bots: botStore, Sessions: sessionStore, Chats: manager, Uploads: uploadStore,
 		Home: rc, HomeRoot: root, Config: config, Usage: proxy.Usage, Web: web.Static(), Scripts: web.Scripts(),
-		Limits:    limits,
-		Pictures:  proxy,
-		PublicURL: os.Getenv("ASSISTANTS_PUBLIC_URL"),
-		Providers: map[string]bool{"ollama": os.Getenv("OLLAMA_API_KEY") != "", "openrouter": os.Getenv("OPENROUTER_API_KEY") != ""},
+		Limits:          limits,
+		Pictures:        proxy,
+		DirectKey:       os.Getenv("OPENROUTER_API_KEY"),
+		DeviceProxyCIDR: os.Getenv("ASSISTANTS_DEVICE_PROXY_CIDR"),
+		AgentHome:       env("ASSISTANTS_AGENT_HOME", home),
+		PublicURL:       os.Getenv("ASSISTANTS_PUBLIC_URL"),
+		Providers:       map[string]bool{"ollama": os.Getenv("OLLAMA_API_KEY") != "", "openrouter": os.Getenv("OPENROUTER_API_KEY") != ""},
 	}
 	manager.Vision = srv.HasVision
 	srv.GroupChat = groupchat.Open(filepath.Join(config, "group-chat.json"), manager.GroupReply, manager.TempOff)
@@ -360,4 +364,8 @@ func sweep(m *chats.Manager, sh *shares.Store) {
 			sh.Sweep()
 		}
 	}
+}
+
+func DeviceCommand(args []string) error {
+	return devices.Open(env("ASSISTANTS_CONFIG", "/config")).Command(args)
 }

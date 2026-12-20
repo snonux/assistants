@@ -115,6 +115,7 @@ class ChatSession extends ChangeNotifier {
   /// Where the last history is kept for a cold start without the
   /// server. Null for a temporary chat: nothing of it is written.
   final HistoryCache? cache;
+  Future<void> Function(String,List<Json>)? archive;
 
   /// Null while the chat is a draft.
   String? chatId;
@@ -274,6 +275,7 @@ class ChatSession extends ChangeNotifier {
     final store = cache;
     final id = chatId;
     if (store == null || id == null || temporary || entries.isEmpty) return;
+    unawaited(archive?.call(id,entries));
     final text = _historyJSON(entries);
     if (text.isNotEmpty) unawaited(store.writeHistory(botId, id, text));
   }

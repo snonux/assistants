@@ -7,12 +7,19 @@ package main
 
 import (
 	"log"
+	"os"
 
 	"git.buetow.org/assistants/internal/daemon"
 )
 
 func main() {
 	log.SetFlags(0)
+	if len(os.Args) > 1 {
+		if err := daemon.DeviceCommand(os.Args[1:]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if err := daemon.Run(); err != nil {
 		log.Fatalf("assistantsd: %v", err)
 	}

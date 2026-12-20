@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../direct/keys.dart';
 import '../chat/reader.dart';
 import '../chat/temporary.dart';
 import '../editing/modal.dart';
@@ -325,6 +326,13 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   @override
   ServerSettings? build() => ref.read(initialServerProvider);
 
+  Future<void> _forgetDirect(ServerSettings? old) async {
+    if (old == null) return;
+    final store = ref.read(storeProvider);
+    final keys = DirectKeys(ApiClient(old.endpoint, ref.read(transportProvider)), store.prefs, store.secrets);
+    await keys.forget();
+  }
+
   Future<void> _disablePush(ServerSettings? old) {
     // apiProvider depends on this notifier. Use the previous settings
     // directly so cleanup never targets the new server.
@@ -343,6 +351,7 @@ class ServerNotifier extends Notifier<ServerSettings?> {
       // destroy the configured server's queue. The store has already
       // dropped its caches by then.
       await ref.read(queueProvider).clear();
+      await _forgetDirect(old);
       await _disablePush(old);
     }
     state = settings;
@@ -367,6 +376,11 @@ class ServerNotifier extends Notifier<ServerSettings?> {
       // Notifications of that server do not matter any more.
     }
     await _disablePush(old);
+    try {
+      await _forgetDirect(old);
+    } on Object {
+      // Continue signing out if storage is unavailable.
+    }
     await ref.read(storeProvider).forget();
     state = null;
   }

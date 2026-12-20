@@ -4,6 +4,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../direct/banner.dart';
+import '../../direct/controller.dart';
+import '../../direct/sync.dart';
 import '../../chat/chat_session.dart';
 import '../../chat/composer_controller.dart';
 import '../../chat/messages.dart';
@@ -169,6 +172,18 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void initState() {
     super.initState();
     session.draftModel = widget.draftModel;
+    if (!session.temporary) {
+      final direct = ref.read(directProvider);
+      session.archive = (chat, entries) async {
+        if (direct == null || !direct.keys.enabled) return;
+        try {
+          final db = await direct.sync.database;
+          await db.save(historyId(widget.botId, chat), {'entries': entries});
+        } on Object {
+          // The standard cache remains available.
+        }
+      };
+    }
     session.addListener(_rebuild);
     // The browser's questions, on a server that has them (level 6).
     // The server may say so only after the stream opened: then the
@@ -978,6 +993,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           if (asks) TempBanner(session: session, onEnd: () => unawaited(_endNow())),
           // The end of a temporary chat stands where the composer was.
           if (ended == null) LinkBanner(session),
+          if (!session.temporary && ended == null)
+            DirectBanner(
+              bot: bot,
+              chat: session.chatId,
+              composer: composer,
+              offer: (_offline || session.chatId == null) && _pending.isEmpty && session.outbox.isEmpty,
+            ),
           const QueueBanner(),
           Expanded(child: _transcript(bot, models)),
         ]),

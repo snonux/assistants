@@ -100,6 +100,7 @@ class IoTransport implements Transport {
   Future<HttpReply> _send(
       String method, Uri url, Map<String, String> headers, List<int>? body, Progress? onProgress) async {
     final request = await _client.openUrl(method, url);
+    if (url.path.contains('/api/devices/')) request.followRedirects = false;
     headers.forEach(request.headers.set);
     if (body != null) {
       request.contentLength = body.length;

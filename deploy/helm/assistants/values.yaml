@@ -232,3 +232,7 @@ livenessProbe:
 
 extraVolumes: []
 extraVolumeMounts: []
+
+# Source network of the ingress that terminates HTTPS and overwrites
+# X-Forwarded-Proto. Empty disables device key sharing behind a proxy.
+deviceProxyCIDR: ""

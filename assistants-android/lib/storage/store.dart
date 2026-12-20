@@ -117,6 +117,7 @@ class SettingsStore implements HistoryCache {
       !_invalidBots.contains(bot) && (chat == null || !_invalidChats.contains('$bot/$chat'));
 
   /// The preferences themselves: the offline queue keeps its list there.
+  SecretStore get secrets => _secrets;
   SharedPreferences get prefs => _prefs;
 
   /// "Unlock with fingerprint": ask for the phone's biometrics or
