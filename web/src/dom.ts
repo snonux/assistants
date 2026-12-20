@@ -132,7 +132,7 @@ export interface MenuItem {
 // menuButton is a button that opens a small list of actions under it.
 // The list is made when it opens (items()), so it says what is possible
 // right then; it closes with a choice, a click elsewhere or Esc.
-export function menuButton(label: string, cls: string, items: () => MenuItem[]): HTMLElement {
+export function menuButton(label: string, cls: string, items: () => MenuItem[], refresh?: () => Promise<boolean>): HTMLElement {
 	const wrap = h("span", { class: "menu-wrap" });
 	let menu: HTMLElement | null = null;
 	const close = () => {
@@ -149,8 +149,10 @@ export function menuButton(label: string, cls: string, items: () => MenuItem[]):
 		close();
 		button.focus();
 	};
-	const open = () => {
-		menu = h("div", { class: "menu", role: "menu" });
+	const draw = (target: HTMLElement) => {
+		const focused = document.activeElement?.getAttribute("class");
+		const hadFocus = target.contains(document.activeElement);
+		clear(target);
 		for (const item of items()) {
 			const entry = h("button", { type: "button", role: "menuitem", class: item.cls, onclick: () => { close(); item.run(); } }, item.label);
 			if (item.off) {
@@ -158,13 +160,23 @@ export function menuButton(label: string, cls: string, items: () => MenuItem[]):
 				entry.title = item.off;
 				entry.setAttribute("aria-disabled", "true");
 			}
-			menu.appendChild(entry);
+			target.appendChild(entry);
+			if (hadFocus && item.cls === focused) entry.focus();
 		}
+		if (hadFocus && !target.contains(document.activeElement)) target.querySelector("button")?.focus();
+	};
+	const open = () => {
+		const opened = h("div", { class: "menu", role: "menu" });
+		menu = opened;
+		draw(opened);
 		wrap.appendChild(menu);
 		button.setAttribute("aria-expanded", "true");
 		document.addEventListener("pointerdown", outside, true);
 		document.addEventListener("keydown", esc, true);
 		menu.querySelector("button")?.focus();
+		void refresh?.().then((changed) => {
+			if (changed && menu === opened) draw(opened);
+		});
 	};
 	const button = iconButton("more", label, () => (menu ? close() : open()), cls);
 	button.setAttribute("aria-haspopup", "menu");

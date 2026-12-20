@@ -142,6 +142,8 @@ export const TEMP_LIST_EMPTY = "No temporary chats are open.";
 export const TEMP_LIST_OPEN = "Open";
 export const TEMP_LIST_END = "End";
 export const TEMP_LIST_END_ALL = "End all";
+export const TEMP_LIST_END_ALL_TITLE = "End all temporary chats?";
+export const TEMP_LIST_END_ALL_TEXT = "The server removes all open temporary conversations and their files immediately. There is no undo.";
 export const TEMP_LIST_CLOSE = "Close";
 
 // botLabel is how a bot is named in one line, everywhere: the name,
