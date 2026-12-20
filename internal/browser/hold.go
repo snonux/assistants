@@ -95,8 +95,8 @@ type heldReq struct {
 	u                      *url.URL
 	body                   string
 	matched                []filledValue
-	// forceAsk: this request carries something the page transformed,
-	// so the login's one-request grant must not release it unseen.
+	// Force explicit confirmation for unreadable data or a transformed
+	// value. Unfamiliar field names could themselves carry that data.
 	forceAsk bool
 	timer    *time.Timer
 	done     bool // guarded by tab.mu
@@ -250,8 +250,9 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 	for _, v := range r.matched {
 		sent[v.value] = true
 	}
-	if blind && transformedRequest(r, filled) {
+	if blind && (transformedRequest(r, filled) || r.sensitiveFieldNames(filled)) {
 		r.forceAsk = true
+		return true
 	}
 	if blind {
 		switch {
@@ -315,6 +316,43 @@ func blindRequest(r *heldReq, filled []filledValue) bool {
 	return transformed(r.u.Path, filled)
 }
 
+// sensitiveFieldNames checks decoded names, including JSON object keys
+// at any depth. A field name can carry data as readily as its value.
+func (r *heldReq) sensitiveFieldNames(filled []filledValue) bool {
+	sensitive := func(name string) bool {
+		for _, v := range filled {
+			if v.masked && len(v.value) >= 3 && strings.Contains(name, v.value) {
+				return true
+			}
+		}
+		return transformed(name, filled)
+	}
+	query, err := url.ParseQuery(r.u.RawQuery)
+	if err != nil || containsFieldName(query, sensitive) {
+		return true
+	}
+	if r.body == "" {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(r.ctype, "application/x-www-form-urlencoded"):
+		form, err := url.ParseQuery(r.body)
+		return err != nil || containsFieldName(form, sensitive)
+	case strings.Contains(r.ctype, "json"):
+		return unknownJSONText([]byte(r.body), nil, sensitive)
+	}
+	return false
+}
+
+func containsFieldName(values url.Values, matches func(string) bool) bool {
+	for name := range values {
+		if matches(name) {
+			return true
+		}
+	}
+	return false
+}
+
 // unknownBody reports whether a body carries something other than the
 // values the person agreed to send. A form is read value by value (so
 // repeated names count), JSON by its values, and any other type is
@@ -331,7 +369,7 @@ func unknownBody(r *heldReq, sent map[string]bool) bool {
 		}
 		return unknownValues(values, sent)
 	case strings.Contains(r.ctype, "json"):
-		return unknownJSONText([]byte(r.body), sent)
+		return unknownJSONText([]byte(r.body), sent, nil)
 	case strings.HasPrefix(r.ctype, "multipart/"):
 		// The body is not read whole; only the names of the fields are.
 		return true
@@ -350,53 +388,48 @@ func unknownValues(values url.Values, sent map[string]bool) bool {
 	return false
 }
 
-// unknownJSONText reads a JSON body token by token, so a repeated key
-// cannot hide its first value from the check. Object keys are names,
-// not values; every value is looked at.
-func unknownJSONText(body []byte, sent map[string]bool) bool {
+// unknownJSONText scans every JSON object key and value, including
+// repeated keys. The caller can check names, known values, or both.
+func unknownJSONText(body []byte, sent map[string]bool, sensitive func(string) bool) bool {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
-	return unknownJSONValue(dec, sent)
+	return unknownJSONValue(dec, sent, sensitive)
 }
 
-func unknownJSONValue(dec *json.Decoder, sent map[string]bool) bool {
+func unknownJSONValue(dec *json.Decoder, sent map[string]bool, sensitive func(string) bool) bool {
 	tok, err := dec.Token()
 	if err != nil {
 		return true
 	}
 	switch x := tok.(type) {
 	case json.Delim:
-		switch x {
-		case '{':
-			for dec.More() {
-				if _, err := dec.Token(); err != nil {
-					return true // the key
-				}
-				if unknownJSONValue(dec, sent) {
-					return true
-				}
-			}
-			_, err := dec.Token()
-			return err != nil
-		case '[':
-			for dec.More() {
-				if unknownJSONValue(dec, sent) {
-					return true
-				}
-			}
-			_, err := dec.Token()
-			return err != nil
-		}
-	case string:
-		return !sent[x]
-	case json.Number:
-		return !sent[x.String()]
-	case bool:
-		return !sent[fmt.Sprint(x)]
+		return unknownJSONContainer(dec, x, sent, sensitive)
+	case string, json.Number, bool:
+		return sent != nil && !sent[fmt.Sprint(x)]
 	case nil:
 		return false
 	}
 	return true
+}
+
+func unknownJSONContainer(dec *json.Decoder, delim json.Delim, sent map[string]bool, sensitive func(string) bool) bool {
+	if delim != '{' && delim != '[' {
+		return true
+	}
+	for dec.More() {
+		if delim == '{' {
+			key, err := dec.Token()
+			name, ok := key.(string)
+			if err != nil || !ok || (sensitive != nil && sensitive(name)) {
+				return true
+			}
+		}
+		if unknownJSONValue(dec, sent, sensitive) {
+			return true
+		}
+	}
+	_, err := dec.Token()
+	return err != nil
 }
 
 // unknownQuery reports a query parameter that is neither an agreed
@@ -747,7 +780,9 @@ func summarize(r *heldReq) Summary {
 			s.Fields = append(s.Fields, SummaryField{Label: v.label, Value: shown})
 		}
 	}
-	s.OtherFields = otherFields(r, sent)
+	if !r.forceAsk {
+		s.OtherFields = otherFields(r, sent)
+	}
 	return s
 }
 

@@ -516,8 +516,11 @@ or an XHR/fetch request is held even when its text contains none of
 those values. A document address is held when its query is new or its
 path carries a common encoding or hash of a filled value. The summary
 says when nothing was recognised, so the person decides from the
-request itself. A cipher of the page's own is caught in a body; in a
-path or query only common encodings and hashes are.
+request itself. The check looks at decoded field names in queries,
+forms and JSON. When an explicit confirmation is required for
+transformed or unreadable data, the summary omits unfamiliar field
+names. A cipher of the page's own is caught in a body; in a path or
+query only common encodings and hashes are.
 
 **Channels that are refused:** the page guard (a script installed
 before the page's own) refuses WebSocket, WebRTC data channels,
