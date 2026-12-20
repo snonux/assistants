@@ -401,6 +401,56 @@ func TestTemporaryUploads(t *testing.T) {
 	}
 }
 
+func TestTemporaryWorkspaceFilesFollowTheChat(t *testing.T) {
+	e := newEnv(t)
+	off := ""
+	scratch := e.withTemp(&off)
+	b := e.bot("Ada")
+	base := "/api/bots/" + b.ID + "/chats"
+	var chat sessions.Info
+	if code := e.do("POST", base, map[string]any{"temporary": true}, &chat); code != 201 {
+		t.Fatalf("creating temporary chat: %d", code)
+	}
+	dir := filepath.Join(scratch, chat.ID, "workspace")
+	write := func() {
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "note.txt"), []byte("only in scratch"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	file := "/api/files?path=temporary/" + chat.ID + "/note.txt"
+	resp, body := e.get(file, true)
+	if resp.StatusCode != 200 || body != "only in scratch" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("workspace download: %d %q %q", resp.StatusCode, body, resp.Header.Get("Cache-Control"))
+	}
+	if resp, _ := e.get(file, false); resp.StatusCode != 401 {
+		t.Errorf("anonymous workspace request: %d", resp.StatusCode)
+	}
+	if err := os.WriteFile(filepath.Join(dir, "picture.png"), []byte("\x89PNG\r\n\x1a\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	picture := "/api/files?path=temporary/" + chat.ID + "/picture.png&inline=image"
+	if resp, _ := e.get(picture, true); resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "image/png" || resp.Header.Get("Cache-Control") != "no-store" {
+		t.Errorf("inline workspace picture: %d %v", resp.StatusCode, resp.Header)
+	}
+	if code := e.do("DELETE", base+"/"+chat.ID, nil, nil); code != 200 {
+		t.Fatalf("deleting temporary chat: %d", code)
+	}
+	if _, err := os.Stat(dir); !os.IsNotExist(err) {
+		t.Fatalf("workspace after delete: %v", err)
+	}
+	write() // A leftover file must not make an ended chat's workspace readable.
+	if resp, _ := e.get(file, true); resp.StatusCode != 404 {
+		t.Errorf("ended workspace request: %d", resp.StatusCode)
+	}
+	if resp, _ := e.get(picture, true); resp.StatusCode != 404 {
+		t.Errorf("ended workspace picture: %d", resp.StatusCode)
+	}
+}
+
 // The server says when it makes none and why, and how many it keeps.
 func TestTemporaryOffAndLimit(t *testing.T) {
 	e := newEnv(t)

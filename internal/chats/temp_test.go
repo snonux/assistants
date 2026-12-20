@@ -83,6 +83,19 @@ func (e *tempEnv) sessionFile(t *testing.T, chatID string) {
 	}
 }
 
+func (e *tempEnv) artifact(t *testing.T, chatID string) string {
+	t.Helper()
+	dir := filepath.Join(e.scratch, chatID, "workspace")
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	file := filepath.Join(dir, "note.txt")
+	if err := os.WriteFile(file, []byte("only in scratch"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
 // talk sends one prompt and waits for the run to settle.
 func talk(t *testing.T, c *Chat, text string) {
 	t.Helper()
@@ -201,6 +214,7 @@ func TestTemporaryChatExpires(t *testing.T) {
 	e.m.Temp.TTL = 40 * time.Millisecond
 	quiet, _ := e.m.CreateTemp(e.bot.ID)
 	talk(t, quiet, "hi")
+	artifact := e.artifact(t, quiet.ID)
 	busy, _ := e.m.CreateTemp(e.bot.ID)
 	if _, err := busy.Prompt(context.Background(), "hold", nil, false); err != nil {
 		t.Fatal(err)
@@ -218,6 +232,9 @@ func TestTemporaryChatExpires(t *testing.T) {
 	}
 	if !e.wasRemoved(quiet.ID) || e.wasRemoved(busy.ID) {
 		t.Errorf("removed: %v", e.removed)
+	}
+	if _, err := os.Stat(artifact); !os.IsNotExist(err) {
+		t.Errorf("workspace artifact after expiry: %v", err)
 	}
 	select {
 	case <-e.sp.procs[0].exited:
@@ -275,8 +292,19 @@ func TestTemporaryChatIsClosed(t *testing.T) {
 // an empty chat that looks like the old one.
 func TestTemporaryChatWithoutItsFileEnds(t *testing.T) {
 	e := setupTemp(t)
+	remove := e.m.Temp.Remove
+	removed := make(chan struct{}, 1)
+	e.m.Temp.Remove = func(id string) error {
+		err := remove(id)
+		select {
+		case removed <- struct{}{}:
+		default:
+		}
+		return err
+	}
 	c, _ := e.m.CreateTemp(e.bot.ID)
 	talk(t, c, "hi") // the fake pi answers and writes no file
+	artifact := e.artifact(t, c.ID)
 	e.m.IdleAfter = 0
 	time.Sleep(5 * time.Millisecond)
 	e.m.Sweep()
@@ -288,6 +316,14 @@ func TestTemporaryChatWithoutItsFileEnds(t *testing.T) {
 	}
 	if sub.Reason != "lost" || !strings.Contains(sub.Message, "scratch space was lost") {
 		t.Errorf("closed with %q %q", sub.Reason, sub.Message)
+	}
+	select {
+	case <-removed:
+	case <-time.After(time.Second):
+		t.Fatal("the lost chat's workspace was not removed")
+	}
+	if _, err := os.Stat(artifact); !os.IsNotExist(err) {
+		t.Errorf("workspace artifact after loss: %v", err)
 	}
 	if len(e.sp.spawns) != 1 {
 		t.Errorf("%d processes were started", len(e.sp.spawns))

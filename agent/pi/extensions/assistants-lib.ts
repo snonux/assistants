@@ -8,7 +8,8 @@
 // small local model. So input is forgiven where its meaning is clear,
 // every result ends by saying what to do next, and every error says how
 // to fix it.
-import { basename, isAbsolute, relative, resolve } from "node:path";
+import { lstatSync, realpathSync } from "node:fs";
+import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
 // slug makes a short file-name part from free text: lower-case ASCII
 // words joined by dashes. Text without any usable letter gives the
@@ -135,6 +136,36 @@ You can still read your memory and use it to answer.`;
 // What a refused write to the memory answers: what happened, and the
 // sentence to pass on to the user.
 export const TEMPORARY_REFUSAL = "Nothing was saved. This is a temporary chat: your memory cannot be written here. Do not try another way. Tell the user that you cannot remember things in a temporary chat, and that they can tell you again in a normal chat.";
+
+// temporaryFile names an artifact for the authenticated file route. The
+// workspace name itself is internal to the runner.
+export function temporaryFile(chat: string, cwd: string, given: unknown): HomeFile | null {
+	const file = homeFile(cwd, cwd, given);
+	return file && chat ? { ...file, path: `temporary/${chat}/${file.path}` } : null;
+}
+
+// temporaryWriteAllowed also checks existing links and parent directories:
+// ordinary file tools must keep their writes in this chat's workspace.
+export function temporaryWriteAllowed(cwd: string, given: unknown): boolean {
+	if (typeof given !== "string" || !given.trim()) return false;
+	const name = given.trim().replace(/^@/, "").replace(/^~(?=\/|$)/, cwd);
+	let current = resolve(cwd, name);
+	const inside = (root: string, file: string) => {
+		const rel = relative(root, file);
+		return !isAbsolute(rel) && rel !== ".." && !rel.startsWith("../");
+	};
+	if (!inside(cwd, current)) return false;
+	while (true) {
+		try {
+			return inside(realpathSync(cwd), realpathSync(current));
+		} catch (err) {
+			const parent = dirname(current);
+			if ((err as NodeJS.ErrnoException).code !== "ENOENT" || parent === current || current === cwd ||
+				lstatSync(current, { throwIfNoEntry: false })) return false;
+			current = parent;
+		}
+	}
+}
 
 // isMemoryPath reports whether a path a tool was given is a bot's
 // memory: MEMORY.md or anything under memory/, of this bot (the working

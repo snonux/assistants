@@ -20,13 +20,16 @@ const _capacity = 64;
 /// Keyed by (path, query): a record of strings, so equal keys share one
 /// provider. The query is written out ("v=3", "path=a.png&inline=image");
 /// empty sends none.
-final imageBytesProvider = FutureProvider.family<Uint8List, (String, String)>((ref, key) async {
+final imageBytesProvider = FutureProvider.autoDispose.family<Uint8List, (String, String)>((ref, key) async {
   final (path, query) = key;
+  final params = query.isEmpty ? null : Uri.splitQueryString(query);
+  if (path == ApiClient.filesPath && (params?['path']?.startsWith('temporary/') ?? false)) {
+    return Uint8List.fromList(await requireApi(ref).bytes(path, query: params));
+  }
   final cacheKey = '$path?$query';
   final hit = _cache[cacheKey];
   if (hit != null) return hit;
-  final bytes =
-      Uint8List.fromList(await requireApi(ref).bytes(path, query: query.isEmpty ? null : Uri.splitQueryString(query)));
+  final bytes = Uint8List.fromList(await requireApi(ref).bytes(path, query: params));
   if (_cache.length >= _capacity) _cache.remove(_cache.keys.first);
   _cache[cacheKey] = bytes;
   return bytes;

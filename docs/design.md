@@ -377,8 +377,10 @@ killed pi then work unchanged, through a second `os.Root` and a
   Where the scratch is, is the runner's setting. The server cannot aim
   either at a path, and only write, convert and remove are offered
   there.
-- **Its files go with it.** Uploads bound to the chat
-  (`POST /api/uploads?chat=`) are written to its directory, and the
+- **Its files go with it.** The working directory and home of a
+  temporary pi are in the chat's workspace. Ordinary file tools,
+  generated pictures and research notes use it. Uploads bound to the chat
+  (`POST /api/uploads?chat=`) go beside the workspace, and the
   whole directory is removed when the chat ends: on delete, or when
   nothing was said for the time to live (`ASSISTANTS_TEMP_TTL_MINUTES`,
   default 60; looking at a chat is not saying something). It is
@@ -418,8 +420,6 @@ What it does not promise, and the clients' line does not claim:
   and no other bot can enter it. Another chat of the same bot can read
   it while it lives, as it can read that bot's sessions. (Without bot
   users, `ASSISTANTS_BOT_USERS=off`, every bot can.)
-- Files the bot writes on request, pictures it makes, the notes of a
-  deep research run are files in its home and stay.
 - Memory-only means tmpfs: on a node with swap, pages can reach the
   swap device. The agent container's own `/tmp` (tool output that pi
   spills to a file, in the bot's private `TMPDIR` there) is a

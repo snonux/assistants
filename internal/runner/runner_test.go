@@ -148,7 +148,10 @@ func start(t *testing.T) (*Client, *Server) {
 func startTemp(t *testing.T) (*Client, *Server) {
 	t.Helper()
 	s := newServer(t, true)
-	if err := os.MkdirAll(filepath.Join(s.Temp, "left-over", "session"), 0o755); err != nil {
+	if err := os.MkdirAll(filepath.Join(s.Temp, "left-over", "workspace"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(s.Temp, "left-over", "workspace", "artifact.txt"), []byte("temporary"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	c := serve(t, s)
@@ -362,22 +365,31 @@ func TestEnvSwitches(t *testing.T) {
 const tempChat = "22222222-2222-4222-8222-222222222222"
 
 // A temporary chat's pi keeps its session in the scratch, under the
-// chat's id, and is told that it is temporary; it still works in the
-// bot's directory. What a runner before this one left there is gone.
+// chat's id, and keeps its working directory and home with the chat.
+// What a runner before this one left there is gone.
 func TestTemporarySpawnUsesTheScratch(t *testing.T) {
 	c, s := startTemp(t)
 	if left, _ := os.ReadDir(s.Temp); len(left) != 0 {
 		t.Fatalf("the scratch was not emptied at the start: %v", left)
 	}
+	setPi(t, s, strings.Replace(defaultPi, "#!/bin/sh\n", "#!/bin/sh\nprintf 'requested file' > report.txt\n", 1))
 	dir := filepath.Join(s.Temp, tempChat, "session")
+	work := filepath.Join(s.Temp, tempChat, "workspace")
 	line := first(t, c, &Spawn{Bot: bot, SessionID: tempChat, Model: "m", Temp: true})
-	for _, want := range []string{"--session-dir " + dir + " ", "--session-id " + tempChat, `"temporary":"1"`, `"cwd":"` + s.Home + "/bots/" + bot} {
+	for _, want := range []string{"--session-dir " + dir + " ", "--session-id " + tempChat, `"temporary":"1"`,
+		`"cwd":"` + work + `"`, `"home":"` + work + `"`, `"tmp":"` + filepath.Join(s.Temp, tempChat, "tmp") + `"`} {
 		if !strings.Contains(line, want) {
 			t.Errorf("no %q in: %s", want, line)
 		}
 	}
 	if _, err := s.root.Stat("bots/" + bot + "/sessions"); err == nil {
 		t.Error("a temporary chat made the bot's sessions directory")
+	}
+	if data, err := os.ReadFile(filepath.Join(work, "report.txt")); err != nil || string(data) != "requested file" {
+		t.Fatalf("relative output in workspace: %q, %v", data, err)
+	}
+	if _, err := s.root.Stat("bots/" + bot + "/report.txt"); !os.IsNotExist(err) {
+		t.Fatalf("relative output in persistent home: %v", err)
 	}
 	// A chat that has a file is continued from it, in the scratch.
 	again := first(t, c, &Spawn{Bot: bot, SessionID: tempChat, SessionFile: "2026_" + tempChat + ".jsonl", Model: "m", Temp: true})
@@ -387,6 +399,15 @@ func TestTemporarySpawnUsesTheScratch(t *testing.T) {
 	// An ordinary spawn is told nothing of the kind.
 	if plain := first(t, c, &Spawn{Bot: bot, SessionID: bot, Model: "m"}); !strings.Contains(plain, `"temporary":""`) || strings.Contains(plain, s.Temp) {
 		t.Errorf("an ordinary spawn: %s", plain)
+	}
+	if err := c.Temp(tempChat).Remove(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(work); !os.IsNotExist(err) {
+		t.Errorf("workspace after removal: %v", err)
+	}
+	if data, err := s.root.ReadFile("bots/" + bot + "/report.txt"); err != nil || string(data) != "requested file" {
+		t.Errorf("ordinary output after removal: %q, %v", data, err)
 	}
 	for _, bad := range []*Spawn{
 		{Bot: bot, SessionFile: "x.jsonl", Model: "m", Temp: true},  // no id: no directory to keep it in
