@@ -504,13 +504,15 @@ search word in every link). Requests that arrive while a confirmation
 waits are not added to it; they wait for the next one. While one waits,
 every verb returns it again.
 
-**Also held:** any request that could carry a value the page
-transformed before sending (hashed, encrypted, base64, split). While
-the tab has filled values, a request with a body, a `sendBeacon`
-(`Ping`) request, or a document/XHR/fetch address with a query is held
-even when its text contains none of those values. The summary then
-says that nothing was recognised, so the person decides from the
-request itself.
+**Also held:** a request that could carry a value the page transformed
+before sending (hashed, encrypted, base64, split). While the tab has
+filled values, a request with a body, a `sendBeacon` (`Ping`) request,
+or an XHR/fetch request is held even when its text contains none of
+those values. A document address is held when its query is new or its
+path carries a common encoding or hash of a filled value. The summary
+says when nothing was recognised, so the person decides from the
+request itself. A cipher of the page's own is caught in a body; in a
+path or query only common encodings and hashes are.
 
 **Channels that are refused:** the page guard (a script installed
 before the page's own) refuses WebSocket, WebRTC data channels,
@@ -527,8 +529,9 @@ it.
 
 - WebSocket messages, WebRTC data channels, worker requests and
   `sendBeacon` on an allow-listed host; a normal pod allows none.
-- A transformed value in a request header, a cookie or a static
-  sub-resource's address.
+- A value in a request header, a cookie or a static sub-resource's
+  address; a value encrypted by the page itself in a document's path
+  or query.
 - Values shorter than three characters, except passwords and secrets:
   covered by the submit click only.
 

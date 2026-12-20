@@ -80,10 +80,12 @@ func (s *Service) decide(c *call, held *Confirmation, round int) string {
 	return s.Confirms.Ask(c.ctx, c.caller, ask, wait)
 }
 
-// takeGrant reports whether a held request is the sign-in the user
-// allowed a moment ago, and uses the allowance up: every request goes
-// to an origin with a grant and one of them carries a hidden value
-// (the password). Anything else on a signed-in site is asked about.
+// takeGrant reports whether the held requests are the sign-in the user
+// allowed a moment ago, and uses the allowance up. Every request must
+// be to an origin with a grant and carry a hidden value (the password)
+// itself. One request with nothing recognised must not ride along on
+// the sign-in's yes: a page that also posts a transformed copy of the
+// password is asked about, not let through.
 func (sess *session) takeGrant(raw json.RawMessage) bool {
 	var reqs []heldRequest
 	if json.Unmarshal(raw, &reqs) != nil || len(reqs) == 0 {
@@ -91,17 +93,17 @@ func (sess *session) takeGrant(raw json.RawMessage) bool {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
-	masked := false
 	for _, r := range reqs {
 		if sess.grants[r.Origin] <= 0 {
 			return false
 		}
+		masked := false
 		for _, f := range r.Fields {
 			masked = masked || f.Masked
 		}
-	}
-	if !masked {
-		return false
+		if !masked {
+			return false
+		}
 	}
 	for _, r := range reqs {
 		sess.grants[r.Origin]--

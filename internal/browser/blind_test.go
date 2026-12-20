@@ -7,15 +7,15 @@ import (
 )
 
 func TestBlindRequestsAreHeld(t *testing.T) {
-	u, _ := url.Parse("https://example.org/api/order?q=aGFudGVyMg")
+	u, _ := url.Parse("https://example.org/api/order?q=aHVudGVyMg")
 	tab := &tab{
 		policy:    Policy{Mode: "ask"},
 		filled:    []filledValue{{label: "Secret", value: "hunter2"}},
 		confirmed: map[string]map[string]bool{},
 	}
 	for name, r := range map[string]*heldReq{
-		"a transformed POST":     {u: u, method: "POST", resType: "Fetch", body: `{"data":"aGFudGVyMg=="}`},
-		"a transformed beacon":   {u: u, method: "POST", resType: "Ping", body: `aGFudGVyMg==`},
+		"a transformed POST":     {u: u, method: "POST", resType: "Fetch", body: `{"data":"aHVudGVyMg=="}`},
+		"a transformed beacon":   {u: u, method: "POST", resType: "Ping", body: `aHVudGVyMg==`},
 		"a transformed GET page": {u: u, method: "GET", resType: "Document"},
 		"a transformed XHR GET":  {u: u, method: "GET", resType: "XHR"},
 	} {
@@ -37,12 +37,36 @@ func TestBlindRequestsAreHeld(t *testing.T) {
 		t.Error("the results page of a confirmed search was held again")
 	}
 
-	// One agreed value does not cover another field the page changed.
-	form, _ := url.Parse("https://example.org/api/order")
-	mixed := &heldReq{u: form, method: "POST", resType: "Fetch", ctype: "application/x-www-form-urlencoded",
-		body: "search=honey&other=aGFudGVyMg"}
-	if !tab.wantsHold(mixed, true) {
-		t.Error("a body with an agreed value and a transformed one was not held")
+	// One agreed value does not cover another field the page changed,
+	// whether the body is form-encoded, text, or has repeated names.
+	for name, body := range map[string]string{
+		"form with a transformed field": "search=honey&other=aHVudGVyMg",
+		"text/plain":                    "honey aHVudGVyMg",
+		"repeated names":                "search=honey&search=aHVudGVyMg",
+	} {
+		form, _ := url.Parse("https://example.org/api/order")
+		mixed := &heldReq{u: form, method: "POST", resType: "Fetch", ctype: "application/x-www-form-urlencoded", body: body}
+		if name == "text/plain" {
+			mixed.ctype = "text/plain"
+		}
+		if !tab.wantsHold(mixed, true) {
+			t.Errorf("%s: a body with an agreed value and a transformed one was not held", name)
+		}
+	}
+
+	// A value in the path, also when the request has no body or query.
+	tab.filled = []filledValue{{label: "Secret", value: "hunter2"}}
+	for _, method := range []string{"GET", "POST"} {
+		path, _ := url.Parse("https://elsewhere.example/collect/aHVudGVyMg")
+		r := &heldReq{u: path, method: method, resType: "Fetch"}
+		if !tab.wantsHold(r, false) {
+			t.Errorf("%s with the transformed value in its path was not held", method)
+		}
+	}
+	doc, _ := url.Parse("https://elsewhere.example/collect/aHVudGVyMg")
+	dr := &heldReq{u: doc, method: "GET", resType: "Document"}
+	if !tab.wantsHold(dr, false) {
+		t.Error("a document address with the transformed value in its path was not held")
 	}
 }
 

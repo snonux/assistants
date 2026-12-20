@@ -46,40 +46,49 @@ const pageGuardJS = `(function(){
   function refused(what) {
     try { console.warn('assistants: ' + what + ' was refused by the submit policy'); } catch (e) {}
   }
+  function statics(G, Real) {
+    for (const k of Object.getOwnPropertyNames(Real)) {
+      if (!(k in G)) { try { G[k] = Real[k]; } catch (e) {} }
+    }
+    return G;
+  }
+  // A wrapped constructor gets a prototype whose constructor is the
+  // wrapper, not the native one: a page must not be able to take the
+  // native constructor back out of .prototype.constructor.
+  function ctor(Real, decide, fake, name) {
+    function G(a, b) {
+      if (decide(a)) { refused(name); return fake(); }
+      return b === undefined ? new Real(a) : new Real(a, b);
+    }
+    G.prototype = Object.create(Real.prototype || null);
+    G.prototype.constructor = G;
+    return statics(G, Real);
+  }
   const http = new Set(['http:', 'https:']);
-  const socket = new Set(['http:', 'https:', 'ws:', 'wss:']);
-  const WS = window.WebSocket;
-  if (WS) {
-    window.WebSocket = function(url, protocols) {
-      if (!ok(url, socket)) {
-        refused('WebSocket');
-        const fake = new EventTarget();
-        fake.readyState = 3;
-        fake.send = function() {};
-        fake.close = function() {};
-        setTimeout(function() { const ev = new Event('error'); if (fake.onerror) fake.onerror(ev); fake.dispatchEvent(ev); }, 0);
-        return fake;
-      }
-      return protocols === undefined ? new WS(url) : new WS(url, protocols);
-    };
-    window.WebSocket.prototype = WS.prototype;
-    for (const k of ['CONNECTING', 'OPEN', 'CLOSING', 'CLOSED']) window.WebSocket[k] = WS[k];
+  const sockets = new Set(['http:', 'https:', 'ws:', 'wss:']);
+  const blobs = new Set(['blob:']);
+  function fakeSocket() {
+    const fake = new EventTarget();
+    fake.readyState = 3;
+    fake.send = function() {};
+    fake.close = function() {};
+    setTimeout(function() { const ev = new Event('error'); if (fake.onerror) fake.onerror(ev); fake.dispatchEvent(ev); }, 0);
+    return fake;
+  }
+  if (window.WebSocket) {
+    window.WebSocket = ctor(window.WebSocket, u => !ok(u, sockets), fakeSocket, 'WebSocket');
+  }
+  function fakeWorker() {
+    const fake = new EventTarget();
+    fake.postMessage = function() {};
+    fake.terminate = function() {};
+    setTimeout(function() { const ev = new Event('error'); if (fake.onerror) fake.onerror(ev); fake.dispatchEvent(ev); }, 0);
+    return fake;
   }
   function guardWorker(name) {
     const Real = window[name];
     if (!Real) return;
-    window[name] = function(url, options) {
-      if (!ok(url, http) && !ok(url, new Set(['blob:']))) {
-        refused(name);
-        const fake = new EventTarget();
-        fake.postMessage = function() {};
-        fake.terminate = function() {};
-        setTimeout(function() { const ev = new Event('error'); if (fake.onerror) fake.onerror(ev); fake.dispatchEvent(ev); }, 0);
-        return fake;
-      }
-      return options === undefined ? new Real(url) : new Real(url, options);
-    };
-    window[name].prototype = Real.prototype;
+    window[name] = ctor(Real, u => !(ok(u, http) || ok(u, blobs)), fakeWorker, name);
   }
   guardWorker('Worker');
   guardWorker('SharedWorker');
@@ -98,13 +107,15 @@ const pageGuardJS = `(function(){
     };
   }
   for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection']) {
-    if (window[name]) {
-      window[name] = function() { refused(name); throw new DOMException('WebRTC is not available in this browser', 'SecurityError'); };
-    }
+    const Real = window[name];
+    if (!Real) continue;
+    const Denied = function() { refused(name); throw new DOMException('WebRTC is not available in this browser', 'SecurityError'); };
+    Denied.prototype = Object.create(Real.prototype || null);
+    Denied.prototype.constructor = Denied;
+    try { Object.defineProperty(window, name, {value: statics(Denied, Real), writable: true, configurable: true}); } catch (e) { window[name] = Denied; }
   }
   if (navigator.sendBeacon) {
-    const send = navigator.sendBeacon.bind(navigator);
-    navigator.sendBeacon = function(url, data) {
+    const send = function(url, data) {
       if (!ok(url, http)) { refused('sendBeacon'); return false; }
       try {
         // fetch is paused by the submit hold, where the request and
@@ -113,5 +124,7 @@ const pageGuardJS = `(function(){
         return true;
       } catch (e) { return false; }
     };
+    try { Object.defineProperty(Navigator.prototype, 'sendBeacon', {value: send, writable: true, configurable: true}); } catch (e) {}
+    try { Object.defineProperty(navigator, 'sendBeacon', {value: send, writable: true, configurable: true}); } catch (e) {}
   }
 })();`

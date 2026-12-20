@@ -1,6 +1,11 @@
 package browser
 
 import (
+	"crypto/md5"
+	"crypto/sha1"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/url"
@@ -36,10 +41,13 @@ import (
 //     allow list, and WebRTC always. A normal pod has an empty allow
 //     list. On an allow-listed host those channels are allowed as the
 //     development exception they are, and their messages are not held.
-//   - A value the page transformed before sending (hash, encryption,
-//     base64, split) is held when it goes in a request body, a beacon,
-//     or a query of a document/XHR/fetch, but not in a header, a
-//     cookie or a static sub-resource's address.
+//   - A value the page transformed before sending (hash, base64,
+//     split) is held when it goes in a request body, a beacon, a
+//     document/XHR/fetch address or query. A value encrypted with a
+//     cipher of the page's own is held in a body, but in a path or a
+//     query only when it is still a common encoding or hash of what
+//     was typed. Headers, cookies and static sub-resource addresses
+//     are not searched.
 //   - Values shorter than three characters are not looked for (a "1"
 //     is in every address); they are covered by the submit click only.
 //
@@ -227,23 +235,21 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 	// held even when nothing was recognised, and the person is shown
 	// the request. The search's own results page is the exception: its
 	// address carries the word the person already agreed to send.
-	blind := len(filled) > 0 && ((sendsBody(r.method) && (hasBody || r.body != "")) ||
-		r.resType == "Ping" ||
-		((r.resType == "Document" || r.resType == "XHR" || r.resType == "Fetch") && r.u.RawQuery != ""))
+	blind := len(filled) > 0 && blindRequest(r, filled)
+	sent := map[string]bool{}
+	for _, v := range r.matched {
+		sent[v.value] = true
+	}
 	if blind {
-		if len(r.matched) == 0 {
+		switch {
+		case len(r.matched) == 0:
 			return true
-		}
-		// A body may carry one value that was recognised and another
-		// that was transformed. The names of what else it carries are
-		// the clue; a GET's extra query parameters are not (a results
-		// page's links carry them after the person said yes).
-		if sendsBody(r.method) {
-			sent := map[string]bool{}
-			for _, v := range r.matched {
-				sent[v.value] = true
+		case sendsBody(r.method):
+			if unknownBody(r, sent) {
+				return true
 			}
-			if len(otherFields(r, sent)) > 0 {
+		case r.u.RawQuery != "":
+			if unknownQuery(r.u.Query(), sent, filled) {
 				return true
 			}
 		}
@@ -260,6 +266,162 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 	}
 	return fresh || armed
 }
+
+// blindRequest reports whether a request could carry a value the page
+// transformed before sending: a body, a beacon, an XHR/fetch (whose
+// address may hold the data), or a document whose query or path does.
+func blindRequest(r *heldReq, filled []filledValue) bool {
+	if sendsBody(r.method) || r.resType == "Ping" || r.resType == "XHR" || r.resType == "Fetch" {
+		return true
+	}
+	if r.resType != "Document" {
+		return false
+	}
+	if r.u.RawQuery != "" {
+		return true
+	}
+	return transformed(r.u.Path, filled)
+}
+
+// unknownBody reports whether a body carries something other than the
+// values the person agreed to send. A form is read value by value (so
+// repeated names count), JSON by its values, and any other type is
+// unknown unless it is exactly an agreed value.
+func unknownBody(r *heldReq, sent map[string]bool) bool {
+	if r.body == "" {
+		return false
+	}
+	switch {
+	case strings.HasPrefix(r.ctype, "application/x-www-form-urlencoded"):
+		values, err := url.ParseQuery(r.body)
+		if err != nil {
+			return true
+		}
+		return unknownValues(values, sent)
+	case strings.Contains(r.ctype, "json"):
+		var v any
+		if json.Unmarshal([]byte(r.body), &v) != nil {
+			return true
+		}
+		return unknownJSON(v, sent)
+	case strings.HasPrefix(r.ctype, "multipart/"):
+		// The body is not read whole; only the names of the fields are.
+		return true
+	}
+	return !sent[r.body]
+}
+
+func unknownValues(values url.Values, sent map[string]bool) bool {
+	for _, list := range values {
+		for _, v := range list {
+			if !sent[v] {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func unknownJSON(v any, sent map[string]bool) bool {
+	switch x := v.(type) {
+	case string:
+		return !sent[x]
+	case float64:
+		return !sent[fmt.Sprint(x)]
+	case bool:
+		return !sent[fmt.Sprint(x)]
+	case []any:
+		for _, one := range x {
+			if unknownJSON(one, sent) {
+				return true
+			}
+		}
+	case map[string]any:
+		for _, one := range x {
+			if unknownJSON(one, sent) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// unknownQuery reports a query parameter that is neither an agreed
+// value, a short page/sort value, nor a common encoding or hash of a
+// filled value. The last is what catches a value transformed before it
+// went into the address.
+func unknownQuery(values url.Values, sent map[string]bool, filled []filledValue) bool {
+	for _, list := range values {
+		for _, v := range list {
+			if sent[v] {
+				continue
+			}
+			if transformed(v, filled) {
+				return true
+			}
+			if len(v) > 3 || !isAlphaNum(v) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func isAlphaNum(s string) bool {
+	for _, r := range s {
+		if !(r >= 'a' && r <= 'z' || r >= 'A' && r <= 'Z' || r >= '0' && r <= '9') {
+			return false
+		}
+	}
+	return s != ""
+}
+
+// transformed reports whether text contains a common encoding or hash
+// of a value the browser typed. It does not know a page's own cipher:
+// that is why an unknown body is held whole, not searched.
+func transformed(text string, filled []filledValue) bool {
+	for _, v := range filled {
+		for _, form := range transformations(v.value) {
+			if form == "" {
+				continue
+			}
+			if len(form) < 8 {
+				if text == form {
+					return true
+				}
+				continue
+			}
+			if strings.Contains(text, form) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func transformations(v string) []string {
+	b := []byte(v)
+	out := []string{
+		base64.StdEncoding.EncodeToString(b), base64.RawStdEncoding.EncodeToString(b),
+		base64.URLEncoding.EncodeToString(b), base64.RawURLEncoding.EncodeToString(b),
+		hex.EncodeToString(b), strings.ToUpper(hex.EncodeToString(b)),
+		url.QueryEscape(v), url.PathEscape(v),
+	}
+	for _, sum := range [][]byte{md5sum(b), sha1sum(b), sha256sum(b)} {
+		out = append(out, hex.EncodeToString(sum), base64.StdEncoding.EncodeToString(sum))
+	}
+	// A value split over two fields or requests.
+	if len(v) >= 6 {
+		for _, part := range []string{v[:len(v)/2], v[len(v)/2:]} {
+			out = append(out, base64.StdEncoding.EncodeToString([]byte(part)), hex.EncodeToString([]byte(part)))
+		}
+	}
+	return out
+}
+
+func md5sum(b []byte) []byte    { s := md5.Sum(b); return s[:] }
+func sha1sum(b []byte) []byte   { s := sha1.Sum(b); return s[:] }
+func sha256sum(b []byte) []byte { s := sha256.Sum256(b); return s[:] }
 
 func originOf(u *url.URL) string {
 	return strings.ToLower(u.Scheme + "://" + u.Host)
@@ -395,6 +557,17 @@ func (t *tab) arm() {
 	t.mu.Unlock()
 }
 
+// hasMasked reports whether a held request carries a password or
+// another value the daemon hides in a summary.
+func hasMasked(r *heldReq) bool {
+	for _, v := range r.matched {
+		if v.masked {
+			return true
+		}
+	}
+	return false
+}
+
 // takeHold returns the confirmation that is waiting, making one from
 // the held requests if none is. Requests that arrive later are not
 // added to a summary a person may already be reading: they wait for
@@ -415,7 +588,25 @@ func (t *tab) takeHold() *hold {
 	if len(t.queue) == 0 {
 		return nil
 	}
-	h := &hold{token: randomHex(16), reqs: append([]*heldReq(nil), t.queue...)}
+	reqs := append([]*heldReq(nil), t.queue...)
+	// A sign-in and a request the page made alongside it are not one
+	// question. The hidden password belongs to the login; anything
+	// else (a transformed copy of it, for one) is asked about on its
+	// own, and the login's one-request grant cannot cover it.
+	if len(reqs) > 1 {
+		var masked, rest []*heldReq
+		for _, r := range reqs {
+			if hasMasked(r) {
+				masked = append(masked, r)
+			} else {
+				rest = append(rest, r)
+			}
+		}
+		if len(masked) > 0 && len(rest) > 0 {
+			reqs, t.queue = masked, rest
+		}
+	}
+	h := &hold{token: randomHex(16), reqs: append([]*heldReq(nil), reqs...)}
 	h.conf = &Confirmation{Token: h.token, ExpiresIn: int(t.m.cfg.HoldTimeout.Seconds())}
 	for _, r := range h.reqs {
 		h.conf.Requests = append(h.conf.Requests, summarize(r))

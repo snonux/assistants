@@ -88,6 +88,19 @@ func TestGrantIsNarrow(t *testing.T) {
 	if sess.takeGrant(two) {
 		t.Error("a grant covered a second site")
 	}
+	// The sign-in request and one more that carries nothing recognised
+	// must not both ride on the one yes.
+	one := reqs(site, true)
+	var list []heldRequest
+	_ = json.Unmarshal(one, &list)
+	list = append(list, heldRequest{Origin: site})
+	mixed, _ := json.Marshal(list)
+	if sess.takeGrant(mixed) {
+		t.Error("a grant covered an extra request without the hidden value")
+	}
+	if sess.grants[site] != 1 {
+		t.Errorf("the refused mixture spent the grant: %d", sess.grants[site])
+	}
 	if !sess.takeGrant(reqs(site, true)) || sess.takeGrant(reqs(site, true)) {
 		t.Error("the grant is not used exactly once")
 	}
