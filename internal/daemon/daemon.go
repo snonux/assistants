@@ -84,7 +84,12 @@ func Run() error {
 	if err := newBrowser(srv, manager, proxy, rc, config, home); err != nil {
 		return err
 	}
-	// After the browser: its routes are served behind these checks.
+	stopMCP, err := newMCP(srv.Bots, manager, proxy)
+	if err != nil {
+		return err
+	}
+	defer stopMCP()
+	// Put the ticket and UID checks in front of the tool routes.
 	newTools(srv, manager, proxy, proxyListen)
 	if srv.Schedules, err = newScheduler(config, srv, proxy); err != nil {
 		return err
