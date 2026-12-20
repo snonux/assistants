@@ -25,6 +25,8 @@ assistants schedules                  # the scheduled tasks of all bots (schedul
 assistants schedules add Ada --title "Morning news" --rule "daily 07:30" What happened overnight?
 assistants schedules add Ada --rule "every 6 hours" --model ollama-cloud/kimi-k3:cloud Check the feeds   # its own model
 assistants schedules add Ada --rule "daily 07:30" --thinking off Morning news   # off is a level, not the bot's
+assistants schedules edit Ada "Morning news" --deepresearch --thinking high
+assistants schedules edit Ada "Morning news" --deepresearch=false   # keep the question and thinking level
 assistants schedules edit Ada "Morning news" --model ""   # back to the bot's model; also --title, --rule, --keep, --prompt, --thinking
 assistants schedules runs Ada "Morning news"   # its past runs: when, result, model, duration, chat (--json)
 assistants schedules run Ada "Morning news"   # run it now and wait; also on, off, rm (by id or title)
@@ -132,7 +134,7 @@ past runs (Enter there opens a run's chat). The editor is a
 form like the bot's: title, prompt (a line, or Ctrl-E for `$EDITOR` and
 several lines), when, the model ("Bot's default (currently …)" first:
 whatever the bot has when the task runs), the thinking level (the same
-default, and Off as a level of its own), and how many result chats to
+default, and Off as a level of its own), Deep research (requires web access), and how many result chats to
 keep. When is typed
 in words, `daily 07:30`, `weekdays mon,wed 07:30` (without days: Monday
 to Friday), `every 6 hours`, `once 2026-12-24 18:00`; what cannot be

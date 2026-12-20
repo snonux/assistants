@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { shared, latest, chatThinking } = await import("../dist/util.js");
+const { shared, latest, chatThinking, fileRoutes } = await import("../dist/util.js");
 const memory = await import("../dist/memory.js");
 
 test("two quick calls share one action", async () => {
@@ -105,4 +105,13 @@ test("a chat's thinking level is its own, else the bot's, else off", () => {
 	assert.equal(chatThinking({ thinking: "high" }, { thinking: "low" }), "high");
 	assert.equal(chatThinking({}, { thinking: "low" }), "low");
 	assert.equal(chatThinking({}, {}), "off");
+});
+
+test("files return to the exact chat or to the bot editor when opened there", () => {
+	const files = fileRoutes("bot", "chat-1");
+	assert.equal(files.open("research/news #1.md"), "#/b/bot/c/chat-1/files/research%2Fnews%20%231.md");
+	assert.equal(files.list, "#/b/bot/c/chat-1/files");
+	assert.equal(files.back, "#/b/bot/c/chat-1");
+	assert.equal(fileRoutes("bot").back, "#/b/bot/edit");
+	assert.equal(fileRoutes("bot").list, "#/b/bot/files");
 });

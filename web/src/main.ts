@@ -25,7 +25,7 @@ import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, sy
 import { isTextBox, shortcutOf, toggleShortcuts, type Action } from "./shortcuts.js";
 import { canSpeak, initSpeech, speaker, speechDialog, speechPrefs } from "./speak.js";
 import { setUnread, unreadCount } from "./unread.js";
-import { latest } from "./util.js";
+import { fileRoutes, latest } from "./util.js";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const sidebar = h("aside", { class: "sidebar", id: "sidebar" });
@@ -361,7 +361,7 @@ const BOT_COMMANDS: Record<string, (arg: string) => void> = {
 	settings: () => { if (needBot()) host.navigate(`#/b/${state.bot}/edit`); },
 	mem: () => { if (needBot()) host.navigate(`#/b/${state.bot}/memory`); },
 	tasks: (arg) => host.navigate(tasksHash(state.bot || undefined, arg.toLowerCase() === "all" || !state.bot)),
-	files: () => { if (needBot()) host.navigate(`#/b/${state.bot}/files`); },
+	files: () => { if (needBot()) host.navigate(fileRoutes(state.bot, state.chat).list); },
 	browser: (arg) => void browserCommand(arg),
 	bot: (arg) => void switchBot(arg),
 	newbot: (arg) => host.navigate(arg ? `#/new-bot/${encodeURIComponent(arg)}` : "#/new-bot"),
@@ -527,6 +527,7 @@ function route(): void {
 	if (sub === "memory") return pageRoute(bot.id, memoryPage(bot, host, parts[3]));
 	if (sub === "files") return pageRoute(bot.id, filesPage(bot, host, parts[3]));
 	if (sub === "schedules" && host.api >= 3) return pageRoute(bot.id, schedulesPage(bot, host));
+	if (sub === "c" && parts[3] && parts[4] === "files") return pageRoute(bot.id, filesPage(bot, host, parts[5], parts[3]));
 	if (sub === "c" && parts[3]) return chatRoute(bot, parts[3]);
 	if (sub === "new") return chatRoute(bot, null);
 	// The bot itself: continue the conversation if it is recent.

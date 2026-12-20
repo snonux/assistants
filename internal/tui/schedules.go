@@ -158,6 +158,9 @@ func scheduleDesc(s client.Schedule, zone *time.Location) string {
 	if s.Model != "" {
 		parts = append(parts, "model "+oneLine(client.Printable(s.Model)))
 	}
+	if _, deep := client.SplitResearch(s.Prompt); deep {
+		parts = append(parts, "deep research")
+	}
 	if s.Thinking != "" {
 		parts = append(parts, "thinking "+oneLine(client.Printable(s.Thinking)))
 	}

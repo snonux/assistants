@@ -29,3 +29,14 @@ test("an edit sends thinking only when it changed, \"\" to go back to the defaul
 	assert.deepEqual(sched.changedFields(own, form, ZONE), {});
 	assert.match(sched.NO_TASK_THINKING, /too old/);
 });
+
+test("deep research edits only the command and works alongside thinking", () => {
+	const prompt = sched.taskPrompt(stored.prompt, true);
+	assert.equal(prompt, "/deepresearch What is new?");
+	assert.equal(sched.taskPrompt(prompt, true), prompt);
+	assert.deepEqual(sched.changedFields(stored, { ...form, prompt, thinking: "high" }, ZONE), { prompt, thinking: "high" });
+	const { enabled, question } = sched.researchParts(prompt);
+	assert.equal(enabled, true);
+	assert.deepEqual(sched.changedFields({ ...stored, prompt }, { ...form, prompt: sched.taskPrompt(question, false) }, ZONE), { prompt: stored.prompt });
+	assert.equal(sched.researchParts("/deepresearcher foo").enabled, false);
+});

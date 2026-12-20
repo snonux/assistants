@@ -20,8 +20,8 @@ import (
 
 const schedulesUsage = `usage:
   assistants schedules [bot] [--json]      list (all bots without a name)
-  assistants schedules add <bot> --rule "daily 07:30" [--title T] [--keep N] [--model M] [--thinking L] [--disabled] <prompt…>
-  assistants schedules edit <bot> <id> [--title T] [--rule R] [--keep N] [--model M] [--thinking L] [--prompt P]
+  assistants schedules add <bot> --rule "daily 07:30" [--title T] [--keep N] [--model M] [--thinking L] [--deepresearch] [--disabled] <prompt…>
+  assistants schedules edit <bot> <id> [--title T] [--rule R] [--keep N] [--model M] [--thinking L] [--deepresearch] [--prompt P]
   assistants schedules run <bot> <id> [--no-wait]   run it now and wait for the result
   assistants schedules runs <bot> <id> [--json]     its past runs, newest first
   assistants schedules on|off <bot> <id>
@@ -30,6 +30,7 @@ rules: ` + client.RuleExamples + `
 (clock times are in the server's time zone, which the list names; <id> may be the title)
 --model is an id of ` + "`assistants models`" + `; without it a task runs with the model its bot has
 at that time. --model "" (or --model default) on edit goes back to that.
+--deepresearch runs a web research report. Use --deepresearch=false to turn it off.
 --thinking is off, minimal, low, medium or high; without it a task runs with the
 thinking level its bot has at that time. --thinking "" (or default) on edit goes
 back to that. --thinking off is a level, not the default.`
@@ -195,6 +196,7 @@ func editSchedule(c *client.Client, info *client.Info, args []string, stdout, st
 	ruleText := fs.String("rule", "", "when it runs: "+client.RuleExamples)
 	keep := fs.Int("keep", 0, "how many result chats are kept (1 to 500)")
 	model := fs.String("model", "", `the model the runs use; "" or "default": the bot's`)
+	deep := fs.Bool("deepresearch", false, "run as /deepresearch (requires web access)")
 	thinking := fs.String("thinking", "", `the thinking level the runs use; "" or "default": the bot's`)
 	prompt := fs.String("prompt", "", "what the bot is asked each time")
 	words, err := parseInterleaved(fs, args)
@@ -217,11 +219,14 @@ func editSchedule(c *client.Client, info *client.Info, args []string, stdout, st
 	if err := putScheduleChoices(info, fs, fields, *model, *thinking); err != nil {
 		return err
 	}
-	if len(fields) == 0 && !flagGiven(fs, "model") && !flagGiven(fs, "thinking") {
-		return usagef("nothing to change: name --title, --rule, --keep, --model, --thinking or --prompt")
+	if len(fields) == 0 && !flagGiven(fs, "deepresearch") && !flagGiven(fs, "model") && !flagGiven(fs, "thinking") {
+		return usagef("nothing to change: name --title, --rule, --keep, --model, --thinking, --deepresearch or --prompt")
 	}
 	s, list, err := oneSchedule(c, words)
 	if err != nil {
+		return err
+	}
+	if err := editTaskPrompt(fields, s.Prompt, *deep, flagGiven(fs, "deepresearch")); err != nil {
 		return err
 	}
 	got, err := c.UpdateSchedule(s.Bot, s.ID, fields)
@@ -231,6 +236,28 @@ func editSchedule(c *client.Client, info *client.Info, args []string, stdout, st
 	got.BotName = first(got.BotName, s.BotName)
 	got.BotRole = first(got.BotRole, s.BotRole)
 	fmt.Fprintln(stdout, scheduleRow(*got, list.Zone()))
+	return nil
+}
+
+// A replacement question keeps the existing mode unless the caller
+// explicitly switches it off. A typed slash command still works.
+func editTaskPrompt(fields map[string]any, old string, deep, given bool) error {
+	text, supplied := fields["prompt"].(string)
+	if !given && !supplied {
+		return nil
+	}
+	if !supplied {
+		text = old
+	}
+	if !given {
+		_, active := client.SplitResearch(old)
+		_, typed := client.SplitResearch(text)
+		deep = active || typed
+	}
+	if question, _ := client.SplitResearch(text); strings.TrimSpace(question) == "" {
+		return usagef("the task needs a question")
+	}
+	fields["prompt"] = client.ResearchPrompt(text, deep)
 	return nil
 }
 
@@ -348,6 +375,9 @@ func scheduleRow(s client.Schedule, zone *time.Location) string {
 	if s.Model != "" {
 		row += "  model " + oneLine(s.Model)
 	}
+	if _, deep := client.SplitResearch(s.Prompt); deep {
+		row += "  deep research"
+	}
 	if s.Thinking != "" {
 		row += "  thinking " + oneLine(s.Thinking)
 	}
@@ -389,6 +419,7 @@ func addSchedule(c *client.Client, info *client.Info, args []string, stdout, std
 	keep := fs.Int("keep", 0, "how many result chats are kept (1 to 500; default 30)")
 	disabled := fs.Bool("disabled", false, "make it switched off")
 	model := fs.String("model", "", "the model the runs use (default: the bot's, as it is at that time)")
+	deep := fs.Bool("deepresearch", false, "run as /deepresearch (requires web access)")
 	thinking := fs.String("thinking", "", "the thinking level the runs use (default: the bot's, as it is at that time)")
 	words, err := parseInterleaved(fs, args)
 	if err != nil {
@@ -402,7 +433,7 @@ func addSchedule(c *client.Client, info *client.Info, args []string, stdout, std
 	if err != nil {
 		return err
 	}
-	if len(words) < 2 || strings.TrimSpace(strings.Join(words[1:], " ")) == "" {
+	if len(words) < 2 {
 		return usagef(schedulesUsage)
 	}
 	if *ruleText == "" {
@@ -419,7 +450,14 @@ func addSchedule(c *client.Client, info *client.Info, args []string, stdout, std
 	if err != nil {
 		return err
 	}
-	req := client.NewSchedule{Title: *title, Prompt: strings.Join(words[1:], " "), Rule: rule, Keep: *keep, Model: taskModel, Thinking: taskLevel}
+	text := strings.Join(words[1:], " ")
+	if question, _ := client.SplitResearch(text); strings.TrimSpace(question) == "" {
+		return usagef("the task needs a question")
+	}
+	req := client.NewSchedule{Title: *title, Prompt: text, Rule: rule, Keep: *keep, Model: taskModel, Thinking: taskLevel}
+	if flagGiven(fs, "deepresearch") {
+		req.Prompt = client.ResearchPrompt(req.Prompt, *deep)
+	}
 	if *disabled {
 		off := false
 		req.Enabled = &off
@@ -442,6 +480,9 @@ func addedText(s *client.Schedule, list *client.ScheduleList) string {
 	}
 	if s.Model != "" {
 		next += ", model " + oneLine(s.Model)
+	}
+	if _, deep := client.SplitResearch(s.Prompt); deep {
+		next += ", deep research"
 	}
 	if s.Thinking != "" {
 		next += ", thinking " + oneLine(s.Thinking)

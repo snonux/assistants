@@ -42,7 +42,9 @@ class ScheduleEditorScreen extends ConsumerStatefulWidget {
 class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
   late final Schedule _old = widget.schedule ?? const Schedule();
   late final _title = TextEditingController(text: _old.title);
-  late final _prompt = TextEditingController(text: _old.prompt);
+  late final _prompt = TextEditingController(text: _old.question);
+  late bool _deepResearch = _old.deepResearch;
+  String get _message => taskPrompt(_prompt.text, _deepResearch);
   late final _keep = TextEditingController(text: '${_old.keep}');
   late ScheduleRule _rule = _old.rule;
 
@@ -66,7 +68,8 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
 
   /// What is wrong, said before the server is asked; null: send it.
   String? _problem() {
-    if (_prompt.text.trim().isEmpty) return 'Write what the bot should be asked.';
+    if (Schedule(prompt: _message).question.trim().isEmpty) return 'Write what the bot should be asked.';
+    if (_message.runes.length > schedulePromptLimit) return 'Shorten the prompt to fit $schedulePromptLimit characters including the command.';
     final keep = int.tryParse(_keep.text.trim());
     if (keep == null || keep < 1 || keep > scheduleKeepMax) return 'Keep 1 to $scheduleKeepMax result chats.';
     return _rule.problem(now: widget.list.clockNow);
@@ -80,7 +83,7 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
   /// empty one means "back to the bot's default".
   Map<String, dynamic> _fields() {
     final fields = _old
-        .copyWith(title: _title.text, prompt: _prompt.text, rule: _rule, keep: int.parse(_keep.text.trim()))
+        .copyWith(title: _title.text, prompt: _message, rule: _rule, keep: int.parse(_keep.text.trim()))
         .toFields();
     if (!_isNew && jsonEncode(_rule.toJson()) == jsonEncode(_old.rule.toJson())) fields.remove('rule');
     if (ref.read(level5Provider) && _model != (_isNew ? '' : _old.model)) fields['model'] = _model;
@@ -167,6 +170,13 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
         Text('Thinking', style: theme.textTheme.titleSmall),
         TaskThinkingField(botId: widget.botId, value: _thinking, onChanged: (t) => setState(() => _thinking = t)),
         const SizedBox(height: 8),
+        SwitchListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Deep research'),
+          subtitle: const Text('Write a report with sources. Requires web access.'),
+          value: _deepResearch,
+          onChanged: (value) => setState(() => _deepResearch = value),
+        ),
         Text('When', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
         RuleBuilder(

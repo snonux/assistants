@@ -10,6 +10,7 @@ import { renderMarkdown } from "./md.js";
 import { current, INDEX, indexLine, isConflict, precondition, updateIndex, withIndexLine, withoutIndexLine } from "./memory.js";
 import { attachModal } from "./modalbind.js";
 import { sharesList } from "./sharing.js";
+import { fileRoutes } from "./util.js";
 import { sidebarToggle } from "./settings.js";
 import { modelAndHost, ROLE_EXAMPLE, ROLE_HELP, ROLE_LABEL, SCHEDULED_TASKS, THINKING_LEVELS, thinkingLabel } from "./texts.js";
 
@@ -169,7 +170,7 @@ export function botEditor(bot: Bot | null, host: PageHost, named = "", show = ""
 		h("div", { class: "field" }, h("label", {}, "Tools"), preset, presetHelp),
 		h("div", { class: "field" }, h("div", { class: "label" }, "Skills"), skills),
 		h("div", { class: "field" }, h("div", { class: "label" }, "Colour"), swatches),
-		h("div", { class: "row" }, save, bot ? h("button", { type: "button", onclick: () => host.navigate(`#/b/${bot.id}/files`) }, "Files") : null,
+		h("div", { class: "row" }, save, bot ? h("button", { type: "button", onclick: () => host.navigate(fileRoutes(bot.id).list) }, "Files") : null,
 			bot && host.api >= 3 ? h("button", { type: "button", class: "schedules-link", onclick: () => host.navigate(`#/b/${bot.id}/schedules`) }, SCHEDULED_TASKS) : null));
 	body.appendChild(form);
 	if (bot) body.appendChild(dangerZone(bot, host));
@@ -443,10 +444,11 @@ export function libraryPage(host: PageHost): HTMLElement {
 // filesPage lists what a bot has written, folder by folder, and shows
 // one file (open: its path in the agent's home, from the address or
 // from a file chip under an answer).
-export function filesPage(bot: Bot, host: PageHost, open?: string): HTMLElement {
+export function filesPage(bot: Bot, host: PageHost, open?: string, chat?: string): HTMLElement {
 	const root = `bots/${bot.id}`;
-	const { el, body } = page(`${bot.name}'s files`, host, `#/b/${bot.id}/edit`);
-	const view = (path: string) => host.navigate(`#/b/${bot.id}/files/${encodeURIComponent(path)}`);
+	const routes = fileRoutes(bot.id, chat);
+	const { el, body } = page(`${bot.name}'s files`, host, routes.back);
+	const view = (path: string) => host.navigate(routes.open(path));
 	const show = async (path: string) => {
 		clear(body);
 		const rel = path.slice(root.length) || "/";
@@ -464,7 +466,7 @@ export function filesPage(bot: Bot, host: PageHost, open?: string): HTMLElement 
 		} catch (err) { list.appendChild(h("div", { class: "card warn" }, (err as Error).message)); }
 		body.appendChild(list);
 	};
-	if (open) void fileView(body, open, () => host.navigate(`#/b/${bot.id}/files`));
+	if (open) void fileView(body, open, () => host.navigate(routes.list));
 	else void show(root);
 	return el;
 }

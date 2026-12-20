@@ -784,6 +784,13 @@ tool for it.
 | `failures` | failed and timed-out runs in a row; an `ok` run sets it to 0, a `skipped` one leaves it |
 | `running` | a run of this schedule is in flight or waits for its turn (runs are made one at a time, over all bots) |
 
+The **Deep research** switch in the schedule editors represents the
+leading `/deepresearch` command in `prompt`. For example, send
+`{"prompt":"/deepresearch What happened overnight?","thinking":"high"}`.
+Remove the command to switch back to a normal message. The command
+counts toward the prompt limit and requires web access on the bot.
+Thinking is independent of this switch.
+
 **Rules.** `kind` is one of:
 
 | Rule | Runs |

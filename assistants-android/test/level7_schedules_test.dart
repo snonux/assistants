@@ -14,6 +14,23 @@ import 'level5_schedules_test.dart' show openEdit;
 import 'schedules_test.dart' show openTasks, start;
 
 void main() {
+  testWidgets('deep research toggles the command without changing thinking', (tester) async {
+    final app = await start(tester, api: 7, setup: (f) {
+      f.addSchedule('ada', 's1', title: 'News', prompt: 'Headlines?')['thinking'] = 'high';
+    });
+    await openTasks(tester);
+    await openEdit(tester);
+    await tapAndWait(tester, find.widgetWithText(SwitchListTile, 'Deep research'));
+    await tapAndWait(tester, find.text('Save'));
+    expect(app.fake.scheduleWrites.single['prompt'], '/deepresearch Headlines?');
+    expect(app.fake.scheduleWrites.single.containsKey('thinking'), isFalse);
+    await frames(tester);
+    await openEdit(tester);
+    await tapAndWait(tester, find.widgetWithText(SwitchListTile, 'Deep research'));
+    await tapAndWait(tester, find.text('Save'));
+    expect(app.fake.scheduleWrites.last['prompt'], 'Headlines?');
+  });
+
   group('the thinking level in JSON', () {
     test('absent is the bot\'s default; a set one is read, including off', () {
       expect(Schedule.fromJson({'id': 's'}).thinking, '');

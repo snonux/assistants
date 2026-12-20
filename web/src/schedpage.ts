@@ -9,7 +9,7 @@ import { api, type Bot, type Model, type Schedule, type ScheduleList, type Sched
 import { add, clear, confirmDialog, h, toast } from "./dom.js";
 import { attachModal } from "./modalbind.js";
 import { field, page, type PageHost } from "./pages.js";
-import { changedFields, DAYS, DEFAULT_KEEP, disabledReason, formOf, KINDS, lastRunText, modelName, modelOptions, nextRunText, NO_TASK_MODEL, NO_TASK_THINKING, ruleOf, ruleProblem, runLine, scheduleName, tasksHash, thinkingOptions, type RuleForm } from "./schedules.js";
+import { researchParts, taskPrompt, changedFields, DAYS, DEFAULT_KEEP, disabledReason, formOf, KINDS, lastRunText, modelName, modelOptions, nextRunText, NO_TASK_MODEL, NO_TASK_THINKING, ruleOf, ruleProblem, runLine, scheduleName, tasksHash, thinkingOptions, type RuleForm } from "./schedules.js";
 import { botLabel, SCHEDULED_TASKS } from "./texts.js";
 
 export interface ScheduleHost extends PageHost {
@@ -89,6 +89,7 @@ class SchedulePage {
 			this.bot ? null : h("div", { class: "small muted schedule-bot" }, botLabel(s.bot_name, s.bot_role)),
 			h("div", { class: "schedule-summary" }, s.summary),
 			s.model ? h("div", { class: "small muted schedule-model" }, `Model: ${modelName(this.host.models, s.model)}`) : null,
+			researchParts(s.prompt).enabled ? h("div", { class: "small muted" }, "Deep research") : null,
 			s.thinking ? h("div", { class: "small muted schedule-thinking" }, `Thinking: ${s.thinking === "off" ? "Off (fastest)" : s.thinking}`) : null,
 			off ? h("div", { class: "small schedule-off" }, off) : null,
 			s.next_run ? h("div", { class: "small muted schedule-next" }, nextRunText(s.next_run, this.data.timezone)) : null,
@@ -219,7 +220,10 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 	const title = h("input", { type: "text", class: "schedule-title-input", maxlength: 80, placeholder: "Morning news" });
 	title.value = s?.title ?? "";
 	const prompt = h("textarea", { class: "schedule-prompt", rows: 6, maxlength: 8000, placeholder: "What happened overnight? Five headlines." });
-	prompt.value = s?.prompt ?? "";
+	const parts = researchParts(s?.prompt ?? "");
+	prompt.value = parts.question;
+	const deep = h("input", { type: "checkbox", class: "schedule-deepresearch" });
+	deep.checked = parts.enabled;
 	attachModal(prompt);
 	const owner = botSelect(o);
 	const rule = ruleBuilder(formOf(s?.rule, o.timezone), o.timezone);
@@ -232,8 +236,10 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 	const error = h("div", { class: "errbox schedule-error hidden", role: "alert" });
 	const save = h("button", { type: "button", class: "primary schedule-save" }, s ? "Save" : "Create task");
 	save.addEventListener("click", async () => {
-		const now = { title: title.value.trim(), prompt: prompt.value, form: rule.form(), keep: Number(keep.value) || DEFAULT_KEEP, enabled: enabled.checked, model: model?.value, thinking: thinking?.value };
-		const problem = now.prompt.trim() ? ruleProblem(now.form) : "Write what the bot is asked each time.";
+		const now = { title: title.value.trim(), prompt: taskPrompt(prompt.value, deep.checked), form: rule.form(), keep: Number(keep.value) || DEFAULT_KEEP, enabled: enabled.checked, model: model?.value, thinking: thinking?.value };
+		const problem = !researchParts(now.prompt).question.trim() ? "Write what the bot is asked each time."
+			: [...now.prompt].length > 8000 ? "Shorten the message to fit 8000 characters including the command."
+			: ruleProblem(now.form);
 		error.textContent = problem;
 		error.classList.toggle("hidden", !problem);
 		if (problem) return;
@@ -251,7 +257,8 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 	return h("div", { class: "schedule-editor" }, h("h2", {}, s ? "Edit task" : "New task"),
 		owner ? field("Bot", owner) : null,
 		field("Title", title, "Names the chats of the runs. Optional."),
-		h("div", { class: "field" }, h("label", {}, "Message"), prompt, h("div", { class: "help" }, "Sent like a message you type, so it may be a command: /deepresearch …")),
+		h("div", { class: "field" }, h("label", {}, "Message"), prompt, h("div", { class: "help" }, "Sent like a message you type. You can use slash commands.")),
+		h("div", { class: "field checks" }, h("label", {}, deep, h("span", {}, h("b", {}, "Deep research"), " Research the question and write a report with sources. Requires web access."))),
 		h("div", { class: "field" }, h("div", { class: "label" }, "When"), rule.el),
 		model ? field("Model", model, "The bot's default is whatever model the bot has when the task runs.")
 			: h("div", { class: "field schedule-no-model" }, h("div", { class: "label" }, "Model"), h("div", { class: "help" }, NO_TASK_MODEL)),

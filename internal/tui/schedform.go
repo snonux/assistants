@@ -24,6 +24,7 @@ const textRuleHint = "daily 07:30 · weekdays mon,wed 07:30 · every 6 hours · 
 type schedForm struct {
 	bot, id       string
 	title, prompt string
+	deep          bool
 	rule          string // as words ("daily 07:30"); the server gets the rule made from them
 	summary       string // the server's words for the saved rule
 	model         string // "provider/id"; "": the bot's model, as it is when a run starts
@@ -34,12 +35,13 @@ type schedForm struct {
 }
 
 func formOf(s client.Schedule) *schedForm {
-	return &schedForm{bot: s.Bot, id: s.ID, title: s.Title, prompt: s.Prompt, rule: s.Rule.Words(), summary: s.Summary, model: s.Model, thinking: s.Thinking, keep: s.Keep, enabled: s.Enabled}
+	question, deep := client.SplitResearch(s.Prompt)
+	return &schedForm{bot: s.Bot, id: s.ID, title: s.Title, prompt: question, deep: deep, rule: s.Rule.Words(), summary: s.Summary, model: s.Model, thinking: s.Thinking, keep: s.Keep, enabled: s.Enabled}
 }
 
 // schedule is the form's task as the list's actions take it.
 func (f *schedForm) schedule() client.Schedule {
-	return client.Schedule{ID: f.id, Bot: f.bot, Title: f.title, Prompt: f.prompt, Enabled: f.enabled}
+	return client.Schedule{ID: f.id, Bot: f.bot, Title: f.title, Prompt: client.ResearchPrompt(f.prompt, f.deep), Enabled: f.enabled}
 }
 
 // openSchedForm shows the form.
@@ -58,6 +60,7 @@ func (m *Model) openSchedForm(f *schedForm) {
 		{label: "When", desc: when, value: "rule"},
 		{label: "Model", desc: m.schedModelDesc(f), value: "model"},
 		{label: "Thinking", desc: m.schedThinkingDesc(f), value: "thinking"},
+		{label: "Deep research", desc: map[bool]string{true: "on · report with sources", false: "off · requires web access"}[f.deep], value: "deepresearch"},
 		{label: "Keep", desc: itoa(f.keep) + " result chats; older ones go to the trash", value: "keep"},
 		{label: "Enabled", desc: map[bool]string{true: "on", false: "off: it does not run by itself"}[f.enabled], value: "enabled"},
 	}}
@@ -217,6 +220,9 @@ func (m *Model) schedField(f *schedForm, field string) tea.Cmd {
 		return m.pickSchedModel(f)
 	case "thinking":
 		return m.pickSchedThinking(f)
+	case "deepresearch":
+		on := !f.deep
+		return m.schedSet(f, "prompt", client.ResearchPrompt(f.prompt, on), func() { f.deep = on })
 	case "keep":
 		m.openAsk("Keep how many result chats? (1 to 500)", "", itoa(f.keep), false, func(text string) tea.Cmd {
 			n, err := strconv.Atoi(strings.TrimSpace(text))
@@ -247,12 +253,13 @@ func (m *Model) schedField(f *schedForm, field string) tea.Cmd {
 // one-line box would run them together).
 func (m *Model) askSchedPrompt(f *schedForm) tea.Cmd {
 	set := func(text string) tea.Cmd {
-		text = strings.TrimSpace(text)
+		text, command := client.SplitResearch(strings.TrimSpace(text))
 		if text == "" {
 			m.openSchedForm(f)
 			return m.setNotify("The task needs a prompt.", noticeTime)
 		}
-		return m.schedSet(f, "prompt", text, func() { f.prompt = text })
+		deep := f.deep || command
+		return m.schedSet(f, "prompt", client.ResearchPrompt(text, deep), func() { f.prompt, f.deep = text, deep })
 	}
 	inEditor := func(text string) tea.Cmd { return m.editThen(text, set) }
 	if strings.Contains(strings.TrimSpace(f.prompt), "\n") {
@@ -328,7 +335,7 @@ func (m *Model) createSchedule(f *schedForm) tea.Cmd {
 	if err != nil {
 		return m.setNotify(capital(err.Error())+".", 2*noticeTime)
 	}
-	req := client.NewSchedule{Title: f.title, Prompt: f.prompt, Rule: rule, Keep: f.keep, Enabled: &f.enabled, Model: f.model, Thinking: f.thinking}
+	req := client.NewSchedule{Title: f.title, Prompt: client.ResearchPrompt(f.prompt, f.deep), Rule: rule, Keep: f.keep, Enabled: &f.enabled, Model: f.model, Thinking: f.thinking}
 	be := m.be
 	return m.do("create the task", func() (func() tea.Cmd, error) {
 		made, err := be.CreateSchedule(f.bot, req)

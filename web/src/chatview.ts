@@ -18,7 +18,7 @@ import { isEndedError, isTemporary, noteTemporary, openTemporary, temporaryExpir
 import { ASK_AGAIN, budgetWithReset, botLabel, hostedAt, hostGroup, modelAndHost, branchedFrom, greeting, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NEW_TEMP_CHAT, NO_ANSWER, TEMP_LIST, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, TEMP_BACK, TEMP_CHAT, TEMP_END_NOW, TEMP_END_TEXT, TEMP_END_TITLE, TEMP_ENDED, TEMP_LINE, tempExpires, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
 import { answerText, carryOver, contextText, modelLabel, modelOf, sameItem, Transcript, type Item } from "./transcript.js";
 import { setTitle } from "./unread.js";
-import { chatThinking, shared } from "./util.js";
+import { chatThinking, fileRoutes, shared } from "./util.js";
 
 export interface ChatHost {
 	models: Model[];
@@ -750,7 +750,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	// openFile shows a file the bot wrote in the viewer of its files
 	// page. The path is the one of the home, as the tool's result gave it.
 	openFile(path: string): void {
-		this.host.navigate(`#/b/${this.bot.id}/files/${encodeURIComponent(path)}`);
+		this.host.navigate(fileRoutes(this.bot.id, this.chatID).open(path));
 	}
 
 	// --- StreamEvents ---

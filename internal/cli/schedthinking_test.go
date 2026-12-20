@@ -65,3 +65,19 @@ func TestScheduleRowNamesItsThinking(t *testing.T) {
 		t.Errorf("a row without a level names one: %q", plain)
 	}
 }
+
+func TestSchedulesDeepResearch(t *testing.T) {
+	s := level7Schedules(t)
+	if _, msg, code := run("schedules", "add", "Ada", "--rule", "daily 07:30", "--deepresearch", "/deepresearch news"); code != 0 || s.bodies["create"]["prompt"] != "/deepresearch news" {
+		t.Fatal(msg, s.bodies)
+	}
+	if _, msg, code := run("schedules", "edit", "Ada", "s1", "--deepresearch", "--thinking", "high"); code != 0 {
+		t.Fatal(msg)
+	}
+	if got := s.bodies["update s1"]; len(got) != 2 || got["prompt"] != "/deepresearch What happened overnight?" || got["thinking"] != "high" {
+		t.Fatal(got)
+	}
+	if _, msg, code := run("schedules", "edit", "Ada", "s1", "--deepresearch=false", "--prompt", "/deepresearch news"); code != 0 || s.bodies["update s1"]["prompt"] != "news" {
+		t.Fatal(msg, s.bodies)
+	}
+}

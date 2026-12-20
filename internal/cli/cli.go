@@ -51,7 +51,8 @@ const usage = `assistants: talk to your bots from the terminal
   assistants bots avatar <bot> --generate ["prompt"] [--yes]
                                      a profile picture from a prompt: shows a preview and asks
   assistants schedules [bot] [--json]   the scheduled tasks (all bots without a name)
-  assistants schedules add <bot> --rule "daily 07:30" [--title T] [--keep N] [--disabled] <prompt…>
+  assistants schedules add <bot> --rule "daily 07:30" [--title T] [--keep N] [--thinking L] [--deepresearch] [--disabled] <prompt…>
+  assistants schedules edit <bot> <id> [--deepresearch=true|false] [--thinking L] [--prompt P]
       rules: "daily 07:30", "weekdays mon,wed 07:30", "every 6 hours",
       "once 2026-12-24 18:00"; clock times are in the server's time zone
   assistants schedules run|on|off|rm <bot> <id>   run it now (and wait), switch it, delete it

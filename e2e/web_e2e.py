@@ -22,7 +22,7 @@ what level 6 brought: a saved login made, changed and deleted, a bot
 with the browser, a form declined and then sent through the question
 above the message box, and a sign-in with the saved login (these need
 the test site of `just run`). Needs google-chrome (or $CHROME). Talks to a
-real model. With E2E_PICTURES=1 it also generates two pictures (a few
+real model. E2E_MODEL selects the test bot’s model. With E2E_PICTURES=1 it also generates two pictures (a few
 cents, and two of the day's pictures).
 """
 import json
@@ -776,6 +776,8 @@ def scheduled_tasks(cdp, bot):
     cdp.wait('document.querySelector(".schedule-error").textContent.length > 0', "the server's words about a time that is past", 20)
     check('past' in text_of(cdp, '.schedule-error'), "a refused rule shows the server's sentence: %s" % text_of(cdp, '.schedule-error'))
     cdp.errors.clear()  # the refused save logged a 400, as it should
+    cdp.click('.schedule-deepresearch')
+    fill(cdp, 'select.schedule-thinking', 'high')
     fill(cdp, '.schedule-title-input', 'Nut of the day')
     fill(cdp, '.schedule-kind', 'weekdays')
     check(cdp.js('!document.querySelector(".schedule-days").classList.contains("hidden") && document.querySelector(".schedule-at").classList.contains("hidden")'),
@@ -796,6 +798,11 @@ def scheduled_tasks(cdp, bot):
     check(cdp.js('document.querySelector(".schedule-kind").value') == 'weekdays' and cdp.js('document.querySelector(".schedule-time").value') == '18:05'
           and cdp.js('[...document.querySelectorAll(".schedule-days [aria-pressed=true]")].map(c => c.dataset.day).join()') == 'mon,fri',
           'the editor shows the stored rule')
+    check(cdp.js('document.querySelector(".schedule-deepresearch").checked && document.querySelector("select.schedule-thinking").value === "high"'),
+          'deep research and high thinking survive a save')
+    check(cdp.js('document.querySelector(".schedule-prompt").value') == 'Reply with exactly: pistachio', 'the prompt stays editable without the prefix')
+    cdp.click('.schedule-deepresearch')
+    fill(cdp, 'select.schedule-thinking', '')
     fill(cdp, '.schedule-kind', 'hours')
     fill(cdp, '.schedule-hours', '6')
     cdp.click('.schedule-save')
@@ -955,13 +962,22 @@ def written_file(cdp, bot):
     cdp.wait('!!document.querySelector(".msg.assistant .chip.file")', 'the chip of the written file', 20)
     check(text_of(cdp, '.msg.assistant .chip.file') == 'todo.md', 'a written file is a chip under the answer')
     check(cdp.js('document.querySelectorAll(".msg.assistant .chip.file").length') == 1, 'one chip per file')
+    chat = cdp.js('location.hash')
     cdp.click('.msg.assistant .chip.file')
     # md.ts draws a "#" line as a heading, one level down, as in an answer.
     cdp.wait('!!document.querySelector(".file-content .file-md h2")', 'the file in the viewer, as rendered Markdown', 20)
     check(text_of(cdp, '.file-md h2') == 'Walnut list' and text_of(cdp, '.file-name') == 'todo.md', 'the viewer shows the file')
     check(cdp.js('!!document.querySelector(".file-download")'), 'the viewer offers the download')
+    cdp.click('.chat-head [aria-label="Back"]')
+    cdp.wait('location.hash === %s && !!document.querySelector(".msg.assistant .chip.file")' % json.dumps(chat),
+             'the file viewer returns to the originating chat', 20)
+    cdp.click('.msg.assistant .chip.file')
+    cdp.wait('!!document.querySelector(".file-back")', 'the viewer opens again')
     cdp.click('.file-back')
     cdp.wait('!!document.querySelector(".file-list")', 'the list of files', 20)
+    cdp.click('.chat-head [aria-label="Back"]')
+    cdp.wait('location.hash === %s && !!document.querySelector(".composer")' % json.dumps(chat),
+             'All files also returns to the originating chat', 20)
 
 
 TEMP_BANNER = 'document.querySelector(".temp-banner:not(.hidden)")'
@@ -1612,8 +1628,11 @@ def main():
     cdp.base = base
     try:
         sign_in(cdp, base, password)
-        bot = api(cdp, 'POST', '/api/bots', {'name': 'Webcheck %d' % (time.time() % 100000),
-                                             'persona': 'You follow instructions exactly and answer in one short line.'})
+        profile = {'name': 'Webcheck %d' % (time.time() % 100000),
+                   'persona': 'You follow instructions exactly and answer in one short line.'}
+        if os.getenv('E2E_MODEL'):
+            profile['model'] = os.environ['E2E_MODEL']
+        bot = api(cdp, 'POST', '/api/bots', profile)
         try:
             # A bot made after the page's last refresh is first drawn as
             # the not-yet-known bot while the shell fetches its profile.

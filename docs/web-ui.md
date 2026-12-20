@@ -55,12 +55,18 @@ and says so, rather than answering with another. "Past runs" lists the
 last 50 runs of a task: when, how it went, the model, how long it
 took, and the chat.
 
+In the task editor, turn on **Deep research** for a report with sources.
+The bot needs web access. **Thinking** sets a separate level for this
+task. Choose **High** for more reasoning or **Bot’s default** to follow
+the bot’s settings. Changing either option keeps the next run time.
+
 ## Files and deep research
 
 A file the bot wrote for you (a report, a
 list) is a chip under its answer; it opens in the bot's files page,
-Markdown rendered, with a download. The files page opens every file
-that way. `/deepresearch <question>` (also a suggestion in an empty
+Markdown rendered, with a download. The back arrow returns to the
+chat you opened it from, including after a visit to **All files**.
+When you open Files from the bot editor, the arrow returns there. `/deepresearch <question>` (also a suggestion in an empty
 chat of a bot with web access) reads many pages and writes such a
 report; the status line says which source it is at.
 

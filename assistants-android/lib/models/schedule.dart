@@ -20,6 +20,15 @@ const scheduleKeepDefault = 30;
 const scheduleKeepMax = 500;
 const scheduleHoursMax = 744;
 
+// Keep the command in the stored prompt so existing tasks and older
+// clients run the same way.
+final _researchCommand = RegExp(r'^\s*/deepresearch(?:\s+|$)');
+
+String taskPrompt(String text, bool deep) {
+  if (!deep || _researchCommand.hasMatch(text)) return text;
+  return '/deepresearch ${text.trim()}';
+}
+
 enum RuleKind {
   daily('Daily'),
   weekdays('Weekdays'),
@@ -230,6 +239,8 @@ class Schedule {
   String get botLabelText => botLabel(botName, botRole);
   final String title;
   final String prompt;
+  bool get deepResearch => _researchCommand.hasMatch(prompt);
+  String get question => prompt.replaceFirst(_researchCommand, '');
   final ScheduleRule rule;
 
   /// The rule in words, made by the server ("Daily at 07:30").

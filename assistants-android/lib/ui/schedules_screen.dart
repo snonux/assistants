@@ -294,6 +294,7 @@ class ScheduleTile extends StatelessWidget {
             if (_next.isNotEmpty)
               Text(_next, style: s.enabled || s.disabledBy != 'failures' ? muted : muted?.copyWith(color: theme.colorScheme.error)),
             if (model.isNotEmpty) Text('Model: $model', style: muted),
+            if (s.deepResearch) Text('Deep research', style: muted),
             if (thinking.isNotEmpty) Text('Thinking: ${thinkingLabel(thinking)}', style: muted),
             _lastRun(theme, muted),
           ]),

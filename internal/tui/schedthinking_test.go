@@ -102,3 +102,21 @@ func TestTaskThinkingNeedsKnownServerLevel(t *testing.T) {
 		t.Fatal("a task using its bot's level should still be creatable")
 	}
 }
+
+func TestTaskResearchToggle(t *testing.T) {
+	d := tasks7(t)
+	d.command("/tasks")
+	d.key("enter")
+	d.wantView("Deep research")
+	for range 5 {
+		d.key("down")
+	}
+	d.key("enter")
+	if got := d.be.schedUpdates[0]; len(got) != 1 || got["prompt"] != "/deepresearch "+morningNews().Prompt {
+		t.Fatal(got)
+	}
+	d.key("enter")
+	if got := d.be.schedUpdates[1]; len(got) != 1 || got["prompt"] != morningNews().Prompt {
+		t.Fatal(got)
+	}
+}

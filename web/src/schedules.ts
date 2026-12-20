@@ -16,6 +16,17 @@ export const KINDS: [string, string][] = [["daily", "Daily at"], ["weekdays", "W
 
 export const DEFAULT_KEEP = 30;
 
+// The stored command also works on servers predating the switch.
+export function researchParts(prompt: string) {
+	const prefix = /^\s*\/deepresearch(?:\s+|$)/;
+	return { enabled: prefix.test(prompt), question: prompt.replace(prefix, "") };
+}
+
+export function taskPrompt(text: string, deep: boolean): string {
+	const { enabled, question } = researchParts(text);
+	return deep || enabled ? "/deepresearch " + question.trim() : text;
+}
+
 // RuleForm is what the rule builder holds: every control's value,
 // whichever kind is chosen, so that switching the kind loses nothing.
 export interface RuleForm {

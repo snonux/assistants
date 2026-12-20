@@ -29,3 +29,12 @@ export function latest(): { take(): () => boolean } {
 		},
 	};
 }
+
+// File chips and /files share a route. Keeping the chat in the hash
+// lets Back return to it after a reload or a trip through All files.
+export function fileRoutes(bot: string, chat?: string | null) {
+	const root = `#/b/${bot}`;
+	const origin = chat ? `${root}/c/${encodeURIComponent(chat)}` : root;
+	const list = `${origin}/files`;
+	return { back: chat ? origin : `${root}/edit`, list, open: (path: string) => `${list}/${encodeURIComponent(path)}` };
+}
