@@ -124,6 +124,10 @@ final level5Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.le
 /// The server has what API level 6 added: the browser's questions.
 final level6Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level6 ?? false);
 
+/// The server has what API level 7 added: a thinking level for a
+/// scheduled task.
+final level7Provider = Provider<bool>((ref) => ref.watch(infoProvider).value?.level7 ?? false);
+
 /// A temporary chat can be made right now (`temporary` of /api/info).
 /// While it is false the entry is shown as unavailable; a create then
 /// answers why.

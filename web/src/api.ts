@@ -97,6 +97,7 @@ export interface Schedule {
 	rule: Rule;
 	summary: string; // the rule in the server's words
 	model?: string; // API level 5. Absent: the bot's model, as it is when a run starts
+	thinking?: string; // API level 7. Absent: the bot's level, as it is when a run starts. "off" is a level
 	enabled: boolean;
 	disabled_by?: string; // why the server switched it off: failures, done
 	keep: number;
@@ -124,6 +125,7 @@ export interface ScheduleFields {
 	enabled?: boolean;
 	keep?: number;
 	model?: string; // API level 5; "" goes back to the bot's default
+	thinking?: string; // API level 7; "" goes back to the bot's default; "off" is a level
 }
 
 // What a fork answers: the new chat, and the message it was forked at,

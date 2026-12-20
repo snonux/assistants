@@ -24,8 +24,10 @@ type Deps struct {
 	// with an error, once there is a chat) and stops the run when ctx
 	// ends first. It calls made with the chat's id as soon as the chat
 	// exists. model is the schedule's own ("provider/id"), or "" for
-	// the bot's model as its profile names it at that moment.
-	Run func(ctx context.Context, bot, name, prompt, model string, made func(chat string)) (chat string, err error)
+	// the bot's model as its profile names it at that moment. thinking
+	// is the schedule's own level, or "" for the bot's level at that
+	// moment; "off" is a level, not that default.
+	Run func(ctx context.Context, bot, name, prompt, model, thinking string, made func(chat string)) (chat string, err error)
 	// BotModel is the model the bot's profile names now, for the record
 	// of a run whose schedule names none. Nil: the record names none.
 	BotModel func(bot string) string
@@ -330,7 +332,7 @@ func (s *Scheduler) run(ctx context.Context, j job) {
 		return
 	}
 	runCtx, cancel := context.WithTimeout(ctx, s.timeout)
-	chat, err := s.deps.Run(runCtx, sch.Bot, chatName(sch, started.In(s.loc)), sch.Prompt, sch.Model,
+	chat, err := s.deps.Run(runCtx, sch.Bot, chatName(sch, started.In(s.loc)), sch.Prompt, sch.Model, sch.Thinking,
 		func(chat string) { s.NoteChat(sch, chat, started) })
 	cancel()
 	r.Chat = chat

@@ -100,7 +100,7 @@ type Chat struct {
 	// A chat branched at another chat's first message has nothing to
 	// copy, so no file: it starts as a draft that remembers the name it
 	// gets with its first message and the model its origin was using.
-	presetName, presetModel string
+	presetName, presetModel, presetThinking string
 	// Of a temporary chat: when something was last said in it, which is
 	// what its end is counted from, and whether an answer was written
 	// (pi has made its session file by then).

@@ -50,7 +50,7 @@ func TestInfoLevel3(t *testing.T) {
 		Limits   map[string]float64
 	}
 	e.do("GET", "/api/info", nil, &info)
-	if info.API != 6 || info.Timezone != "UTC" || !info.Images.Enabled || info.Images.Model != "maker/pictures" || info.Images.Limit != 20 {
+	if info.API != 7 || info.Timezone != "UTC" || !info.Images.Enabled || info.Images.Model != "maker/pictures" || info.Images.Limit != 20 {
 		t.Errorf("info: %+v", info)
 	}
 	if _, ok := info.Usage["images"]; !ok {

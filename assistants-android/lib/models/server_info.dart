@@ -80,6 +80,10 @@ class ServerInfo {
   /// confirmations and the saved logins.
   bool get level6 => api >= 6;
 
+  /// The server has what API level 7 added: a thinking level of its
+  /// own for a scheduled task.
+  bool get level7 => api >= 7;
+
   /// A bot can be given the browser: level 6 and a server that has one.
   bool get hasBrowser => level6 && browser;
 

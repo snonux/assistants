@@ -31,8 +31,8 @@ func (s *Server) scheduleRoutes(mux *http.ServeMux) {
 // budget says why a bot's run must not start now (a daily cap), or "".
 func (s *Server) ScheduleDeps(budget func(botID string) string) schedules.Deps {
 	return schedules.Deps{
-		Run: func(ctx context.Context, bot, name, prompt, model string, made func(string)) (string, error) {
-			return s.Chats.RunOnce(ctx, bot, name, prompt, model, made)
+		Run: func(ctx context.Context, bot, name, prompt, model, thinking string, made func(string)) (string, error) {
+			return s.Chats.RunOnce(ctx, bot, name, prompt, model, thinking, made)
 		},
 		Model: s.modelProblem,
 		BotModel: func(bot string) string {

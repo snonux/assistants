@@ -20,8 +20,8 @@ import (
 
 const schedulesUsage = `usage:
   assistants schedules [bot] [--json]      list (all bots without a name)
-  assistants schedules add <bot> --rule "daily 07:30" [--title T] [--keep N] [--model M] [--disabled] <prompt…>
-  assistants schedules edit <bot> <id> [--title T] [--rule R] [--keep N] [--model M] [--prompt P]
+  assistants schedules add <bot> --rule "daily 07:30" [--title T] [--keep N] [--model M] [--thinking L] [--disabled] <prompt…>
+  assistants schedules edit <bot> <id> [--title T] [--rule R] [--keep N] [--model M] [--thinking L] [--prompt P]
   assistants schedules run <bot> <id> [--no-wait]   run it now and wait for the result
   assistants schedules runs <bot> <id> [--json]     its past runs, newest first
   assistants schedules on|off <bot> <id>
@@ -29,7 +29,10 @@ const schedulesUsage = `usage:
 rules: ` + client.RuleExamples + `
 (clock times are in the server's time zone, which the list names; <id> may be the title)
 --model is an id of ` + "`assistants models`" + `; without it a task runs with the model its bot has
-at that time. --model "" (or --model default) on edit goes back to that.`
+at that time. --model "" (or --model default) on edit goes back to that.
+--thinking is off, minimal, low, medium or high; without it a task runs with the
+thinking level its bot has at that time. --thinking "" (or default) on edit goes
+back to that. --thinking off is a level, not the default.`
 
 // scheduleVerbs are the subcommands; any other first word is a bot.
 var scheduleVerbs = []string{"add", "edit", "rm", "run", "runs", "on", "off"}
@@ -137,6 +140,44 @@ func taskModel(info *client.Info, typed string, given bool) (model string, send 
 	return model, true, nil
 }
 
+// taskThinking reads --thinking for a server that may be too old to
+// have one: given is whether the flag was set at all. A level that
+// would be dropped without a word is an error; going back to the
+// default on a server that knows nothing else is not.
+func taskThinking(info *client.Info, typed string, given bool) (thinking string, send bool, err error) {
+	if !given {
+		return "", false, nil
+	}
+	thinking = client.TaskThinking(typed)
+	if !info.Supports(7) {
+		if thinking != "" {
+			return "", false, client.ErrNoTaskThinking
+		}
+		return "", false, nil
+	}
+	return thinking, true, nil
+}
+
+// putScheduleChoices adds --model and --thinking to an edit when they
+// were named, refusing a choice an older server would drop.
+func putScheduleChoices(info *client.Info, fs *flag.FlagSet, fields map[string]any, model, thinking string) error {
+	m, send, err := taskModel(info, model, flagGiven(fs, "model"))
+	if err != nil {
+		return err
+	}
+	if send {
+		fields["model"] = m
+	}
+	th, sendThinking, err := taskThinking(info, thinking, flagGiven(fs, "thinking"))
+	if err != nil {
+		return err
+	}
+	if sendThinking {
+		fields["thinking"] = th
+	}
+	return nil
+}
+
 // flagGiven reports whether a flag was set on the command line: for
 // --model, "" is a value (the bot's default) and not "no flag".
 func flagGiven(fs *flag.FlagSet, name string) bool {
@@ -154,6 +195,7 @@ func editSchedule(c *client.Client, info *client.Info, args []string, stdout, st
 	ruleText := fs.String("rule", "", "when it runs: "+client.RuleExamples)
 	keep := fs.Int("keep", 0, "how many result chats are kept (1 to 500)")
 	model := fs.String("model", "", `the model the runs use; "" or "default": the bot's`)
+	thinking := fs.String("thinking", "", `the thinking level the runs use; "" or "default": the bot's`)
 	prompt := fs.String("prompt", "", "what the bot is asked each time")
 	words, err := parseInterleaved(fs, args)
 	if err != nil {
@@ -172,15 +214,11 @@ func editSchedule(c *client.Client, info *client.Info, args []string, stdout, st
 		}
 		fields["rule"] = rule
 	}
-	m, send, err := taskModel(info, *model, flagGiven(fs, "model"))
-	if err != nil {
+	if err := putScheduleChoices(info, fs, fields, *model, *thinking); err != nil {
 		return err
 	}
-	if send {
-		fields["model"] = m
-	}
-	if len(fields) == 0 && !flagGiven(fs, "model") {
-		return usagef("nothing to change: name --title, --rule, --keep, --model or --prompt")
+	if len(fields) == 0 && !flagGiven(fs, "model") && !flagGiven(fs, "thinking") {
+		return usagef("nothing to change: name --title, --rule, --keep, --model, --thinking or --prompt")
 	}
 	s, list, err := oneSchedule(c, words)
 	if err != nil {
@@ -310,6 +348,9 @@ func scheduleRow(s client.Schedule, zone *time.Location) string {
 	if s.Model != "" {
 		row += "  model " + oneLine(s.Model)
 	}
+	if s.Thinking != "" {
+		row += "  thinking " + oneLine(s.Thinking)
+	}
 	return row
 }
 
@@ -348,11 +389,16 @@ func addSchedule(c *client.Client, info *client.Info, args []string, stdout, std
 	keep := fs.Int("keep", 0, "how many result chats are kept (1 to 500; default 30)")
 	disabled := fs.Bool("disabled", false, "make it switched off")
 	model := fs.String("model", "", "the model the runs use (default: the bot's, as it is at that time)")
+	thinking := fs.String("thinking", "", "the thinking level the runs use (default: the bot's, as it is at that time)")
 	words, err := parseInterleaved(fs, args)
 	if err != nil {
 		return err
 	}
 	taskModel, _, err := taskModel(info, *model, flagGiven(fs, "model"))
+	if err != nil {
+		return err
+	}
+	taskLevel, _, err := taskThinking(info, *thinking, flagGiven(fs, "thinking"))
 	if err != nil {
 		return err
 	}
@@ -373,7 +419,7 @@ func addSchedule(c *client.Client, info *client.Info, args []string, stdout, std
 	if err != nil {
 		return err
 	}
-	req := client.NewSchedule{Title: *title, Prompt: strings.Join(words[1:], " "), Rule: rule, Keep: *keep, Model: taskModel}
+	req := client.NewSchedule{Title: *title, Prompt: strings.Join(words[1:], " "), Rule: rule, Keep: *keep, Model: taskModel, Thinking: taskLevel}
 	if *disabled {
 		off := false
 		req.Enabled = &off
@@ -396,6 +442,9 @@ func addedText(s *client.Schedule, list *client.ScheduleList) string {
 	}
 	if s.Model != "" {
 		next += ", model " + oneLine(s.Model)
+	}
+	if s.Thinking != "" {
+		next += ", thinking " + oneLine(s.Thinking)
 	}
 	return fmt.Sprintf("%s  %s, %s", oneLine(s.ID), oneLine(s.Summary), next)
 }

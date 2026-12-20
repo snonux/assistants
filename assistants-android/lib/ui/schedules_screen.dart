@@ -225,6 +225,7 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
           list: list,
           showBot: _bot == null,
           model: s.model.isEmpty ? '' : modelLabel(models, s.model),
+          thinking: s.thinking,
           history: history,
           onToggle: (on) => unawaited(_change(() => _api.updateSchedule(s.bot, s.id, {'enabled': on}))),
           onAction: (what) => _act(what, s),
@@ -247,6 +248,7 @@ class ScheduleTile extends StatelessWidget {
     required this.onOpenRun,
     this.showBot = false,
     this.model = '',
+    this.thinking = '',
     this.history = false,
   });
 
@@ -257,6 +259,10 @@ class ScheduleTile extends StatelessWidget {
   /// The name of the task's own model; empty when it runs with the
   /// bot's, which the row then does not mention.
   final String model;
+
+  /// The task's own thinking level; empty when it runs with the bot's.
+  /// "off" is shown, because it is a level.
+  final String thinking;
 
   /// Offer "Past runs" (the server keeps them: level 5).
   final bool history;
@@ -288,6 +294,7 @@ class ScheduleTile extends StatelessWidget {
             if (_next.isNotEmpty)
               Text(_next, style: s.enabled || s.disabledBy != 'failures' ? muted : muted?.copyWith(color: theme.colorScheme.error)),
             if (model.isNotEmpty) Text('Model: $model', style: muted),
+            if (thinking.isNotEmpty) Text('Thinking: ${thinkingLabel(thinking)}', style: muted),
             _lastRun(theme, muted),
           ]),
         ),

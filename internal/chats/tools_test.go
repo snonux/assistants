@@ -90,7 +90,7 @@ func TestUnattended(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		_, _ = m.RunOnce(context.Background(), bot.ID, "task", "hold", "", func(id string) {
+		_, _ = m.RunOnce(context.Background(), bot.ID, "task", "hold", "", "", func(id string) {
 			go func() {
 				c := m.get(bot.ID, id, false)
 				for i := 0; i < 200 && !c.Unattended(); i++ {

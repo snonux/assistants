@@ -101,10 +101,21 @@ func NewManager(sp Spawner, b *bots.Store, s *sessions.Store, attach Attach) *Ma
 // Create makes a new chat of a bot. pi writes the session file with the
 // first answer, so until then the chat exists only here.
 func (m *Manager) Create(botID string) (*Chat, error) {
+	return m.create(botID, nil)
+}
+
+func (m *Manager) create(botID string, init func(*Chat)) (*Chat, error) {
 	if _, err := m.bots.Get(botID); err != nil {
 		return nil, err
 	}
-	return m.get(botID, bots.NewID(), true), nil
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	c := m.newChatLocked(botID, bots.NewID(), true)
+	// No caller can open the chat before its spawn fields are set.
+	if init != nil {
+		init(c)
+	}
+	return c, nil
 }
 
 // Open returns a chat that already exists, live or on disk.
@@ -184,6 +195,9 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 		sp.SessionID = c.ID // no file yet: a chat without an answer so far
 		if c.presetModel != "" {
 			sp.Model = c.presetModel // set when the chat was made, never changed
+		}
+		if c.presetThinking != "" {
+			sp.Thinking = c.presetThinking // "off" is a level, not the bot's
 		}
 		return sp, nil
 	}

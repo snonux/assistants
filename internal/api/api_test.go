@@ -233,7 +233,7 @@ func TestInfoSaysWhetherTheServerCanWork(t *testing.T) {
 		ResetsAt  time.Time `json:"resets_at"`
 	}
 	e.do("GET", "/api/info", nil, &info)
-	if info.API != 6 || !info.Ready || !info.Providers["ollama"] || info.Providers["openrouter"] ||
+	if info.API != 7 || !info.Ready || !info.Providers["ollama"] || info.Providers["openrouter"] ||
 		info.Limits["requests"] != 100 || info.Usage.Requests != 7 || !info.ResetsAt.After(time.Now()) {
 		t.Errorf("info: %+v", info)
 	}

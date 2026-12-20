@@ -45,8 +45,11 @@ type Schedule struct {
 	Summary string `json:"summary"`
 	// Model is the model the runs use (level 5); "": the bot's model,
 	// as it is when a run starts.
-	Model   string `json:"model,omitempty"`
-	Enabled bool   `json:"enabled"`
+	Model string `json:"model,omitempty"`
+	// Thinking is the thinking level the runs use (level 7); "": the
+	// bot's level, as it is when a run starts. "off" is a level.
+	Thinking string `json:"thinking,omitempty"`
+	Enabled  bool   `json:"enabled"`
 	// DisabledBy says why the server switched it off itself: "failures"
 	// or "done" (a once rule has run, or its time was missed).
 	DisabledBy string       `json:"disabled_by,omitempty"`
@@ -96,6 +99,9 @@ type NewSchedule struct {
 	// Info().Supports(5) before it sets one: an older server takes the
 	// schedule and drops the model without a word.
 	Model string `json:"model,omitempty"`
+	// Thinking (level 7): "" for the bot's default. "off" is a level.
+	// A caller checks Info().Supports(7) before it sets one.
+	Thinking string `json:"thinking,omitempty"`
 }
 
 func schedulesPath(botID string) string {
@@ -122,8 +128,8 @@ func (c *Client) CreateSchedule(botID string, s NewSchedule) (*Schedule, error) 
 }
 
 // UpdateSchedule changes the fields sent (title, prompt, rule,
-// enabled, keep, and from level 5 model, where "" is the bot's
-// default); the others stay.
+// enabled, keep, from level 5 model and from level 7 thinking, where
+// "" is the bot's default); the others stay.
 func (c *Client) UpdateSchedule(botID, id string, fields map[string]any) (*Schedule, error) {
 	var out Schedule
 	return &out, c.json("PUT", schedulesPath(botID)+"/"+url.PathEscape(id), fields, &out)

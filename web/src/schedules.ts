@@ -4,7 +4,7 @@
 // page is schedpage.ts. The contract is "Schedules" in docs/API.md.
 
 import type { Model, Rule, Schedule, ScheduleFields, ScheduleRun } from "./api.js";
-import { modelAndHost } from "./texts.js";
+import { modelAndHost, THINKING_LEVELS, thinkingLabel } from "./texts.js";
 
 // The days of a "weekdays" rule, in the server's spelling, with the
 // labels of their chips.
@@ -101,10 +101,10 @@ export function sameRule(rule: Rule, form: RuleForm, zone: string): boolean {
 }
 
 // changedFields is the body of a PUT: only what the editor changed.
-// model, when given, is the picker's value ("" for the bot's default);
-// it is absent where the server is too old to have one, and then
-// nothing is sent.
-export function changedFields(old: Schedule, now: { title: string; prompt: string; form: RuleForm; keep: number; enabled: boolean; model?: string }, zone: string): ScheduleFields {
+// model and thinking, when given, are the pickers' values ("" for the
+// bot's default); they are absent where the server is too old to have
+// them, and then nothing is sent. "off" is a thinking level.
+export function changedFields(old: Schedule, now: { title: string; prompt: string; form: RuleForm; keep: number; enabled: boolean; model?: string; thinking?: string }, zone: string): ScheduleFields {
 	const out: ScheduleFields = {};
 	if (now.title !== (old.title ?? "")) out.title = now.title;
 	if (now.prompt !== old.prompt) out.prompt = now.prompt;
@@ -112,6 +112,7 @@ export function changedFields(old: Schedule, now: { title: string; prompt: strin
 	if (now.keep !== old.keep) out.keep = now.keep;
 	if (now.enabled !== old.enabled) out.enabled = now.enabled;
 	if (now.model !== undefined && now.model !== (old.model ?? "")) out.model = now.model;
+	if (now.thinking !== undefined && now.thinking !== (old.thinking ?? "")) out.thinking = now.thinking;
 	return out;
 }
 
@@ -142,6 +143,27 @@ export function modelOptions(models: Model[], botModel: string, current: string)
 // NO_TASK_MODEL says why the picker is not offered on an older server:
 // it would take the task and drop the model without a word.
 export const NO_TASK_MODEL = "This server is too old to choose a model for a task: it runs with the bot's model. Update the server to choose one.";
+
+// --- the thinking level of a task (API level 7) ---
+
+// ThinkingOption is one entry of a task's thinking picker.
+export interface ThinkingOption { value: string; label: string; disabled: boolean }
+
+// thinkingOptions are the entries of the picker. The first is the bot's
+// default, worded with the level the bot has now: that is what a task
+// without a level runs with, whatever the bot is given later. "off" is
+// a level of its own.
+export function thinkingOptions(botThinking: string, current: string): ThinkingOption[] {
+	const first = botThinking ? `Bot's default (currently ${thinkingLabel(botThinking)})` : "Bot's default";
+	const out: ThinkingOption[] = [{ value: "", label: first, disabled: false }];
+	for (const level of THINKING_LEVELS) out.push({ value: level, label: thinkingLabel(level), disabled: false });
+	if (current && !THINKING_LEVELS.includes(current)) out.push({ value: current, label: current, disabled: false });
+	return out;
+}
+
+// NO_TASK_THINKING says why the picker is not offered on an older
+// server: it would take the task and drop the level without a word.
+export const NO_TASK_THINKING = "This server is too old to choose a thinking level for a task: it runs with the bot's level. Update the server to choose one.";
 
 // --- the overview and the past runs ---
 

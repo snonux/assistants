@@ -168,8 +168,8 @@ func TestScheduleFormMakesANewTask(t *testing.T) {
 	if d.be.called("schedule create") {
 		t.Fatalf("nothing is sent before the last row: %v", d.be.calls)
 	}
-	for range 4 {
-		d.key("down") // past Model, Keep and Enabled to: Create the task
+	for range 5 {
+		d.key("down") // past Model, Thinking, Keep and Enabled to: Create the task
 	}
 	d.key("enter")
 	if len(d.be.schedMade) != 1 {
@@ -189,7 +189,7 @@ func TestScheduleFormNeedsPromptAndRule(t *testing.T) {
 	d.level3()
 	d.command("/schedules")
 	d.key("n")
-	for range 6 {
+	for range 7 {
 		d.key("down")
 	}
 	d.key("enter")
@@ -228,6 +228,7 @@ func TestScheduleFormEditsSaveAtOnce(t *testing.T) {
 	}
 	d.wantView("The server's words for every 6 hours")
 	d.key("down") // Model
+	d.key("down") // Thinking
 	d.key("down")
 	d.key("enter") // Keep
 	d.key("backspace")

@@ -1,4 +1,4 @@
-# assistants API, level 6
+# assistants API, level 7
 
 One API for the web UI, the Android app and the terminal client. JSON
 everywhere.
@@ -6,7 +6,7 @@ everywhere.
 `GET /api/info` says what the client talks to and whether it can work:
 
 ```json
-{"name":"assistants","api":6,"version":"0.6.0",
+{"name":"assistants","api":7,"version":"0.6.0",
  "ready":true,
  "providers":{"ollama":true,"openrouter":true},
  "usage":{"day":"2026-12-18","requests":212,"tokens":4100000,"cost_usd":0.41,"images":3},
@@ -90,6 +90,11 @@ tool. `browser` says whether the server has a browser; while it is
 false, `browser_reason` is the sentence to show beside the disabled
 switch. A server before level 6 has none of this and ignores the bot
 fields.
+Level 7 added, for [Schedules](#schedules): `thinking` on a schedule.
+Absent: the bot's thinking level, as its profile names it **when a run
+starts**. `"off"` is a level of its own, not that default. A server
+before level 7 ignores a `thinking` that is sent, so a client offers
+the thinking level of a task only from level 7 on.
 `ready` is false until the starter bot exists (a fresh install needs a
 few seconds). With no provider `true`, no bot can answer. A limit of 0
 means no cap.
@@ -652,6 +657,7 @@ tool for it.
  "rule":{"kind":"daily","time":"07:30"},
  "summary":"Daily at 07:30",
  "model":"ollama-cloud/kimi-k3:cloud",
+ "thinking":"low",
  "enabled":true,"keep":30,"created":"2026-12-19T06:12:00Z",
  "next_run":"2026-12-20T07:30:00+02:00",
  "last_run":{"at":"2026-12-19T05:30:02Z","finished":"2026-12-19T05:30:41Z","status":"ok",
@@ -664,7 +670,8 @@ tool for it.
 | `title` | optional, up to 80 characters; names the chats of the runs |
 | `prompt` | what the bot is asked each time, up to 8000 characters. It is sent like a typed message, so it may be a slash command of the bot (`/deepresearch …`, `/nutrition …`) |
 | `rule` | when it runs, see below. Always a JSON object, in requests and answers: a client that lets the person type "daily 07:30" makes the object itself, and a string is a 400 |
-| `model` | level 5. The model the chats of the runs use, an `id` of `GET /api/models`. Absent: the bot's model, as its profile names it **when a run starts** (not a copy from the day the task was made: give the bot another model and its tasks follow). A picker's first entry is that default, worded with the bot's present model ("Bot's default (currently Kimi K3)"); a list shows the model only when one is set. Thinking is always the bot's level |
+| `model` | level 5. The model the chats of the runs use, an `id` of `GET /api/models`. Absent: the bot's model, as its profile names it **when a run starts** (not a copy from the day the task was made: give the bot another model and its tasks follow). A picker's first entry is that default, worded with the bot's present model ("Bot's default (currently Kimi K3)"); a list shows the model only when one is set |
+| `thinking` | level 7. The thinking level the chats of the runs use: `off`, `minimal`, `low`, `medium` or `high`. Absent: the bot's level, as its profile names it **when a run starts** (not a copy from the day the task was made: give the bot another level and its tasks follow). `"off"` is a level of its own, not that default. A picker's first entry is that default, worded with the bot's present level ("Bot's default (currently high)"); a list shows the level only when one is set |
 | `summary` | the rule in words, made by the server, for a list: "Daily at 07:30", "Weekdays at 08:00", "Mon, Fri at 18:05", "Every 6 hours", "Once on 24 Dec 2026 at 18:00" |
 | `enabled` | on or off. The server switches a schedule off itself in two cases and says so in `disabled_by`: `"failures"` (three runs in a row failed) or `"done"` (a `once` rule has run, or its time was missed) |
 | `keep` | how many result chats of this schedule are kept, 1 to 500, default 30. After a run, older ones go to the trash (as `DELETE` on the chat does). A result chat the person wrote in is theirs and is never removed: when its turn comes it is kept, and from then on it is not counted and no longer carries `scheduled_by` |
@@ -709,8 +716,8 @@ together are made one after the other.
 |---|---|
 | `GET /api/bots/{bot}/schedules` | `{"schedules":[…],"timezone":"Europe/Sofia","now":"2026-12-19T08:12:00+02:00","max_per_bot":20}`, oldest first. `now` is the server's time in that zone, for a client whose own clock or zone differs |
 | `GET /api/schedules` | the same for all bots (each schedule has `bot`, `bot_name` and `bot_role`) |
-| `POST /api/bots/{bot}/schedules` | `{"title","prompt","rule","enabled","keep","model"}` → 201 with the schedule. `prompt` and `rule` are required; `enabled` defaults to true, `keep` to 30, `model` to none (the bot's). 400 `bad_request` with a sentence that names the fix for a rule that cannot be read, for the 21st schedule of a bot, and for a `model` the server does not have or has no key for ("The server has no model x/y. Choose a model from the list, or none for the bot's default.") |
-| `PUT /api/bots/{bot}/schedules/{id}` | the fields to change, same names → the schedule. A field that is not sent stays. A `rule` that differs from the stored one, or `enabled` going from false to true, plans the schedule anew from now and sets `failures` to 0; other edits leave `next_run` and `failures` as they are. That includes a `rule` equal to the stored one (after the spellings above are evened out) and `enabled: true` on a schedule that is on: a client may send the whole form back. `{"enabled":false}` switches it off. `{"model":""}` goes back to the bot's default; a `model` is checked as on `POST`, except the one the schedule already has, which may be sent back even when the server has lost it |
+| `POST /api/bots/{bot}/schedules` | `{"title","prompt","rule","enabled","keep","model","thinking"}` → 201 with the schedule. `prompt` and `rule` are required; `enabled` defaults to true, `keep` to 30, `model` to none (the bot's), `thinking` to none (the bot's). 400 `bad_request` with a sentence that names the fix for a rule that cannot be read, for the 21st schedule of a bot, for a `model` the server does not have or has no key for ("The server has no model x/y. Choose a model from the list, or none for the bot's default."), and for a `thinking` that is not one of the levels ("The thinking level is one of off, minimal, low, medium, high.") |
+| `PUT /api/bots/{bot}/schedules/{id}` | the fields to change, same names → the schedule. A field that is not sent stays. A `rule` that differs from the stored one, or `enabled` going from false to true, plans the schedule anew from now and sets `failures` to 0; other edits leave `next_run` and `failures` as they are. That includes a `rule` equal to the stored one (after the spellings above are evened out) and `enabled: true` on a schedule that is on: a client may send the whole form back. `{"enabled":false}` switches it off. `{"model":""}` goes back to the bot's default; a `model` is checked as on `POST`, except the one the schedule already has, which may be sent back even when the server has lost it. `{"thinking":""}` goes back to the bot's default; `"off"` stays `"off"` |
 | `DELETE /api/bots/{bot}/schedules/{id}` | `{"ok":true}`. The chats its runs made stay |
 | `GET /api/bots/{bot}/schedules/{id}/runs` | level 5. `{"runs":[…],"max":50}`: the last runs of the schedule, newest first, each like `last_run`. The server remembers `max` of them per schedule, in the file the schedules are in; they go with the schedule when it is deleted. A run whose chat is not there any more (deleted, or removed by `keep`) has `chat_deleted: true` and no `chat`: show it without a link. A schedule that ran before the server kept a history has its last run only |
 | `POST /api/bots/{bot}/schedules/{id}/run` | run it now, on or off, outside the plan (`next_run` does not move) → 202 with the schedule, `running: true`. The answer does not wait for the run: poll the list until `running` is false and read `last_run`. 409 `busy` when it is already running or waiting |

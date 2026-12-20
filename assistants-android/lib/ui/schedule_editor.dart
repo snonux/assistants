@@ -14,6 +14,7 @@ import '../models/schedule.dart';
 import '../net/api.dart';
 import '../state/providers.dart';
 import 'schedule_model.dart';
+import 'schedule_thinking.dart';
 
 /// Opens the editor for a new task of the bot [botId], or for
 /// [schedule]. [list] is the answer the task came from: the server's
@@ -47,6 +48,9 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
 
   /// The task's model; empty: the bot's default, which a new task has.
   late String _model = _old.model;
+
+  /// The task's thinking level; empty: the bot's default. "off" is a level.
+  late String _thinking = _old.thinking;
   bool _busy = false;
   String _error = '';
 
@@ -80,6 +84,7 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
         .toFields();
     if (!_isNew && jsonEncode(_rule.toJson()) == jsonEncode(_old.rule.toJson())) fields.remove('rule');
     if (ref.read(level5Provider) && _model != (_isNew ? '' : _old.model)) fields['model'] = _model;
+    if (ref.read(level7Provider) && _thinking != (_isNew ? '' : _old.thinking)) fields['thinking'] = _thinking;
     return fields;
   }
 
@@ -158,6 +163,9 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
         const SizedBox(height: 16),
         Text('Model', style: theme.textTheme.titleSmall),
         TaskModelField(botId: widget.botId, value: _model, onChanged: (m) => setState(() => _model = m)),
+        const SizedBox(height: 8),
+        Text('Thinking', style: theme.textTheme.titleSmall),
+        TaskThinkingField(botId: widget.botId, value: _thinking, onChanged: (t) => setState(() => _thinking = t)),
         const SizedBox(height: 8),
         Text('When', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),

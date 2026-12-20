@@ -27,13 +27,14 @@ type schedForm struct {
 	rule          string // as words ("daily 07:30"); the server gets the rule made from them
 	summary       string // the server's words for the saved rule
 	model         string // "provider/id"; "": the bot's model, as it is when a run starts
+	thinking      string // "": the bot's level, as it is when a run starts; "off" is a level
 	keep          int
 	enabled       bool
 	row           int // the row to come back to
 }
 
 func formOf(s client.Schedule) *schedForm {
-	return &schedForm{bot: s.Bot, id: s.ID, title: s.Title, prompt: s.Prompt, rule: s.Rule.Words(), summary: s.Summary, model: s.Model, keep: s.Keep, enabled: s.Enabled}
+	return &schedForm{bot: s.Bot, id: s.ID, title: s.Title, prompt: s.Prompt, rule: s.Rule.Words(), summary: s.Summary, model: s.Model, thinking: s.Thinking, keep: s.Keep, enabled: s.Enabled}
 }
 
 // schedule is the form's task as the list's actions take it.
@@ -56,6 +57,7 @@ func (m *Model) openSchedForm(f *schedForm) {
 		{label: "Prompt", desc: orDefault(promptLine(f.prompt), "needed: what the bot is asked each time"), value: "prompt"},
 		{label: "When", desc: when, value: "rule"},
 		{label: "Model", desc: m.schedModelDesc(f), value: "model"},
+		{label: "Thinking", desc: m.schedThinkingDesc(f), value: "thinking"},
 		{label: "Keep", desc: itoa(f.keep) + " result chats; older ones go to the trash", value: "keep"},
 		{label: "Enabled", desc: map[bool]string{true: "on", false: "off: it does not run by itself"}[f.enabled], value: "enabled"},
 	}}
@@ -98,6 +100,69 @@ func (m *Model) schedModelDesc(f *schedForm) string {
 		return oneLine(client.Printable(f.model)) + " (no longer available: its runs will fail)"
 	}
 	return m.nameAndHost(f.model) + " · " + f.model
+}
+
+// textNoTaskThinking is the Thinking row on a server before level 7,
+// which would take a level and drop it without a word.
+const textNoTaskThinking = "the bot's level: this server is too old to choose a thinking level for a task (it needs API level 7 or newer)"
+const textUnknownTaskThinking = "The server's API level must be known before choosing a thinking level for a task."
+
+// schedBotThinking is the thinking level the task's bot has now.
+func (m *Model) schedBotThinking(f *schedForm) string {
+	if b, ok := m.botByID(f.bot); ok {
+		return b.Thinking
+	}
+	return ""
+}
+
+// schedThinkingDesc is the Thinking row: the task's own level, or that
+// it takes the bot's, named with what the bot has now.
+func (m *Model) schedThinkingDesc(f *schedForm) string {
+	switch {
+	case m.info == nil:
+		return textUnknownTaskThinking
+	case !m.info.Supports(7):
+		return textNoTaskThinking
+	case f.thinking == "":
+		return client.DefaultThinkingLabel(m.schedBotThinking(f)) + ": whatever the bot has when the task runs"
+	}
+	return thinkingLabel(f.thinking)
+}
+
+func (m *Model) schedThinkingRefusal() string {
+	if m.info.Supports(7) {
+		return ""
+	}
+	if m.info == nil {
+		return textUnknownTaskThinking
+	}
+	return capital(client.ErrNoTaskThinking.Error()) + "."
+}
+
+// pickSchedThinking is Enter on the Thinking row: the levels with the
+// bot's default as the first entry. "off" is a level of its own.
+func (m *Model) pickSchedThinking(f *schedForm) tea.Cmd {
+	if reason := m.schedThinkingRefusal(); reason != "" {
+		return m.setNotify(reason, 2*noticeTime)
+	}
+	items := append([]pickItem{{label: client.DefaultThinkingLabel(m.schedBotThinking(f)), desc: "whatever thinking level the bot has when the task runs", value: ""}}, thinkingChoices()...)
+	sel := 0
+	for i, it := range items {
+		if it.value == f.thinking {
+			sel = i
+		}
+	}
+	p := &picker{title: "Thinking of the task " + schedName(f.schedule()), items: items, sel: sel, hint: "Enter sets it · Esc"}
+	p.onPick = func(it pickItem) tea.Cmd {
+		if it.value == f.thinking {
+			m.openSchedForm(f)
+			return nil
+		}
+		return m.schedSet(f, "thinking", it.value, func() { f.thinking = it.value })
+	}
+	p.onEsc = func() tea.Cmd { m.openSchedForm(f); return nil }
+	m.openPicker(p)
+	return nil
 }
 
 // pickSchedModel is Enter on the Model row: the model list with the
@@ -150,6 +215,8 @@ func (m *Model) schedField(f *schedForm, field string) tea.Cmd {
 		m.askSchedRule(f, f.rule, "")
 	case "model":
 		return m.pickSchedModel(f)
+	case "thinking":
+		return m.pickSchedThinking(f)
 	case "keep":
 		m.openAsk("Keep how many result chats? (1 to 500)", "", itoa(f.keep), false, func(text string) tea.Cmd {
 			n, err := strconv.Atoi(strings.TrimSpace(text))
@@ -217,6 +284,11 @@ func (m *Model) askSchedRule(f *schedForm, typed, why string) {
 // again first, so a refusal (a once time that is past) leaves it open
 // under the server's sentence.
 func (m *Model) schedSet(f *schedForm, field string, value any, apply func()) tea.Cmd {
+	if field == "thinking" {
+		if reason := m.schedThinkingRefusal(); reason != "" {
+			return m.setNotify(reason, 2*noticeTime)
+		}
+	}
 	if f.id == "" {
 		apply()
 		m.openSchedForm(f)
@@ -241,6 +313,11 @@ func (m *Model) schedSet(f *schedForm, field string, value any, apply func()) te
 
 // createSchedule is the last row of a new task's form.
 func (m *Model) createSchedule(f *schedForm) tea.Cmd {
+	if f.thinking != "" {
+		if reason := m.schedThinkingRefusal(); reason != "" {
+			return m.setNotify(reason, 2*noticeTime)
+		}
+	}
 	switch {
 	case strings.TrimSpace(f.prompt) == "":
 		return m.setNotify("The task needs a prompt: what the bot is asked each time.", noticeTime)
@@ -251,7 +328,7 @@ func (m *Model) createSchedule(f *schedForm) tea.Cmd {
 	if err != nil {
 		return m.setNotify(capital(err.Error())+".", 2*noticeTime)
 	}
-	req := client.NewSchedule{Title: f.title, Prompt: f.prompt, Rule: rule, Keep: f.keep, Enabled: &f.enabled, Model: f.model}
+	req := client.NewSchedule{Title: f.title, Prompt: f.prompt, Rule: rule, Keep: f.keep, Enabled: &f.enabled, Model: f.model, Thinking: f.thinking}
 	be := m.be
 	return m.do("create the task", func() (func() tea.Cmd, error) {
 		made, err := be.CreateSchedule(f.bot, req)

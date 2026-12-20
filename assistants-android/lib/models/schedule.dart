@@ -209,6 +209,7 @@ class Schedule {
     this.rule = const ScheduleRule(),
     this.summary = '',
     this.model = '',
+    this.thinking = '',
     this.enabled = true,
     this.disabledBy = '',
     this.keep = scheduleKeepDefault,
@@ -237,6 +238,10 @@ class Schedule {
   /// The model the chats of the runs use, "provider/id" (level 5).
   /// Empty: the bot's model, as it is when a run starts.
   final String model;
+
+  /// The thinking level the chats of the runs use (level 7). Empty: the
+  /// bot's level, as it is when a run starts. "off" is a level of its own.
+  final String thinking;
   final bool enabled;
 
   /// Why the server switched it off itself: "failures" or "done".
@@ -276,6 +281,7 @@ class Schedule {
         rule: ScheduleRule.fromJson(obj(j, 'rule')),
         summary: str(j, 'summary'),
         model: str(j, 'model'),
+        thinking: str(j, 'thinking'),
         enabled: flag(j, 'enabled', true),
         disabledBy: str(j, 'disabled_by'),
         keep: integer(j, 'keep', scheduleKeepDefault),
@@ -301,6 +307,7 @@ class Schedule {
         rule: rule ?? this.rule,
         summary: summary,
         model: model,
+        thinking: thinking,
         enabled: enabled ?? this.enabled,
         disabledBy: disabledBy,
         keep: keep ?? this.keep,

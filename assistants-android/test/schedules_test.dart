@@ -170,12 +170,15 @@ void main() {
       expect(find.text('Write what the bot should be asked.'), findsOneWidget);
       await tester.enterText(find.widgetWithText(TextField, 'Title (optional)'), 'Weekend plan');
       await tester.enterText(find.widgetWithText(TextField, 'Prompt'), 'What is on this weekend?');
+      await tester.scrollUntilVisible(find.widgetWithText(ChoiceChip, 'Weekdays'), 200, scrollable: find.byType(Scrollable).first);
       await tapAndWait(tester, find.widgetWithText(ChoiceChip, 'Weekdays'));
       // Monday to Friday are on: leave Friday, add Saturday.
       for (final day in ['Mon', 'Tue', 'Wed', 'Thu', 'Sat']) {
+        await tester.scrollUntilVisible(find.widgetWithText(FilterChip, day), 200, scrollable: find.byType(Scrollable).first);
         await tapAndWait(tester, find.widgetWithText(FilterChip, day));
       }
       expect(find.textContaining('Clock times are in Europe/Sofia'), findsOneWidget);
+      await tester.scrollUntilVisible(find.widgetWithText(TextField, 'Result chats to keep'), 200, scrollable: find.byType(Scrollable).first);
       await tester.enterText(find.widgetWithText(TextField, 'Result chats to keep'), '5');
       await tapAndWait(tester, find.text('Save'));
       expect(app.fake.scheduleWrites.single, {
@@ -194,6 +197,7 @@ void main() {
       await openTasks(tester);
       await tapAndWait(tester, find.byTooltip('New scheduled task'));
       await tester.enterText(find.widgetWithText(TextField, 'Prompt'), 'Ping');
+      await tester.scrollUntilVisible(find.widgetWithText(ChoiceChip, 'Every N hours'), 200, scrollable: find.byType(Scrollable).first);
       await tapAndWait(tester, find.widgetWithText(ChoiceChip, 'Every N hours'));
       final hours = find.descendant(of: find.byType(RuleBuilder), matching: find.byType(TextField));
       await tester.enterText(hours, '0');
@@ -212,9 +216,11 @@ void main() {
       await openTasks(tester);
       await tapAndWait(tester, find.byTooltip('New scheduled task'));
       await tester.enterText(find.widgetWithText(TextField, 'Prompt'), 'Ping');
+      await tester.scrollUntilVisible(find.widgetWithText(ChoiceChip, 'Once'), 200, scrollable: find.byType(Scrollable).first);
       await tapAndWait(tester, find.widgetWithText(ChoiceChip, 'Once'));
       await tapAndWait(tester, find.text('Save'));
       expect(find.text('Pick a date and a time.'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Pick a date'), 200, scrollable: find.byType(Scrollable).first);
       await tapAndWait(tester, find.text('Pick a date'));
       // The server's clock says 19 December 2026 (the fake's `now`).
       expect(find.text('December 2026'), findsOneWidget);
@@ -238,6 +244,7 @@ void main() {
       await frames(tester);
       await tapAndWait(tester, find.byTooltip('Task actions'));
       await tapAndWait(tester, find.text('Edit'));
+      await tester.scrollUntilVisible(find.widgetWithText(ChoiceChip, 'Every N hours'), 200, scrollable: find.byType(Scrollable).first);
       await tapAndWait(tester, find.widgetWithText(ChoiceChip, 'Every N hours'));
       await tapAndWait(tester, find.text('Save'));
       expect(app.fake.scheduleWrites.last['rule'], {'kind': 'hours', 'hours': 6});

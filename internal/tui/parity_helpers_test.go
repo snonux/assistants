@@ -298,7 +298,7 @@ func (b *fakeBackend) CreateSchedule(bot string, s client.NewSchedule) (*client.
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	b.schedMade = append(b.schedMade, s)
-	made := client.Schedule{ID: "s9", Bot: bot, Title: s.Title, Prompt: s.Prompt, Rule: s.Rule, Summary: "Daily at " + s.Rule.Time, Keep: s.Keep, Enabled: s.Enabled == nil || *s.Enabled, Model: s.Model}
+	made := client.Schedule{ID: "s9", Bot: bot, Title: s.Title, Prompt: s.Prompt, Rule: s.Rule, Summary: "Daily at " + s.Rule.Time, Keep: s.Keep, Enabled: s.Enabled == nil || *s.Enabled, Model: s.Model, Thinking: s.Thinking}
 	b.schedules = append(b.schedules, made)
 	return &made, nil
 }
@@ -323,6 +323,9 @@ func (b *fakeBackend) UpdateSchedule(bot, id string, fields map[string]any) (*cl
 		}
 		if v, ok := fields["model"].(string); ok {
 			s.Model = v
+		}
+		if v, ok := fields["thinking"].(string); ok {
+			s.Thinking = v
 		}
 		if v, ok := fields["prompt"].(string); ok {
 			s.Prompt = v
