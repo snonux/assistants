@@ -55,17 +55,22 @@ type Info struct {
 	// Origins are the sites the login belongs to, each as scheme, host
 	// and port ("https://example.org"). The password is typed only into
 	// a page of exactly one of them.
-	Origins  []string  `json:"origins"`
-	Username string    `json:"username"`
-	Notes    string    `json:"notes,omitempty"`
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
+	Origins  []string `json:"origins"`
+	Username string   `json:"username"`
+	Notes    string   `json:"notes,omitempty"`
+	// TOTP says a one-time-code seed is configured. The seed is write-
+	// only: it is never listed, and a code is made on the server when
+	// the browser asks for one.
+	TOTP    bool      `json:"totp"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
 }
 
 // entry is what is stored: the Info and the password.
 type entry struct {
 	Info
-	Password string `json:"password"`
+	Password   string `json:"password"`
+	TOTPSecret string `json:"totp_secret,omitempty"`
 }
 
 // Change is what a client sends to create or update an entry. A nil
@@ -77,6 +82,9 @@ type Change struct {
 	Username *string   `json:"username"`
 	Password *string   `json:"password"`
 	Notes    *string   `json:"notes"`
+	// TOTP: the base32 seed, or "" to clear it. Nil on an update keeps
+	// the stored seed; it is never sent back by a client that edits.
+	TOTP *string `json:"totp_secret,omitempty"`
 }
 
 // Store is the vault. All of it is held in memory, decrypted, for as
@@ -232,6 +240,7 @@ func (s *Store) Create(c Change) (Info, error) {
 	if utf8.RuneCountInString(e.Password) < MinPassword {
 		return Info{}, ErrShortPassword
 	}
+	e.TOTP = e.TOTPSecret != ""
 	s.entries = append(s.entries, e)
 	if err := s.saveLocked(); err != nil {
 		s.entries = s.entries[:len(s.entries)-1]
@@ -258,6 +267,7 @@ func (s *Store) Update(id string, c Change) (Info, error) {
 	if c.Password != nil && *c.Password != "" && utf8.RuneCountInString(e.Password) < MinPassword {
 		return Info{}, ErrShortPassword
 	}
+	e.TOTP = e.TOTPSecret != ""
 	e.Updated = s.now().UTC()
 	s.entries[i] = e
 	if err := s.saveLocked(); err != nil {
@@ -297,6 +307,13 @@ func (e *entry) apply(c Change) error {
 	}
 	if c.Password != nil && *c.Password != "" {
 		e.Password = *c.Password
+	}
+	if c.TOTP != nil {
+		seed, err := normalizeTOTP(*c.TOTP)
+		if err != nil {
+			return err
+		}
+		e.TOTPSecret = seed
 	}
 	if c.Origins != nil {
 		origins, err := Origins(*c.Origins)

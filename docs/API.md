@@ -909,21 +909,27 @@ bot can attach a file of its home to a file field of a page; that is a
 send like any other and is asked.
 
 **The vault** keeps logins for sites: a label, the sites it is for, a
-user name and a password. A bot may use the entries listed in its
+user name and a password, and optionally a one-time-code (TOTP) seed.
+A bot may use the entries listed in its
 `vault` field, and only in the browser: it asks for a login by label,
 the server asks the person (`kind: "login"`, once per chat and entry),
 and types the password into the page itself, and only when the page
-that is open is exactly one of the entry's `origins`. The password
-never reaches the bot, the model, the chat or a file of the home, and
-**no route returns it**: it can be set and replaced, not read.
+that is open is exactly one of the entry's `origins`. When a field asks
+for a one-time code and the entry has a seed, the server derives the
+current six-digit RFC 6238 code (SHA-1, 30-second step) and types that
+into the page the same way. Neither password, seed nor generated code
+reaches the bot, the model, the chat or a file of the home, and
+**no route returns any of them**: they can be set and replaced, not read.
 
-An entry: `{"id","label","origins":["https://example.org"],"username","notes","created","updated"}`.
+An entry: `{"id","label","origins":["https://example.org"],"username","notes","totp":false,"created","updated"}`.
+`totp` says whether a one-time-code seed is configured; the seed itself
+is never listed.
 
 | Route | |
 |---|---|
 | `GET /api/vault` | `{"entries":[…]}`, by label |
-| `POST /api/vault` | `{"label","origins":[…],"username","password","notes"}` → 201 and the entry. `label` (at most 60 characters), one to five `origins` and `password` (at least 4 characters: a shorter one could not be kept out of what the model sees, so it is refused with 400) are required |
-| `PUT /api/vault/{id}` | change the fields sent; a `password` that is absent or `""` keeps the stored one |
+| `POST /api/vault` | `{"label","origins":[…],"username","password","notes","totp_secret"}` → 201 and the entry. `label` (at most 60 characters), one to five `origins` and `password` (at least 4 characters: a shorter one could not be kept out of what the model sees, so it is refused with 400) are required. `totp_secret` is optional: the base32 seed an authenticator shows, at least 10 bytes of key (spaces and lower case are accepted); 400 if it is not that |
+| `PUT /api/vault/{id}` | change the fields sent; a `password` that is absent or `""` keeps the stored one. An absent `totp_secret` keeps the stored seed, `""` clears it, and a new seed replaces it; an edit never needs to send it back |
 | `DELETE /api/vault/{id}` | delete it; it is taken off every bot's `vault` list |
 
 An origin is a scheme, a host and a port: `https://example.org`. An

@@ -55,7 +55,8 @@ func TestConfirmationAndVaultRoutes(t *testing.T) {
 		t.Fatalf("vault: %+v %v", entries, err)
 	}
 	label, sites, pw, bad := "Bank", []string{"https://bank.example"}, "s3cret", []string{"ftp://x"}
-	if _, err := c.CreateVaultEntry(VaultChange{Label: &label, Origins: &sites, Password: &pw}); err != nil {
+	totp := "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	if _, err := c.CreateVaultEntry(VaultChange{Label: &label, Origins: &sites, Password: &pw, TOTP: &totp}); err != nil {
 		t.Error(err)
 	}
 	var refused *Error
@@ -71,7 +72,7 @@ func TestConfirmationAndVaultRoutes(t *testing.T) {
 	}
 	want := []string{"GET /api/confirmations ", "GET /api/bots/b1/chats/c1/confirmations ", `POST /api/bots/b1/chats/c1/confirmations/q1 {"answer":"yes"}`,
 		`POST /api/bots/b1/chats/c1/confirmations/gone {"answer":"no"}`, "GET /api/vault ",
-		`POST /api/vault {"label":"Bank","origins":["https://bank.example"],"password":"s3cret"}`,
+		`POST /api/vault {"label":"Bank","origins":["https://bank.example"],"password":"s3cret","totp_secret":"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"}`,
 		`POST /api/vault {"label":"Bank","origins":["ftp://x"],"password":"s3cret"}`,
 		`PUT /api/vault/v1 {"label":"Bank"}`, "DELETE /api/vault/v1 "}
 	for i, w := range want {

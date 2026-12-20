@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **A saved login can hold a one-time-code (TOTP) seed.** The write-only
+  `totp_secret` is encrypted with the vault; entries report only
+  `totp: true/false`. On a sign-in page that asks for a one-time code,
+  the server derives the current six-digit code and types it into the
+  site's own field, with the same origin check and confirmation as the
+  password. Neither seed nor code reaches the model or the chat.
 - **One request for the browser questions of every chat.** A signed-in
   client can ask `GET /api/confirmations` instead of polling every
   chat; each waiting question names its `bot_id` and `chat_id`, and the

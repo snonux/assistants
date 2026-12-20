@@ -309,3 +309,88 @@ func TestLoginOnUnlabelledFields(t *testing.T) {
 		t.Errorf("the user name: %v", last)
 	}
 }
+
+// A code step of its own, without a password field on it: the login
+// still fills the one-time code, and does not claim a password form.
+func TestLoginOnTheCodeStep(t *testing.T) {
+	r := newRig(t)
+	in := r.login()
+	seed := "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	if _, err := r.vault.Update(in.ID, vault.Change{TOTP: &seed}); err != nil {
+		t.Fatal(err)
+	}
+	r.answer(true)
+	r.d.queue("outline", Result{State: "ok", Text: "Elements:\n[4] textbox \"One-time password\"\n[5] button \"Verify\"\n"})
+	reply := r.act(`{"action":"login","login":"Gazette"}`)
+	if !strings.Contains(reply.Text, "Filled the saved login for Gazette") {
+		t.Fatalf("the code step: %q", reply.Text)
+	}
+	calls := r.d.secretCalls()
+	if len(calls) != 1 || calls[0]["ref"] != float64(4) {
+		t.Fatalf("the code fill: %+v", calls)
+	}
+}
+
+// A login with a one-time-code seed gets its current code typed into
+// the site's own code field. Neither seed nor code reaches the model.
+func TestLoginTypesOneTimeCode(t *testing.T) {
+	r := newRig(t)
+	r.login()
+	label, pw, origins := "Bank", "not-a-real-password", []string{site}
+	seed := "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	in, err := r.vault.Create(vault.Change{Label: &label, Password: &pw, Origins: &origins, TOTP: &seed})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.bot.Vault = []string{in.ID}
+	r.answer(true)
+	r.d.queue("outline", Result{State: "ok", Text: "Elements:\n[7] textbox \"Password\"\n[9] textbox \"One-time code\"\n[10] button \"Continue\"\n"})
+	reply := r.act(`{"action":"login","login":"Bank"}`)
+	if !strings.Contains(reply.Text, "Filled the saved login for Bank") {
+		t.Fatalf("login: %q", reply.Text)
+	}
+	calls := r.d.secretCalls()
+	if len(calls) != 2 || calls[0]["value"] != pw || calls[1]["ref"] != float64(9) {
+		t.Fatalf("secret fills: %+v", calls)
+	}
+	code, _ := calls[1]["value"].(string)
+	if len(code) != 6 || code == seed {
+		t.Errorf("the code field got %q", code)
+	}
+	if strings.Contains(reply.Text, seed) || strings.Contains(reply.Text, code) {
+		t.Errorf("the model can read a secret: %q", reply.Text)
+	}
+}
+
+// A code-only page of a login without a seed is not a panic and fills
+// nothing; the model can ask the owner to add a seed.
+func TestCodePageWithoutASeed(t *testing.T) {
+	r := newRig(t)
+	r.login()
+	r.answer(true)
+	r.d.queue("outline", Result{State: "ok", Text: "Elements:\n[4] textbox \"One-time password\"\n[5] button \"Verify\"\n"})
+	reply := r.act(`{"action":"login","login":"Gazette"}`)
+	if !strings.Contains(reply.Text, "no one-time-code seed") || len(r.d.secretCalls()) != 0 {
+		t.Errorf("without a seed: %q, fills %+v", reply.Text, r.d.secretCalls())
+	}
+}
+
+// The model naming the code field must not make it the password field.
+func TestCodeRefIsNotThePassword(t *testing.T) {
+	r := newRig(t)
+	in := r.login()
+	seed := "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"
+	if _, err := r.vault.Update(in.ID, vault.Change{TOTP: &seed}); err != nil {
+		t.Fatal(err)
+	}
+	r.answer(true)
+	r.d.queue("outline", Result{State: "ok", Text: "Elements:\n[4] textbox \"One-time password\"\n[5] button \"Verify\"\n"})
+	r.act(`{"action":"login","login":"Gazette","ref":4}`)
+	calls := r.d.secretCalls()
+	if len(calls) != 1 || calls[0]["value"] == planted || calls[0]["ref"] != float64(4) {
+		t.Errorf("the named code field: %+v", calls)
+	}
+	if sess := r.s.session(botID, chatID); sess.grants[site] != 1 || !sess.signedIn {
+		t.Errorf("the code fill did not continue the sign-in: %+v", sess)
+	}
+}

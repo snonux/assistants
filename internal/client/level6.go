@@ -357,13 +357,16 @@ func IsConfirmationGone(err error) bool {
 // VaultEntry is a saved login as the server lists it. There is no
 // password in it, and no route that returns one.
 type VaultEntry struct {
-	ID       string    `json:"id"`
-	Label    string    `json:"label"`
-	Origins  []string  `json:"origins"`
-	Username string    `json:"username"`
-	Notes    string    `json:"notes"`
-	Created  time.Time `json:"created"`
-	Updated  time.Time `json:"updated"`
+	ID       string   `json:"id"`
+	Label    string   `json:"label"`
+	Origins  []string `json:"origins"`
+	Username string   `json:"username"`
+	Notes    string   `json:"notes"`
+	// TOTP says a one-time-code seed is configured; the seed is never
+	// returned by a route.
+	TOTP    bool      `json:"totp"`
+	Created time.Time `json:"created"`
+	Updated time.Time `json:"updated"`
 }
 
 // VaultChange is what a create or an edit sends: the fields that are
@@ -374,6 +377,8 @@ type VaultChange struct {
 	Username *string   `json:"username,omitempty"`
 	Password *string   `json:"password,omitempty"`
 	Notes    *string   `json:"notes,omitempty"`
+	// TOTP is a write-only base32 seed; "" clears it, nil keeps it.
+	TOTP *string `json:"totp_secret,omitempty"`
 }
 
 // Vault lists the saved logins, by label.

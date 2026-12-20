@@ -44,8 +44,11 @@ var (
 	// did not mark, and for the user-name field. A page whose labels say
 	// nothing is helped by the model too: it names the password field
 	// with ref.
-	passwordRE = regexp.MustCompile(`(?i)pass|pwd|kennwort|парол|contrase|senha|wachtwoord|şifre`)
+	passwordRE = regexp.MustCompile(`(?i)pass(?:word|phrase)?|pwd|kennwort|парол|contrase|senha|wachtwoord|şifre`)
 	userRE     = regexp.MustCompile(`(?i)user|e-?mail|login|account|benutzer|name|phone|потребител|имейл`)
+	// A second-factor code field. Password-like words win here too:
+	// "one-time password" is the TOTP, not the stored password.
+	codeRE = regexp.MustCompile(`(?i)totp|one[- ]time|2fa|two[- ]factor|verification code|security code|authenticat|(?:^|\W)otp(?:\W|$)|passcode`)
 )
 
 func textboxes(outline string) []field {
@@ -66,19 +69,19 @@ func textboxes(outline string) []field {
 func loginFields(boxes []field, ref any) (user, pass *field) {
 	pi := -1
 	for i, b := range boxes {
-		if named(b, ref) {
+		if named(b, ref) && !codeRE.MatchString(b.label) {
 			pi = i
 			break
 		}
 	}
 	for i := 0; pi < 0 && i < len(boxes); i++ {
-		if boxes[i].password {
+		if boxes[i].password && !codeRE.MatchString(boxes[i].label) {
 			pi = i
 			break
 		}
 	}
 	for i := 0; pi < 0 && i < len(boxes); i++ {
-		if passwordRE.MatchString(boxes[i].label) {
+		if passwordRE.MatchString(boxes[i].label) && !codeRE.MatchString(boxes[i].label) {
 			pi = i
 		}
 	}
@@ -114,6 +117,23 @@ func named(b field, ref any) bool {
 		return v != "" && strings.EqualFold(v, b.label)
 	}
 	return false
+}
+
+// codeField is a text box whose label says one-time code, not the
+// password. A page may show it together with the password, or on the
+// next step after the password was sent.
+func codeField(boxes []field, ref any) *field {
+	for i := range boxes {
+		if named(boxes[i], ref) && codeRE.MatchString(boxes[i].label) {
+			return &boxes[i]
+		}
+	}
+	for i := range boxes {
+		if codeRE.MatchString(boxes[i].label) {
+			return &boxes[i]
+		}
+	}
+	return nil
 }
 
 // loginName is what the model called the login: small models put it in
@@ -153,15 +173,17 @@ func (s *Service) login(c *call, args map[string]any) string {
 		return fmt.Sprintf("Error: the saved login %q is for %s, but the page that is open is %s. Nothing was typed. A saved login is typed only into a page of exactly one of its sites. If the site redirected to %s, tell the user to add that site to the login, then call login again. Otherwise open the sign-in page of the login's site first.",
 			entry.Label, strings.Join(entry.Origins, ", "), origin, origin)
 	}
-	user, pass := loginFields(textboxes(page.Text), args["ref"])
-	if pass == nil && (user == nil || entry.Username == "") {
+	boxes := textboxes(page.Text)
+	user, pass := loginFields(boxes, args["ref"])
+	code := codeField(boxes, args["ref"])
+	if pass == nil && (user == nil || entry.Username == "") && code == nil {
 		return "Error: no sign-in form was found on this page. Nothing was typed. Open the site's sign-in page first. " +
 			"If this page has a password field, call login again with ref set to the field's number."
 	}
 	if refusal := s.allowLogin(c, entry, origin); refusal != "" {
 		return refusal
 	}
-	return s.typeLogin(c, entry, origin, user, pass)
+	return s.typeLogin(c, entry, origin, user, pass, code)
 }
 
 // allowLogin asks the user whether the saved login may be used, once
@@ -203,8 +225,14 @@ func (s *Service) allowLogin(c *call, entry vault.Info, origin string) string {
 // typeLogin fills the fields. The password goes first: its fill is the
 // one the daemon checks the origin for, and if that fails nothing at
 // all has been typed.
-func (s *Service) typeLogin(c *call, entry vault.Info, origin string, user, pass *field) string {
+func (s *Service) typeLogin(c *call, entry vault.Info, origin string, user, pass, codeField *field) string {
 	var last *Result
+	markSignedIn := func() {
+		c.sess.mu.Lock()
+		c.sess.grants[origin]++
+		c.sess.signedIn = true
+		c.sess.mu.Unlock()
+	}
 	if pass != nil {
 		secret, err := s.Vault.Secret(entry.ID)
 		if err != nil {
@@ -217,10 +245,7 @@ func (s *Service) typeLogin(c *call, entry vault.Info, origin string, user, pass
 		if res.State != "ok" {
 			return res.Text // the daemon's refusal: wrong site, or no such field
 		}
-		c.sess.mu.Lock()
-		c.sess.grants[origin]++
-		c.sess.signedIn = true
-		c.sess.mu.Unlock()
+		markSignedIn()
 		last = res
 	}
 	if user != nil && entry.Username != "" {
@@ -230,8 +255,33 @@ func (s *Service) typeLogin(c *call, entry vault.Info, origin string, user, pass
 		}
 		last = res
 	}
+	if codeField != nil {
+		code, err := s.Vault.TOTP(entry.ID)
+		if err != nil {
+			return "Error: the saved login is gone from the vault. Tell the user."
+		}
+		if code == "" {
+			return "Error: the saved login has no one-time-code seed. Tell the user to add the site's authenticator seed to the saved login. Never ask for a code or the seed in the chat."
+		}
+		res, err := s.act(c, map[string]any{"action": "fill_secret", "ref": codeField.num, "value": code, "origin": origin})
+		if err != nil {
+			return downText
+		}
+		if res.State != "ok" {
+			return res.Text
+		}
+		// The code step is part of the sign-in too: its Verify request
+		// is the one the user's login yes covers, and later sends ask.
+		if pass == nil {
+			markSignedIn()
+		}
+		last = res
+	}
+	if last == nil {
+		return "Error: no sign-in form was found on this page. Nothing was typed. Open the site's sign-in page first."
+	}
 	form := "\n\n" + formList(last.Text) + "\n"
-	if pass == nil {
+	if pass == nil && codeField == nil {
 		return fmt.Sprintf("Filled the user name of the saved login for %s. This page has no password field yet: click the button that goes on (Next or Continue), then call login again.", entry.Label) + form
 	}
 	return fmt.Sprintf("Filled the saved login for %s. Click the sign-in button.", entry.Label) + form
