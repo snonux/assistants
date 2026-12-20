@@ -203,13 +203,14 @@ test("a report always ends with the numbered pages that were read", () => {
 	run.addSource("https://b.example/2", "Two");
 	const list = "## Sources\n\n1. [One](https://a.example/1)\n2. [Two](https://b.example/2)\n";
 	// (A budget of 5 asks for 2 pages: these are enough.)
-	assert.equal(run.withSources("Text.\n\n**Sources:**\n- made up"), `Text.\n\n${list}`, "a list under a bold line is the model's own too");
-	assert.equal(run.withSources("Text.\n\nSources\n\n1. made up"), `Text.\n\n${list}`);
+	assert.equal(run.withSources("Text.\n\n**Sources:**\n- [Made up](https://never-fetched.example)"), `Text.\n\n${list}`, "a list under a bold line is the model's own too");
+	assert.equal(run.withSources("Text.\n\nSources\n\n1. https://never-fetched.example"), `Text.\n\n${list}`);
 	assert.equal(run.withSources("# Report\n\nText [1]."), `# Report\n\nText [1].\n\n${list}`);
 	// The model's own list at the end, with a page it never fetched, is replaced.
-	assert.equal(run.withSources("# Report\n\nText [1].\n\n## Sources\n1. One\n4. https://never-fetched.example/\n"), `# Report\n\nText [1].\n\n${list}`);
-	assert.equal(run.withSources("# Report\n\nText.\n\n### References:\n- x"), `# Report\n\nText.\n\n${list}`);
-	assert.equal(run.withSources("# Report\n\nText.\n\n## Sources Cited\n\n[1] One"), `# Report\n\nText.\n\n${list}`);
+	assert.equal(run.withSources("# Report\n\nText [1].\n\n## Sources\n1. [One](https://a.example/1)\n4. https://never-fetched.example/\n"), `# Report\n\nText [1].\n\n${list}`);
+	assert.equal(run.withSources("# Report\n\nText.\n\n### References:\n- <https://never-fetched.example>"), `# Report\n\nText.\n\n${list}`);
+	assert.equal(run.withSources("# Report\n\nText.\n\n## Sources Cited\n\n[1] https://a.example/1"), `# Report\n\nText.\n\n${list}`);
+	assert.equal(run.withSources("# Report\n\nText.\n\n## Sources\n\n- [1], [2] [One](https://a.example/1)"), `# Report\n\nText.\n\n${list}`);
 	// A heading that only mentions sources in the middle of the report stays.
 	const middle = "# Report\n\n## Sources\n\nSee below.\n\n## Findings\n\nText.";
 	assert.equal(run.withSources(middle), `${middle}\n\n${list}`);
@@ -220,6 +221,10 @@ test("a report always ends with the numbered pages that were read", () => {
 	assert.equal(run.withSources(caveat), `${caveat}\n\n${list}`);
 	const mixed = "# Report\n\n## References\n\n- [Annual report](https://a.example/1)\n\nThe annual report excludes late-night services.";
 	assert.equal(run.withSources(mixed), `${mixed}\n\n${list}`);
+	const bullet = "# Report\n\n## Sources\n\n- The annual report excludes late-night services.";
+	assert.equal(run.withSources(bullet), `${bullet}\n\n${list}`);
+	const linkedCaveat = "# Report\n\n## Sources\n\n- [Index](https://a.example/)\n- [Annual report](https://a.example/1) excludes late-night services.";
+	assert.equal(run.withSources(linkedCaveat), `${linkedCaveat}\n\n${list}`);
 	assert.ok(run.isReport("./research/2026-12-19-x.md"));
 	assert.ok(!run.isReport("research/x-notes.md"));
 	assert.match(run.afterReport(), /summary of 3 to 5 sentences and name the file research\/2026-12-19-x\.md/);

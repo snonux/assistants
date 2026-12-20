@@ -547,8 +547,13 @@ export class Research {
 		// A heading can introduce source discussion as well as a list.
 		if (last) {
 			const lines = body.slice(last.index + last[0].length).split("\n");
-			const entry = /^ {0,3}(?:[-*+]|\d+[.)]|\[\d+\])[ \t]+\S/;
-			if (lines.every((line) => !line.trim() || entry.test(line))) body = body.slice(0, last.index).trimEnd();
+			const marker = /^ {0,3}(?:[-*+]|\d+[.)]|\[\d+\])[ \t]+/;
+			const aliases = /^(?:\[\d+\][, \t]+)+/;
+			const link = /^(?:https?:\/\/\S+|<https?:\/\/[^>\s]+>|\[[^\]\n]+\]\(https?:\/\/\S+\))$/i;
+			if (lines.every((line) => !line.trim() ||
+				(marker.test(line) && link.test(line.replace(marker, "").replace(aliases, "").trim())))) {
+				body = body.slice(0, last.index).trimEnd();
+			}
 		}
 		this.stray = strayCitations(body, this.citationCount);
 		return `${body}\n\n## Sources\n\n${this.sourceList()}\n`;
