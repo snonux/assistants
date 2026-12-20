@@ -59,7 +59,7 @@ func (f *fakeLevel6) CreateVaultEntry(c client.VaultChange) (*client.VaultEntry,
 		return nil, f.vaultErr
 	}
 	f.vaultMade = append(f.vaultMade, c)
-	e := client.VaultEntry{ID: "v-new-0001", Label: *c.Label, Origins: *c.Origins, Username: *c.Username}
+	e := client.VaultEntry{ID: "v-new-0001", Label: *c.Label, Origins: *c.Origins, Username: *c.Username, TOTP: c.TOTP != nil && *c.TOTP != ""}
 	f.vault = append(f.vault, e)
 	return &e, nil
 }
@@ -75,6 +75,9 @@ func (f *fakeLevel6) UpdateVaultEntry(id string, c client.VaultChange) (*client.
 		if f.vault[i].ID == id {
 			if c.Label != nil {
 				f.vault[i].Label = *c.Label
+			}
+			if c.TOTP != nil {
+				f.vault[i].TOTP = *c.TOTP != ""
 			}
 			return &f.vault[i], nil
 		}
@@ -284,7 +287,7 @@ func TestVaultListsCreatesEditsAndDeletes(t *testing.T) {
 	// A new one: the password is typed hidden and goes with Save.
 	d.key("enter")
 	d.wantView("New saved login", "label, sites and password are needed")
-	for _, step := range []struct{ row, text string }{{"label", "Bank"}, {"origins", "https://bank.example/login"}, {"username", "ada"}, {"password", "s3cret-pw"}} {
+	for _, step := range []struct{ row, text string }{{"label", "Bank"}, {"origins", "https://bank.example/login"}, {"username", "ada"}, {"password", "s3cret-pw"}, {"totp", "ABCDEFGHIJKLMNOP"}} {
 		for range d.m.pick.sel - slices.Index(vaultRows, step.row) {
 			d.key("up")
 		}
@@ -304,7 +307,7 @@ func TestVaultListsCreatesEditsAndDeletes(t *testing.T) {
 		d.key("down")
 	}
 	d.key("enter")
-	if len(d.be.vaultMade) != 1 || *d.be.vaultMade[0].Password != "s3cret-pw" || *d.be.vaultMade[0].Label != "Bank" || (*d.be.vaultMade[0].Origins)[0] != "https://bank.example/login" {
+	if len(d.be.vaultMade) != 1 || *d.be.vaultMade[0].Password != "s3cret-pw" || *d.be.vaultMade[0].Label != "Bank" || (*d.be.vaultMade[0].Origins)[0] != "https://bank.example/login" || d.be.vaultMade[0].TOTP == nil || *d.be.vaultMade[0].TOTP != "ABCDEFGHIJKLMNOP" {
 		t.Fatalf("created = %+v", d.be.vaultMade)
 	}
 	if d.m.vaultNew != nil {
@@ -334,7 +337,7 @@ func TestVaultListsCreatesEditsAndDeletes(t *testing.T) {
 	}
 
 	// Deleting says which bots lose it, and Enter is not a yes.
-	for range 2 {
+	for range 3 {
 		d.key("down")
 	}
 	d.key("enter")
@@ -349,6 +352,37 @@ func TestVaultListsCreatesEditsAndDeletes(t *testing.T) {
 	d.key("y")
 	if len(d.be.vaultGone) != 1 || d.be.vaultGone[0] != "v-0001-aaaa" {
 		t.Fatalf("deleted = %v", d.be.vaultGone)
+	}
+}
+
+func TestVaultOneTimeCodeIsConfiguredWithoutShowingSeed(t *testing.T) {
+	d := newDriver(t, 120)
+	d.open()
+	d.level6()
+	d.be.vault = []client.VaultEntry{{ID: "v1", Label: "Gazette", Origins: []string{"https://example.org"}, TOTP: true}}
+	d.command("/vault")
+	d.wantView("One-time code configured")
+	d.key("down")
+	d.key("enter")
+	d.m.pick.sel = slices.Index(vaultRows, "totp")
+	d.key("enter")
+	d.key("enter")
+	if len(d.be.vaultChanged) != 0 {
+		t.Fatal("blank input changed the stored seed")
+	}
+	d.key("enter")
+	d.typeText("ABCDEFGHIJKLMNOP")
+	d.wantNotView("ABCDEFGHIJKLMNOP")
+	d.key("enter")
+	if len(d.be.vaultChanged) != 1 || d.be.vaultChanged[0].TOTP == nil || *d.be.vaultChanged[0].TOTP != "ABCDEFGHIJKLMNOP" {
+		t.Fatal("replacement setup key was not sent")
+	}
+	d.m.pick.sel = len(vaultRows)
+	d.key("enter")
+	d.wantView("Remove one-time code for Gazette?")
+	d.key("y")
+	if len(d.be.vaultChanged) != 2 || d.be.vaultChanged[1].TOTP == nil || *d.be.vaultChanged[1].TOTP != "" {
+		t.Fatal("explicit clear did not send an empty seed")
 	}
 }
 

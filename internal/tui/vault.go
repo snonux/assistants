@@ -25,15 +25,15 @@ type vaultMsg struct {
 	err  error
 }
 
-// vaultDraft is a saved login that is being made. It holds the typed
-// password until "Save" sends it; Esc and the save both drop it.
+// vaultDraft keeps typed secrets until Save sends them or Esc drops them.
 type vaultDraft struct {
 	label, username, notes, password string
+	totp                             string
 	origins                          []string
 }
 
 // vaultRows is the order of an entry's rows.
-var vaultRows = []string{"label", "origins", "username", "password", "notes"}
+var vaultRows = []string{"label", "origins", "username", "password", "notes", "totp"}
 
 // vaultCommand is /vault (and /logins).
 func (m *Model) vaultCommand() tea.Cmd {
@@ -89,6 +89,9 @@ func (m *Model) showVault(list []client.VaultEntry) {
 		if !e.Updated.IsZero() {
 			desc += " · changed " + e.Updated.Local().Format("2 Jan 2006")
 		}
+		if e.TOTP {
+			desc += " · One-time code configured"
+		}
 		p.items = append(p.items, pickItem{label: client.Printable(e.Label), desc: desc, value: e.ID})
 	}
 	byID := func(id string) (client.VaultEntry, bool) {
@@ -142,13 +145,14 @@ func (m *Model) confirmDeleteLogin(e client.VaultEntry) tea.Cmd {
 }
 
 // vaultEntryRows are the rows of an entry, stored or being made.
-func vaultEntryRows(label string, origins []string, username, notes, password string) []pickItem {
+func vaultEntryRows(label string, origins []string, username, notes, password, totp string) []pickItem {
 	return []pickItem{
 		{label: "Label", desc: orDefault(client.Printable(label), "not set"), value: "label"},
 		{label: "Sites", desc: orDefault(client.Printable(strings.Join(origins, ", ")), "not set · https://example.org"), value: "origins"},
 		{label: "User name", desc: orDefault(client.Printable(username), "none"), value: "username"},
 		{label: "Password", desc: password, value: "password"},
 		{label: "Notes", desc: orDefault(TitleFrom(notes, 60), "none"), value: "notes"},
+		{label: "One-time code", desc: totp, value: "totp"},
 	}
 }
 
@@ -156,8 +160,15 @@ func vaultEntryRows(label string, origins []string, username, notes, password st
 // it and saves at once, as in the bot form.
 func (m *Model) showVaultEntry(e client.VaultEntry, row int) {
 	p := &picker{title: "Saved login " + client.Printable(e.Label), sel: row, hint: "Enter changes the row and saves · Esc back to the list"}
-	p.items = append(vaultEntryRows(e.Label, e.Origins, e.Username, e.Notes, "stored · Enter replaces it (it cannot be shown)"),
-		pickItem{label: "Delete", desc: "the bots that use it lose it", value: "delete"})
+	totp := "not configured · Enter sets it"
+	if e.TOTP {
+		totp = "configured · Enter replaces it"
+	}
+	p.items = vaultEntryRows(e.Label, e.Origins, e.Username, e.Notes, "stored · Enter replaces it (it cannot be shown)", totp)
+	if e.TOTP {
+		p.items = append(p.items, pickItem{label: "Remove one-time code", value: "remove-totp"})
+	}
+	p.items = append(p.items, pickItem{label: "Delete", desc: "the bots that use it lose it", value: "delete"})
 	p.onPick = func(it pickItem) tea.Cmd { return m.vaultField(e, it.value) }
 	p.onEsc = func() tea.Cmd { return m.loadVault("", 0) }
 	m.openPicker(p)
@@ -217,13 +228,26 @@ func (m *Model) vaultField(e client.VaultEntry, field string) tea.Cmd {
 		m.openAsk("Notes (for you; the bot does not see them)", "", e.Notes, false, func(text string) tea.Cmd {
 			return m.saveLogin(e, field, client.VaultChange{Notes: &text})
 		})
+	case "totp":
+		m.askSecret("New one-time-code setup key", "base32 · empty keeps the current setting", func(seed string) tea.Cmd {
+			if seed = strings.TrimSpace(seed); seed == "" {
+				back()
+				return nil
+			}
+			return m.saveLogin(e, field, client.VaultChange{TOTP: &seed})
+		})
+	case "remove-totp":
+		m.openConfirmStrict("Remove one-time code for "+client.Printable(e.Label)+"?", "", func() tea.Cmd {
+			empty := ""
+			return m.saveLogin(e, "totp", client.VaultChange{TOTP: &empty})
+		})
 	case "delete":
 		return m.confirmDeleteLogin(e)
 	}
 	return nil
 }
 
-// askSecret asks for a password with the typing hidden. What is
+// askSecret asks for a secret with the typing hidden. What is
 // typed lives in this one question and in the request that follows.
 func (m *Model) askSecret(title, hint string, then func(pw string) tea.Cmd) {
 	m.openAsk(title, strings.TrimPrefix(hint+" · not shown, not kept on this machine", " · "), "", true, then)
@@ -258,11 +282,15 @@ func (m *Model) showVaultDraft(row int) {
 		password = "typed · sent with Save"
 	}
 	p := &picker{title: "New saved login", sel: row, hint: "Enter changes the row · Save stores it on the server · Esc drops it"}
-	p.items = append(vaultEntryRows(d.label, d.origins, d.username, d.notes, password),
+	totp := "not set · optional"
+	if d.totp != "" {
+		totp = "typed · sent with Save"
+	}
+	p.items = append(vaultEntryRows(d.label, d.origins, d.username, d.notes, password, totp),
 		pickItem{label: "Save", desc: "label, sites and password are needed", value: "save"})
 	p.onPick = func(it pickItem) tea.Cmd { return m.vaultDraftField(it.value) }
 	p.onEsc = func() tea.Cmd {
-		m.vaultNew = nil // with the password that was typed
+		m.vaultNew = nil
 		return m.loadVault("", 0)
 	}
 	m.openPicker(p)
@@ -294,15 +322,16 @@ func (m *Model) vaultDraftField(field string) tea.Cmd {
 		m.askSecret("Password", "", set(func(t string) { d.password = t }))
 	case "notes":
 		m.openAsk("Notes (for you; the bot does not see them)", "", d.notes, false, set(func(t string) { d.notes = t }))
+	case "totp":
+		m.askSecret("One-time-code setup key", "base32 · optional", set(func(t string) { d.totp = strings.TrimSpace(t) }))
 	case "save":
 		return m.saveVaultDraft()
 	}
 	return nil
 }
 
-// saveVaultDraft sends the new login. Whatever the answer, the typed
-// password leaves this program's memory with the request; after a
-// refusal the form is back with everything but it.
+// saveVaultDraft sends the new login. A refusal restores the draft
+// without the typed secrets.
 func (m *Model) saveVaultDraft() tea.Cmd {
 	d := m.vaultNew
 	if d.label == "" || len(d.origins) == 0 || d.password == "" {
@@ -311,6 +340,9 @@ func (m *Model) saveVaultDraft() tea.Cmd {
 	change := client.VaultChange{Label: &d.label, Origins: &d.origins, Username: &d.username, Notes: &d.notes}
 	pw := d.password
 	change.Password, d.password = &pw, ""
+	if seed := d.totp; seed != "" {
+		change.TOTP, d.totp = &seed, ""
+	}
 	return m.do("save", func() (func() tea.Cmd, error) {
 		made, err := m.be.CreateVaultEntry(change)
 		if err != nil {

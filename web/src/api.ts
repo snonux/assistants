@@ -320,6 +320,7 @@ export interface VaultEntry {
 	origins: string[];
 	username: string;
 	notes?: string;
+	totp?: boolean;
 	created: string;
 	updated: string;
 }
@@ -332,6 +333,7 @@ export interface VaultFields {
 	username?: string;
 	password?: string;
 	notes?: string;
+	totp_secret?: string;
 }
 
 // An open temporary chat as GET /api/temporary lists it: nothing of

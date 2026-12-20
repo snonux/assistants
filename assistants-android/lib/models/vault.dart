@@ -1,6 +1,5 @@
 /// The saved logins (docs/API.md, "Browser and vault"): what the
-/// server tells of one. A password is never part of it: no route
-/// returns one, and the app keeps none.
+/// server tells of one. Passwords and setup keys are write-only.
 library;
 
 import 'bot.dart';
@@ -13,6 +12,7 @@ class VaultEntry {
     this.origins = const [],
     this.username = '',
     this.notes = '',
+    this.totp = false,
     this.updated,
   });
 
@@ -23,6 +23,7 @@ class VaultEntry {
   final List<String> origins;
   final String username;
   final String notes;
+  final bool totp;
   final DateTime? updated;
 
   factory VaultEntry.fromJson(Json j) => VaultEntry(
@@ -31,6 +32,7 @@ class VaultEntry {
         origins: strings(j, 'origins'),
         username: str(j, 'username'),
         notes: str(j, 'notes'),
+        totp: flag(j, 'totp'),
         updated: time(j, 'updated'),
       );
 }
