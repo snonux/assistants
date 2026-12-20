@@ -9,8 +9,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
-	"github.com/snonux/assistants/internal/browser/outline"
+	"git.buetow.org/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/outline"
 )
 
 // tab is a chat's one page: its main session plus one flattened session

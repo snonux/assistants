@@ -25,7 +25,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/fixture"
+	"git.buetow.org/assistants/internal/browser/fixture"
 )
 
 var (

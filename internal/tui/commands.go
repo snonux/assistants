@@ -5,8 +5,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/version"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/version"
 )
 
 // The slash commands this client runs itself. Their names, other names

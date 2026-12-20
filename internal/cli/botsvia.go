@@ -10,9 +10,9 @@ import (
 	"os"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // via reads the other bots for a bot's shell through the server's tool

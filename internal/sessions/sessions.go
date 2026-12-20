@@ -13,7 +13,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/snonux/assistants/internal/safefile"
+	"git.buetow.org/assistants/internal/safefile"
 	"io"
 	"io/fs"
 	"os"

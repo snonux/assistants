@@ -9,7 +9,7 @@ import (
 	"os"
 	"strings"
 
-	"github.com/snonux/assistants/internal/runner"
+	"git.buetow.org/assistants/internal/runner"
 )
 
 func env(name, fallback string) string {

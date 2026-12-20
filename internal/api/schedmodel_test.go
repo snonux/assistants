@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/bots"
 )
 
 // twoModels gives the server a second model and one without a key.

@@ -3,7 +3,7 @@ package cli
 import (
 	"bytes"
 	"encoding/json"
-	"github.com/snonux/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/bots"
 	"io"
 	"net/http"
 	"net/http/httptest"

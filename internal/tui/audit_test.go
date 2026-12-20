@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 const evil = "\x1b]52;c;ZXZpbA==\x07\x1b[2J"

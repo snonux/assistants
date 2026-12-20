@@ -8,7 +8,7 @@ package main
 import (
 	"log"
 
-	"github.com/snonux/assistants/internal/daemon"
+	"git.buetow.org/assistants/internal/daemon"
 )
 
 func main() {

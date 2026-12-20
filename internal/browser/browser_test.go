@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/fixture"
+	"git.buetow.org/assistants/internal/browser/fixture"
 )
 
 // The browser tests need a Chromium: ASSISTANTS_BROWSER_BIN, or one on

@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/snonux/assistants/internal/browser/outline"
+	"git.buetow.org/assistants/internal/browser/outline"
 )
 
 // recorded is the file format of outline/testdata/*.ax.json: a page's

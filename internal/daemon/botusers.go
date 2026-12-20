@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/assistants/internal/runner"
+	"git.buetow.org/assistants/internal/runner"
 )
 
 // botUsers returns what /api/info says about the wall between the

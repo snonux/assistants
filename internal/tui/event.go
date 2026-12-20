@@ -9,7 +9,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // Event is a pi event or one of the server's own events (docs/API.md,

@@ -17,7 +17,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // Pod is the server under test.

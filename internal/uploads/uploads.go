@@ -11,7 +11,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
-	"github.com/snonux/assistants/internal/safefile"
+	"git.buetow.org/assistants/internal/safefile"
 	"io"
 	"io/fs"
 	"net/http"
@@ -21,9 +21,9 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/pirpc"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/pirpc"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // MaxBytes caps one upload.

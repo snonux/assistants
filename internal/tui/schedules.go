@@ -6,7 +6,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // /tasks (also /schedules, /scheduled, /cron): the scheduled tasks

@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/runner"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/runner"
 )
 
 // last is the newest spawn request.

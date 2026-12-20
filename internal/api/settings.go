@@ -9,7 +9,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/snonux/assistants/internal/themes"
+	"git.buetow.org/assistants/internal/themes"
 )
 
 // Settings are the person's preferences that follow them to every

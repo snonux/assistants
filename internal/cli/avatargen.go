@@ -9,8 +9,8 @@ import (
 	"runtime"
 	"strings"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // `assistants bots avatar <bot> --generate`: a profile picture from a

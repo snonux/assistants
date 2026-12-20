@@ -12,7 +12,7 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/cdp"
 )
 
 // Manager owns one Chromium and the chats' contexts in it. The daemon

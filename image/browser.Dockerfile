@@ -34,7 +34,7 @@ ARG CHROMIUM_MAJOR=159
 
 LABEL org.opencontainers.image.title="assistants-browser" \
       org.opencontainers.image.description="The headless browser of the assistants' bots" \
-      org.opencontainers.image.source="https://github.com/snonux/assistants" \
+      org.opencontainers.image.source="https://git.buetow.org/assistants" \
       org.opencontainers.image.licenses="MIT"
 
 RUN <<'EOS'

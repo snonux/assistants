@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/bots"
 )
 
 // What level 3 of the API added (docs/API.md): scheduled tasks,

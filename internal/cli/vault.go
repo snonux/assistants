@@ -12,7 +12,7 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // `assistants vault`: the saved logins of API level 6 (docs/API.md,

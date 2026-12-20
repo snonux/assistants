@@ -7,7 +7,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // Temporary chats (docs/API.md, level 4). A temporary chat is made on

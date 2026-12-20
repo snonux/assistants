@@ -12,9 +12,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/llmproxy"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/llmproxy"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // fakePictures plays the model proxy's picture path.

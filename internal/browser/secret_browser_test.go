@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/assistants/internal/browser/fixture"
+	"git.buetow.org/assistants/internal/browser/fixture"
 )
 
 // never fails the test if the secret shows anywhere in a result: its

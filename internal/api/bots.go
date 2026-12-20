@@ -6,7 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
-	"github.com/snonux/assistants/internal/safefile"
+	"git.buetow.org/assistants/internal/safefile"
 	"io"
 	"io/fs"
 	"log"
@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/bots"
 )
 
 func (s *Server) botRoutes(mux *http.ServeMux) {

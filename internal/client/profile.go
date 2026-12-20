@@ -7,7 +7,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/snonux/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/bots"
 )
 
 // What a bot's profile can be set to. The web UI's bot editor

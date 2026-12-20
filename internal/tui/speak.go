@@ -5,7 +5,7 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/snonux/assistants/internal/speech"
+	"git.buetow.org/assistants/internal/speech"
 )
 
 // /speak reads an answer aloud through an external command

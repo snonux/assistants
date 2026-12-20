@@ -5,7 +5,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/cdp"
 )
 
 // popup is a window a page opened (window.open, a link with a target).

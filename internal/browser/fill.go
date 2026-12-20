@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
-	"github.com/snonux/assistants/internal/browser/outline"
+	"git.buetow.org/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/outline"
 )
 
 // fieldArg is one field to fill: how the model named it, and the value.

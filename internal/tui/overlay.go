@@ -10,8 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // ---- Ctrl-K: the fuzzy switcher over bots and chats ----

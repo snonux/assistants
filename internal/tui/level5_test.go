@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // Tests of the form of a new bot: it has every row the editor has

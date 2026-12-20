@@ -9,8 +9,8 @@ import (
 
 	"github.com/muesli/termenv"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/themes"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/themes"
 )
 
 // The shared list of slash commands (testdata/commands.json): this

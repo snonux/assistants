@@ -6,7 +6,7 @@ package main
 import (
 	"log"
 
-	"github.com/snonux/assistants/internal/browser"
+	"git.buetow.org/assistants/internal/browser"
 )
 
 func main() {

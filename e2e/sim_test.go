@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/bots"
 )
 
 // A bot on a simulated Mac model answers twice in a row: the

@@ -7,8 +7,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/x/ansi"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/modal"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/modal"
 )
 
 // The memory editor: a memory file of the bot, edited on the whole

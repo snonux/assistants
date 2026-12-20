@@ -10,8 +10,8 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/snonux/assistants/internal/chats"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // The origin was checked by auth.Require before the handler runs, with

@@ -6,8 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
-	"github.com/snonux/assistants/internal/browser/outline"
+	"git.buetow.org/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/outline"
 )
 
 // callOn runs a function with `this` bound to the element, in the

@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/vault"
+	"git.buetow.org/assistants/internal/vault"
 )
 
 // A saved login is typed by the server, into the page the chat's

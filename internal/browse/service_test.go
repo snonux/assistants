@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/bots"
 )
 
 // Without a known ticket there is nothing: no result, no call of the

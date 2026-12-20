@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // readMarks says up to when each chat was read. There is one person, so

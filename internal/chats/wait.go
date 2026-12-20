@@ -6,7 +6,7 @@ import (
 	"errors"
 	"time"
 
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // runOverLocked wakes whoever waits for the run in flight to end.

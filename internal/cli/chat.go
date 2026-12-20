@@ -7,8 +7,8 @@ import (
 	"os"
 	"strings"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/tui"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/tui"
 )
 
 // runChat opens the chat screen: `assistants` or `assistants chat`.

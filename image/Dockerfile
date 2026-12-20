@@ -31,7 +31,7 @@ ARG PI_VERSION=1.10.0
 
 LABEL org.opencontainers.image.title="assistants" \
       org.opencontainers.image.description="Personal LLM bots with a web UI, an Android app and a terminal client" \
-      org.opencontainers.image.source="https://github.com/snonux/assistants" \
+      org.opencontainers.image.source="https://git.buetow.org/assistants" \
       org.opencontainers.image.licenses="MIT"
 
 RUN <<'EOS'

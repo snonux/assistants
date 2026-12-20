@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // ItemKind is what a transcript item is.

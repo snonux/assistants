@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/themes"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/themes"
 )
 
 // Config is the connection to a server. The file is flat TOML:

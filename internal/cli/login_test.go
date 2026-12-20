@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/assistants/internal/version"
+	"git.buetow.org/assistants/internal/version"
 )
 
 // loginServer answers /healthz and /api/info like the real server

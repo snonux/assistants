@@ -9,8 +9,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // Tests of API level 6 in the terminal client: the card of what the

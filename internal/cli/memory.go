@@ -9,7 +9,7 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // memoryName turns what the user typed into a memory file name:

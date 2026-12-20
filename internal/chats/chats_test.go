@@ -14,10 +14,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/pirpc"
-	"github.com/snonux/assistants/internal/runner"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/pirpc"
+	"git.buetow.org/assistants/internal/runner"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // fakePi answers the commands the manager sends. A prompt starts a run

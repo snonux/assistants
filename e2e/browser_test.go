@@ -11,10 +11,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/e2e/botrun"
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/browser/fixture"
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/e2e/botrun"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/browser/fixture"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // The checks of the headless browser (API level 6) through the whole

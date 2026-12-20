@@ -9,9 +9,9 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // source is where `assistants bots` gets its data: the API, or the

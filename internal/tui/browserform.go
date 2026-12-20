@@ -6,8 +6,8 @@ import (
 
 	tea "github.com/charmbracelet/bubbletea"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // The rows of the bot form about the headless browser (API level 6):

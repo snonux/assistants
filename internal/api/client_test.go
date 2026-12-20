@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // The terminal client against the real handlers: a prompt, its ack and

@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode/utf8"
 
-	"github.com/snonux/assistants/internal/safefile"
+	"git.buetow.org/assistants/internal/safefile"
 )
 
 // Files travel between the browser's pod and the bot's home as copies

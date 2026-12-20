@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"time"
 
-	"github.com/snonux/assistants/internal/pirpc"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/pirpc"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // meter times one request to the model from pi's events, as the server

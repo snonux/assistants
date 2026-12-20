@@ -1,6 +1,6 @@
 package tui
 
-import "github.com/snonux/assistants/internal/client"
+import "git.buetow.org/assistants/internal/client"
 
 // cleanData makes the text of a data message printable before the model
 // stores it. Chat names and previews come from the model (it names the

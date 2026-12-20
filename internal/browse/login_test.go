@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/assistants/internal/vault"
+	"git.buetow.org/assistants/internal/vault"
 )
 
 // secretCalls returns the fill_secret requests the daemon got.

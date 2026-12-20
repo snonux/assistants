@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/pirpc"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/pirpc"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // script feeds records to a meter at fixed times (ms from a start) and

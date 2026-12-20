@@ -16,10 +16,10 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/snonux/assistants/internal/api"
-	"github.com/snonux/assistants/internal/chats"
-	"github.com/snonux/assistants/internal/llmproxy"
-	"github.com/snonux/assistants/internal/safefile"
+	"git.buetow.org/assistants/internal/api"
+	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/llmproxy"
+	"git.buetow.org/assistants/internal/safefile"
 )
 
 // The tool routes on the model proxy's loopback listener, /tools/...:

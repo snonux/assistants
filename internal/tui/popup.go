@@ -5,9 +5,9 @@ import (
 	"sort"
 	"strings"
 
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/client"
 )
 
 // popupItem is one line of the autocomplete popup.

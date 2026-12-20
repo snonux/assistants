@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // What a hands-on run against a real server found: each test here is

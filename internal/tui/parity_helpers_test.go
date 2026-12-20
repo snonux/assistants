@@ -5,8 +5,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // fakeAdmin is the fake server's side of everything beyond chatting.

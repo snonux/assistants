@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/schedules"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/schedules"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // Scheduled tasks: prompts a bot is sent at set times, each in a new

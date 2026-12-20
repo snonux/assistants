@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/assistants/internal/browser/fixture"
+	"git.buetow.org/assistants/internal/browser/fixture"
 )
 
 func (c *chatT) fetch(d *Download) string {

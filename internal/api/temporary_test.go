@@ -12,10 +12,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/chats"
-	"github.com/snonux/assistants/internal/sessions"
-	"github.com/snonux/assistants/internal/shares"
-	"github.com/snonux/assistants/internal/uploads"
+	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/shares"
+	"git.buetow.org/assistants/internal/uploads"
 )
 
 // tempHome plays the runner for one temporary chat's directory.

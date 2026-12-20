@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/assistants/internal/browser/fixture"
+	"git.buetow.org/assistants/internal/browser/fixture"
 )
 
 // call does one request against the daemon's API as the server would.

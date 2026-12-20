@@ -11,7 +11,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/cdp"
 )
 
 // proc is one running Chromium, spoken to over its debugging pipe: the

@@ -4,7 +4,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 	"io"
 	"os"
 	"strconv"

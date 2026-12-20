@@ -6,11 +6,11 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/snonux/assistants/internal/api"
-	"github.com/snonux/assistants/internal/chats"
-	"github.com/snonux/assistants/internal/runner"
-	"github.com/snonux/assistants/internal/sessions"
-	"github.com/snonux/assistants/internal/uploads"
+	"git.buetow.org/assistants/internal/api"
+	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/runner"
+	"git.buetow.org/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/uploads"
 )
 
 // Temporary chats need a scratch volume that both containers mount and

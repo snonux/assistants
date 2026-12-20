@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"strings"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
-	"github.com/snonux/assistants/internal/browser/outline"
+	"git.buetow.org/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/outline"
 )
 
 type axValue struct {

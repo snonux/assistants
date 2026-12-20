@@ -14,7 +14,7 @@ import (
 	"time"
 	"unicode"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/cdp"
 )
 
 func randomHex(n int) string {

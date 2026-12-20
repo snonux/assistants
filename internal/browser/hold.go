@@ -8,8 +8,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
-	"github.com/snonux/assistants/internal/browser/outline"
+	"git.buetow.org/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/outline"
 )
 
 // The submit hold. Nothing a model typed into a page leaves the browser

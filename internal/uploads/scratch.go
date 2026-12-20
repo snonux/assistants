@@ -8,7 +8,7 @@ import (
 	"path"
 	"sync"
 
-	"github.com/snonux/assistants/internal/pirpc"
+	"git.buetow.org/assistants/internal/pirpc"
 )
 
 // MaxScratchBytes caps the uploads of one temporary chat together. The

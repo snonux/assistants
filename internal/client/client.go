@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // Client talks to one server.

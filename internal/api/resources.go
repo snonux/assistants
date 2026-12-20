@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/snonux/assistants/internal/safefile"
+	"git.buetow.org/assistants/internal/safefile"
 	"io"
 	"io/fs"
 	"net/http"
@@ -17,7 +17,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/uploads"
+	"git.buetow.org/assistants/internal/uploads"
 )
 
 func (s *Server) resourceRoutes(mux *http.ServeMux) {

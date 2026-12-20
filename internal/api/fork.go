@@ -6,7 +6,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/snonux/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/chats"
 )
 
 // forkChat branches a chat at one of the user's messages: the answer is

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 const origin = "aaaaaaaa-1111-4111-8111-111111111111"

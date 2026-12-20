@@ -11,7 +11,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 func TestParseTOML(t *testing.T) {

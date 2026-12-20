@@ -4,6 +4,6 @@ description: Personal LLM bots with a web UI, an Android app and a terminal clie
 type: application
 version: 0.5.2
 appVersion: "0.5.2"
-home: https://github.com/snonux/assistants
+home: https://git.buetow.org/assistants
 sources:
-  - https://github.com/snonux/assistants
+  - https://git.buetow.org/assistants

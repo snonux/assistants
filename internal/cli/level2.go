@@ -8,9 +8,9 @@ import (
 	"os"
 	"strings"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/speech"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/speech"
 )
 
 // The commands of API level 2: chats with unread marks, unread, fork,

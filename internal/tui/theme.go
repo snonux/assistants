@@ -8,7 +8,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 	"github.com/muesli/termenv"
 
-	"github.com/snonux/assistants/internal/themes"
+	"git.buetow.org/assistants/internal/themes"
 )
 
 // The themes of the terminal client are the ones of the web UI and the

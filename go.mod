@@ -1,4 +1,4 @@
-module github.com/snonux/assistants
+module git.buetow.org/assistants
 
 go 1.27.4
 

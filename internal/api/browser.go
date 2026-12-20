@@ -4,9 +4,9 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/browse"
-	"github.com/snonux/assistants/internal/vault"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/browse"
+	"git.buetow.org/assistants/internal/vault"
 )
 
 // The owner's side of the headless browser (API level 6): answering

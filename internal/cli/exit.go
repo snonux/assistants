@@ -5,7 +5,7 @@ import (
 	"errors"
 	"net"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // Exit codes of the one-shot commands. Scripts rely on them, so they

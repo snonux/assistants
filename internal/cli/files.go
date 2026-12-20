@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // runFiles implements `assistants files [path] [-o file]`: a directory

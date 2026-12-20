@@ -8,8 +8,8 @@ import (
 	"sort"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // A temporary chat is a chat that is not kept. It is an ordinary pi

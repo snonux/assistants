@@ -5,13 +5,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/sessions"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/pirpc"
+	"git.buetow.org/assistants/internal/pirpc"
 )
 
 var (

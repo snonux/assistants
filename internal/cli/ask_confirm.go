@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // What `assistants ask` does when the bot's browser asks before it

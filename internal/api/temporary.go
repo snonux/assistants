@@ -8,9 +8,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/snonux/assistants/internal/chats"
-	"github.com/snonux/assistants/internal/sessions"
-	"github.com/snonux/assistants/internal/uploads"
+	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/uploads"
 )
 
 // Temporary chats: chats that are not kept (package chats, temp.go).

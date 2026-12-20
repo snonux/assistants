@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 func level2Server(t *testing.T, mux *http.ServeMux) *Client {

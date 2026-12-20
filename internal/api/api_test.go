@@ -16,14 +16,14 @@ import (
 
 	"github.com/gorilla/websocket"
 
-	"github.com/snonux/assistants/internal/auth"
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/chats"
-	"github.com/snonux/assistants/internal/llmproxy"
-	"github.com/snonux/assistants/internal/runner"
-	"github.com/snonux/assistants/internal/schedules"
-	"github.com/snonux/assistants/internal/sessions"
-	"github.com/snonux/assistants/internal/uploads"
+	"git.buetow.org/assistants/internal/auth"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/llmproxy"
+	"git.buetow.org/assistants/internal/runner"
+	"git.buetow.org/assistants/internal/schedules"
+	"git.buetow.org/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/uploads"
 )
 
 const testToken = "test-token-0123456789"

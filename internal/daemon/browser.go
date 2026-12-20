@@ -10,14 +10,14 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/snonux/assistants/internal/api"
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/browse"
-	"github.com/snonux/assistants/internal/chats"
-	"github.com/snonux/assistants/internal/llmproxy"
-	"github.com/snonux/assistants/internal/runner"
-	"github.com/snonux/assistants/internal/uploads"
-	"github.com/snonux/assistants/internal/vault"
+	"git.buetow.org/assistants/internal/api"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/browse"
+	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/llmproxy"
+	"git.buetow.org/assistants/internal/runner"
+	"git.buetow.org/assistants/internal/uploads"
+	"git.buetow.org/assistants/internal/vault"
 )
 
 // minBrowserToken is the daemon's own minimum for its token.

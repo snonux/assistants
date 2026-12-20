@@ -5,10 +5,10 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 	"io"
 
-	"github.com/snonux/assistants/internal/version"
+	"git.buetow.org/assistants/internal/version"
 )
 
 const usage = `assistants: talk to your bots from the terminal

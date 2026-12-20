@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 var modelList = []client.Model{

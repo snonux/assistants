@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // Tests of what 0.5.0 added to the scheduled tasks in the terminal:

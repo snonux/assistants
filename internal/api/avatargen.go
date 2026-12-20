@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/llmproxy"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/llmproxy"
 )
 
 // A profile picture from a prompt. The owner asks, so the bot's own

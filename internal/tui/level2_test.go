@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/sessions"
-	"github.com/snonux/assistants/internal/speech"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/speech"
 )
 
 // fakeLevel2 is the fake server's side of fork, read marks, export,

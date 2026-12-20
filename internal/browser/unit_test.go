@@ -17,7 +17,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/cdp"
 )
 
 // These tests need no browser and always run.

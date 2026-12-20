@@ -13,8 +13,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser"
-	"github.com/snonux/assistants/internal/browser/fixture"
+	"git.buetow.org/assistants/internal/browser"
+	"git.buetow.org/assistants/internal/browser/fixture"
 )
 
 // daemon is the browser daemon's API as the server will use it.

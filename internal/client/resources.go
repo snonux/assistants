@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/bots"
 )
 
 // Resource is a skill or a prompt template: one Markdown file.

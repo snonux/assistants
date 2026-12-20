@@ -10,8 +10,8 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
 )
 
 const botAdminUsage = `usage:

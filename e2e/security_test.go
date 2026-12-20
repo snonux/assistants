@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/e2e/botrun"
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/e2e/botrun"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // shell makes a bot run a script and returns the script's output. The

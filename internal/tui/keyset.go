@@ -10,8 +10,8 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/mattn/go-runewidth"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/modal"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/modal"
 )
 
 // Modal editing of the composer (vi and helix key sets).

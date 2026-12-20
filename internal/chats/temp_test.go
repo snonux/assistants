@@ -10,9 +10,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/pirpc"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/pirpc"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // tempEnv is a manager with a scratch in a directory, and a record of

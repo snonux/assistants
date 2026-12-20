@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/vault"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/vault"
 )
 
 // Caller is the chat a tool call is for, as the ticket named it.

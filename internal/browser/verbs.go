@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/browser/cdp"
-	"github.com/snonux/assistants/internal/browser/outline"
+	"git.buetow.org/assistants/internal/browser/cdp"
+	"git.buetow.org/assistants/internal/browser/outline"
 )
 
 // Request is one verb call. The fields mirror the `browser` tool's

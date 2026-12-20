@@ -19,18 +19,18 @@ import (
 	"time"
 	_ "time/tzdata" // ASSISTANTS_TZ must resolve whatever the image ships
 
-	"github.com/snonux/assistants/internal/api"
-	"github.com/snonux/assistants/internal/auth"
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/chats"
-	"github.com/snonux/assistants/internal/llmproxy"
-	"github.com/snonux/assistants/internal/runner"
-	"github.com/snonux/assistants/internal/schedules"
-	"github.com/snonux/assistants/internal/sessions"
-	"github.com/snonux/assistants/internal/shares"
-	"github.com/snonux/assistants/internal/skeleton"
-	"github.com/snonux/assistants/internal/uploads"
-	"github.com/snonux/assistants/web"
+	"git.buetow.org/assistants/internal/api"
+	"git.buetow.org/assistants/internal/auth"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/llmproxy"
+	"git.buetow.org/assistants/internal/runner"
+	"git.buetow.org/assistants/internal/schedules"
+	"git.buetow.org/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/shares"
+	"git.buetow.org/assistants/internal/skeleton"
+	"git.buetow.org/assistants/internal/uploads"
+	"git.buetow.org/assistants/web"
 )
 
 func env(name, fallback string) string {

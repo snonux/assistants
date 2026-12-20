@@ -6,7 +6,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/snonux/assistants/internal/speech"
+	"git.buetow.org/assistants/internal/speech"
 )
 
 // An answer may hold a picture as SVG source in a fenced block. A

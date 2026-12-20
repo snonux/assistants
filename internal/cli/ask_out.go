@@ -5,8 +5,8 @@ import (
 	"io"
 	"strings"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/tui"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/tui"
 )
 
 // answerWriter prints the assistant's text. On a pipe it streams the

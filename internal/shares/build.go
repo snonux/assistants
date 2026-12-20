@@ -4,7 +4,7 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // MaxText is the most text one share holds.

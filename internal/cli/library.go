@@ -5,7 +5,7 @@ import (
 	"io"
 	"strings"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // runLibrary implements `assistants skills|prompts list|show|edit|rm`:

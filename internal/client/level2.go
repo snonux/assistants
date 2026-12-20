@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // What level 2 of the API added (docs/API.md): fork, read marks,

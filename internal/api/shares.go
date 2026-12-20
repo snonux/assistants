@@ -9,9 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/sessions"
-	"github.com/snonux/assistants/internal/shares"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/shares"
 )
 
 // Shares are the one part of this server that answers without the

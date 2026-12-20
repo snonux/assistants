@@ -17,8 +17,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/bots"
-	"github.com/snonux/assistants/internal/vault"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/vault"
 )
 
 const (

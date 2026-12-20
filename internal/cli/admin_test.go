@@ -13,7 +13,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/snonux/assistants/internal/client"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // adminServer is the part of the server the commands that change

@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/snonux/assistants/internal/chats"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 func (s *Server) chatRoutes(mux *http.ServeMux) {

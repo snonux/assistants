@@ -14,9 +14,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/snonux/assistants/internal/auth"
-	"github.com/snonux/assistants/internal/sessions"
-	"github.com/snonux/assistants/internal/shares"
+	"git.buetow.org/assistants/internal/auth"
+	"git.buetow.org/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/shares"
 )
 
 // chatFile writes a session file: a question, an answer that uses a

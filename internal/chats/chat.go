@@ -8,9 +8,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/snonux/assistants/internal/pirpc"
-	"github.com/snonux/assistants/internal/runner"
-	"github.com/snonux/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/pirpc"
+	"git.buetow.org/assistants/internal/runner"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // Event is one record sent to the clients of a chat. Seq numbers rise by

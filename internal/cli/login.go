@@ -12,8 +12,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/snonux/assistants/internal/client"
-	"github.com/snonux/assistants/internal/version"
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/version"
 )
 
 // prompter asks questions on a terminal, or reads plain lines from a
