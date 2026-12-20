@@ -163,7 +163,7 @@ func runAsk(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		return exitCode(err)
 	}
 	if o.direct {
-		return reportExit(directAsk(o, stdout), stderr)
+		return reportExit(directAsk(o, stdout, stderr), stderr)
 	}
 	c, err := connect()
 	if err != nil {

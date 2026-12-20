@@ -147,6 +147,7 @@ func (s *directSession) answer(prompt string, timeout time.Duration, w *answerWr
 		defer cancel()
 	}
 	x := client.Exchange{ID: bots.NewID(), Prompt: prompt, Model: s.model, Sent: time.Now().UTC()}
+	w.activity.show("Thinking…")
 	err := direct.Complete(ctx, s.key, s.model, s.bot.Persona, s.turns, prompt, w.delta)
 	w.finish()
 	if ctx.Err() != nil {
@@ -161,7 +162,7 @@ func (s *directSession) answer(prompt string, timeout time.Duration, w *answerWr
 	return nil
 }
 
-func directAsk(o *askOptions, out io.Writer) error {
+func directAsk(o *askOptions, out, stderr io.Writer) error {
 	if o.chat != "" || o.name != "" || len(o.files) > 0 || o.asJSONL || o.stdin != "" {
 		return usagef("Direct mode accepts one text prompt, -b, -m, --timeout, --quiet, --temp, --speak and --json")
 	}
@@ -171,6 +172,7 @@ func directAsk(o *askOptions, out io.Writer) error {
 	}
 	started := time.Now()
 	w := directOutput(out, o.asJSON)
+	w.activity = terminalActivity(stderr, o.quiet || o.asJSON)
 	if err = s.answer(o.prompt, o.timeout, w); err != nil {
 		return err
 	}

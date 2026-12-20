@@ -65,8 +65,8 @@ func textReadingConversation(seconds string) string {
 // prefillRE reads the pacing a simulated model reports: "prefill ~24s".
 var prefillRE = regexp.MustCompile(`(?i)prefill\s*~?\s*(\d+)\s*s`)
 
-// toolPhase is the status while a tool of that name runs.
-func toolPhase(name string) string {
+// ToolPhase is the status while a tool of that name runs.
+func ToolPhase(name string) string {
 	switch name {
 	case "web_search":
 		return "Searching the web…"

@@ -384,7 +384,8 @@ func (m *Model) startTicker() tea.Cmd {
 	return tea.Tick(time.Second, func(time.Time) tea.Msg { return tickMsg{} })
 }
 
-const animationInterval = 100 * time.Millisecond
+// AnimationInterval keeps full-screen and line-oriented clients in step.
+const AnimationInterval = 100 * time.Millisecond
 
 // Animation redraws the status line without refreshing the transcript.
 func (m *Model) startAnimation() tea.Cmd {
@@ -392,5 +393,5 @@ func (m *Model) startAnimation() tea.Cmd {
 		return nil
 	}
 	m.framePending = true
-	return tea.Tick(animationInterval, func(time.Time) tea.Msg { return frameTickMsg{} })
+	return tea.Tick(AnimationInterval, func(time.Time) tea.Msg { return frameTickMsg{} })
 }

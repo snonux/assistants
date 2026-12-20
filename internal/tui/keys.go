@@ -479,6 +479,7 @@ func (m *Model) sendWith(text string, shown []Attachment, followUp bool) tea.Cmd
 	}
 	m.outbox[clientID] = outgoing{text: text, atts: ids, followUp: followUp}
 	if !m.running {
+		m.runStarted = m.now()
 		m.phase = textSending
 	}
 	m.refreshView(true)

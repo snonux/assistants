@@ -574,12 +574,12 @@ func TestTextsMatchTheWebUI(t *testing.T) {
 		textEarlierConversation("gemma4 31B"): "Earlier conversation with gemma4 31B, not in the context",
 		thinkingNote("high"):                  "Thinking: high",
 		thinkingNote("off"):                   "Thinking: Off (fastest)",
-		toolPhase("web_search"):               "Searching the web…",
-		toolPhase("web_fetch"):                "Reading a page…",
-		toolPhase("bash"):                     "Running a command…",
-		toolPhase("edit"):                     "Writing…",
-		toolPhase("read"):                     "Reading a file…",
-		toolPhase("anything"):                 "Working…",
+		ToolPhase("web_search"):               "Searching the web…",
+		ToolPhase("web_fetch"):                "Reading a page…",
+		ToolPhase("bash"):                     "Running a command…",
+		ToolPhase("edit"):                     "Writing…",
+		ToolPhase("read"):                     "Reading a file…",
+		ToolPhase("anything"):                 "Working…",
 		prefillRE.FindStringSubmatch("prefill ~24s")[1]: "24",
 	} {
 		if got != want {

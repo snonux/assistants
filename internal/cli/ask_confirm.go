@@ -63,6 +63,7 @@ func (r *askRun) onConfirmEvent(kind string, raw json.RawMessage) (ours bool) {
 // showQuestion prints the question that is first in line and, on a
 // terminal, asks for its answer.
 func (r *askRun) showQuestion() {
+	r.out.activity.clear()
 	q := r.asks[0]
 	fmt.Fprintln(r.stderr, "\n"+q.Title())
 	for _, row := range confirmLines(q, time.Now()) {

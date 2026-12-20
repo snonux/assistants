@@ -32,8 +32,11 @@ func runGroup(args []string, out, progress io.Writer) error {
 	if err := c.SendGroupChat(id, strings.Join(args, " ")); err != nil {
 		return err
 	}
-	fmt.Fprintln(progress, "Waiting for the bots…")
-	return groupReplies(c, id, out)
+	activity := terminalActivity(progress, false)
+	if activity == nil {
+		fmt.Fprintln(progress, "Waiting for the bots…")
+	}
+	return groupReplies(c, id, out, activity)
 }
 
 func groupHistory(out io.Writer, room *client.GroupChat) {
@@ -57,7 +60,10 @@ func groupHistory(out io.Writer, room *client.GroupChat) {
 	}
 }
 
-func groupReplies(c *client.Client, id string, out io.Writer) error {
+func groupReplies(c *client.Client, id string, out io.Writer, activity *activityLine) error {
+	const waiting = "Waiting for the bots…"
+	activity.show(waiting)
+	defer activity.clear()
 	deadline := time.Now().Add(130 * time.Second)
 	seen := map[string]bool{}
 	for time.Now().Before(deadline) {
@@ -74,6 +80,7 @@ func groupReplies(c *client.Client, id string, out io.Writer) error {
 				}
 				mine = m.ID == id
 			} else if mine && !seen[m.ID] {
+				activity.clear()
 				printGroupMessage(out, m)
 				seen[m.ID] = true
 			}
@@ -84,6 +91,7 @@ func groupReplies(c *client.Client, id string, out io.Writer) error {
 			}
 			return nil
 		}
+		activity.show(waiting)
 		time.Sleep(time.Second)
 	}
 	return errors.New("The group is still answering. Run 'assistants group' to see the transcript.")

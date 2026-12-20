@@ -15,12 +15,13 @@ import (
 // too slow per token and cannot render half a block well); the last
 // block comes out when the message ends.
 type answerWriter struct {
-	w      io.Writer
-	render *tui.Renderer // nil: print raw text
-	all    strings.Builder
-	cur    strings.Builder // the message being streamed
-	done   int             // blocks of cur already printed (rendered mode)
-	endsNL bool
+	activity *activityLine
+	w        io.Writer
+	render   *tui.Renderer // nil: print raw text
+	all      strings.Builder
+	cur      strings.Builder // the message being streamed
+	done     int             // blocks of cur already printed (rendered mode)
+	endsNL   bool
 }
 
 func newAnswerWriter(w io.Writer, render *tui.Renderer) *answerWriter {
@@ -31,6 +32,9 @@ func newAnswerWriter(w io.Writer, render *tui.Renderer) *answerWriter {
 // separated by a blank line, so two answers around a tool call do not
 // run together.
 func (a *answerWriter) newMessage() {
+	if a.activity != nil && a.activity.phase != "" {
+		defer a.activity.show(a.activity.phase)
+	}
 	a.endMessage()
 	if a.all.Len() > 0 {
 		a.emit("\n\n")
@@ -43,6 +47,10 @@ func (a *answerWriter) newMessage() {
 // printable first, because a model (or a web page behind it) can emit
 // escape sequences such as OSC 52, and glamour adds its own only after.
 func (a *answerWriter) delta(text string) {
+	// Markdown may be buffered until an entire paragraph is ready.
+	if a.activity != nil && a.activity.phase != "" && text != "" {
+		a.activity.show("Answering…")
+	}
 	a.all.WriteString(text)
 	text = client.Printable(text)
 	if a.render == nil {
@@ -74,6 +82,7 @@ func (a *answerWriter) endMessage() {
 
 // finish ends the output with a newline, as a Unix tool should.
 func (a *answerWriter) finish() {
+	a.activity.clear()
 	a.endMessage()
 	if !a.endsNL {
 		a.emit("\n")
@@ -84,6 +93,7 @@ func (a *answerWriter) emit(s string) {
 	if s == "" {
 		return
 	}
+	a.activity.clear()
 	_, _ = io.WriteString(a.w, s)
 	a.endsNL = strings.HasSuffix(s, "\n")
 }

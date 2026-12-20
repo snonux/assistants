@@ -327,7 +327,7 @@ func (m *Model) phaseAfter(ev Event) string {
 		}
 		return m.phase
 	case "tool_execution_start":
-		return toolPhase(ev.ToolName)
+		return ToolPhase(ev.ToolName)
 	case "compaction_start":
 		return textSummarising
 	case "compaction_end":

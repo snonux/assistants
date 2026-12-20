@@ -841,3 +841,18 @@ func TestModelSwitchEscCancelsAndEmptyDraftJustSwitches(t *testing.T) {
 		t.Errorf("a draft switches without asking: mode %v model %q", d.m.mode, d.m.freshModel)
 	}
 }
+
+func TestNarrowStatusAnimatesFromSend(t *testing.T) {
+	d := newDriver(t, 30)
+	d.open()
+	d.m.sendText("hi")
+	if line := d.m.statusLine(); !strings.Contains(line, "⠋ Sending… 0:00") {
+		t.Fatalf("sending status = %q", line)
+	}
+	d.m.now = func() time.Time { return time.Unix(1000, 100_000_000) }
+	if line := d.m.statusLine(); !strings.Contains(line, "⠙ Sending… 0:00") {
+		t.Fatalf("next frame = %q", line)
+	}
+	d.event(6, `{"type":"agent_start"}`)
+	d.wantView("Thinking…")
+}

@@ -247,6 +247,13 @@ func (m *Model) statusLine() string {
 	if m.notify != "" {
 		return m.statusWithNotice(lead, rest)
 	}
+	// On a small terminal preserve the live phase before the model or role.
+	if phase != "" && lipgloss.Width(lead+m.botTitle()+" · "+parts[0]+" · "+phase) > m.mainWidth()-2 {
+		if lipgloss.Width(lead+m.botName()+" · "+phase) <= m.mainWidth()-2 {
+			return m.statusRender(lead, m.botName(), " · "+phase)
+		}
+		return m.statusRender(lead, "", phase)
+	}
 	return m.statusRender(lead, m.botTitle(), rest)
 }
 
@@ -328,8 +335,14 @@ const toolStatusKey = "assistants"
 
 var animationFrames = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
 
+// ActivityText draws the same spinner and elapsed time in all terminal modes.
+func ActivityText(phase string, waited time.Duration) string {
+	frame := max(0, waited) / AnimationInterval
+	return string(animationFrames[frame%time.Duration(len(animationFrames))]) + " " + phase + " " + elapsed(waited)
+}
+
 func (m *Model) showAnimation() bool {
-	return !m.reconnecting && (m.running || m.starting) && (m.phase != "" || m.statuses[toolStatusKey] != "")
+	return !m.reconnecting && (m.phase == textSending || (m.running || m.starting) && (m.phase != "" || m.statuses[toolStatusKey] != ""))
 }
 
 // phaseText is what the bot is doing, with the run's clock: "Waking
@@ -346,7 +359,10 @@ func (m *Model) phaseText() (text string, folded bool) {
 		text, folded = textReadingConversation(sim[1]), true
 	}
 	if !busy {
-		return text, folded // "Sending…": no run, no clock
+		if m.showAnimation() {
+			text = ActivityText(text, m.now().Sub(m.runStarted))
+		}
+		return text, folded
 	}
 	if st := m.statuses[toolStatusKey]; st != "" {
 		// What the tool says of itself is more than the name of the tool
@@ -358,10 +374,10 @@ func (m *Model) phaseText() (text string, folded bool) {
 	}
 	waited := m.now().Sub(m.runStarted)
 	if m.showAnimation() {
-		frame := max(0, waited) / animationInterval
-		text = string(animationFrames[frame%time.Duration(len(animationFrames))]) + " " + text
+		text = ActivityText(text, waited)
+	} else {
+		text += " " + elapsed(waited)
 	}
-	text += " " + elapsed(waited)
 	if md, ok := m.modelByID(m.currentModelID()); ok && md.Simulated && waited >= 30*time.Second {
 		text += " · " + textSimHint
 	}

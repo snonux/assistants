@@ -88,7 +88,9 @@ func directChat(bot, model string) error {
 			s.command(line)
 			continue
 		}
-		if err = s.answer(line, 0, directOutput(os.Stdout, false)); err != nil {
+		w := directOutput(os.Stdout, false)
+		w.activity = terminalActivity(os.Stdout, false)
+		if err = s.answer(line, 0, w); err != nil {
 			fmt.Fprintln(os.Stderr, client.Printable(err.Error()))
 		}
 	}

@@ -86,6 +86,7 @@ func newAskRun(o *askOptions, c *client.Client, stdout, stderr io.Writer) *askRu
 		render = terminalRenderer(stdout)
 	}
 	r.out = newAnswerWriter(w, render)
+	r.out.activity = terminalActivity(stderr, o.quiet || o.asJSON || o.asJSONL)
 	return r
 }
 
@@ -103,6 +104,10 @@ func terminalRenderer(stdout io.Writer) *tui.Renderer {
 
 func (r *askRun) note(format string, args ...any) {
 	if r.progress {
+		if a := r.out.activity; a != nil && a.phase != "" {
+			defer a.show(a.phase)
+			a.clear()
+		}
 		// Server and model text goes through args: no escape sequence
 		// may reach the terminal (see client.Printable).
 		fmt.Fprintln(r.stderr, client.Printable(fmt.Sprintf(format, args...)))
@@ -336,6 +341,8 @@ func pump(s *client.Stream) <-chan recItem {
 // converse sends the prompt and follows the stream until the run has
 // settled, Ctrl-C, or the timeout.
 func (r *askRun) converse() error {
+	r.out.activity.show("Sending…")
+	defer r.out.activity.clear()
 	stream, err := r.c.Stream(context.Background(), r.botID, r.res.ChatID, 0, "")
 	if err != nil {
 		return err
@@ -390,6 +397,7 @@ func (r *askRun) converse() error {
 // onInterrupt handles the first Ctrl-C: stop the run, so it stops
 // spending tokens, and wait for it to settle.
 func (r *askRun) onInterrupt(stream *client.Stream) {
+	r.out.activity.clear()
 	r.interrupted, r.res.Aborted = true, true
 	fmt.Fprintln(r.stderr, "stopping the run… (Ctrl-C again to exit now)")
 	_ = stream.Abort()
@@ -535,12 +543,22 @@ func (r *askRun) onEvent(s *client.Stream, ev tui.Event) (bool, error) {
 	switch ev.Type {
 	case "starting":
 		r.note("waking %s…", r.res.Bot)
+		r.waitFor("Waking up…")
+	case "agent_start", "auto_retry_end", "compaction_end":
+		r.waitFor("Thinking…")
+	case "compaction_start":
+		r.waitFor("Summarising…")
+	case "auto_retry_start":
+		r.waitFor("Retrying…")
 	case "message_start":
 		if messageRole(ev.Message) == "assistant" {
 			r.out.newMessage()
 			r.lastErr = ""
 		}
 	case "message_update":
+		if ev.AME.Type == "thinking_delta" {
+			r.waitFor("Thinking…")
+		}
 		if ev.AME.Type == "text_delta" {
 			r.out.delta(ev.AME.Delta)
 		}
@@ -550,7 +568,9 @@ func (r *askRun) onEvent(s *client.Stream, ev tui.Event) (bool, error) {
 		}
 	case "tool_execution_start":
 		r.toolStart(ev)
+		r.waitFor(tui.ToolPhase(ev.ToolName))
 	case "tool_execution_end":
+		r.waitFor("Thinking…")
 		if i, ok := r.tools[ev.ToolCallID]; ok {
 			r.res.Tools[i].IsError = ev.IsError
 		}
@@ -564,6 +584,12 @@ func (r *askRun) onEvent(s *client.Stream, ev tui.Event) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+func (r *askRun) waitFor(phase string) {
+	if !r.interrupted && len(r.asks) == 0 {
+		r.out.activity.show(phase)
+	}
 }
 
 func (r *askRun) toolStart(ev tui.Event) {
