@@ -39,3 +39,22 @@ func TestSensitiveFieldNamesChecksDecodedNames(t *testing.T) {
 		})
 	}
 }
+
+func TestSensitiveFieldNameRequiresExplicitConfirmation(t *testing.T) {
+	tab := &tab{
+		policy: Policy{Mode: "ask"},
+		filled: []filledValue{{value: "private label", masked: true}},
+	}
+	r := &heldReq{
+		u:      &url.URL{Scheme: "https", Host: "example.org", Path: "/settings"},
+		method: "POST",
+		ctype:  "application/json",
+		body:   `{"private label":"default"}`,
+	}
+	if !tab.wantsHold(r, true) || !r.forceAsk {
+		t.Fatal("a sensitive field name must require explicit confirmation")
+	}
+	if names := summarize(r).OtherFields; len(names) != 0 {
+		t.Fatal("the confirmation must omit unfamiliar field names")
+	}
+}
