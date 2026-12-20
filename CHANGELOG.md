@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.5.3
+
+- **The module is now `git.buetow.org/assistants`**, like the other Go
+  projects: every import, the install command in the docs, the image
+  labels and the chart's home say so. The API and the clients are
+  unchanged; the repository keeps answering at its GitHub address too.
+- The web UI calls the bot form "Create new bot".
+- The terminal client's `/bot` completes the bots and Tab cycles the
+  completions.
+- `mage install` puts the terminal client on the PATH on its own.
+
 ## 0.5.2
 
 - **A saved login can be typed into a form whose fields have no

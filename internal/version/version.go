@@ -4,6 +4,6 @@ package version
 // Version is the release; API is the level clients check before they
 // use an endpoint added later.
 const (
-	Version = "0.5.2"
+	Version = "0.5.3"
 	API     = 6
 )
