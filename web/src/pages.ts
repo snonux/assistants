@@ -66,14 +66,14 @@ function presetOf(disabled: string[]): string {
 }
 
 // botEditor is the form of a bot, the same for a new one and for one
-// that exists, so that "New bot" offers every setting the editor has
+// that exists, so that "Create new bot" offers every setting the editor has
 // (the picture included). What needs the bot itself (its files, its
 // scheduled tasks, duplicate and delete) is only there for an edit.
 // named: the name a new bot starts with (/newbot Ada). show: the part
 // to bring into view ("browser", for /browser).
 export function botEditor(bot: Bot | null, host: PageHost, named = "", show = ""): HTMLElement {
 	const draft: Partial<Bot> = bot ? { ...bot } : { name: named, persona: "", model: host.models.find((m) => m.available && !m.simulated)?.id ?? "", thinking: "off", web: true, skills: ["bots"], disabled_tools: [], accent: ACCENTS[0] };
-	const { el, body } = page(bot ? `Edit ${bot.name}` : "New bot", host, bot ? `#/b/${bot.id}` : "#/");
+	const { el, body } = page(bot ? `Edit ${bot.name}` : "Create new bot", host, bot ? `#/b/${bot.id}` : "#/");
 	const name = h("input", { type: "text", class: "bot-name", maxlength: 60, placeholder: "Ada" });
 	name.value = draft.name ?? "";
 	// The role, beside the name everywhere the bot is shown. Only where

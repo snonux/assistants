@@ -154,7 +154,7 @@ const MENU: { title: string; bot?: boolean; entries: MenuEntry[] }[] = [
 	] },
 	{ title: "All bots", entries: [
 		{ label: "Switch bot…", run: "bot" },
-		{ label: "New bot", run: "newbot", cls: "new-bot" },
+		{ label: "Create new bot", run: "newbot", cls: "new-bot" },
 		{ label: "Skills and prompts", run: "skills" },
 		{ label: "Shared links", run: "shares", cls: "shares-link" },
 		{ label: "Saved logins", run: "vault", cls: "vault-link" },

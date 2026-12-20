@@ -129,7 +129,7 @@ function drawSidebar(): void {
 	clear(sidebar);
 	const scroll = h("div", { class: "side-scroll" });
 	add(scroll, h("div", { class: "side-title" }, "Bots"));
-	if (!state.bots.length) scroll.appendChild(h("div", { class: "muted", style: "padding:.5rem" }, state.info?.ready === false ? "Setting up your first assistant…" : "No bots yet. The menu above has \"New bot\"."));
+	if (!state.bots.length) scroll.appendChild(h("div", { class: "muted", style: "padding:.5rem" }, state.info?.ready === false ? "Setting up your first assistant…" : "No bots yet. The menu above has \"Create new bot\"."));
 	const sorted = [...state.bots].sort((a, b) => (b.last_active ?? b.created).localeCompare(a.last_active ?? a.created));
 	for (const bot of sorted) scroll.appendChild(botRow(bot));
 	const bot = state.bots.find((b) => b.id === state.bot);
