@@ -25,6 +25,10 @@ const idleLimit = 60 * time.Second
 // (switcher, pickers, search, the popup) once left the transcript at
 // its old height: the frame was short and the screen's foot blank.
 func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	if _, ok := msg.(frameTickMsg); ok {
+		m.framePending = false
+		return m, m.startAnimation()
+	}
 	model, cmd := m.update(msg)
 	// The banner of a temporary chat wraps differently as its countdown
 	// gets shorter.
@@ -76,9 +80,6 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		return m, m.onTick()
-	case frameTickMsg:
-		m.framePending = false
-		return m, nil
 	case refreshMsg:
 		return m, tea.Batch(m.refreshLists(), tea.Tick(20*time.Second, func(time.Time) tea.Msg { return refreshMsg{} }))
 	case expireNotifyMsg:
