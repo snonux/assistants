@@ -398,6 +398,12 @@ interface ToolReply {
 	files?: Array<{ path: string; name: string }>;
 }
 
+function toolFailed(route: string, status: number): string {
+	if (route !== "oura") return browserFailed(status);
+	if (status === 503) return "Ask the owner to connect Oura through the server. Never request credentials in chat.";
+	return "Oura readings unavailable. Treat missing data as unknown.";
+}
+
 // toolCall sends one call of a server tool and returns its reply. A
 // failure is a result in words, not a thrown error: the model reads
 // what to tell the user. An aborted call (the user pressed stop while a
@@ -410,11 +416,11 @@ async function toolCall(route: string, args: unknown, signal?: AbortSignal): Pro
 			body: JSON.stringify(args ?? {}),
 			signal,
 		});
-		if (!res.ok) return { text: browserFailed(res.status) };
+		if (!res.ok) return { text: toolFailed(route, res.status) };
 		return (await res.json()) as ToolReply;
 	} catch (err) {
 		if (signal?.aborted) throw err;
-		return { text: browserFailed(0) };
+		return { text: toolFailed(route, 0) };
 	}
 }
 
@@ -512,6 +518,22 @@ function today(): string {
 	return new Date().toLocaleDateString("en-GB", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 }
 
+function registerOura(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "oura",
+		label: "Oura",
+		description: "Read Oura activity and workouts for the last 1–14 days including today. Set health only for requested health summaries. Total burn includes activity. Never add workout calories to daily burn.",
+		parameters: Type.Object({
+			days: Type.Optional(Type.Integer({ minimum: 1, maximum: 14 })),
+			health: Type.Optional(Type.Boolean()),
+		}),
+		async execute(_id, params, signal) {
+			const reply = await toolCall("oura", params, signal);
+			return { content: [{ type: "text", text: reply.text ?? toolFailed("oura", 0) }], details: {} };
+		},
+	});
+}
+
 export default function (pi: ExtensionAPI) {
 	if (WEB) {
 		registerWebSearch(pi);
@@ -519,6 +541,7 @@ export default function (pi: ExtensionAPI) {
 		registerDeepResearch(pi);
 	}
 	if (IMAGES) registerImageTool(pi);
+	if (TICKET && process.env.ASSISTANTS_OURA === "1") registerOura(pi);
 	if (BROWSER && TICKET) {
 		registerBrowser(pi);
 		if (VAULT) registerVault(pi);

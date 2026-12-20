@@ -1,9 +1,31 @@
-# Oura Ring API v2 Setup & Sync Guide (OAuth 2.0 + Pure Python)
+# Connect Oura to Assistants
 
-A minimal, dependency-free guide to connecting directly to the **Oura Ring API v2** using OAuth 2.0 and Python's standard library. Matches Doctor Jane's production setup in `/workspace/oura-sync`.
+Register a personal OAuth app as described below. Keep its credentials
+out of chat, prompts and the agent home. Use an authenticated HTTP
+client over HTTPS with the [owner API](API.md#oura).
 
-THIS EXAMPLE USES PYTHON! IF YOU INTEGRATE THIS INTO assistants USE GOLANG INSTEAD!
----
+1. Send the app credentials and registered redirect URI to `PUT /api/oura`.
+2. Open the URL returned by `GET /api/oura/authorize-url`. Approve the
+   desired scopes. Activity uses `daily` and workouts use `workout`.
+   Health mode can also use `personal`, `spo2`, `stress` and `heart_health`.
+3. Send both the code and state from the redirect to
+   `POST /api/oura/exchange`. Check `GET /api/oura` for stored authorization.
+   Repeat consent to add missing scopes.
+4. Enable `oura` and `nutrition` on the intended bot. Any bot with
+   `oura` can read the owner's authorized data. Tool results enter model
+   context and may appear in chat history. Remove the skill to stop
+   future reads by that bot, or revoke the app at Oura.
+
+The Go server stores credentials in `<config>/oura` (0700, files 0600).
+Use one server per grant because refresh tokens rotate. No separate
+sync script or timer is needed. See [Oura OAuth](https://cloud.ouraring.com/docs/authentication),
+[API v2](https://cloud.ouraring.com/v2/docs) and
+[activity estimates](https://support.ouraring.com/hc/en-us/articles/360025576833-How-Oura-Measures-Steps-Activity).
+
+## Standalone Python reference
+
+The following example is independent of Assistants. Its example scope
+list omits workouts. Do not share token files between the two systems.
 
 ## 1. Overview & Architecture
 

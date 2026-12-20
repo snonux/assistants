@@ -1,6 +1,6 @@
 ---
 name: nutrition
-description: Estimate calories and nutrients of food from a photo or a description, and keep a food log. Use when the user sends a picture of a meal, dish, snack, drink or food package, or asks what something they ate contains.
+description: Estimate calories and nutrients of food from a photo or a description, and keep a food log. Use when the user sends a picture of a meal, dish, snack, drink or food package, or asks what something they ate contains or how many calories remain.
 ---
 
 # Nutrition estimates
@@ -37,3 +37,9 @@ Only when the user asks you to log, track or remember meals:
 - Append one line per meal to `memory/food-log.md` with the date, time if known, the dish, and kcal, protein, carbs, fat, fibre. Create the file with a header row if it is missing, and make sure `MEMORY.md` lists it. An older log without a fibre column: add the column to the header and leave old rows empty there.
 - For "how much did I eat today / this week", read the log and add up; show the days.
 - If the user has told you a daily target, it is in your memory: compare against it.
+
+## Calories remaining
+
+For the requested local day, total the food log and any meals the user has reported but hasn't logged. Count each meal once and flag gaps. Subtract estimated intake from the user's daily target and show the arithmetic. Ask for the target if unknown.
+
+When the `oura` tool is available, check that day's activity and workouts for context. Report estimated total burn and active calories separately. Workout calories can overlap with both. Never add them together or automatically credit exercise to a fixed target. Apply an activity adjustment only when the user has specified how to adjust their budget, and only once. If readings are missing or stale, say so and avoid guessing an adjustment. Label the result an estimate.

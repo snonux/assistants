@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"syscall"
 	"time"
@@ -334,6 +335,9 @@ func switches(sp *Spawn) []string {
 		// which chat, and so which bot, is asking. No other bot can
 		// read it here: the environment of a process is its user's.
 		env = append(env, "ASSISTANTS_TICKET="+sp.Ticket)
+		if slices.Contains(sp.Skills, "oura") {
+			env = append(env, "ASSISTANTS_OURA=1")
+		}
 	}
 	if sp.Browser && sp.Ticket != "" {
 		// The browser tool. The browser itself is in another pod behind

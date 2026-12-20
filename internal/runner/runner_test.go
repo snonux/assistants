@@ -180,14 +180,14 @@ func first(t *testing.T, c *Client, sp *Spawn) string {
 func TestSpawnBrowserEnvAndMissingSkill(t *testing.T) {
 	s := newServer(t, false)
 	ticket := "0123456789abcdef0123456789abcdef"
-	env := strings.Join(s.env(&Spawn{Browser: true, Vault: true, Ticket: ticket}, "/s"), "\n")
-	for _, want := range []string{"ASSISTANTS_BROWSER=1", "ASSISTANTS_VAULT=1", "ASSISTANTS_TICKET=" + ticket} {
+	env := strings.Join(s.env(&Spawn{Skills: []string{"oura"}, Browser: true, Vault: true, Ticket: ticket}, "/s"), "\n")
+	for _, want := range []string{"ASSISTANTS_OURA=1", "ASSISTANTS_BROWSER=1", "ASSISTANTS_VAULT=1", "ASSISTANTS_TICKET=" + ticket} {
 		if !strings.Contains(env, want) {
 			t.Errorf("want %s in the environment:\n%s", want, env)
 		}
 	}
-	for _, sp := range []*Spawn{{Browser: true}, {Vault: true, Ticket: ticket}, {}} {
-		if env := strings.Join(s.env(sp, "/s"), "\n"); strings.Contains(env, "BROWSER") || strings.Contains(env, "VAULT") {
+	for _, sp := range []*Spawn{{Skills: []string{"oura"}}, {Browser: true}, {Vault: true, Ticket: ticket}, {}} {
+		if env := strings.Join(s.env(sp, "/s"), "\n"); strings.Contains(env, "BROWSER") || strings.Contains(env, "VAULT") || strings.Contains(env, "OURA") {
 			t.Errorf("%+v: %s", sp, env)
 		}
 	}
