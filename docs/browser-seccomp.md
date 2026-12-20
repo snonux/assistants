@@ -72,7 +72,7 @@ With the browser the chart reads two more keys from
   it; the agent container does not.
 - `vault-key` (optional): the key the saved logins are encrypted with.
   Without it the server generates one and keeps it on the config
-  volume, beside the vault; see the README.
+  volume, beside the vault; see [configuration.md](configuration.md).
 
 ## Checking
 

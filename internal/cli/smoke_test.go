@@ -42,7 +42,7 @@ func TestBotsUnknownSubcommandSaysSo(t *testing.T) {
 }
 
 // Without a server or a password every command exits like a refused
-// login, as the README says (3: not signed in).
+// login, as docs/terminal.md says (3: not signed in).
 func TestNotSignedInExitsWithTheAuthCode(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("ASSISTANTS_URL", "")

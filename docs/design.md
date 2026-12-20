@@ -634,8 +634,9 @@ content with the sentence that tells the model to answer from it.
 Saved logins live in `<config>/vault/vault.enc`: AES-256-GCM, the key
 derived with PBKDF2 from `ASSISTANTS_VAULT_KEY`, in a directory only
 the server's account can enter. Without the variable the server
-generates a key into `<config>/state/vault.key` (0600). That is said at
-every start and in the README, because it is weaker in one plain way:
+generates a key into `<config>/state/vault.key` (0600). That is said
+at every start and in [configuration.md](configuration.md), because it
+is weaker in one plain way:
 whoever copies the volume has both. Against the bots the two setups are
 the same; the agent container can read neither file.
 

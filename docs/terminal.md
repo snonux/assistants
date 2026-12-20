@@ -1,0 +1,189 @@
+# The terminal client
+
+```sh
+go install git.buetow.org/assistants/cmd/assistants@latest
+```
+
+```sh
+assistants login                      # asks for URL and password, checks both
+assistants                            # the chat (TUI); ? lists the keys
+assistants ask "why is the sky blue"
+git diff | assistants ask "explain this change"
+assistants ask -b Chef -a dinner.jpg "/nutrition"
+assistants ask -c last "and in fahrenheit?"
+assistants memory Ada                 # --edit opens $EDITOR
+assistants memory Ada --new family --about "who is who"   # file + index line; --rm removes both
+assistants bots list
+assistants bots create Chef --model provider/id --thinking low --tools noshell
+assistants bots create "Dr. Lagos" --role Nutritionist   # the role is shown beside the name; bots edit … --role "" clears it
+assistants models                     # the models, with where each is hosted
+assistants bots create Chef --avatar chef.png      # or --avatar-prompt "a friendly cook" (--yes: without asking)
+assistants bots edit Chef --persona   # in $EDITOR; also duplicate, delete, avatar
+assistants bots edit Chef --images    # the bot may make pictures (--no-images: not)
+assistants bots avatar Chef --generate "a friendly cook, flat colours"   # preview, then "Use this picture?"; --yes
+assistants schedules                  # the scheduled tasks of all bots (schedules Ada: one bot's; --json)
+assistants schedules add Ada --title "Morning news" --rule "daily 07:30" What happened overnight?
+assistants schedules add Ada --rule "every 6 hours" --model ollama-cloud/kimi-k3:cloud Check the feeds   # its own model
+assistants schedules edit Ada "Morning news" --model ""   # back to the bot's model; also --title, --rule, --keep, --prompt
+assistants schedules runs Ada "Morning news"   # its past runs: when, result, model, duration, chat (--json)
+assistants schedules run Ada "Morning news"   # run it now and wait; also on, off, rm (by id or title)
+assistants skills list                # and prompts: list, show, edit, rm
+assistants files bots                 # what the bots wrote; -o saves a file
+assistants chats Ada                  # • marks a chat with an answer you have not seen
+assistants unread                     # the unread chats of all bots; prints nothing when none (status bars)
+assistants fork Ada last              # branch before your last message: prints the new chat and the text
+assistants export Ada last -o chat.md # the chat as Markdown; --tools adds what the tools did
+assistants share Ada last             # a public link to the last answer (--all, --entry ID, --days 7, --photos)
+assistants shares                     # list the links; shares rm <id> revokes one
+assistants ask --speak "the weather?" # read the answer aloud when it is complete
+assistants ask --temp "a question that should leave nothing behind"   # a temporary chat, deleted afterwards
+assistants logout                     # forget the stored password
+```
+
+The chat does what the web UI does, with keys and commands (`?` lists
+them, `/help` lists every command): `/settings` (or `/bot edit`) edits
+the open bot field by field, `/bot [name]` switches to another bot by
+its name or role (`/bot new [name]`
+opens the same rows for a bot to be, picture included, and makes it
+with "Create bot"; `duplicate`, `delete`, `avatar <picture>`), Alt-M or `/model` picks a
+model from a list that says where each is hosted, what it can do and
+why one is unavailable, `/theme` chooses the colours (kept in
+`config.toml`; the default is the terminal's own), `/thinking <level>` sets how much the model reasons,
+`/skills`, `/prompts`, `/mem` and `/files` open the lists the web UI
+has pages for. `/mem` lists the bot's memory files (`n` adds a topic
+with its line in the index, `d` deletes one and its line) and Enter
+edits one on the whole screen with the keys of the message box
+(standard, Vi or Helix): Enter is a line break there, Ctrl-S saves,
+Ctrl-E takes the text to `$EDITOR` and back, Esc closes (in Vi and
+Helix from normal mode; Ctrl-Q from any) and asks before unsaved text
+is dropped. If the bot wrote to the file meanwhile, nothing is saved:
+its text is shown above yours, and saving again replaces it. Ctrl-K switches bot or chat, and there Ctrl-R renames and
+Ctrl-D deletes a chat (`/undo` or Ctrl-Z brings it back). Ctrl-L or
+`/later <text>` sends a message for after the answer in flight, where
+Enter steers it. Ctrl-X chooses a message, a code block or a link to
+copy. `r` sends again what failed or got no answer. `/usage` shows the
+day's requests and tokens against the limits. The text of an unsent
+message stays with its chat and survives a restart. When the server
+refuses the password, the chat asks for it and goes on.
+
+Editing a sent message never rewrites a chat: Up in an empty message
+box (or `/edit`) opens a branch, a new chat that ends before your last
+message, with that message and its files in the box; the old chat stays
+and the branch says where it came from. In Ctrl-X, `e` does this for
+any of your messages, `r` asks a question again (an older one in a
+branch), `s` shares the answer and `v` reads it aloud.
+
+A picture in an answer (an SVG block) is one line, `▣ SVG picture
+240×160 (1.2 kB)`; Ctrl-O shows its source. `/save [n] [path]` writes
+it to a file, `/open [n]` shows it: an SVG is first drawn to a PNG with
+`rsvg-convert` (it is never handed to the desktop as it is, where a
+browser would run its scripts), a picture a tool made is fetched and
+opened with `xdg-open` (`open` on macOS). `n` counts the chat's
+pictures from the top; without it the last one is meant.
+
+`/speak` reads the last answer aloud, `/speak on` every new answer when
+it is complete, Esc stops the reading. The text goes to the standard
+input of `spd-say -e` or `espeak-ng --stdin` (`say` on macOS),
+whichever is installed, or of the command in the config file, an
+argument list that no shell ever sees:
+`speak_command = ["espeak-ng", "--stdin", "-v", "en"]`. Code is read as
+"code block", a table as "Table, 3 rows", links by their text.
+
+`/export [--tools] [path]` saves the chat as Markdown (into the
+directory the client runs in, like `/files`' Ctrl-S; never over an
+existing file). `/share` makes a public, read-only link to the last
+answer with its question (`/share chat`: the whole chat; `--days N`
+lets it end; `--photos` copies the pictures into it), shows it and
+copies it; anyone with the link can read it. `/shares` lists the links
+and revokes one with `d`. A dot in the sidebar and in Ctrl-K marks a
+chat with an answer you have not seen (per bot: how many); opening the
+chat, or watching the answer arrive, marks it read for all clients.
+`/usage` and the sidebar's usage line show the day's cost where the
+providers report it. All of this needs API level 2 or newer; an older
+one is said to be too old.
+
+`/tasks` (also `/schedules`, `/scheduled`, `/cron`) lists the open
+bot's scheduled tasks (`/tasks all`: every bot's; `a` in the list
+switches between the two): a prompt the bot gets at set times, each run a new chat
+that turns up unread, with a clock (`◷`) in the sidebar and in Ctrl-K
+and "From the scheduled task …" at its top. A row has the rule in the
+server's words, the next run in the server's time zone and how the
+last run went; Enter edits the task, `n` makes one, Space switches it
+on or off, `r` runs it now (the list is asked until the run is over),
+`d` deletes it, `o` opens the chat of the last run and `h` lists its
+past runs (Enter there opens a run's chat). The editor is a
+form like the bot's: title, prompt (a line, or Ctrl-E for `$EDITOR` and
+several lines), when, the model ("Bot's default (currently …)" first:
+whatever the bot has when the task runs), and how many result chats to
+keep. When is typed
+in words, `daily 07:30`, `weekdays mon,wed 07:30` (without days: Monday
+to Friday), `every 6 hours`, `once 2026-12-24 18:00`; what cannot be
+read is asked for again with the reason. `assistants schedules` takes
+the same words in `--rule`.
+
+A bot with "Pictures" on in `/bot` (`--images` on the command line)
+makes a picture when asked: the tool's line reads "Made a picture",
+with the picture under it for `/open` and `/save`, and `/usage` and the
+sidebar count the day's pictures. "Generate picture" in `/bot` makes a
+profile picture from a prompt: the server suggests one, Enter makes the
+picture, and then "Open preview" shows it in the desktop's viewer, "Try
+again" makes another and "Use" gives it to the bot. Both rows say so
+where the server makes no pictures.
+
+`/deepresearch <question>` is a command of the bots (it completes like
+the others): the status line follows the run ("Reading source 7 of 25:
+example.org") and the report it writes is a line under the answer,
+`▤ research/2026-12-19-heat-pumps.md`, as is every file a bot writes
+for you. `/view [n]` reads one in place of the chat, Markdown rendered
+as the answers are (`s` saves it, `e` opens it in `$EDITOR`, Esc
+closes; a file that is not Markdown goes to `$EDITOR`, as in `/files`),
+and `/save file [n] [path]` writes it into the directory the client
+runs in. `/shares` names the bot of each link. These need API level 3
+or newer.
+
+`/temp` (or Ctrl-T in Ctrl-K, for the bot of the chosen row) opens a
+temporary chat, made on the server at once. A line at the top says so
+for as long as it is open, "Temporary chat · not saved on this server,
+still sent to the model provider · ends in 58 min", with the time kept
+current by the server, and the status line carries `◌ Temporary`. The
+chat is in no list (not in the sidebar, not in Ctrl-K), and the client
+writes nothing of it to its state file: not as the last chat, not the
+text in the message box (Ctrl-E hands it to the editor from `/dev/shm`
+where the system has one). `/end` ends it after a question (y, or
+anything else for no); `/clear` ends it and opens a new one, without
+an undo. `/export` works, and is how you keep one. `/share` and `/edit`
+answer with the server's sentence ("A temporary chat cannot be
+shared: …"); Up does not offer an edit there, and Ctrl-X offers `r` for
+the last question only. Files are attached for that chat alone
+(`/attach` sends them with it, and they go with it). Another chat can
+be opened over it: it stays open on the server until its time is up,
+and `/temp` goes back to it, with the text and the files that waited
+there. When it has ended (ended elsewhere, nothing said for the
+server's time, the server restarted) the server's sentence is shown,
+what was said stays on screen, and nothing more can be sent: "/temp
+for a new temporary chat, Ctrl-K for your chats". The server keeps at
+most five open; `/temp list` shows them (Enter opens, `d` ends one, `D`
+ends all) and `/temp end-all` ends them, which is also the way out when
+the limit is reached (the web UI and the app show the same list). Quitting with one
+open asks once, "End the temporary chat? It is lost when you quit.",
+and ends it on the server. `assistants ask --temp` asks one question
+in a temporary chat and deletes it afterwards, also on an error and on
+Ctrl-C (`-c` with it is a usage error; `--json` has
+`"temporary":true`); a delete that fails makes the command fail.
+`assistants chats` never lists one. The server's refusals are shown
+as it words them (it makes none right now; five are open already).
+These need API level 4 or newer.
+
+In the chat, Ctrl-E or `/editor` writes the message in `$VISUAL` or
+`$EDITOR`. The message box has the same Vi or Helix keys as the web UI
+and takes the same setting from the server: `/keys vi` (or `helix`,
+`standard`) changes it there, for all clients. `editor_keys = "vi"` in
+the config file wins on that machine. Redo is `U` in the terminal,
+because Ctrl-R searches. What a bot
+or a web page sends is stripped of terminal control sequences before it
+is printed.
+
+`ask` writes only the answer to stdout, so it pipes. Exit codes: 0 ok,
+1 failed, 2 usage, 3 not signed in, 4 unreachable, 5 a confirmation
+(send a form, sign in) waited and nobody answered in time (the answer
+is still printed), 124 timeout, 130 interrupted.
