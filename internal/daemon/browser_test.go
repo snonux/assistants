@@ -1,9 +1,57 @@
 package daemon
 
 import (
+	"context"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
+
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/browse"
 )
+
+func TestBrowserReconciliationStartsImmediatelyAndStopsOnCancel(t *testing.T) {
+	const botID = "11111111-1111-4111-8111-111111111111"
+	store, err := bots.NewStore(t.TempDir(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan struct{}, 1)
+	daemon := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "GET /v1/status":
+			fmt.Fprintf(w, `{"bots":[{"bot":%q}]}`, botID)
+		case "DELETE /v1/bots/" + botID:
+			deleted <- struct{}{}
+		default:
+			t.Errorf("unexpected daemon request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer daemon.Close()
+	svc := &browse.Service{Daemon: browse.NewClient(daemon.URL, "test-token"), Confirms: browse.NewConfirms()}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		reconcileBrowsers(ctx, svc, store)
+	}()
+	select {
+	case <-deleted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("startup reconciliation did not close the orphaned browser")
+	}
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(2 * time.Second):
+		t.Fatal("reconciliation did not stop after cancellation")
+	}
+}
 
 // browserConfig decides from the environment whether the server has a
 // browser, and why it has none. The reason reaches the clients as
