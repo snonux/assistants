@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 	"unicode"
 
@@ -54,6 +55,7 @@ type fileStore struct {
 	dlDir, upDir string
 	maxDownloads int
 	maxUpload    int64
+	uid          uint32
 
 	mu        sync.Mutex
 	downloads []*Download
@@ -62,11 +64,14 @@ type fileStore struct {
 
 func newFileStore(dir string, cfg Config) (*fileStore, error) {
 	fs := &fileStore{dlDir: filepath.Join(dir, "downloads"), upDir: filepath.Join(dir, "uploads"),
-		maxDownloads: cfg.MaxDownloads, maxUpload: cfg.MaxUpload}
-	for _, d := range []string{fs.dlDir, fs.upDir} {
-		if err := os.MkdirAll(d, 0o700); err != nil {
+		maxDownloads: cfg.MaxDownloads, maxUpload: cfg.MaxUpload, uid: cfg.uid}
+	for _, d := range []string{dir, fs.upDir} {
+		if err := browserDir(d, cfg.uid, false); err != nil {
 			return nil, err
 		}
+	}
+	if err := browserDir(fs.dlDir, cfg.uid, true); err != nil {
+		return nil, err
 	}
 	return fs, nil
 }
@@ -171,30 +176,65 @@ var ErrTooLarge = errors.New("the file is too large")
 func (fs *fileStore) store(name string, r io.Reader) (*Upload, error) {
 	u := &Upload{Handle: "u-" + randomHex(8), Name: SafeName(name)}
 	dir := filepath.Join(fs.upDir, u.Handle)
-	if err := os.MkdirAll(dir, 0o700); err != nil {
+	if err := browserDir(dir, fs.uid, false); err != nil {
 		return nil, err
 	}
+	keep := false
+	defer func() {
+		if !keep {
+			os.RemoveAll(dir)
+		}
+	}()
 	u.path = filepath.Join(dir, u.Name)
 	f, err := os.OpenFile(u.path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return nil, err
 	}
 	n, err := io.Copy(f, io.LimitReader(r, fs.maxUpload+1))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
 	if err == nil && n > fs.maxUpload {
 		err = ErrTooLarge
 	}
+	if err == nil && fs.uid != 0 {
+		err = f.Chown(-1, int(fs.uid))
+		if err == nil {
+			err = f.Chmod(0o640)
+		}
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
 	if err != nil {
-		os.RemoveAll(dir)
 		return nil, err
 	}
+	keep = true
 	u.Size = n
 	fs.mu.Lock()
 	fs.uploads = append(fs.uploads, u)
 	fs.mu.Unlock()
 	return u, nil
+}
+
+// Chromium owns the download directory. Open only regular files in
+// that directory, without following a link or waiting on a pipe.
+func (fs *fileStore) openDownload(guid string) (*os.File, error) {
+	if !filepath.IsLocal(guid) || filepath.Base(guid) != guid {
+		return nil, os.ErrNotExist
+	}
+	root, err := os.OpenRoot(fs.dlDir)
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	f, err := root.OpenFile(guid, os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, err
+	}
+	info, err := f.Stat()
+	if err != nil || !info.Mode().IsRegular() {
+		f.Close()
+		return nil, os.ErrNotExist
+	}
+	return f, nil
 }
 
 // chatOfFrame finds whose page a frame belongs to. Locked by the caller.
@@ -299,7 +339,7 @@ func (m *Manager) Download(chatID, handle string) (*Download, *os.File, error) {
 	if d == nil {
 		return nil, nil, os.ErrNotExist
 	}
-	f, err := os.Open(filepath.Join(fs.dlDir, d.guid))
+	f, err := fs.openDownload(d.guid)
 	if err != nil {
 		return nil, nil, err
 	}

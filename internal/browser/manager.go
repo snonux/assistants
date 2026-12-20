@@ -102,7 +102,10 @@ func newManager(cfg Config, logger *log.Logger, bot string, sc *sched) (*Manager
 	if err := os.RemoveAll(cfg.Scratch); err != nil {
 		return nil, err
 	}
-	if err := os.MkdirAll(cfg.Scratch, 0o700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(cfg.Scratch), 0o700); err != nil {
+		return nil, err
+	}
+	if err := browserDir(cfg.Scratch, cfg.uid, false); err != nil {
 		return nil, err
 	}
 	m := &Manager{cfg: cfg, rules: newRules(cfg.AllowHosts), log: logger, bot: bot, sched: sc, chats: map[string]*chat{},

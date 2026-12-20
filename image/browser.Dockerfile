@@ -2,7 +2,7 @@
 #
 #   assistants-browserd  drives one Chromium (headless_shell) over a
 #                        private pipe and offers the server an HTTP API;
-#                        uid 1002, holds no secret but its own token
+#                        assigns a private uid to each Chromium process
 #
 # It is a separate image from image/Dockerfile on purpose: the browser
 # runs web pages, so it gets its own pod, its own NetworkPolicy and
@@ -70,5 +70,5 @@ ENV ASSISTANTS_BROWSER_BIN=/usr/lib64/chromium-browser/headless_shell \
     ASSISTANTS_BROWSER_SCRATCH=/tmp/assistants-browser \
     HOME=/tmp
 EXPOSE 8090
-USER 1002
+USER 0:0
 CMD ["tini", "--", "/usr/local/bin/assistants-browserd"]

@@ -96,13 +96,20 @@ func start(cfg Config, profile, proxy, ua string) (cmd *exec.Cmd, weRead, weWrit
 	// Chromium's stderr is chatty and can name page addresses; it is
 	// not passed into the daemon's log.
 	cmd.Stderr = nil
-	cmd.Env = os.Environ()
+	// Pass only Chromium's home and temp paths. Keep the system temp
+	// path in unprivileged development, where full Chromium builds a
+	// Unix socket whose name must fit the kernel's path limit.
+	tmp := os.TempDir()
+	if cfg.uid != 0 {
+		tmp = profile
+	}
+	cmd.Env = []string{"HOME=" + profile, "TMPDIR=" + tmp}
 	if cfg.Timezone != "" {
 		// The process's zone is every page's and every worker's zone.
 		cmd.Env = append(cmd.Env, "TZ="+cfg.Timezone)
 	}
 	// Its own process group: stop can signal the whole tree.
-	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Credential: browserCredential(cfg.uid)}
 	if err = cmd.Start(); err != nil {
 		return nil, nil, nil, discard(fmt.Errorf("cannot start the browser: %w", err))
 	}
@@ -119,7 +126,8 @@ func launch(cfg Config, proxy, ua string, onEvent func(cdp.Event)) (*proc, error
 	// Each launch gets its own directory, because the browser before
 	// may still be going down in its old one.
 	profile := filepath.Join(cfg.Scratch, "profile-"+randomHex(6))
-	if err := os.MkdirAll(profile, 0o700); err != nil {
+	if err := browserDir(profile, cfg.uid, true); err != nil {
+		_ = os.Remove(profile)
 		return nil, err
 	}
 	cmd, weRead, weWrite, err := start(cfg, profile, proxy, ua)

@@ -52,7 +52,14 @@ func needBrowser(t *testing.T) string {
 
 // testConfig is a daemon configuration for the fixture site.
 func testConfig(t *testing.T, site *fixture.Site) Config {
-	return Config{Bin: needBrowser(t), Token: strings.Repeat("t", 40), Scratch: t.TempDir(),
+	t.Helper()
+	bin := needBrowser(t)
+	scratch, err := os.MkdirTemp("", "browser-test-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(scratch) })
+	return Config{Bin: bin, Token: strings.Repeat("t", 40), Scratch: scratch,
 		AllowHosts: site.AllowHosts(), NoSandbox: os.Getenv("ASSISTANTS_BROWSER_NO_SANDBOX") == "1",
 		Timezone: "Europe/Sofia", Locale: "en-GB", MaxContexts: 16}
 }

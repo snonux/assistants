@@ -24,6 +24,7 @@ type Config struct {
 	Locale    string // e.g. en-US
 	Timezone  string // IANA name; empty: the container's
 	NoSandbox bool   // last resort, see docs/browserd.md
+	uid       uint32 // child identity when running in the browser pod
 	// AllowHosts lets these host:port pairs through the address rules.
 	// For development and tests only: the fixture site lives on loopback.
 	AllowHosts []string
@@ -57,6 +58,9 @@ const minToken = 32
 
 // Defaults fills what is unset. Tests build a Config by hand and call it.
 func (c *Config) Defaults() {
+	if c.uid == 0 && os.Geteuid() == 0 {
+		c.uid = probeUID
+	}
 	str := func(p *string, v string) {
 		if *p == "" {
 			*p = v

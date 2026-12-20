@@ -163,6 +163,13 @@ func TestBotsHaveSeparateBrowsers(t *testing.T) {
 	}
 	ma, _ := p.manager("bot-a", false)
 	mb, _ := p.manager("bot-b", false)
+	if os.Geteuid() == 0 {
+		checkBrowserIdentity(t, pa, ma.cfg.uid)
+		checkBrowserIdentity(t, pb, mb.cfg.uid)
+		if ma.cfg.uid == mb.cfg.uid {
+			t.Fatal("bot browsers share a user")
+		}
+	}
 	if ma.proc.profile == mb.proc.profile || ma.egress.addr() == mb.egress.addr() || ma.cfg.Scratch == mb.cfg.Scratch ||
 		!strings.HasPrefix(ma.proc.profile, ma.cfg.Scratch) || strings.Contains(ma.cfg.Scratch, "bot-a") {
 		t.Errorf("shared between the bots: profiles %s %s, proxies %s %s, scratch %s %s",
@@ -190,6 +197,24 @@ func TestBotsHaveSeparateBrowsers(t *testing.T) {
 	if st.Browsers != 2 || st.Contexts != 2 || len(st.Bots) != 2 || st.Bots[0].Bot != "bot-a" || !st.Bots[0].Running ||
 		st.Bots[0].RSSBytes == 0 || st.Bots[1].RSSBytes == 0 || st.MaxBrowsers != 4 || st.MaxContexts != 3 || st.MaxPages != 8 {
 		t.Errorf("status: %+v", st)
+	}
+}
+
+func checkBrowserIdentity(t *testing.T, pid int, uid uint32) {
+	t.Helper()
+	status, err := os.ReadFile("/proc/" + strconv.Itoa(pid) + "/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := strconv.FormatUint(uint64(uid), 10)
+	if uid < firstBotUID {
+		t.Errorf("Chromium PID %d has a reserved UID %s", pid, id)
+	}
+	ids := strings.Repeat("\t"+id, 4)
+	for _, line := range []string{"Uid:" + ids, "Gid:" + ids, "CapEff:\t0000000000000000"} {
+		if !strings.Contains(string(status), "\n"+line+"\n") {
+			t.Errorf("Chromium PID %d: want %q", pid, line)
+		}
 	}
 }
 
