@@ -2,12 +2,39 @@
 
 Effective 22 December 2026
 
-This policy covers the optional Oura connection in a personal, self-hosted
-Assistants installation. The person running the server controls the connection,
+This policy covers the standalone Personal Activity Viewer (`oura-today`)
+and the separate Oura connection in self-hosted Assistants.
+
+## Personal Activity Viewer
+
+The viewer runs on your computer. You enter your OAuth app credentials on
+a local page, sign in with Oura and choose which permissions to grant.
+The viewer requests the `daily` and `workout` permissions. It contacts Oura
+directly to exchange the authorization code and retrieve daily activity
+and workout records. It displays today's steps, total and active calorie
+estimates, workout types, start times and estimated workout calories.
+
+The viewer sends no readings to Assistants, AI providers, analytics services
+or project maintainers. It does not sell data or use it for advertising.
+It processes credentials, tokens and readings in memory without writing
+them to files or request logs. It exits after serving the results. An
+unfinished setup expires after about 15 minutes.
+
+Close the results tab when you finish. Your browser may keep a history of
+visited URLs, including the authorization callback. Clear that history on
+shared devices. To withdraw permission, revoke the app in your Oura account.
+Closing the viewer does not revoke the grant or delete records held by Oura.
+
+## Separate Assistants server connection
+
+**Leave the REST-based bot connection disabled.** It sends API results to
+an AI model. The viewer works independently and needs no bot or server.
+
+The person running the server controls the connection,
 the bots and the choice of AI provider. The project maintainers do not receive
 your readings just because you install the software.
 
-## What the connection reads and why
+### What the server connection reads and why
 
 You sign in with Oura and choose which permissions to grant. Assistants uses
 OAuth credentials and tokens to request data on your behalf. The server stores
@@ -21,7 +48,7 @@ cardiovascular measurements, depending on your permissions. The bot uses
 these results to answer your questions. For example, it can compare estimated
 energy expenditure with meals and goals you provide.
 
-## Who can see the data
+### Who can see server data
 
 - Every bot with the Oura skill on the server uses the same connected account.
   A scheduled task can also invoke an enabled bot. Only enable the skill on
@@ -40,11 +67,9 @@ or other purposes prohibited by the [Oura API agreement](https://cloud.ouraring.
 
 ## Storage, access and deletion
 
-**Check your configuration before connecting.** Oura restricts storage and
-disclosure of data obtained through its API. Assistants can retain tool
+For the separate server connection, Assistants can retain tool
 results and replies in regular chat history. There is no separate automatic
-expiry for Oura readings in those chats. Leave the integration disconnected
-if your setup would retain or disclose data contrary to Oura's terms.
+expiry for Oura readings in those chats.
 
 You can review results in your chats. To stop future requests, remove the
 skill from all bots and revoke the application's access in your Oura account.
@@ -63,4 +88,4 @@ contact email registered for the OAuth application. For a personal installation
 you operate yourself, you control these actions directly. Keep health details,
 tokens and authorization codes out of public issue reports.
 
-See the [terms of service](terms.md) and [connection guide](OURA-INTEGRATION.md).
+See the [terms of service](terms.md).
