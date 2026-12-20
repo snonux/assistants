@@ -102,7 +102,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       body: Column(children: [
         // Above everything, also above "cannot reach the server".
         const QueueBanner(),
-        const DirectBanner(),
+        DirectBanner(offline: info.hasError),
         Expanded(child: RefreshIndicator(onRefresh: _refresh, child: _body(info.value))),
       ]),
     );

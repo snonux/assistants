@@ -22,6 +22,7 @@ class Server implements Transport {
   String key = 'first';
   bool fail = false;
   final imports = <String>[];
+  int uploads = 0;
   @override
   Future<WireSocket> connect(Uri url, Map<String, String> headers) => throw UnimplementedError();
   @override
@@ -39,6 +40,10 @@ class Server implements Transport {
     if (url.path.endsWith('openrouter-key')) {
       expect(headers['X-Assistants-Device'], 'device');
       return ok({'key': key});
+    }
+    if (url.path == '/api/uploads') {
+      uploads++;
+      return ok({'id': 'upload', 'name': 'note.txt', 'mime': 'text/plain'});
     }
     if (url.path.endsWith('import')) {
       final j = jsonDecode(utf8.decode(body!));
@@ -115,6 +120,32 @@ void main() {
     expect(objects(next, 'turns').single['answer'], 'hello world');
     expect(contextFor(objects(next, 'entries')).last['content'], 'hello world');
     expect(await db.pending(), [id]);
+  });
+  test('a direct conversation without cached bots waits for an explicit import destination', () async {
+    sqfliteFfiInit();
+    final db = await DirectDatabase.open(keys, factory: databaseFactoryFfi);
+    addTearDown(() async {
+      final path = db.db.path;
+      await db.db.close();
+      await databaseFactoryFfi.deleteDatabase(path);
+    });
+    const bot = Bot(id: '', name: 'Direct chat', persona: 'persona');
+    const id = 'thread:local';
+    final chat = Conversation(db, bot, id, [], '', create: () => StubRouter(false));
+    await chat.send('custom', 'provider/model', 'hello', [PickedFile('note.txt', utf8.encode('hi'), 'text/plain')],
+        (_) {}, (_) {});
+    final sync = DirectSync(keys, storage: Future.value(db));
+    await sync.sendThread(id);
+    expect(server.uploads, 0);
+    expect(server.imports, isEmpty);
+    expect((await db.read(id))!['issue'], 'missing');
+    await db.change(id, (j) {
+      j['bot'] = 'ada';
+      j.remove('issue');
+    });
+    await sync.sendThread(id);
+    expect(server.uploads, 1);
+    expect(server.imports, hasLength(1));
   });
   test('stream needs a complete ending', () async {
     const line = 'data: {"choices":[{"delta":{"content":"hi"}}]}';

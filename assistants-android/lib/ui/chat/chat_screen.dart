@@ -565,6 +565,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _draftCreated((String, String) created) {
     final (bot, chat) = created;
     if (!mounted || bot != widget.botId || session.chatId != null) return;
+    // A direct conversation may be on top when a queued draft arrives.
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) {
+      Navigator.of(context).replace(
+        oldRoute: route,
+        newRoute: MaterialPageRoute<void>(builder: (_) => ChatScreen(botId: bot, chatId: chat)),
+      );
+      return;
+    }
     openChat(context, bot, chatId: chat, replace: true);
   }
 
@@ -963,6 +972,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final bot = _bot;
     final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
     final ended = session.ended;
+    // Keep unsent server messages on their original route. The user can
+    // still start a separate direct conversation while they are waiting.
+    final waiting = _pending.isNotEmpty || session.outbox.isNotEmpty;
     // A temporary chat that lives is not left by accident: back asks.
     final asks = session.temporary && ended == null;
     return PopScope(
@@ -996,9 +1008,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           if (!session.temporary && ended == null)
             DirectBanner(
               bot: bot,
-              chat: session.chatId,
-              composer: composer,
-              offer: (_offline || session.chatId == null) && _pending.isEmpty && session.outbox.isEmpty,
+              chat: waiting ? null : session.chatId,
+              composer: waiting ? null : composer,
+              offline: _offline,
+              offer: _offline || session.chatId == null || session.link == LinkState.connecting,
             ),
           const QueueBanner(),
           Expanded(child: _transcript(bot, models)),

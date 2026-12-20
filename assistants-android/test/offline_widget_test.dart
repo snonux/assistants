@@ -3,6 +3,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:assistants/direct/controller.dart';
 import 'package:assistants/offline/queue.dart';
 import 'package:assistants/platform/pickers.dart';
 import 'package:assistants/state/providers.dart';
@@ -56,6 +57,37 @@ Future<void> noticeOffline(WidgetTester tester) async {
 Future<void> finish(App app) => app.container.read(queueProvider).clear();
 
 void main() {
+  testWidgets('Direct mode remains available during stream retries with messages waiting', (tester) async {
+    final app = await openExisting(tester);
+    final direct = app.container.read(directProvider)!;
+    await direct.keys.prefs.setBool('${direct.keys.prefix}enabled', true);
+    direct.changed();
+    await frames(tester);
+    expect(find.text('Continue in Direct mode'), findsNothing);
+    await app.fake.setOffline(true);
+    await noticeOffline(tester);
+    expect(find.text('Continue in Direct mode'), findsOneWidget);
+    await sendMessage(tester, 'keep this on the server queue');
+    await noticeOffline(tester);
+    expect(find.text('New direct chat'), findsOneWidget);
+    expect(app.container.read(queueProvider).items.single.text, 'keep this on the server queue');
+    await tapAndWait(tester, find.text('Edit'));
+    expect(find.text('Continue in Direct mode'), findsOneWidget);
+    expect(app.fake.prompts, isEmpty);
+    await finish(app);
+  });
+
+  testWidgets('stream retries offer Direct mode setup when disabled', (tester) async {
+    final app = await openExisting(tester);
+    await app.fake.setOffline(true);
+    await noticeOffline(tester);
+    await tapAndWait(tester, find.text('Set up Direct mode'));
+    expect(find.text('Enable Direct mode'), findsOneWidget);
+    expect(app.container.read(directProvider)!.keys.enabled, isFalse);
+    await finish(app);
+  });
+
+
   testWidgets('no server at the first message: it waits, with the next one and its photo, and both arrive once in order',
       (tester) async {
     final app = await openDraft(tester);

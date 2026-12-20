@@ -531,7 +531,7 @@ class BotsNotifier extends AsyncNotifier<List<Bot>> {
     try {
       return await _load(api);
     } on ApiException catch (e) {
-      final cached = _cached();
+      final cached = cachedBots();
       if (classify(e) != Failure.unreachable || cached == null) rethrow;
       return cached;
     }
@@ -546,7 +546,7 @@ class BotsNotifier extends AsyncNotifier<List<Bot>> {
     return raw.map(Bot.fromJson).toList();
   }
 
-  List<Bot>? _cached() {
+  List<Bot>? cachedBots() {
     try {
       final list = jsonDecode(ref.read(storeProvider).botsCache());
       return list is List ? list.whereType<Json>().map(Bot.fromJson).toList() : null;

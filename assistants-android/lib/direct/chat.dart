@@ -40,8 +40,18 @@ Future<void> openDirect(
     final entries = thread == null ? await c.sync.history(store, bot.id, chat) : objects(thread, 'entries');
     if (!context.mounted) return;
     if (thread == null && chat != null && (entries.isEmpty || str(entries.last, "id").isEmpty)) {
-      ScaffoldMessenger.of(context)
-          .showSnackBar(const SnackBar(content: Text('Chat history unavailable. Start a new direct chat.')));
+      final start = await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Chat history unavailable'),
+          content: const Text('Start a separate direct chat without the previous messages?'),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('New direct chat')),
+          ],
+        ),
+      );
+      if (start == true && context.mounted) await openDirect(context, ref, bot, from: from);
       return;
     }
     final convo = Conversation(db, bot, thread?['id'] ?? 'thread:${newClientId()}', [...entries], chat ?? '');

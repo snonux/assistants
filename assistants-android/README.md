@@ -259,6 +259,18 @@ can send alerts again once ntfy reconnects.
 
 ## Offline
 
+With **Settings → Direct mode** enabled, tap **New direct chat** on the
+home screen, even while the server is connecting. Pick a cached bot or,
+if none is available, start without one. For a chat started without a bot,
+open **Direct conversations** and tap **Resolve** to choose a destination
+once the bots are available.
+
+In a reconnecting chat, **Continue in Direct mode** uses cached history.
+If a server message is waiting, **New direct chat** starts separately.
+The original message stays queued for the server. Direct replies require
+internet access and an OpenRouter key already on the phone or a custom
+key entered in Settings. Server tools are unavailable in Direct mode.
+
 When the server cannot be reached (no network, DNS or TLS failure, a
 timeout, a gateway's 502, 503 or 504), Send still works: the message is
 kept on the phone, with its command (`/nutrition …`), its "after this

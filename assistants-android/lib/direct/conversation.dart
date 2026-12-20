@@ -65,6 +65,9 @@ class Conversation {
         j.addAll({
           'id': id,
           'bot': bot.id,
+          // A phone with no cached bots has no import destination yet.
+          // Reuse the bot picker for orphaned conversations before syncing.
+          if (bot.id.isEmpty) 'issue': 'missing',
           'name': bot.name,
           'chat': chat,
           'entries': entries,

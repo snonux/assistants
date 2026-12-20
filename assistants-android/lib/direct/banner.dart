@@ -8,13 +8,37 @@ import '../state/providers.dart';
 import 'chat.dart';
 import 'controller.dart';
 import 'provider.dart';
+import 'settings.dart';
 
 class DirectBanner extends ConsumerWidget {
-  const DirectBanner({super.key, this.bot, this.chat, this.composer, this.offer = false});
+  const DirectBanner({super.key, this.bot, this.chat, this.composer, this.offer = false, this.offline = false});
   final Bot? bot;
   final String? chat;
   final ComposerController? composer;
   final bool offer;
+  final bool offline;
+
+  Future<void> _start(BuildContext context, WidgetRef ref) async {
+    // The first request of a cold launch may still be waiting for a timeout.
+    final bots = ref.read(botsProvider).value ?? ref.read(botsProvider.notifier).cachedBots() ?? <Bot>[];
+    final selected = await showDialog<Bot>(
+      context: context,
+      builder: (ctx) => SimpleDialog(
+        title: const Text('New direct chat'),
+        children: [
+          for (final b in byActivity(bots))
+            SimpleDialogOption(onPressed: () => Navigator.pop(ctx, b), child: Text(b.label)),
+          if (bots.isEmpty)
+            SimpleDialogOption(
+              onPressed: () => Navigator.pop(ctx, const Bot(id: '', name: 'Direct chat')),
+              child: const Text('Start without a bot. Choose a bot to sync with when the server returns.'),
+            ),
+        ],
+      ),
+    );
+    if (context.mounted && selected != null) await openDirect(context, ref, selected);
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final c = ref.watch(directProvider);
@@ -22,7 +46,14 @@ class DirectBanner extends ConsumerWidget {
     return ListenableBuilder(
       listenable: c,
       builder: (_, _) {
-        if (!c.keys.enabled) return const SizedBox.shrink();
+        if (!c.keys.enabled) {
+          if (!offline) return const SizedBox.shrink();
+          return TextButton.icon(
+            icon: const Icon(Icons.settings),
+            onPressed: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const DirectSettings())),
+            label: const Text('Set up Direct mode'),
+          );
+        }
         if (bot != null) {
           if (!offer) return const SizedBox.shrink();
           return TextButton.icon(
@@ -31,15 +62,20 @@ class DirectBanner extends ConsumerWidget {
             label: Text(chat == null ? 'New direct chat' : 'Continue in Direct mode'),
           );
         }
-        if (c.threads.isEmpty && c.sync.status.isEmpty) {
-          return const SizedBox.shrink();
-        }
-        return ListTile(
-          title: Text('Direct mode · ${c.threads.length} pending'),
-          subtitle: c.sync.status.isEmpty ? null : Text(c.sync.status),
-          trailing: const Icon(Icons.sync),
-          onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PendingChats())),
-        );
+        return Column(mainAxisSize: MainAxisSize.min, children: [
+          TextButton.icon(
+            icon: const Icon(Icons.phone_android),
+            onPressed: () => _start(context, ref),
+            label: const Text('New direct chat'),
+          ),
+          if (c.threads.isNotEmpty || c.sync.status.isNotEmpty)
+            ListTile(
+              title: Text('Direct mode · ${c.threads.length} pending'),
+              subtitle: c.sync.status.isEmpty ? null : Text(c.sync.status),
+              trailing: const Icon(Icons.sync),
+              onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PendingChats())),
+            ),
+        ]);
       },
     );
   }
