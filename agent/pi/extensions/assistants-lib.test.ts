@@ -327,9 +327,10 @@ function fakeLocalModel(run: Research): number {
 }
 
 test("a local model reads past three pages when a depth is requested", () => {
-	const asked = deepQuestion("/deepresearch --depth 6 heat pumps in old houses");
-	assert.equal(asked, "heat pumps in old houses");
-	const run = new Research(asked ?? "", 25, "2026-12-21", 6);
+	const asked = deepRequest("/deepresearch heat pumps in old houses --depth 6");
+	assert.ok(asked);
+	assert.equal(asked.question, "heat pumps in old houses");
+	const run = new Research(asked.question, 25, "2026-12-21", asked.depth);
 	assert.equal(run.minPages(), 6);
 	assert.match(run.briefing(), /at least 6 pages/);
 	const pages = fakeLocalModel(run);
