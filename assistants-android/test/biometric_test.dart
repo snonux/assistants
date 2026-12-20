@@ -97,6 +97,9 @@ void main() {
         prefs: {'bots_cache': jsonEncode(fake.bots), 'biometric_lock': true},
         biometric: bio);
     await tapAndWait(tester, find.text('Use the server password'));
+    await tester.enterText(find.byType(TextField), 'wrong');
+    await tapAndWait(tester, find.widgetWithText(FilledButton, 'Unlock'));
+    expect(find.text('Wrong password.'), findsOneWidget);
     await tester.enterText(find.byType(TextField), 'tok');
     await tapAndWait(tester, find.widgetWithText(FilledButton, 'Unlock'));
     expect(find.text('Ada'), findsOneWidget);
