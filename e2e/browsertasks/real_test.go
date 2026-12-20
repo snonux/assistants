@@ -45,7 +45,7 @@ var (
 
 // realModels are the two models as the pod names them.
 var realModels = map[string]string{
-	"gemma4": "ollama-cloud/gemma4:31b-cloud",
+	"gemma4": "openrouter/google/gemma-4-31b-it",
 	"qwen4":  "openrouter/qwen/qwen4-35b-a3b",
 }
 

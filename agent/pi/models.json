@@ -102,6 +102,30 @@
       "apiKey": "proxy",
       "models": [
         {
+          "id": "google/gemma-4-31b-it",
+          "name": "gemma4 31B",
+          "reasoning": true,
+          "input": [
+            "text",
+            "image"
+          ],
+          "cost": {
+            "input": 0.096,
+            "output": 0.296,
+            "cacheRead": 0.05664,
+            "cacheWrite": 0
+          },
+          "contextWindow": 262144,
+          "maxTokens": 65536,
+          "compat": {
+            "thinkingFormat": "openrouter",
+            "supportsDeveloperRole": false,
+            "maxTokensField": "max_tokens",
+            "supportsMidConvoSystemMessages": true,
+            "sendSessionAffinityHeaders": true
+          }
+        },
+        {
           "id": "qwen/qwen4-35b-a3b",
           "name": "Qwen4 35B-A3B (MoE)",
           "reasoning": true,
