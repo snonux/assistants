@@ -222,6 +222,9 @@ func (m *Model) statusLine() string {
 		// (The web's banner adds that the answer keeps being written on
 		// the server; one status row has no room for the sentence.)
 		parts = append(parts, "Reconnecting…")
+		if m.temp == nil {
+			parts = append(parts, "F6 Direct mode")
+		}
 	}
 	if m.thinking != "" {
 		parts = append(parts, thinkingNote(m.thinking))

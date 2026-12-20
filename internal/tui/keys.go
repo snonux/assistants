@@ -103,6 +103,15 @@ func asText(msg tea.KeyMsg) tea.KeyMsg {
 func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	empty := m.ta.Value() == ""
 	switch msg.String() {
+	case "f6":
+		if m.temp != nil {
+			return m.setNotify("Leave the temporary chat before starting Direct mode.", noticeTime), true
+		}
+		exe, err := os.Executable()
+		if err != nil {
+			return m.setNotify(err.Error(), noticeTime), true
+		}
+		return tea.ExecProcess(exec.Command(exe, "direct", "-b", m.botID), func(err error) tea.Msg { return directDone{err} }), true
 	case "ctrl+c":
 		return m.ctrlC(), true
 	case "esc":
@@ -641,3 +650,5 @@ func (m *Model) stepChat(d int) tea.Cmd {
 	}
 	return m.openChat(m.botID, list[idx].ID)
 }
+
+type directDone struct{ err error }

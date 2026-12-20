@@ -29,6 +29,8 @@ import (
 // one secret is its password; `token` and `token_cmd` are the older
 // names and are still read (the password wins when both are set).
 type Config struct {
+	DirectModel  string `json:"-"`
+	DirectKeyCmd string `json:"-"`
 	URL          string `json:"url"`
 	Token        string `json:"token"`
 	TokenCmd     string `json:"token_cmd,omitempty"`
@@ -254,7 +256,7 @@ func readConfigFile() (Config, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("%s: %w", configFile(), err)
 	}
-	cfg = Config{URL: kv["url"], Token: first(kv["password"], kv["token"]), TokenCmd: first(kv["password_cmd"], kv["token_cmd"]),
+	cfg = Config{DirectModel: kv["direct_model"], DirectKeyCmd: kv["direct_key_cmd"], URL: kv["url"], Token: first(kv["password"], kv["token"]), TokenCmd: first(kv["password_cmd"], kv["token_cmd"]),
 		BasicUser: kv["basic_user"], BasicPass: kv["basic_pass"], BasicPassCmd: kv["basic_pass_cmd"],
 		EditorKeys: kv["editor_keys"], SpeakCommand: lists["speak_command"],
 		Theme: kv["theme"], ThemeLight: kv["theme_light"], ThemeDark: kv["theme_dark"]}
@@ -354,6 +356,7 @@ func writeConfigFile(cfg Config) error {
 		{"url", cfg.URL}, {"password", cfg.Token}, {"password_cmd", cfg.TokenCmd},
 		{"basic_user", cfg.BasicUser}, {"basic_pass", cfg.BasicPass}, {"basic_pass_cmd", cfg.BasicPassCmd},
 		{"editor_keys", cfg.EditorKeys},
+		{"direct_model", cfg.DirectModel}, {"direct_key_cmd", cfg.DirectKeyCmd},
 		{"theme", cfg.Theme}, {"theme_light", cfg.ThemeLight}, {"theme_dark", cfg.ThemeDark},
 	} {
 		if kv.v != "" {

@@ -12,7 +12,10 @@ const usage = `assistants: talk to your bots from the terminal
 
   assistants                         open the chat screen (the last chat)
   assistants chat [-b bot] [-c chat] the same, starting with a bot or chat
+  assistants direct [-b bot] [-m provider/model]  chat directly through OpenRouter
+  assistants direct refresh | bots   cache bot profiles from the server or list the cache
   assistants ask [flags] ["prompt"]  ask once, print the answer on stdout
+      --direct      use OpenRouter without the server (also: chat --direct)
       -b bot        bot name or id (default: the first bot)
       -c chat       continue this chat id, or "last" (this bot's last ask)
       -a file       attach a file (repeatable)
@@ -80,7 +83,7 @@ const usage = `assistants: talk to your bots from the terminal
 
 Settings live in ~/.config/assistants/config.toml (url, password, password_cmd,
 basic_user, basic_pass, basic_pass_cmd, editor_keys, speak_command, theme, theme_light,
-theme_dark); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
+theme_dark, direct_model, direct_key_cmd); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
 ASSISTANTS_BASIC_USER and ASSISTANTS_BASIC_PASS override them. Inside a
 bot's own container, "bots" reads the files directly and needs neither.
 `
@@ -93,6 +96,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	}
 	var err error
 	switch cmd {
+	case "direct":
+		err = runDirect(args, stdout, stderr)
 	case "chat":
 		err = runChat(args, stderr)
 	case "ask":

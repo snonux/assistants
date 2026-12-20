@@ -16,7 +16,9 @@ import (
 func runChat(args []string, stderr io.Writer) error {
 	fs := flag.NewFlagSet("chat", flag.ContinueOnError)
 	fs.SetOutput(stderr)
-	var bot, chat string
+	var bot, chat, model string
+	direct := fs.Bool("direct", false, "open a separate OpenRouter conversation without the server")
+	fs.StringVar(&model, "m", "", "OpenRouter model for --direct")
 	fs.StringVar(&bot, "b", "", "bot name or id")
 	fs.StringVar(&chat, "c", "", "chat id")
 	fs.StringVar(&chat, "chat", "", "same as -c")
@@ -26,19 +28,32 @@ func runChat(args []string, stderr io.Writer) error {
 	if !isTTY(os.Stdin) || !isTTY(os.Stdout) {
 		return usagef("the chat screen needs a terminal; use `assistants ask` in scripts")
 	}
-	cfg, err := loadConfig() // the key set is a setting, not a secret; connect reads the rest again
+	if fs.NArg() > 0 {
+		return errors.New("unexpected argument: " + fs.Arg(0))
+	}
+	if *direct {
+		if chat != "" {
+			return usagef("Direct mode starts a separate chat. Omit -c.")
+		}
+		return directChat(bot, model)
+	}
+	if model != "" {
+		return usagef("chat -m requires --direct")
+	}
+	cfg, err := readConfigFile()
 	if err != nil {
 		return err
 	}
 	c, err := connect()
 	if err != nil {
-		return err
+		return offerDirectOnFailure(bot, err, true)
 	}
-	if _, err := c.Info(); err != nil { // fail early and with the right exit code
-		return err
-	}
-	if fs.NArg() > 0 {
-		return errors.New("unexpected argument: " + fs.Arg(0))
+	original := c.HTTP.Timeout
+	c.HTTP.Timeout = serverProbeTimeout
+	_, err = c.Info()
+	c.HTTP.Timeout = original
+	if err != nil {
+		return offerDirectOnFailure(bot, err, false)
 	}
 	return tui.Run(tui.Options{
 		Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, Theme: cfg.Theme, ThemeLight: cfg.ThemeLight, ThemeDark: cfg.ThemeDark,

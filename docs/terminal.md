@@ -62,6 +62,47 @@ For a password-manager lookup, use `password_cmd`. The client runs it
 only when neither the environment nor the `password` field supplies a
 password.
 
+### Direct mode
+
+`assistants direct` opens a separate text chat with OpenRouter. It works
+without an Assistants server, login or bot. It needs internet access and
+your own OpenRouter key. Set `OPENROUTER_API_KEY` or add a command that
+prints the key to your local `config.toml`. The environment wins.
+
+```toml
+direct_key_cmd = "pass show openrouter/api-key"
+direct_model = "google/gemma-4-31b-it"
+```
+
+```sh
+assistants direct refresh                   # while connected, cache bot profiles
+assistants direct bots                      # list the cached names
+assistants direct -b Ada                    # start with Ada's cached persona
+assistants chat --direct -m provider/model  # override the default model
+assistants ask --direct "Explain tides"     # one answer, also accepts piped text
+```
+
+Normal chat still uses the server. If it cannot connect at startup, it
+offers a new Direct chat. Press F6 in an ordinary chat to start a separate
+Direct session with the cached bot. Use `/quit` to return. Scripts must
+request `--direct` explicitly. Server drafts and history stay on their
+original route.
+
+OpenRouter receives the selected persona, your prompt and up to 40 recent
+turns in this session. Its billing applies directly. Server limits, tools,
+mail, memory, attachments and scheduled jobs are unavailable. The profile
+cache contains bot names, IDs and personas in a private file under
+`$XDG_STATE_HOME/assistants` (default `~/.local/state/assistants`).
+Refresh it after editing a bot. Logout removes this server's cache.
+
+Direct chat keeps turns in memory. With a cached bot, type `/sync` before
+leaving to save completed turns to a new server chat. Repeat to append
+further turns or retry an interrupted import. The server imports the
+answers without running the prompts again. `/new` starts over and `/quit`
+exits. Both discard unsynced turns.
+
+### Server chat
+
 The chat does what the web UI does, with keys and commands (`?` lists
 them, `/help` lists every command): `/settings` (or `/bot edit`) edits
 the open bot field by field, `/bot [name]` switches to another bot by

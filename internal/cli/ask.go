@@ -21,6 +21,7 @@ func (l *stringList) Set(v string) error { *l = append(*l, v); return nil }
 
 // askOptions is a parsed `assistants ask` command line.
 type askOptions struct {
+	direct                 bool
 	bot, chat, model, name string
 	files                  stringList
 	asJSON, asJSONL, quiet bool
@@ -48,6 +49,7 @@ func parseAsk(args []string, stdin io.Reader, stderr io.Writer) (*askOptions, er
 	var o askOptions
 	fs := flag.NewFlagSet("ask", flag.ContinueOnError)
 	fs.SetOutput(stderr)
+	fs.BoolVar(&o.direct, "direct", false, "send directly to OpenRouter without the Assistants server")
 	fs.StringVar(&o.bot, "b", "", "bot name or id")
 	fs.StringVar(&o.chat, "c", "", "chat id to continue, or `last`")
 	fs.StringVar(&o.chat, "chat", "", "same as -c")
@@ -159,6 +161,9 @@ func runAsk(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
 		return exitCode(err)
+	}
+	if o.direct {
+		return reportExit(directAsk(o, stdout), stderr)
 	}
 	c, err := connect()
 	if err != nil {

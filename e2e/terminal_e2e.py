@@ -71,6 +71,25 @@ class Terminal(unittest.TestCase):
                 time.sleep(0.3)
             self.wait_screen('tok/s', timeout=60)
 
+    @unittest.skipUnless(os.getenv('ASSISTANTS_DIRECT_E2E') == '1', 'uses a local OpenRouter key')
+    def test_direct(self):
+        self.env['OPENROUTER_API_KEY'] = os.environ['OPENROUTER_API_KEY']
+        self.cli('direct', 'refresh')
+        self.assertIn(self.name, self.cli('direct', 'bots'))
+        self.tmux('new-session', '-d', '-x', '120', '-y', '36', CLIENT, 'chat', '-b', self.bot)
+        self.addCleanup(self.tmux, 'kill-server', check=False)
+        self.wait_screen(self.name + ' ·')
+        self.tmux('send-keys', 'F6')
+        self.wait_screen('Direct mode · OpenRouter · ' + self.name)
+        self.tmux('send-keys', 'Reply with the result of 167 plus 54, digits only.', 'Enter')
+        self.wait_screen('221', timeout=60)
+        self.tmux('send-keys', '/sync', 'Enter')
+        self.wait_screen('Saved to server chat')
+        chat = self.tmux('capture-pane', '-p').split('Saved to server chat ')[1].split()[0]
+        self.tmux('send-keys', '/quit', 'Enter')
+        self.wait_screen(self.name + ' ·')
+        self.assertIn('221', self.cli('bots', 'show', self.bot, chat))
+
     def test_login(self):
         url = self.env.pop('ASSISTANTS_URL')
         password = self.env.pop('ASSISTANTS_PASSWORD')

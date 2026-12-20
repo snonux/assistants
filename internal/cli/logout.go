@@ -20,6 +20,9 @@ func runLogout(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	if err := os.Remove(profilePath(directServer(cfg))); err != nil && !os.IsNotExist(err) {
+		return err
+	}
 	had := cfg.Token != "" || cfg.BasicPass != ""
 	cfg.Token, cfg.BasicPass = "", ""
 	if had {
