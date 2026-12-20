@@ -713,7 +713,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// `/temps`: the temporary chats that are open, to go back to one.
   Future<void> _showTemporary() async {
     final chosen = await showTemporaryChats(context, current: session.temporary ? session.chatId : null);
-    if (chosen != null && mounted) _openTemporary(TempChat(chosen.bot, chosen.id, chosen.expires));
+    final chat = chosen?.chat;
+    if (chat != null && mounted) _openTemporary(TempChat(chat.bot, chat.id, chat.expires));
   }
 
   void _resend(Msg m) => unawaited(session.send(m.shownText, attachments: m.attachments));

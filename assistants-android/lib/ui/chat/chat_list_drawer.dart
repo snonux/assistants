@@ -150,8 +150,9 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
   Future<void> _showTemporary() async {
     final chosen = await showTemporaryChats(context, current: widget.currentChat);
     if (!mounted) return;
-    if (chosen == null) return unawaited(_checkTemporary());
-    widget.onOpenTemporary(TempChat(chosen.bot, chosen.id, chosen.expires));
+    final chat = chosen?.chat;
+    if (chat == null) return unawaited(_checkTemporary());
+    widget.onOpenTemporary(TempChat(chat.bot, chat.id, chat.expires));
   }
 
   @override

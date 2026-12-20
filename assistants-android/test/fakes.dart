@@ -913,6 +913,13 @@ class FakeServer implements Transport {
 
   HttpReply _createTemp(String bot) {
     if (tempError case (final status, final code, final text)?) return _json({'error': text, 'code': code}, status);
+    final open = temps.values.fold<int>(0, (n, list) => n + list.length);
+    if (open >= tempLimit) {
+      return _json({
+        'error': 'There are already $tempLimit temporary chats. Close one of them first.',
+        'code': 'temporary_limit',
+      }, 429);
+    }
     final all = temps.putIfAbsent(bot, () => []);
     final c = FakeChat('t${tempsEnded.length + all.length + 1}-$bot')
       ..temporary = true
