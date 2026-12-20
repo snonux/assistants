@@ -16,6 +16,44 @@ import 'harness.dart';
 
 
 void main() {
+  for (final signOut in [false, true]) {
+    testWidgets('push cleanup uses the old server when ${signOut ? 'signing out' : 'switching servers'}', (tester) async {
+      final old = const ServerSettings(url: 'https://old.example.org/', token: 'old-token');
+      final next = const ServerSettings(url: 'https://new.example.org/', token: 'new-token');
+      var enabled = true;
+      final fake = _PushServer(failDelete: signOut);
+      final app = await pumpApp(tester, fake: fake, settings: old, approvalPush: (call) async {
+        if (call.method == 'disable') {
+          enabled = false;
+          return null;
+        }
+        expect(call.method, 'state');
+        return enabled ? {
+          'scope': old.endpoint.base.toString(),
+          'id': 'old-device',
+          'endpoint': 'https://push.example.org/old',
+          'p256dh': 'key',
+          'auth': 'auth',
+        } : <String, Object>{};
+      });
+      final push = app.container.read(approvalPushProvider);
+      expect(push.registered, isTrue);
+      final registration = old.endpoint.resolve('/api/confirmation-push/old-device');
+      expect(fake.pushCalls, [('PUT', registration, old.token)]);
+      final server = app.container.read(serverProvider.notifier);
+      if (signOut) {
+        await server.forget();
+      } else {
+        await server.save(next);
+      }
+      await frames(tester);
+      expect(fake.pushCalls.skip(1), [('DELETE', registration, old.token)]);
+      expect(enabled, isFalse);
+      expect(push.registered, isFalse);
+      expect(app.container.read(serverProvider)?.url, signOut ? null : next.url);
+    });
+  }
+
   testWidgets('a changed server does not expose the old cached bots and chats', (tester) async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -98,6 +136,22 @@ void main() {
     await Future<void>.delayed(Duration.zero);
     expect(store.botsCache(), 'mine');
   });
+}
+
+class _PushServer extends FakeServer {
+  _PushServer({required this.failDelete});
+
+  final bool failDelete;
+  final pushCalls = <(String, Uri, String?)>[];
+
+  @override
+  Future<HttpReply> request(String method, Uri url, {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
+    if (url.path.startsWith('/api/confirmation-push/')) {
+      pushCalls.add((method, url, headers['X-Assistants-Token']));
+      return HttpReply(method == 'DELETE' && failDelete ? 500 : 204, []);
+    }
+    return super.request(method, url, headers: headers, body: body, onProgress: onProgress);
+  }
 }
 
 class _SlowBots extends FakeServer {

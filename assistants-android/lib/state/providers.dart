@@ -325,18 +325,25 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   @override
   ServerSettings? build() => ref.read(initialServerProvider);
 
+  Future<void> _disablePush(ServerSettings? old) {
+    // apiProvider depends on this notifier. Use the previous settings
+    // directly so cleanup never targets the new server.
+    final api = old == null ? null : ApiClient(old.endpoint, ref.read(transportProvider));
+    return ref.read(approvalPushProvider).disable(api);
+  }
+
   Future<void> save(ServerSettings settings) async {
     // Compare the saved record too, not only the loaded state: a broken
-    /// unreadable record is still a server the new one must not inherit.
+    // unreadable record is still a server the new one must not inherit.
     final changed = serverChanged(ref.read(storeProvider).prefs.getString('server'), settings.url);
-    final oldApi = changed ? ref.read(apiProvider) : null;
+    final old = state;
     await ref.read(storeProvider).save(settings);
     if (changed) {
       // Only after the save succeeded: a keystore failure must not
       // destroy the configured server's queue. The store has already
       // dropped its caches by then.
       await ref.read(queueProvider).clear();
-      await ref.read(approvalPushProvider).disable(oldApi);
+      await _disablePush(old);
     }
     state = settings;
   }
@@ -344,6 +351,7 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   /// Sign out: forgets the server and its password; the app is back at
   /// the setup screen.
   Future<void> forget() async {
+    final old = state;
     // Every step is best effort: a broken keystore or notification
     // store must not keep the server (and the setup screen) hostage.
     try {
@@ -358,7 +366,7 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     } on Object {
       // Notifications of that server do not matter any more.
     }
-    await ref.read(approvalPushProvider).disable(ref.read(apiProvider));
+    await _disablePush(old);
     await ref.read(storeProvider).forget();
     state = null;
   }
