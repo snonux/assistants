@@ -258,23 +258,35 @@ func TestTwoClients(t *testing.T) {
 func TestDisconnectAndResume(t *testing.T) {
 	c := connect(t)
 	bot := newBot(t, c, "resume", false)
-	chat, _ := c.CreateChat(bot.ID)
+	chat, err := c.CreateChat(bot.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 	s, err := c.Stream(ctx, bot.ID, chat.ID, 0, "")
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Stream's context only bounds the handshake. Close each connection
+	// on timeout so a blocked Next cannot stall the rest of the suite.
+	context.AfterFunc(ctx, func() { s.Close() })
 	if _, err := s.Next(); err != nil { // the opening
 		t.Fatal(err)
 	}
-	_, _ = s.Prompt("Run the bash command `sleep 8; echo tangerine-$((6*7))` and tell me its output.", nil)
+	if _, err := s.Prompt("Use the bash tool to run `sleep 8; echo tangerine-$((6*7))` and tell me its output. Do not calculate it yourself.", nil); err != nil {
+		t.Fatal(err)
+	}
 	for { // until the tool runs
 		rec, err := s.Next()
 		if err != nil {
 			t.Fatal(err)
 		}
-		if rec.PiEvent().Type == "tool_execution_start" {
+		ev := rec.PiEvent()
+		if rec.Type == "error" || ev.Type == "error" || ev.Type == "agent_settled" {
+			t.Fatalf("run ended before tool start (%s): %s %s", ev.Type, rec.Message, ev.Error)
+		}
+		if ev.Type == "tool_execution_start" {
 			break
 		}
 	}
@@ -286,6 +298,7 @@ func TestDisconnectAndResume(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer s2.Close()
+	context.AfterFunc(ctx, func() { s2.Close() })
 	opening, err := s2.Next()
 	if err != nil || opening.Type != "resumed" || !opening.Running {
 		t.Fatalf("reconnect: %+v %v", opening, err)
