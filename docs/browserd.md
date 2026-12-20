@@ -231,7 +231,9 @@ Next you can: click an element by its number, fill form fields, read the full te
 
 The outline's reduction rules are in `internal/browser/outline` and its
 golden files (`testdata/*.outline.txt`) show the result for recorded
-pages.
+pages. Rendered elements without a semantic role can appear as
+`clickable` when Chromium reports a click action and the element has a
+name or readable text. They work with `find` and `click` by label.
 
 **Numbers.** An element keeps its number for as long as its document
 lives. After a page load the counter goes on (the first element of the

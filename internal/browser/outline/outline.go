@@ -25,6 +25,8 @@ type Options struct {
 	// itself calls the field (its name or id attribute). A field is named
 	// only by this when nothing else names it.
 	Hints map[Ref]string
+	// Clickable targets are nodes Chromium reports as rendered and clickable.
+	Clickable map[Ref]bool
 	// Number gives an element its number; the same element must get the
 	// same number for as long as its document lives.
 	Number func(Ref) int
@@ -152,8 +154,16 @@ func (c *collector) heading(n *Node, zone string, main bool) {
 // walk stops below it.
 func (c *collector) element(n *Node, zone string, main bool) bool {
 	k, ok := kinds[n.Role]
-	if !ok || n.Props["hidden"] == "true" {
+	if n.Props["hidden"] == "true" {
 		return false
+	}
+	name := n.Name
+	if !ok {
+		name = c.clickLabel(n)
+		if name == "" {
+			return false
+		}
+		k = "clickable"
 	}
 	if c.o.Files[n.Ref] {
 		k = "file"
@@ -162,14 +172,40 @@ func (c *collector) element(n *Node, zone string, main bool) bool {
 	// linked to them) leaves the fields unnamed here. What the page calls
 	// the field is then the only name a model can match (fill by label,
 	// the sign-in action), and better than none.
-	name := n.Name
 	if name == "" && k == "textbox" {
 		name = c.o.Hints[n.Ref]
 	}
 	l := line{kind: k, name: name, node: n, zone: zone, main: main}
 	l.extra = describe(k, n, c.o.Masked[n.Ref])
 	c.out = append(c.out, l)
-	return k == "select" || k == "textbox" || k == "button" || k == "link" || k == "file"
+	return k == "select" || k == "textbox" || k == "button" || k == "link" || k == "file" || k == "clickable"
+}
+
+// clickLabel uses accessibility text for a role-less click target.
+// Containers of other controls keep those controls addressable.
+func (c *collector) clickLabel(n *Node) string {
+	if !c.o.Clickable[n.Ref] || (n.Role != "" && n.Role != "generic") || hasControl(n, c.o.Clickable, n) {
+		return ""
+	}
+	if n.Name != "" {
+		return n.Name
+	}
+	return TextOf(n, c.o.NameMax)
+}
+
+func hasControl(n *Node, clickable map[Ref]bool, root *Node) bool {
+	if editable := n.Props["editable"]; editable != "" && editable != "false" {
+		return true
+	}
+	if _, interactive := kinds[n.Role]; !n.Ignored && n != root && (interactive || clickable[n.Ref]) {
+		return true
+	}
+	for _, child := range n.Children {
+		if hasControl(child, clickable, root) {
+			return true
+		}
+	}
+	return false
 }
 
 // allBullets tells a password field by what Chromium puts in its
