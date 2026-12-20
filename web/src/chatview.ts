@@ -246,7 +246,7 @@ export class ChatView implements StreamEvents, ItemActions {
 			iconButton("plus", "New chat", () => this.newChat()),
 			this.memBtn = iconButton("brain", `What ${b.name} remembers`, () => this.host.navigate(`#/b/${b.id}/memory`), "head-wide"),
 			this.editBtn = iconButton("gear", `Edit ${b.name}`, () => this.host.navigate(`#/b/${b.id}/edit`), "head-wide"),
-			menuButton("Chat menu", "chat-menu-button", () => this.menu()));
+			menuButton("Chat menu", "chat-menu-button", () => this.menu(), async () => this.host.api >= 4 && countTemporary()));
 	}
 
 	// The head's buttons for the memory and the editor: hidden by the style sheet when the head is narrow ("the head keeps to its width"), and then offered in the menu.
@@ -267,7 +267,6 @@ export class ChatView implements StreamEvents, ItemActions {
 		items.push({ label: PRINT_CHAT, cls: "print-chat", run: () => this.print() });
 		if (this.chatID && this.host.shares && !this.temporary) items.push({ label: SHARE_CHAT, cls: "share-chat", run: () => this.shareChat() });
 		if (this.host.api >= 4) {
-			void countTemporary(); // for the next time the menu opens: no timer asks
 			items.push({ label: NEW_TEMP_CHAT, cls: "new-temp-chat", off: this.host.temporaryOff, run: () => void this.host.newTemporary(this.bot.id) });
 			// Only while any are open: this one, or what the server said
 			// when it was last asked (one left behind by a page that died).

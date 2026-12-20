@@ -1011,15 +1011,16 @@ def temporary_list(cdp, bot):
     dialog = 'document.querySelector("dialog.temp-list-dialog[open]")'
     try:
         api(cdp, 'DELETE', '/api/temporary')  # what the checks before left open
+        cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
+        cdp.call('Page.reload')
+        cdp.wait('!!document.querySelector(".chat-menu-button")', 'the chat view after a reload', 30)
+        temporary_menu(cdp, False)
         made = [api(cdp, 'POST', '/api/bots/%s/chats' % bot['id'], {'temporary': True})['id'] for _ in range(2)]
         info = api(cdp, 'GET', '/api/temporary')
         check(sorted(c['id'] for c in info['chats']) == sorted(made) and info['limit'] >= 2
               and all(c['bot_name'] == bot['name'] and c['name'] == 'Temporary chat' for c in info['chats']),
               'the server lists the open temporary chats, by bot and without a title from the conversation')
-        # The page hears of them when it loads, and its menu offers the list.
-        cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
-        cdp.call('Page.reload')
-        cdp.wait('!!document.querySelector(".chat-menu-button")', 'the chat view after a reload', 30)
+        # Chats created outside this page appear on the first opening.
         temporary_menu(cdp, True)
         cdp.click('.menu .temp-list')
         cdp.wait('!!%s && %s.querySelectorAll(".temp-row").length === 2' % (dialog, dialog), 'the dialog of the open temporary chats', 10)
@@ -1029,7 +1030,8 @@ def temporary_list(cdp, bot):
                      ' && !!r.querySelector(".temp-row-open") && !!r.querySelector(".temp-row-end"))' % (dialog, json.dumps(bot['name']))),
               'each row names the bot and when it ends, with "Open" and "End"')
         # One row's "End" ends that chat only.
-        cdp.click('dialog.temp-list-dialog .temp-row[data-chat="%s"] .temp-row-end' % made[0])
+        temporary_confirm(cdp, 'dialog.temp-list-dialog .temp-row[data-chat="%s"] .temp-row-end' % made[0],
+                          'End this temporary chat?')
         cdp.wait('%s.querySelectorAll(".temp-row").length === 1' % dialog, 'the list after one was ended', 10)
         check(open_temp_ids(cdp) == [made[1]], '"End" on a row ends that chat on the server')
         # "Open" shows the chat: the server serves it by its id while it lives.
@@ -1043,21 +1045,27 @@ def temporary_list(cdp, bot):
 
 
 def temporary_menu(cdp, offered):
-    """Opens the chat menu until it does (or does not) offer the list of the open temporary chats.
-
-    The menu draws what the page last heard from the server and asks again as it opens: a second look is the fresh one."""
+    """Checks the list entry on the first opening of the chat menu."""
     want = '!!document.querySelector(".menu .temp-list")' if offered else '!document.querySelector(".menu .temp-list")'
-    for attempt in range(5):
-        if cdp.js('!document.querySelector(".menu")'):
-            cdp.click('.chat-menu-button')
-        cdp.wait('!!document.querySelector(".menu .print-chat")', 'the chat menu', 5)
-        if cdp.js(want):
-            break
-        cdp.click('.chat-menu-button')  # closed; asked again on the next opening
-        time.sleep(1)
-    check(cdp.js(want), 'the chat menu %s "Temporary chats…"' % ('offers' if offered else 'no longer offers'))
+    cdp.click('.chat-menu-button')
+    cdp.wait('!!document.querySelector(".menu .print-chat")', 'the chat menu', 5)
+    cdp.wait(want, 'the temporary chats entry is %s' % ('shown' if offered else 'hidden'), 5)
     if not offered:
         cdp.click('.chat-menu-button')
+
+
+def temporary_confirm(cdp, selector, title):
+    """Cancels the first question, then confirms the action on a second click."""
+    confirm = 'dialog.confirm[open]'
+    before = open_temp_ids(cdp)
+    cdp.click(selector)
+    cdp.wait('!!document.querySelector(%s)' % json.dumps(confirm), title, 5)
+    check(text_of(cdp, confirm + ' h2') == title, 'the confirmation names the action')
+    check(open_temp_ids(cdp) == before, 'waiting for confirmation leaves chats open')
+    cdp.click(confirm + ' button:first-child')
+    check(open_temp_ids(cdp) == before, 'cancel leaves chats open')
+    cdp.click(selector)
+    cdp.click(confirm + ' button.danger')
 
 
 def temporary_end_all(cdp, bot, chat):
@@ -1068,7 +1076,7 @@ def temporary_end_all(cdp, bot, chat):
     temporary_menu(cdp, True)
     cdp.click('.menu .temp-list')
     cdp.wait('!!%s && %s.querySelectorAll(".temp-row").length === 2' % (dialog, dialog), 'the dialog with both', 10)
-    cdp.click('dialog.temp-list-dialog .temp-end-all')
+    temporary_confirm(cdp, 'dialog.temp-list-dialog .temp-end-all', 'End all temporary chats?')
     cdp.wait('!!%s.querySelector(".temp-list-empty")' % dialog, 'the empty list after "End all"', 20)
     check(open_temp_ids(cdp) == [], '"End all" ends every temporary chat on the server')
     check(cdp.js('%s.querySelector(".temp-end-all").disabled' % dialog), 'with none open there is nothing to end')
