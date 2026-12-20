@@ -227,14 +227,14 @@ function registerWebFetch(pi: ExtensionAPI): void {
 				const page = `${data.title ?? ""}\n\n${data.content ?? ""}`;
 				// A small default during deep research: many pages have to
 				// fit the context of a local model.
-				const text = untrusted(params.url, page, fetchCap(params.max_chars, run !== null));
+				const text = untrusted(data.url ?? params.url, page, fetchCap(params.max_chars, run !== null));
 				if (!run) return { content: [{ type: "text", text }], details: { url: params.url } };
 				// Only now is the page a source: one that failed is not.
 				// Its number goes into the details too, where a client
 				// (and the end-to-end check) can tell a page that was
 				// read from a call that was refused.
-				const source = run.addSource(params.url, data.title ?? "");
-				return { content: [{ type: "text", text: `${text}\n\n${run.afterFetch(source)}` }], details: { url: params.url, source: source.n } };
+				const source = run.addSource(params.url, data.title ?? "", data.url, data.canonical);
+				return { content: [{ type: "text", text: `${text}\n\n${run.afterFetch(source)}` }], details: { url: source.url, requested_url: params.url, source: source.n } };
 			} finally {
 				if (run) ctx.ui.setStatus(STATUS, undefined); // as in web_search
 			}
@@ -246,11 +246,11 @@ function registerWebFetch(pi: ExtensionAPI): void {
 // failure is thrown in words that say what it means for the run (the
 // call is spent, the page is no source) and what to do next; pi gives
 // a thrown error to the model as the tool's failed result.
-async function fetchPage(url: string, run: Research | null, signal?: AbortSignal): Promise<{ title?: string; content?: string }> {
+async function fetchPage(url: string, run: Research | null, signal?: AbortSignal): Promise<{ title?: string; content?: string; url?: string; canonical?: string }> {
 	try {
 		const data = await proxyPost("/web/fetch", { url }, signal);
 		// A page without text was not read, whatever the status said.
-		if (run && !`${data.title ?? ""}${data.content ?? ""}`.trim()) throw new Error("the page is empty");
+		if (run && !data.content?.trim()) throw new Error("the page is empty");
 		return data;
 	} catch (err) {
 		if (!run || signal?.aborted) throw err;
@@ -273,10 +273,12 @@ function registerResearchNote(pi: ExtensionAPI): void {
 		async execute(_id, params, _signal, _onUpdate, ctx) {
 			const run = research;
 			if (!run) return { content: [{ type: "text", text: "research_note works during deep research only. The user starts it with: /deepresearch <question>" }], details: {} };
+			const note = run.note(params.text ?? "");
+			if (note === null) return { content: [{ type: "text", text: "Read a new source with web_fetch before taking source notes." }], details: {} };
 			const file = join(ctx.cwd, run.notesFile);
 			mkdirSync(dirname(file), { recursive: true });
 			if (!existsSync(file)) writeFileSync(file, run.notesHeader(dateStamp(new Date())));
-			appendFileSync(file, run.note(params.text ?? ""));
+			appendFileSync(file, note);
 			return { content: [{ type: "text", text: run.afterNote() }], details: {} };
 		},
 	});

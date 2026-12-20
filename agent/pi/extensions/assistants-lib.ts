@@ -254,6 +254,12 @@ export interface Source {
 	title: string;
 }
 
+function sourceURL(raw: string): string {
+	const url = new URL(raw);
+	url.hash = "";
+	return url.href;
+}
+
 // strayCitations are the numbers a report cites like [4] or [1, 3, 4]
 // that no source has, in order, each once.
 export function strayCitations(report: string, sources: number): number[] {
@@ -303,8 +309,16 @@ export class Research {
 	used = 0; // web_search and web_fetch calls so far
 	searches = 0; // the web_search calls among them
 	sources: Source[] = []; // the pages fetched, in order
-	noted = 0; // the number of the newest source that has a note
-	notedPages = 0; // how many sources have a note
+	private sourceByURL = new Map<string, Source>();
+	private noteBlocked = false;
+	private noteSource: Source | null = null;
+	private alias = false;
+	private lastNoted = 0;
+	private notesBySource = new Set<number>();
+
+	get notedPages(): number {
+		return this.notesBySource.size;
+	}
 	planned = 0; // the numbered sub-questions of the plan, 0 if it had none
 	refusals = 0; // how often the report was refused for too few pages
 	stray: number[] = []; // numbers the report cites that no source has, until told
@@ -358,7 +372,10 @@ export class Research {
 	take(kind: "search" | "fetch" = "fetch"): boolean {
 		if (this.used >= this.limit) return false;
 		this.used++;
-		if (kind === "search") this.searches++;
+		if (kind === "search") {
+			this.searches++;
+			this.noteBlocked = true;
+		}
 		return true;
 	}
 
@@ -380,12 +397,20 @@ export class Research {
 		return `Read ${this.notesFile}, then write the report to ${this.reportFile} with the write tool.`;
 	}
 
-	// addSource records a fetched page and returns its number.
-	addSource(url: string, title: string): Source {
-		const known = this.sources.find((s) => s.url === url);
-		if (known) return known;
-		const source = { n: this.sources.length + 1, url, title: title.trim().replace(/\s+/g, " ").slice(0, 120) || hostOf(url) };
-		this.sources.push(source);
+	// The fetched URL is what the report cites. An origin's canonical
+	// link is only an identity hint, so aliases share a citation number.
+	addSource(requested: string, title: string, resolved = requested, canonical?: string): Source {
+		const url = sourceURL(resolved);
+		const keys = canonical ? [url, sourceURL(canonical)] : [url];
+		const known = keys.map((key) => this.sourceByURL.get(key)).find((source) => source !== undefined);
+		const source = known ?? { n: this.sources.length + 1, url, title: title.trim().replace(/\s+/g, " ").slice(0, 120) || hostOf(url) };
+		this.alias = known !== undefined;
+		this.noteBlocked = false;
+		this.noteSource = source;
+		if (!known) this.sources.push(source);
+		for (const key of keys) {
+			if (!this.sourceByURL.has(key)) this.sourceByURL.set(key, source);
+		}
 		return source;
 	}
 
@@ -405,6 +430,10 @@ export class Research {
 	}
 
 	afterFetch(source: Source): string {
+		if (this.alias) {
+			const next = this.left() === 0 ? this.reportStep() : "Look for a different source.";
+			return `This page is already recorded as source [${source.n}]. It adds no independent evidence. Save any additional details under the same citation. ${next}`;
+		}
 		const then = this.left() === 0 ? "That was your last web call. After the note, write the report." : `${this.left()} web calls left.`;
 		return `This page is source [${source.n}]. Next: call research_note with what you learned from it. ${then}`;
 	}
@@ -412,6 +441,7 @@ export class Research {
 	// fetchFailed words a page that could not be fetched. The call is
 	// spent; the model is told so, and what to do instead.
 	fetchFailed(message: string): string {
+		this.noteBlocked = true;
 		const next = this.left() === 0 ? `That was your last web call. Next: ${this.reportStep()}` : `${this.left()} web calls left. Next: call web_fetch on another search result.`;
 		return `This page could not be read (${message.slice(0, 200)}). It is not a source: do not cite it. ${next}`;
 	}
@@ -419,15 +449,16 @@ export class Research {
 	// note formats what research_note appends to the notes file. Each
 	// source gets its heading once; a note before any page was read is
 	// a note on the plan, and its numbered sub-questions are counted.
-	note(text: string): string {
-		const source = this.sources[this.sources.length - 1];
+	note(text: string): string | null {
+		if (this.noteBlocked) return null;
+		const source = this.noteSource;
 		if (!source) {
 			this.planned = Math.max(this.planned, planItems(text));
 			return `## Plan\n\n${text.trim()}\n\n`;
 		}
-		const fresh = this.noted !== source.n;
-		if (fresh) this.notedPages++;
-		this.noted = source.n;
+		const fresh = this.lastNoted !== source.n;
+		this.notesBySource.add(source.n);
+		this.lastNoted = source.n;
 		return `${fresh ? `## [${source.n}] ${source.title}\n\n${source.url}\n\n` : ""}${text.trim()}\n\n`;
 	}
 
@@ -442,7 +473,7 @@ export class Research {
 	// sub-question is not known here; that there are fewer noted pages
 	// than sub-questions is, and that is what it says.
 	afterNote(): string {
-		const source = this.sources[this.sources.length - 1];
+		const source = this.noteSource;
 		const saved = `Note saved ${source ? `under source [${source.n}] ` : ""}in ${this.notesFile}.`;
 		if (this.left() === 0) return `${saved} No web calls left. Next: ${this.reportStep()}`;
 		const left = `${this.left()} web calls left.`;
@@ -472,7 +503,7 @@ export class Research {
 	// there were enough).
 	shortfall(): string {
 		if (this.missing() === 0) return "";
-		if (this.sources.length === 0) return "No sources could be read. This report rests on search results and on what the model knew.";
+		if (this.sources.length === 0) return "No sources could be read. The findings could not be verified against fetched sources.";
 		return `Only ${this.sources.length} ${this.sources.length === 1 ? "source" : "sources"} could be read.`;
 	}
 
@@ -506,7 +537,7 @@ export class Research {
 		if (stray.length > 0 && this.sources.length === 0) fix = ` The report cites ${cited}, but no page was read: remove these numbers with the edit tool first.`;
 		else if (stray.length > 0) fix = ` The report cites ${cited}, but its sources are only [1] to [${this.sources.length}]: correct that with the edit tool first.`;
 		const few = this.shortfall() ? ` ${this.shortfall()} That line was added to the report: say so in your summary too.` : "";
-		return `The report is saved as ${this.reportFile} and the user can open it. Its list of sources was written for you from the pages you fetched.${fix}${few} Next: answer the user with a summary of 3 to 5 sentences and name the file ${this.reportFile}. Do not paste the report into the chat.`;
+		return `The report is saved as ${this.reportFile} and the user can open it. Its list of sources was written for you from the pages you fetched.${fix}${few} Next: answer the user with a summary of 3 to 5 sentences and name the file ${this.reportFile}. Keep any uncertainty from the report. Do not paste the report into the chat.`;
 	}
 
 	// reminder sends a run that wants to end without a report back to
@@ -527,10 +558,10 @@ export class Research {
 
 1. PLAN. Write down 3 to 6 sub-questions that together answer the question, numbered 1., 2., 3. Save them with research_note.
 2. SEARCH. Call web_search for one sub-question.
-3. READ. Call web_fetch on the best result. Never use a page you did not fetch: a search result is not a source.
-4. NOTE. After every web_fetch call research_note with the facts, figures and dates you learned, in your own words.
+3. READ. Call web_fetch on the best result. Prefer primary sources for precise dates, figures, and disputed claims. Use only pages you successfully fetched as evidence. Aliases of one page are a single source.
+4. NOTE. After reading a source, call research_note with what it explicitly supports. Distinguish each dated event from later changes. Record conflicting accounts as separate claims with their citations and mark unsupported or disputed specifics as uncertain.
 5. Repeat steps 2 to 4 for every sub-question. You may use ${this.limit} sources in total (each web_search and each web_fetch counts as one). The tools tell you how many are left.
-6. REPORT. Write the report to ${this.reportFile} with the write tool. It is refused until you have read at least ${pages(this.minPages())} with web_fetch. Markdown: the question, a short answer first, then the findings by sub-question. Cite each fact with the number of its source, like [2]: the numbers the web_fetch results gave you. Do not write the list of sources yourself: it is added to the end of the report for you, from the pages you fetched.
+6. REPORT. Write the report to ${this.reportFile} with the write tool. It is refused until you have read at least ${pages(this.minPages())} with web_fetch. Markdown: the question, a short answer first, then the findings by sub-question. Cite each fact with the number of its source, like [2]: the numbers the web_fetch results gave you. Leave unverified details out of the report or mark them uncertain. Keep that uncertainty in your summary. Do not write the list of sources yourself: it is added to the end of the report for you, from the pages you fetched.
 7. SUMMARY. Answer the user with 3 to 5 sentences and name the file ${this.reportFile}.
 
 Your notes are in ${this.notesFile}. When the tools say the source limit is reached, go to step 6 at once.`;

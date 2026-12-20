@@ -37,8 +37,10 @@ type webResult struct {
 }
 
 type webPage struct {
-	Title   string `json:"title,omitempty"`
-	Content string `json:"content,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Content   string `json:"content,omitempty"`
+	URL       string `json:"url,omitempty"`
+	Canonical string `json:"canonical,omitempty"`
 }
 
 type webHandler struct {
@@ -259,7 +261,29 @@ func (h *webHandler) fetch(ctx context.Context, u *url.URL) (webPage, error) {
 	}
 	page.Title = clipRunes(page.Title, 500)
 	page.Content = clipRunes(page.Content, maxWebText)
+	final := *u
+	if resp.Request != nil {
+		final = *resp.Request.URL
+	}
+	final.Fragment, final.RawFragment = "", ""
+	page.URL = final.String()
+	page.Canonical = sourceCanonical(&final, page.Canonical)
 	return page, nil
+}
+
+// Canonical links are hints for grouping URLs. They are never fetched
+// here and only the origin that served the page can group its URLs.
+func sourceCanonical(final *url.URL, href string) string {
+	if href == "" {
+		return ""
+	}
+	canonical, err := final.Parse(href)
+	if err != nil || canonical.User != nil || canonical.Scheme != final.Scheme ||
+		!strings.EqualFold(canonical.Host, final.Host) {
+		return ""
+	}
+	canonical.Fragment, canonical.RawFragment = "", ""
+	return canonical.String()
 }
 
 func closeWebResponse(resp *http.Response) {
@@ -322,6 +346,7 @@ func walkPage(n *html.Node, page *webPage, b *strings.Builder) {
 	}
 	switch tag {
 	case "head":
+		page.Canonical = headCanonical(n)
 		if page.Title == "" {
 			page.Title = cleanWebText(childTitle(n))
 		}
@@ -348,6 +373,29 @@ var webBlock = func() map[string]bool {
 	}
 	return m
 }()
+
+func headCanonical(head *html.Node) string {
+	for node := head.FirstChild; node != nil; node = node.NextSibling {
+		if node.Type != html.ElementNode || node.Data != "link" {
+			continue
+		}
+		var rel, href string
+		for _, attr := range node.Attr {
+			switch attr.Key {
+			case "rel":
+				rel = attr.Val
+			case "href":
+				href = strings.TrimSpace(attr.Val)
+			}
+		}
+		for _, word := range strings.Fields(rel) {
+			if strings.EqualFold(word, "canonical") {
+				return href
+			}
+		}
+	}
+	return ""
+}
 
 func childTitle(n *html.Node) string {
 	if n.Type == html.ElementNode && n.Data == "title" {

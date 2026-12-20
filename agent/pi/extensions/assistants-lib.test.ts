@@ -195,7 +195,7 @@ test("a report always ends with the numbered pages that were read", () => {
 	const run = new Research("x", 5, "2026-12-19");
 	assert.equal(
 		run.withSources("# Report\n\nNothing read [1, 3]."),
-		"# Report\n\nNothing read [1, 3].\n\n## Sources\n\nNo sources could be read. This report rests on search results and on what the model knew.\n",
+		"# Report\n\nNothing read [1, 3].\n\n## Sources\n\nNo sources could be read. The findings could not be verified against fetched sources.\n",
 		"no pages: the section says so",
 	);
 	assert.match(run.afterReport(), /cites \[1\], \[3\], but no page was read: remove these numbers with the edit tool first\. No sources could be read\./);
@@ -411,4 +411,25 @@ test("browser: the status line says what is being done, briefly", () => {
 	assert.equal(browserStatus({ action: "login", login: "Gazette" }), "Browser: signing in with a saved login…");
 	assert.equal(browserStatus({ action: "dance" }), "Browser: working…");
 	assert.ok(browserStatus({ action: "click", ref: "x".repeat(200) }).length < 70);
+});
+
+test("deep research counts redirected and canonical aliases once and keeps primary evidence separate", () => {
+	const run = new Research("When did the tower reach its present height?", 10, "2026-12-21");
+	const wiki = "https://encyclopedia.example/wiki/Tower";
+	const secondary = run.addSource("https://encyclopedia.example/wiki/Old_Tower", "Tower", wiki);
+	assert.match(run.note("1957: it reached 320.75 m.")!, /^## \[1\]/);
+	const primary = run.addSource("https://tower.example/timeline", "Official timeline");
+	assert.match(run.note("The antenna added in 2022 brought it to 330 m.")!, /^## \[2\]/);
+	const redirect = run.addSource("https://encyclopedia.example/wiki/Tour", "Tower", wiki + "#height");
+	assert.equal(redirect.n, secondary.n);
+	assert.match(run.afterFetch(redirect), /already recorded as source \[1\]/);
+	assert.match(run.note("A detail found when reading more of the same article.")!, /^## \[1\]/);
+	const canonical = run.addSource("https://encyclopedia.example/wiki/Tower?view=print", "Tower", undefined, wiki);
+	assert.equal(canonical.n, secondary.n);
+	assert.deepEqual(run.sources.map((s) => s.url), [wiki, primary.url]);
+	assert.equal(run.notedPages, 2);
+	run.fetchFailed("HTTP 403");
+	assert.equal(run.note("An inference from a blocked page."), null);
+	assert.match(run.briefing(), /primary sources/);
+	assert.match(run.briefing(), /mark.*uncertain/i);
 });

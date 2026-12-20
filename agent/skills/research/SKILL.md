@@ -36,11 +36,11 @@ While it runs, your instructions hold the exact steps and file names. In short:
 
 1. **Plan.** 3 to 6 sub-questions, numbered 1., 2., 3. Save them with `research_note`.
 2. **Search** one sub-question with `web_search`.
-3. **Read** the best result with `web_fetch`. Pages are cut to about 12,000 characters; ask for more with `max_chars` only when the part you need was cut off.
-4. **Note.** After every page, call `research_note` with the facts, figures and dates you learned, in your own words. The note is filed under that page's number in `research/<topic>-notes.md` for you.
+3. **Read** the best result with `web_fetch`. Pages are cut to about 12,000 characters; ask for more with `max_chars` only when the part you need was cut off. Prefer primary sources for precise dates and figures. Redirects and canonical aliases share one source number.
+4. **Note.** After every page, call `research_note` with the facts, figures and dates you learned, in your own words. Keep separate dates for separate events. Mark disagreements and specifics the source could not establish. The note is filed under that page's number in `research/<topic>-notes.md` for you.
 5. **Repeat** 2 to 4 for each sub-question. There is a limit on web calls (every search and every page counts); each tool result says how many are left. When a tool says "Source limit reached", stop searching.
 6. **Report.** Read the number of pages given in the run's instructions with `web_fetch` before writing the report. Before you reach that target, the report is refused. Search results do not count as pages. Write `research/<date>-<topic>.md` with the `write` tool, under the exact name your instructions give: the question, a short answer, and the findings by sub-question. Cite each fact with the number of its source, like [2]: `web_fetch` tells you each page's number. Do not write the list of sources: the numbered list of the pages you fetched is added to the end of the report for you.
-7. **Summary.** Answer in the chat with 3 to 5 sentences and the name of the report file. Do not paste the report.
+7. **Summary.** Answer in the chat with 3 to 5 sentences and the name of the report file. Keep any uncertainty from the report. Do not paste the report.
 
 A worked example, for "Is a heat pump worth it in a 1970s house?":
 

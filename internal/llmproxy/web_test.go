@@ -2,6 +2,7 @@ package llmproxy
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net"
@@ -275,5 +276,30 @@ func TestSearchResultURLKeepsOnlyWebAddresses(t *testing.T) {
 	}
 	if got := resultURL("//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.org%2Fx"); got != "https://example.org/x" {
 		t.Errorf("an ordinary result was changed: %q", got)
+	}
+}
+
+func TestWebFetchReportsSourceURLs(t *testing.T) {
+	for _, canonical := range []struct{ href, want string }{
+		{"/tower", "https://encyclopedia.example/tower"},
+		{"https://unrelated.example/page", ""},
+	} {
+		p := New(Config{})
+		p.web.client.Transport = webRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			if r.URL.Path == "/alias" {
+				return &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {"/tower/print"}}, Body: http.NoBody, Request: r}, nil
+			}
+			html := `<head><title>Tower</title><link rel="canonical" href="` + canonical.href +
+				`"></head><article><p>In 1957 it reached 320.75 m.</p></article>`
+			return &http.Response{StatusCode: http.StatusOK, Header: http.Header{"Content-Type": {"text/html"}}, Body: io.NopCloser(strings.NewReader(html)), Request: r}, nil
+		})
+		rec := post(p, "/web/fetch", `{"url":"https://encyclopedia.example/alias"}`)
+		var result struct{ URL, Canonical, Content string }
+		if err := json.Unmarshal(rec.Body.Bytes(), &result); err != nil {
+			t.Fatal(err)
+		}
+		if rec.Code != http.StatusOK || result.URL != "https://encyclopedia.example/tower/print" || result.Canonical != canonical.want || !strings.Contains(result.Content, "320.75") {
+			t.Fatalf("canonical %q: HTTP %d: %+v", canonical.href, rec.Code, result)
+		}
 	}
 }

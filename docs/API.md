@@ -1037,9 +1037,12 @@ names the report. It can take many minutes. What a client sees:
   goes on reading.
   A page that could not be fetched is a failed `web_fetch` and no
   source; the result of one that was read has
-  `"details":{"url":"…","source":3}`, its number in the report;
-- two files in the bot's home: `bots/<bot id>/research/<topic>-notes.md`
-  (the notes, with the address of every page read) and
+  `"details":{"url":"…","requested_url":"…","source":3}`. The URL for
+  the report is the final address of the first fetch for that source.
+  Redirects and same-origin canonical aliases share a number and each
+  fetch still uses a web call.
+- Two files in the bot's home are `bots/<bot id>/research/<topic>-notes.md`
+  (the notes, with the address of each source used) and
   `bots/<bot id>/research/<date>-<topic>.md` (the report, in Markdown,
   ending with "## Sources", the numbered list of the pages that were
   read). That section is always there and always written by the
