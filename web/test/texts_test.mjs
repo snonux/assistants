@@ -60,3 +60,11 @@ test("a budget error can carry the reset time", () => {
 	assert.equal(t.budgetWithReset("other", "2026-12-20T02:00:00Z"), "other");
 	assert.match(t.budgetWithReset(t.BUDGET_USED, "2026-12-20T02:00:00Z"), /^Today's budget is used up\. It resets at .+\.$/);
 });
+
+test("a spending-limit error can carry the reset time", () => {
+	assert.equal(t.budgetWithReset(t.SPENDING_LIMIT, ""), t.SPENDING_LIMIT);
+	assert.equal(t.budgetWithReset(t.SPENDING_LIMIT, "not a time"), t.SPENDING_LIMIT);
+	const shown = t.budgetWithReset(t.SPENDING_LIMIT, "2026-12-20T02:00:00Z");
+	assert.match(shown, /^The daily spending limit of this server is reached: models that are billed per request answer again tomorrow\. It resets at .+\.$/);
+	assert.equal(shown.includes("Today's budget is used up"), false);
+});

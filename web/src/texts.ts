@@ -293,10 +293,12 @@ export function budgetError(message: string): string {
 
 // budgetWithReset adds the reset time the server's info names, for the
 // client that shows it beside the error. Without a usable time the
-// sentence stays as it is.
+// sentence stays as it is. Each cap keeps its own wording.
 export function budgetWithReset(message: string, resetsAt?: string): string {
-	if (message !== BUDGET_USED || !resetsAt) return message;
+	if ((message !== BUDGET_USED && message !== SPENDING_LIMIT) || !resetsAt) return message;
 	const at = new Date(resetsAt);
 	if (isNaN(at.getTime())) return message;
-	return `Today's budget is used up. It resets at ${at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" })}.`;
+	const clock = at.toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+	if (message === BUDGET_USED) return `Today's budget is used up. It resets at ${clock}.`;
+	return `${SPENDING_LIMIT} It resets at ${clock}.`;
 }
