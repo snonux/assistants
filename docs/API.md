@@ -913,7 +913,7 @@ send like any other and is asked.
 **The vault** keeps logins for sites: a label, the sites it is for, a
 user name and a password, and optionally a one-time-code (TOTP) seed.
 A bot may use the entries listed in its
-`vault` field, and only in the browser: it asks for a login by label,
+`vault` field. In the browser it asks for a login by label,
 the server asks the person (`kind: "login"`, once per chat and entry),
 and types the password into the page itself, and only when the page
 that is open is exactly one of the entry's `origins`. When a field asks
@@ -922,6 +922,14 @@ current six-digit RFC 6238 code (SHA-1, 30-second step) and types that
 into the page the same way. Neither password, seed nor generated code
 reaches the bot, the model, the chat or a file of the home, and
 **no route returns any of them**: they can be set and replaced, not read.
+
+A bot with web access can pass a saved login label as the optional
+`login` argument to `web_fetch` for a site that uses HTTP Basic
+authentication. The proxy uses the chat's ticket to resolve the bot's
+assigned login. It sends the credentials only over HTTPS to an exact
+origin listed on that entry and refuses redirects to another origin.
+The result is untrusted page text. This path does not generate a
+one-time code or sign in through an HTML form.
 
 An entry: `{"id","label","origins":["https://example.org"],"username","notes","totp":false,"created","updated"}`.
 `totp` says whether a one-time-code seed is configured; the seed itself
@@ -954,8 +962,8 @@ that follows plans sub-questions, searches, reads pages, takes a note
 after each, writes a report and answers with a short summary that
 names the report. It can take many minutes. What a client sees:
 
-- tool calls: `web_search` (`{"query"}`), `web_fetch` (`{"url"}`, and
-  optionally `"max_chars"`), `research_note` (`{"text"}`: the bot's own
+- tool calls: `web_search` (`{"query"}`), `web_fetch` (`{"url"}`, with
+  optional `"max_chars"` and `"login"`), `research_note` (`{"text"}`: the bot's own
   note on the page it just read; show it like any tool call), and at
   the end `write` (`{"path","content"}`) for the report;
 - the status line `assistants`: `Searching source 3 of 25: …` and

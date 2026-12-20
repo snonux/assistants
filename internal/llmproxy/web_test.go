@@ -21,6 +21,86 @@ func (f webRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 	return f(r)
 }
 
+func TestWebFetchRequiresTicketRouteForSavedLogin(t *testing.T) {
+	p := New(Config{})
+	p.web.client.Transport = webRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		return &http.Response{StatusCode: http.StatusOK,
+			Header: http.Header{"Content-Type": {"text/html"}},
+			Body:   io.NopCloser(strings.NewReader("<p>Public page</p>"))}, nil
+	})
+	if got := post(p, "/web/fetch", `{"url":"https://example.org/page","login":"Gazette"}`).Code; got != http.StatusBadRequest {
+		t.Errorf("saved login on public fetch returned %d, want 400", got)
+	}
+}
+
+func TestSavedWebFetchSendsBasicAndScrubsPage(t *testing.T) {
+	p := New(Config{})
+	const password = "fixture-password"
+	var encoded string
+	p.web.client.Transport = webRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		username, gotPassword, ok := r.BasicAuth()
+		if !ok || username != "reader" || gotPassword != password {
+			t.Error("the page did not receive the expected Basic login")
+		}
+		encoded = strings.TrimPrefix(r.Header.Get("Authorization"), "Basic ")
+		return &http.Response{StatusCode: http.StatusOK,
+			Header: http.Header{"Content-Type": {"text/html"}},
+			Body:   io.NopCloser(strings.NewReader("<title>" + password + "</title><p>Article body " + encoded + "</p>"))}, nil
+	})
+	rec := httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodPost, "/tools/web-fetch", strings.NewReader(
+		`{"url":"https://EXAMPLE.org:443/page","login":"Gazette"}`))
+	p.ServeSavedFetch(rec, req, func(name, origin string) (string, string, error) {
+		if name != "Gazette" || origin != "https://example.org" {
+			t.Errorf("resolver got %q and %q", name, origin)
+		}
+		return "reader", password, nil
+	})
+	output := rec.Body.String()
+	if rec.Code != http.StatusOK || !strings.Contains(output, "Article body") ||
+		strings.Contains(output, password) || strings.Contains(output, encoded) {
+		t.Error("result did not preserve the page while filtering the login")
+	}
+}
+
+func TestSavedWebFetchRequiresHTTPSAndKeepsRedirectsOnOrigin(t *testing.T) {
+	for _, tt := range []struct {
+		url, redirect string
+		want, calls   int
+	}{
+		{"http://example.org/page", "", http.StatusBadRequest, 0},
+		{"https://example.org/page", "/next", http.StatusOK, 2},
+		{"https://example.org/page", "https://example.net/next", http.StatusBadGateway, 1},
+	} {
+		p := New(Config{})
+		var calls int
+		p.web.client.Transport = webRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+			calls++
+			if r.URL.Path == "/page" {
+				return &http.Response{StatusCode: http.StatusFound,
+					Header: http.Header{"Location": {tt.redirect}}, Body: http.NoBody}, nil
+			}
+			if _, _, ok := r.BasicAuth(); !ok {
+				t.Error("same-origin redirect did not retain the login")
+			}
+			return &http.Response{StatusCode: http.StatusOK,
+				Header: http.Header{"Content-Type": {"text/html"}}, Body: http.NoBody}, nil
+		})
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodPost, "/tools/web-fetch", strings.NewReader(
+			`{"url":"`+tt.url+`","login":"Gazette"}`))
+		p.ServeSavedFetch(rec, req, func(_, _ string) (string, string, error) {
+			if tt.calls == 0 {
+				t.Error("the HTTP address reached the login resolver")
+			}
+			return "reader", "fixture-password", nil
+		})
+		if rec.Code != tt.want || calls != tt.calls {
+			t.Errorf("%s to %s: got status %d and %d requests", tt.url, tt.redirect, rec.Code, calls)
+		}
+	}
+}
+
 func TestWebToolsShareAdmissionAndReleaseOnCancellation(t *testing.T) {
 	p := New(Config{})
 	p.web.searchURL = "https://example.org/search"

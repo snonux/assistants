@@ -28,10 +28,21 @@ import {
 	sourceLimit,
 	strayCitations,
 	WEB_CAP,
+	webFetchRequest,
 	whoLine,
 } from "./assistants-lib.ts";
 
 const agentDir = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
+
+test("web fetch sends the chat ticket only for a saved login", () => {
+	const url = "https://example.org/page";
+	assert.deepEqual(webFetchRequest(url, undefined, "ticket"), {
+		path: "/web/fetch", body: { url }, ticket: undefined,
+	});
+	assert.deepEqual(webFetchRequest(url, " Gazette ", "ticket"), {
+		path: "/tools/web-fetch", body: { url, login: "Gazette" }, ticket: "ticket",
+	});
+});
 
 test("slug: short, ASCII, never empty", () => {
 	assert.equal(slug("A red bicycle, leaning on a white wall in Paris!", "picture"), "a-red-bicycle-leaning-on-a");

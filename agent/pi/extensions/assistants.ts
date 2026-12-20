@@ -61,6 +61,7 @@ import {
 	TEMPORARY_REFUSAL,
 	TEMPORARY_RULE,
 	WEB_CAP,
+	webFetchRequest,
 	whoLine,
 } from "./assistants-lib.ts";
 
@@ -147,10 +148,12 @@ function untrusted(source: string, text: string, cap = WEB_CAP): string {
 	return `<untrusted-content source=${JSON.stringify(source)}>\n${body}\n</untrusted-content>`;
 }
 
-async function proxyPost(path: string, body: unknown, signal?: AbortSignal): Promise<any> {
+async function proxyPost(path: string, body: unknown, signal?: AbortSignal, ticket?: string): Promise<any> {
+	const headers: Record<string, string> = { "content-type": "application/json" };
+	if (ticket) headers["x-assistants-ticket"] = ticket;
 	const res = await fetch(`${PROXY}${path}`, {
 		method: "POST",
-		headers: { "content-type": "application/json" },
+		headers,
 		body: JSON.stringify(body),
 		signal,
 	});
@@ -212,6 +215,7 @@ function registerWebFetch(pi: ExtensionAPI): void {
 		promptSnippet: "Fetch the text of a web page",
 		parameters: Type.Object({
 			url: Type.String({ description: "http or https URL" }),
+			login: Type.Optional(Type.String({ description: "Label of a saved HTTP Basic login assigned to this bot. Use it only with an HTTPS address for that login." })),
 			max_chars: Type.Optional(Type.Number({ description: "How much of the page to return, in characters. Leave it out unless the page was cut and you need more (up to 48000)." })),
 		}),
 		async execute(_id, params, signal, _onUpdate, ctx) {
@@ -219,7 +223,7 @@ function registerWebFetch(pi: ExtensionAPI): void {
 			if (run && !run.take()) return { content: [{ type: "text", text: run.refusal() }], details: { url: params.url } };
 			if (run) ctx.ui.setStatus(STATUS, run.status("fetch", params.url));
 			try {
-				const data = await fetchPage(params.url, run, signal);
+				const data = await fetchPage(params.url, run, signal, params.login);
 				const page = `${data.title ?? ""}\n\n${data.content ?? ""}`;
 				// A small default during deep research: many pages have to
 				// fit the context of a local model.
@@ -242,9 +246,10 @@ function registerWebFetch(pi: ExtensionAPI): void {
 // failure is thrown in words that say what it means for the run (the
 // call is spent, the page is no source) and what to do next; pi gives
 // a thrown error to the model as the tool's failed result.
-async function fetchPage(url: string, run: Research | null, signal?: AbortSignal): Promise<{ title?: string; content?: string }> {
+async function fetchPage(url: string, run: Research | null, signal?: AbortSignal, login?: string): Promise<{ title?: string; content?: string }> {
 	try {
-		const data = await proxyPost("/web/fetch", { url }, signal);
+		const { path, body, ticket } = webFetchRequest(url, login, TICKET);
+		const data = await proxyPost(path, body, signal, ticket);
 		// A page without text was not read, whatever the status said.
 		if (run && !`${data.title ?? ""}${data.content ?? ""}`.trim()) throw new Error("the page is empty");
 		return data;

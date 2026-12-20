@@ -203,6 +203,24 @@ func TestPick(t *testing.T) {
 	}
 }
 
+func TestBasicAuthRequiresAssignmentAndExactOrigin(t *testing.T) {
+	s := open(t, t.TempDir(), "k")
+	in, err := s.Create(gazette())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, origin := range []string{"https://example.org", "https://example.org:8443", "https://www.example.org"} {
+		_, password, err := s.BasicAuth([]string{in.ID}, in.Label, origin)
+		want := origin == "https://example.org"
+		if want != (err == nil && password != "") {
+			t.Errorf("%s: selected login = %t, want %t", origin, err == nil && password != "", want)
+		}
+	}
+	if _, password, err := s.BasicAuth(nil, in.Label, "https://example.org"); err == nil || password != "" {
+		t.Error("the unassigned bot received a login")
+	}
+}
+
 // The vault keeps no password under MinPassword characters: so short a
 // string cannot be blotted out of what the browser shows (see MinPassword),
 // and a password that reaches the model is what the vault exists to prevent.

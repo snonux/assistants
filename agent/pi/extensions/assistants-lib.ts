@@ -156,6 +156,12 @@ export function isMemoryPath(home: string, cwd: string, given: unknown): boolean
 // ---- Web pages ---------------------------------------------------------
 
 export const WEB_CAP = 48 * 1024; // the most of one page a model is given
+
+export function webFetchRequest(url: string, login: string | undefined, ticket: string) {
+	const name = login?.trim();
+	if (!name) return { path: "/web/fetch", body: { url }, ticket: undefined };
+	return { path: "/tools/web-fetch", body: { url, login: name }, ticket };
+}
 export const DEEP_WEB_CAP = 12 * 1024; // the default during deep research: many pages must fit a small context
 
 // fetchCap is how many characters of a page are returned: what the

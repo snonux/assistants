@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"encoding/xml"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -15,6 +16,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"git.buetow.org/assistants/internal/vault"
 	"golang.org/x/net/html"
 )
 
@@ -86,7 +88,7 @@ func (h *webHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case "/web/search":
 		h.serveSearch(w, r)
 	case "/web/fetch":
-		h.serveFetch(w, r)
+		h.serveFetch(w, r, nil)
 	default:
 		writeWebError(w, http.StatusNotFound, "unknown web tool")
 	}
@@ -127,9 +129,27 @@ func (h *webHandler) serveSearch(w http.ResponseWriter, r *http.Request) {
 	writeWebJSON(w, map[string]any{"results": results})
 }
 
-func (h *webHandler) serveFetch(w http.ResponseWriter, r *http.Request) {
+// ServeSavedFetch is called by the tool gateway after verifying the
+// caller's ticket. The resolver returns credentials only for that bot.
+func (p *Proxy) ServeSavedFetch(w http.ResponseWriter, r *http.Request, resolve func(name, origin string) (string, string, error)) {
+	if r.Method != http.MethodPost {
+		w.Header().Set("Allow", "POST")
+		writeWebError(w, http.StatusMethodNotAllowed, "web tools take POST")
+		return
+	}
+	p.web.serveFetch(w, r, resolve)
+}
+
+type webLogin struct {
+	origin, username, password string
+}
+
+var errSavedRedirect = errors.New("a saved login cannot follow a redirect to another origin")
+
+func (h *webHandler) serveFetch(w http.ResponseWriter, r *http.Request, resolve func(name, origin string) (string, string, error)) {
 	var req struct {
-		URL string `json:"url"`
+		URL   string `json:"url"`
+		Login string `json:"login"`
 	}
 	if !readWebJSON(w, r, &req) {
 		return
@@ -148,14 +168,37 @@ func (h *webHandler) serveFetch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer func() { <-h.active }()
+	login, err := resolveWebLogin(u, strings.TrimSpace(req.Login), resolve)
+	if err != nil {
+		writeWebError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
-	page, err := h.fetch(ctx, u)
+	page, err := h.fetch(ctx, u, login)
 	if err != nil {
 		writeWebError(w, http.StatusBadGateway, "fetch failed: "+webError(err))
 		return
 	}
 	writeWebJSON(w, page)
+}
+
+func resolveWebLogin(u *url.URL, name string, resolve func(name, origin string) (string, string, error)) (*webLogin, error) {
+	if name == "" && resolve == nil {
+		return nil, nil
+	}
+	if name == "" || resolve == nil {
+		return nil, fmt.Errorf("a saved fetch needs a login and a chat ticket")
+	}
+	origin, err := vault.Origin(u.String())
+	if err != nil || u.Scheme != "https" {
+		return nil, fmt.Errorf("a saved login can be used only with HTTPS")
+	}
+	username, password, err := resolve(name, origin)
+	if err != nil || username == "" || strings.Contains(username, ":") || password == "" {
+		return nil, fmt.Errorf("no matching HTTP Basic login is available for this bot and origin")
+	}
+	return &webLogin{origin: origin, username: username, password: password}, nil
 }
 
 // Search and fetch share capacity for upstream connections and response
@@ -231,15 +274,26 @@ func (h *webHandler) search(ctx context.Context, query string, max int) ([]webRe
 	return parseSearchAnswer(body, max)
 }
 
-func (h *webHandler) fetch(ctx context.Context, u *url.URL) (webPage, error) {
+func (h *webHandler) fetch(ctx context.Context, u *url.URL, login *webLogin) (webPage, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return webPage{}, err
 	}
 	webHeaders(req)
-	resp, err := h.client.Do(req)
+	client := h.client
+	if login != nil {
+		client = h.savedClient(login.origin)
+		req.SetBasicAuth(login.username, login.password)
+	}
+	resp, err := client.Do(req)
 	if err != nil {
 		closeWebResponse(resp)
+		if login != nil {
+			if errors.Is(err, errSavedRedirect) {
+				return webPage{}, errSavedRedirect
+			}
+			return webPage{}, fmt.Errorf("the authenticated address could not be fetched")
+		}
 		return webPage{}, err
 	}
 	defer resp.Body.Close()
@@ -251,15 +305,44 @@ func (h *webHandler) fetch(ctx context.Context, u *url.URL) (webPage, error) {
 	}
 	body, err := readWebBody(resp.Body)
 	if err != nil {
+		if login != nil {
+			return webPage{}, fmt.Errorf("the authenticated page could not be read")
+		}
 		return webPage{}, err
 	}
 	page, err := pageText(body)
 	if err != nil {
 		return webPage{}, err
 	}
+	if login != nil {
+		login.redact(&page, req.Header.Get("Authorization"))
+	}
 	page.Title = clipRunes(page.Title, 500)
 	page.Content = clipRunes(page.Content, maxWebText)
 	return page, nil
+}
+
+func (login *webLogin) redact(page *webPage, authorization string) {
+	token := strings.TrimPrefix(authorization, "Basic ")
+	pairs := []string{authorization, "[redacted]", token, "[redacted]", login.password, "[redacted]"}
+	if normalized := cleanWebText(login.password); normalized != "" && normalized != login.password {
+		pairs = append(pairs, normalized, "[redacted]")
+	}
+	redact := strings.NewReplacer(pairs...)
+	page.Title = redact.Replace(page.Title)
+	page.Content = redact.Replace(page.Content)
+}
+
+func (h *webHandler) savedClient(origin string) *http.Client {
+	client := *h.client
+	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
+		next, err := vault.Origin(req.URL.String())
+		if err != nil || next != origin {
+			return errSavedRedirect
+		}
+		return h.checkRedirect(req, via)
+	}
+	return &client
 }
 
 func closeWebResponse(resp *http.Response) {

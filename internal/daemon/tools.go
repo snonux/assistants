@@ -20,6 +20,7 @@ import (
 	"git.buetow.org/assistants/internal/chats"
 	"git.buetow.org/assistants/internal/llmproxy"
 	"git.buetow.org/assistants/internal/safefile"
+	"git.buetow.org/assistants/internal/vault"
 )
 
 // The tool routes on the model proxy's loopback listener, /tools/...:
@@ -32,6 +33,7 @@ import (
 type tools struct {
 	manager *chats.Manager
 	srv     *api.Server
+	proxy   *llmproxy.Proxy
 	// ticketUser is the manager's word on a ticket; a field so the
 	// caller check can be tested without a live chat.
 	ticketUser func(ticket string) (uid int, known, uidKnown bool)
@@ -46,7 +48,7 @@ type tools struct {
 // newTools puts the checks and the bots route in front of whatever
 // serves the tool routes so far.
 func newTools(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, listen string) {
-	proxy.Tools = &tools{manager: manager, srv: srv, next: proxy.Tools, listen: listen, ticketUser: manager.TicketUser}
+	proxy.Tools = &tools{manager: manager, srv: srv, proxy: proxy, next: proxy.Tools, listen: listen, ticketUser: manager.TicketUser}
 }
 
 const ticketHeader = "X-Assistants-Ticket"
@@ -106,11 +108,34 @@ func (t *tools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case r.URL.Path == "/tools/bots":
 		t.bots(w, r, ticket)
+	case r.URL.Path == "/tools/web-fetch":
+		t.savedWebFetch(w, r, ticket)
 	case t.next != nil:
 		t.next.ServeHTTP(w, r)
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+func (t *tools) savedWebFetch(w http.ResponseWriter, r *http.Request, ticket string) {
+	chat := t.manager.ByTicket(ticket)
+	if chat == nil {
+		toolError(w, http.StatusUnauthorized, "unknown ticket")
+		return
+	}
+	t.proxy.ServeSavedFetch(w, r, func(name, origin string) (string, string, error) {
+		if t.srv.Vault == nil {
+			return "", "", vault.ErrNotFound
+		}
+		bot, err := t.srv.Bots.Get(chat.BotID)
+		if err != nil {
+			return "", "", err
+		}
+		if !bot.Web {
+			return "", "", vault.ErrNotFound
+		}
+		return t.srv.Vault.BasicAuth(bot.Vault, name, origin)
+	})
 }
 
 // botUsers is the runner's word on whether every bot has a Linux user

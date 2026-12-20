@@ -218,6 +218,21 @@ func (s *Store) Secret(id string) (string, error) {
 	return "", ErrNotFound
 }
 
+// BasicAuth resolves only a login assigned to the caller. Recheck the
+// origin while reading the password in case the entry has been edited.
+func (s *Store) BasicAuth(allowed []string, name, origin string) (string, string, error) {
+	info, err := s.Pick(allowed, name, origin)
+	if err != nil {
+		return "", "", err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if i := s.indexLocked(info.ID); i >= 0 && slices.Contains(s.entries[i].Origins, origin) {
+		return s.entries[i].Username, s.entries[i].Password, nil
+	}
+	return "", "", ErrNotFound
+}
+
 func (s *Store) indexLocked(id string) int {
 	return slices.IndexFunc(s.entries, func(e entry) bool { return e.ID == id })
 }
