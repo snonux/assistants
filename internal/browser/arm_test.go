@@ -33,3 +33,25 @@ func TestSubmitArmEndsWithTheTimeout(t *testing.T) {
 		t.Fatal("an expired submit arm is still holding navigation")
 	}
 }
+
+func TestArmedSubmitDistinguishesOptionsBody(t *testing.T) {
+	tab := &tab{policy: Policy{Mode: "ask"}}
+	tab.arm()
+	u, err := url.Parse("https://example.org/submit")
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := func() *heldReq {
+		return &heldReq{u: u, method: "OPTIONS", resType: "Fetch"}
+	}
+	if tab.wantsHold(request(), false) {
+		t.Fatal("bodyless OPTIONS should proceed")
+	}
+	unreadable := request()
+	if !tab.wantsHold(unreadable, true) {
+		t.Fatal("OPTIONS reporting a body should be held during a submit")
+	}
+	if !unreadable.forceAsk {
+		t.Fatal("an unreadable body must require explicit confirmation")
+	}
+}

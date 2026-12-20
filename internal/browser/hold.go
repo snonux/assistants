@@ -218,10 +218,11 @@ func sendsBody(method string) bool {
 
 // wantsHold applies the rules at the top of this file to one request.
 func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
+	maySendBody := hasBody || r.body != "" || sendsBody(r.method)
 	t.mu.Lock()
 	policy, filled := t.policy, append([]filledValue(nil), t.filled...)
 	agreed := t.confirmed[originOf(r.u)]
-	armed := time.Now().Before(t.armedUntil) && (r.resType == "Document" || sendsBody(r.method))
+	armed := time.Now().Before(t.armedUntil) && (r.resType == "Document" || maySendBody)
 	// The arm is left on while the logical submit's requests are being
 	// asked about: a decoy must not disarm the real form that follows.
 	// answerHold clears it after the person has answered.
@@ -237,14 +238,20 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 			r.body = pd.PostData
 		}
 	}
-	r.matched = matchValues(filled, r.u.String(), r.body, sendsBody(r.method) && strings.HasPrefix(r.ctype, "multipart/"))
+	r.matched = matchValues(filled, r.u.String(), r.body, maySendBody && strings.HasPrefix(r.ctype, "multipart/"))
+	// Chromium can report post data without providing its bytes. The
+	// login grant cannot approve a request whose body we could not read.
+	if hasBody && r.body == "" {
+		r.forceAsk = true
+		return true
+	}
 	// A page can change a value before it sends it (hash, encrypt,
 	// base64, split), so its text need not contain what was typed. While
 	// anything is filled, a request that could carry such a value is
 	// held even when nothing was recognised, and the person is shown
 	// the request. The search's own results page is the exception: its
 	// address carries the word the person already agreed to send.
-	blind := len(filled) > 0 && blindRequest(r, filled)
+	blind := len(filled) > 0 && (maySendBody || blindRequest(r, filled))
 	sent := map[string]bool{}
 	for _, v := range r.matched {
 		sent[v.value] = true
@@ -256,7 +263,7 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 		switch {
 		case len(r.matched) == 0:
 			return true
-		case sendsBody(r.method):
+		case maySendBody:
 			if unknownBody(r, sent) {
 				return true
 			}
@@ -281,11 +288,10 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 	return fresh || armed
 }
 
-// blindRequest reports whether a request could carry a value the page
-// transformed before sending: a body, a beacon, an XHR/fetch (whose
-// address may hold the data), or a document whose query or path does.
+// blindRequest identifies address-bearing requests that could carry a
+// transformed value. The caller checks separately for request bodies.
 func blindRequest(r *heldReq, filled []filledValue) bool {
-	if sendsBody(r.method) || r.resType == "Ping" || r.resType == "XHR" || r.resType == "Fetch" {
+	if r.resType == "Ping" || r.resType == "XHR" || r.resType == "Fetch" {
 		return true
 	}
 	if r.resType != "Document" {
