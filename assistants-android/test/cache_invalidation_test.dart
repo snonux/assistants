@@ -106,6 +106,38 @@ void main() {
     expect(store.readHistory('b', 'c'), contains('Four.'));
   });
 
+  test('a server change discards the queued refresh from a live old session', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SettingsStore(await SharedPreferences.getInstance(), MemorySecrets());
+    await store.save(const ServerSettings(url: 'https://old.example/', token: 'tok'));
+    final fake = _HoldFirstMessages()
+      ..addBot('b', 'Ada')
+      ..autoAnswer = false;
+    final chat = fake.addChat('b', 'c');
+    final session = ChatSession(
+      api: ApiClient(Endpoint(Uri.parse('https://old.example/'), token: 'tok'), fake),
+      botId: 'b', chatId: 'c', cache: store,
+    );
+    addTearDown(session.dispose);
+    session.start();
+    await settle();
+    await session.send('question for the old server');
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(fake.bodies, hasLength(1));
+    fake.answer(chat, 'answer from the old server');
+    await settle();
+
+    final generation = store.cacheGeneration;
+    await store.save(const ServerSettings(url: 'https://new.example/', token: 'new'));
+    expect(store.cacheCurrent(generation), isFalse);
+    expect(session.isOpen, isTrue);
+    fake.gate.complete();
+    await settle();
+
+    expect(fake.bodies, hasLength(1), reason: 'the old session must not fetch again');
+    expect(store.readHistory('b', 'c'), isEmpty);
+  });
+
   test('a disposed session cannot write a delayed history', () async {
     SharedPreferences.setMockInitialValues({});
     final store = SettingsStore(await SharedPreferences.getInstance(), MemorySecrets());

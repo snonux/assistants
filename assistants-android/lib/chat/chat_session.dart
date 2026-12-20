@@ -875,7 +875,8 @@ class ChatSession extends ChangeNotifier {
       // The server went away: the cache of the last opening stays.
     } finally {
       _caching = false;
-      final again = _cacheAgain && !_disposed;
+      // A trailing fetch would still use this session's API after a server change.
+      final again = _cacheAgain && !_disposed && store.cacheCurrent(generation);
       _cacheAgain = false;
       if (again) unawaited(_cacheNow());
     }
