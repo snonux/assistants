@@ -9,10 +9,6 @@ import 'dart:convert';
 /// app works with an older server, without those features.
 const appApiLevel = 7;
 
-/// The app's version, as /about says it: the versionName of
-/// pubspec.yaml (a test holds the two together).
-const appVersion = '0.6.0';
-
 /// Address and credentials of the server: all a request needs.
 class Endpoint {
   const Endpoint(this.base, {this.token = '', this.username = '', this.password = ''});

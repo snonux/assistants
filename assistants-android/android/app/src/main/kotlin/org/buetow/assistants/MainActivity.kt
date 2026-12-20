@@ -284,6 +284,11 @@ class MainActivity : FlutterFragmentActivity() {
                 result.error("share_failed", e.message, null)
             }
             "speechAvailable" -> result.success(SpeechRecognizer.isRecognitionAvailable(this))
+            "appVersion" -> {
+                @Suppress("DEPRECATION")
+                val info = packageManager.getPackageInfo(packageName, 0)
+                result.success(info.versionName)
+            }
             "secure" -> {
                 // A temporary chat is on screen (or no longer): no
                 // screenshots, and a blank card in the app switcher.

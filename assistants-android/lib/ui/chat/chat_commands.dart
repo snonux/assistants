@@ -6,6 +6,7 @@ library;
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../chat/reader.dart';
@@ -13,7 +14,6 @@ import '../../editing/modal.dart';
 import '../../models/bot.dart';
 import '../../models/server_info.dart';
 import '../../net/api.dart';
-import '../../net/endpoint.dart';
 import '../../state/providers.dart';
 import '../auth_image.dart';
 import '../bot_editor.dart';
@@ -167,17 +167,29 @@ void _appCommand(BuildContext context, WidgetRef ref, ChatCommandHost host, Stri
     case 'logout':
       unawaited(askSignOut(context, ref));
     case 'about':
-      host.say(aboutText(ref.read(infoProvider).value));
+      unawaited(_sayAbout(context, host, ref.read(infoProvider).value));
     case 'help':
       unawaited(showHelp(context, ref, host, arg));
   }
 }
 
-/// "Assistants 0.4.3 for Android · server 0.4.4, API level 5".
-String aboutText(ServerInfo? info) => [
-      'Assistants $appVersion for Android',
-      if (info != null) 'server ${info.version.isEmpty ? '(no version)' : info.version}, API level ${info.api}',
-    ].join(' · ');
+Future<void> _sayAbout(BuildContext context, ChatCommandHost host, ServerInfo? info) async {
+  // The installed package's versionName includes any build-time override.
+  const channel = MethodChannel('org.buetow.assistants/platform');
+  String? version;
+  try {
+    version = await channel.invokeMethod<String>('appVersion');
+  } on PlatformException {
+    // Server diagnostics can still be shown if package metadata is unavailable.
+  } on MissingPluginException {
+    // There may be no Android activity behind this widget.
+  }
+  if (!context.mounted) return;
+  host.say([
+    if (version == null || version.isEmpty) 'Assistants for Android' else 'Assistants $version for Android',
+    if (info != null) 'server ${info.version.isEmpty ? '(no version)' : info.version}, API level ${info.api}',
+  ].join(' · '));
+}
 
 /// The bot called [name]: by its exact name, else the one bot whose
 /// name or role starts with it, else the one that contains it. Null

@@ -9,7 +9,6 @@ import 'package:assistants/chat/unread.dart';
 import 'package:assistants/models/bot.dart';
 import 'package:assistants/models/catalog.dart';
 import 'package:assistants/models/server_info.dart';
-import 'package:assistants/net/endpoint.dart';
 import 'package:assistants/notify/answers.dart';
 import 'package:assistants/state/providers.dart';
 import 'package:assistants/ui/bot_editor.dart';
@@ -21,6 +20,7 @@ import 'package:assistants/ui/setup_screen.dart';
 import 'package:assistants/ui/theme_table.dart';
 import 'package:assistants/ui/themes.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
@@ -95,13 +95,6 @@ void main() {
       expect(old.unavailable, startsWith('The server is too old'));
     });
 
-    test('the version /about names is the one of pubspec.yaml', () {
-      final pubspec = File('pubspec.yaml').readAsStringSync();
-      expect(RegExp(r'^version: ([\d.]+)\+', multiLine: true).firstMatch(pubspec)!.group(1), appVersion);
-      expect(aboutText(const ServerInfo(api: 5, version: '0.4.4')),
-          'Assistants $appVersion for Android · server 0.4.4, API level 5');
-    });
-
     test('/bot finds a bot by its name or its role, and only when one fits', () {
       const bots = [
         Bot(id: 'a', name: 'Dr. Lagos', role: 'Nutritionist'),
@@ -158,8 +151,20 @@ void main() {
       expect(find.byType(SetupScreen), findsOneWidget);
       tester.state<NavigatorState>(find.byType(Navigator)).pop();
       await frames(tester, 20);
+      final pubspec = File('pubspec.yaml').readAsStringSync();
+      final installedVersion = RegExp(r'^version: ([\d.]+)\+', multiLine: true).firstMatch(pubspec)!.group(1);
+      const channel = MethodChannel('org.buetow.assistants/platform');
+      final messenger = tester.binding.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        expect(call.method, 'appVersion');
+        return installedVersion;
+      });
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
       await sendMessage(tester, '/about');
-      expect(find.textContaining('Assistants $appVersion for Android · server'), findsOneWidget);
+      expect(find.text('Assistants $installedVersion for Android · server 0.1.0, API level 5'), findsOneWidget);
+      messenger.setMockMethodCallHandler(channel, (_) async => throw PlatformException(code: 'no_version'));
+      await sendMessage(tester, '/about');
+      expect(find.text('Assistants for Android · server 0.1.0, API level 5'), findsOneWidget);
       expect(app.fake.prompts, isEmpty);
     });
 
