@@ -219,6 +219,7 @@ func (s *Server) args(sp *Spawn, agentDir, sessions string) []string {
 		"--model", sp.Model, "--no-approve", "--offline",
 		"-ne", "-ns", "-np", "-nc", "--no-mcp", "--no-themes",
 		"-e", filepath.Join(ext, "assistants.ts"),
+		"-e", filepath.Join(ext, "mcp.ts"),
 		"-e", filepath.Join(ext, "mac-studio-sim", "index.ts"),
 		"--prompt-template", filepath.Join(s.Config, "prompts"),
 	}

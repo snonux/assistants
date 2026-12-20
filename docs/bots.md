@@ -11,7 +11,8 @@ bot: `nutrition`, `research`, `bots` (asking the other bots). Prompts
 (`agent/prompts/`) are the slash commands: `/remember`, `/memory`,
 `/bots`, `/nutrition`, `/research`, `/deepresearch`. Both can be edited
 in the web UI; your own survive upgrades, and built-in ones you have
-not touched are updated with the image.
+not touched are updated with the image. The `mcp` skill enables calls to the
+[synthetic MCP fixture](mcp.md) when the server has it enabled.
 
 `/deepresearch <question>` reads pages, keeps notes and writes a
 report. `/deepresearch --depth N <question>` asks for N pages; without

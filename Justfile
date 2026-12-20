@@ -74,7 +74,7 @@ run: image
         -v assistants-dev-home:/home/agent:ro -v assistants-dev-config:/config \
         -v assistants-dev-run:/run/assistants -v assistants-dev-temp:/run/assistants-temp:ro \
         -e ASSISTANTS_PASSWORD={{DEV_TOKEN}} -e OLLAMA_API_KEY -e OPENROUTER_API_KEY \
-        -e ASSISTANTS_TEMP_TTL_MINUTES -e ASSISTANTS_DAILY_REQUESTS -e ASSISTANTS_MAX_IMAGES \
+        -e ASSISTANTS_TEMP_TTL_MINUTES -e ASSISTANTS_DAILY_REQUESTS -e ASSISTANTS_MAX_IMAGES -e ASSISTANTS_MCP_FIXTURE \
         -e ASSISTANTS_BROWSER_URL=http://assistants-browser-dev:8090 -e ASSISTANTS_BROWSER_TOKEN={{BROWSER_DEV_TOKEN}} \
         {{IMAGE}} assistantsd
     @echo "open http://127.0.0.1:{{PORT}}/  (password: {{DEV_TOKEN}})"
