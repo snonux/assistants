@@ -22,6 +22,7 @@ import '../../platform/pickers.dart';
 import '../../platform/screen_privacy.dart';
 import '../../platform/share_intake.dart';
 import '../../state/providers.dart';
+import '../../storage/store.dart';
 import '../auth_image.dart';
 import '../bot_editor.dart';
 import '../format.dart';
@@ -773,6 +774,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final api = _api, bot = widget.botId;
     final messenger = ScaffoldMessenger.of(context);
     final nav = Navigator.of(context);
+    final store = ref.read(storeProvider);
     _deleting = true;
     try {
       await api.deleteChat(bot, chat);
@@ -792,7 +794,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       // Flutter keeps a SnackBar with an action until it is answered
       // unless told otherwise: the notice is to leave by itself.
       persist: false,
-      action: SnackBarAction(label: 'Undo', onPressed: () => unawaited(_unclear(api, nav, messenger, bot, chat))),
+      action: SnackBarAction(label: 'Undo', onPressed: () => unawaited(_unclear(api, nav, messenger, bot, chat, store))),
     ));
   }
 
@@ -1168,9 +1170,10 @@ const clearUndoWindow = Duration(seconds: 20);
 /// Undo of a clear: the chat comes back from the trash and replaces the
 /// draft that took its place (this screen is gone by then, hence the
 /// navigator and messenger held from before).
-Future<void> _unclear(ApiClient api, NavigatorState nav, ScaffoldMessengerState messenger, String bot, String chat) async {
+Future<void> _unclear(ApiClient api, NavigatorState nav, ScaffoldMessengerState messenger, String bot, String chat, SettingsStore store) async {
   try {
     await api.restoreChat(bot, chat);
+    store.restoreChat(bot, chat);
   } on ApiException catch (e) {
     messenger.showSnackBar(SnackBar(content: Text(errorText(e))));
     return;

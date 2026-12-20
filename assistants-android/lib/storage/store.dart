@@ -95,11 +95,15 @@ class SettingsStore implements HistoryCache {
   final SecretStore _secrets;
   static int _generation = 0;
   int _cacheGeneration = _generation;
+  final _invalidChats = <String>{};
+  final _invalidBots = <String>{};
 
   /// A write that started before a server change belongs to the old
   /// server and must not repopulate the new one's cache. The writers
   /// carry the generation they read before their request.
+  @override
   int get cacheGeneration => _cacheGeneration;
+  @override
   bool cacheCurrent(int generation) => generation == _cacheGeneration;
 
   /// A cache write on behalf of one server, conditional on no server
@@ -107,6 +111,10 @@ class SettingsStore implements HistoryCache {
   Future<void> writeServerCache(int generation, Future<void> Function() write) async {
     if (cacheCurrent(generation)) await write();
   }
+
+  /// No late response may recreate a chat or bot the owner deleted.
+  bool cacheAllowed(String bot, [String? chat]) =>
+      !_invalidBots.contains(bot) && (chat == null || !_invalidChats.contains('$bot/$chat'));
 
   /// The preferences themselves: the offline queue keeps its list there.
   SharedPreferences get prefs => _prefs;
@@ -137,7 +145,21 @@ class SettingsStore implements HistoryCache {
   /// The bot list as the server last sent it, so that the home screen
   /// has something to show when the app starts without a connection.
   String botsCache() => _prefs.getString('bots_cache') ?? '';
-  Future<void> setBotsCache(String json) => _prefs.setString('bots_cache', json);
+  Future<void> setBotsCache(String json) async {
+    if (_invalidBots.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(json);
+        if (decoded is List) {
+          final kept = [for (final b in decoded) if (b is! Map || !_invalidBots.contains(b['id'])) b];
+          await _prefs.setString('bots_cache', jsonEncode(kept));
+          return;
+        }
+      } on FormatException {
+        return;
+      }
+    }
+    await _prefs.setString('bots_cache', json);
+  }
 
   /// The chat list of one bot, and one chat's history, as the server
   /// last sent them. They are what makes a chat readable and a new
@@ -145,14 +167,31 @@ class SettingsStore implements HistoryCache {
   /// Ordinary app-private preferences, not encrypted: the offline
   /// queue and the drafts live in the same place.
   String chatListCache(String bot) => _prefs.getString('cache:chats:$bot') ?? '';
-  Future<void> setChatListCache(String bot, String json) => _prefs.setString('cache:chats:$bot', json);
+  Future<void> setChatListCache(String bot, String json) async {
+    if (!cacheAllowed(bot)) return;
+    if (_invalidChats.isEmpty) {
+      await _prefs.setString('cache:chats:$bot', json);
+      return;
+    }
+    try {
+      final decoded = jsonDecode(json);
+      if (decoded is List) {
+        final kept = [for (final c in decoded) if (c is! Map || !_invalidChats.contains('$bot/${c['id']}')) c];
+        await _prefs.setString('cache:chats:$bot', jsonEncode(kept));
+        return;
+      }
+    } on FormatException {
+      return;
+    }
+  }
 
   @override
   String readHistory(String bot, String chat) => _prefs.getString('cache:history:$bot:$chat') ?? '';
 
   @override
-  Future<void> writeHistory(String bot, String chat, String json) =>
-      _prefs.setString('cache:history:$bot:$chat', json);
+  Future<void> writeHistory(String bot, String chat, String json) async {
+    if (cacheAllowed(bot, chat)) await _prefs.setString('cache:history:$bot:$chat', json);
+  }
 
   @override
   Future<void> dropHistory(String bot, String chat) => _prefs.remove('cache:history:$bot:$chat');
@@ -160,8 +199,12 @@ class SettingsStore implements HistoryCache {
   @override
   Future<void> forgetChat(String bot, String chat) => dropCachedChat(bot, chat);
 
+  /// Undo of a delete/clear: the chat is allowed in the cache again.
+  void restoreChat(String bot, String chat) => _invalidChats.remove('$bot/$chat');
+
   /// A deleted chat: its history and its row in the cached list.
   Future<void> dropCachedChat(String bot, String chat) async {
+    _invalidChats.add('$bot/$chat');
     await dropHistory(bot, chat);
     final raw = chatListCache(bot);
     if (raw.isEmpty) return;
@@ -177,6 +220,7 @@ class SettingsStore implements HistoryCache {
 
   /// A bot's cached chats: also called when its chat list is gone.
   Future<void> forgetBot(String bot) async {
+    _invalidBots.add(bot);
     await _prefs.remove('cache:chats:$bot');
     for (final key in _prefs.getKeys().where((k) => k.startsWith('cache:history:$bot:')).toList()) {
       await _prefs.remove(key);
@@ -291,6 +335,8 @@ class SettingsStore implements HistoryCache {
   /// the server notifier too; this store owns the read caches.
   Future<void> _dropServerCaches() async {
     _cacheGeneration = ++_generation;
+    _invalidChats.clear();
+    _invalidBots.clear();
     await _prefs.remove('bots_cache');
     for (final key in _prefs.getKeys().where((k) => k.startsWith('cache:') || k.startsWith('draft:')).toList()) {
       await _prefs.remove(key);

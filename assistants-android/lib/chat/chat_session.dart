@@ -86,6 +86,11 @@ abstract class HistoryCache {
 
   /// A chat the server no longer has: its history and its list row.
   Future<void> forgetChat(String bot, String chat);
+
+  /// Invalidated by a server change or sign-out; a delayed response
+  /// that read an older generation must not be stored.
+  int get cacheGeneration;
+  bool cacheCurrent(int generation);
 }
 
 class ChatSession extends ChangeNotifier {
@@ -261,6 +266,7 @@ class ChatSession extends ChangeNotifier {
 
   /// Writes the history a server just sent for a later offline start.
   void _storeHistory(List<Json> entries) {
+    if (_disposed) return;
     final store = cache;
     final id = chatId;
     if (store == null || id == null || temporary || entries.isEmpty) return;
@@ -839,9 +845,14 @@ class ChatSession extends ChangeNotifier {
     final store = cache;
     final id = chatId;
     if (store == null || id == null || temporary || _caching) return;
+    final generation = store.cacheGeneration;
     _caching = true;
     try {
-      _storeHistory(await api.messages(botId, id));
+      final entries = await api.messages(botId, id);
+      // Disposal, deletion or sign-out while the answer was in flight
+      // must not bring the chat back in the offline cache.
+      if (_disposed || !store.cacheCurrent(generation)) return;
+      _storeHistory(entries);
     } on ApiException {
       // The server went away: the cache of the last opening stays.
     } finally {

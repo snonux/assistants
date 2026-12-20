@@ -10,6 +10,7 @@ import '../../models/chat.dart';
 import '../../net/api.dart';
 import '../../offline/queue.dart' show Failure, classify;
 import '../../state/providers.dart';
+import '../../storage/store.dart';
 import '../bot_tile.dart';
 import '../format.dart';
 import '../queue_banner.dart';
@@ -84,6 +85,8 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
   List<ChatInfo>? _chats;
   List<SearchHit>? _hits;
   String? _error;
+  late int _generation;
+  late final SettingsStore _store;
 
   ApiClient get _api => ref.read(apiProvider)!;
 
@@ -94,6 +97,8 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
       _query.text = widget.query;
       unawaited(_search(widget.query.trim()));
     }
+    _store = ref.read(storeProvider);
+    _generation = _store.cacheGeneration;
     unawaited(_load());
     _temps.addListener(_tempsChanged);
     _asks.addListener(_asksChanged);
@@ -163,8 +168,11 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
       final raw = await _api.chatsRaw(widget.botId);
       final chats = raw.map(ChatInfo.fromJson).toList();
       // For a start without the server: the chats can be opened from
-      // the phone, with the histories ChatSession keeps.
-      unawaited(ref.read(storeProvider).setChatListCache(widget.botId, jsonEncode(raw)));
+      // the phone, with the histories ChatSession keeps. A list that
+      // was in flight during a server change belongs to the old one.
+      if (!mounted) return;
+      final store = ref.read(storeProvider);
+      unawaited(store.writeServerCache(_generation, () => store.setChatListCache(widget.botId, jsonEncode(raw))));
       if (!mounted) return;
       setState(() => _chats = chats);
       // Which of the answering chats wait for the person (level 6):
@@ -249,6 +257,8 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
   Future<void> _restore(ApiClient api, String bot, ChatInfo chat, ScaffoldMessengerState messenger) async {
     try {
       await api.restoreChat(bot, chat.id);
+      // Undo may outlive this drawer: the store is held, not ref.
+      _store.restoreChat(bot, chat.id);
     } on ApiException catch (e) {
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
       return;
