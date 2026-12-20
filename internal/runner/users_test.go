@@ -59,6 +59,24 @@ echo '--- end'
 	}
 }
 
+func TestNewNestedScratch(t *testing.T) {
+	if !privileged {
+		t.Skip("needs the runner's capabilities: just runner-test")
+	}
+	s := newServer(t, false)
+	s.Scratch = filepath.Join(s.Home, "custom", "nested", "scratch")
+	if err := s.mountPoints(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.openScratch(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.close()
+	if fi, err := s.scratchRoot.Stat("."); err != nil || fi.Mode().Perm() != modeParent {
+		t.Fatalf("scratch directory: %v, %v", fi, err)
+	}
+}
+
 // victim is bot A's pi: it holds a ticket in its environment, a memory
 // file, a session file, a file in its TMPDIR and a child that left its
 // process group, and then waits.

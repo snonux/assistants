@@ -268,5 +268,10 @@ func (s *Server) mountPoints(socketDir string) error {
 	}
 	// Bots traverse the mount to reach their own scratch. Only the
 	// runner can list or create entries there.
-	return claim(filepath.Dir(s.Scratch), modeHome, self)
+	err := claim(filepath.Dir(s.Scratch), modeHome, self)
+	if errors.Is(err, fs.ErrNotExist) {
+		// openScratch creates a nested custom path as the runner.
+		return nil
+	}
+	return err
 }

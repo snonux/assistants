@@ -305,7 +305,8 @@ cannot be used without them until its files are chowned back.
   need to be configured to use them. Temporary chats use their own
   memory-backed scratch. Custom container deployments need the three
   read-only mounts and a writable scratch volume at
-  `/run/assistants-scratch`.
+  `/run/assistants-scratch`. Upgrade the chart and runner image together
+  so the runner uses the new scratch mount.
 - **Loopback is shared.** Every bot reaches the model proxy and the
   tool routes; the caps are global, and a bot that listens on a port
   can be reached by another.
