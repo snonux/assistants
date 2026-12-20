@@ -8,6 +8,7 @@
 // small local model. So input is forgiven where its meaning is clear,
 // every result ends by saying what to do next, and every error says how
 // to fix it.
+import { randomBytes } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
@@ -325,14 +326,16 @@ export class Research {
 	refusals = 0; // how often the report was refused for too few pages
 	stray: number[] = []; // numbers the report cites that no source has, until told
 	reminders = 0; // how often the run was sent back to write the report
+	private reportWritten = false;
 
 	constructor(question: string, limit: number, today: string, depth: number | null = null) {
 		this.question = question;
 		this.limit = limit;
 		this.depth = typeof depth === "number" && Number.isFinite(depth) && depth >= 1 ? Math.floor(depth) : null;
-		const name = slug(question, "research");
-		this.notesFile = `research/${name}-notes.md`;
-		this.reportFile = `research/${today}-${name}.md`;
+		// Two chats can start the same question before either writes a file.
+		const base = `research/${today}-${slug(question, "research")}-${randomBytes(8).toString("hex")}`;
+		this.notesFile = `${base}-notes.md`;
+		this.reportFile = `${base}.md`;
 	}
 
 	left(): number {
@@ -564,6 +567,7 @@ export class Research {
 	// report on too few pages; whether the model repairs the numbers or
 	// not, the next step is the summary.
 	afterReport(): string {
+		this.reportWritten = true;
 		const stray = this.stray;
 		this.stray = [];
 		const cited = stray.map((n) => `[${n}]`).join(", ");
@@ -579,10 +583,10 @@ export class Research {
 	// At most twice: a model that will not write it then is not helped
 	// by a third request.
 	reminder(reportExists: boolean): string | null {
-		if (reportExists || this.reminders >= 2) return null;
+		if ((this.reportWritten && reportExists) || this.reminders >= 2) return null;
 		this.reminders++;
 		if (this.mustRead()) return `The research is not finished: ${this.readFirst()} Then write the report to ${this.reportFile} with the write tool and give the user a summary of 3 to 5 sentences that names the file.`;
-		return `The report is not written yet: ${this.reportFile} does not exist. Write it now with the write tool, in Markdown, with what you found, citing sources by their numbers like [2]. Then give the user a summary of 3 to 5 sentences that names the file.`;
+		return `The report is not written yet: write ${this.reportFile} now with the write tool, in Markdown, with what you found, citing sources by their numbers like [2]. Then give the user a summary of 3 to 5 sentences that names the file.`;
 	}
 
 	// briefing is the procedure, with this run's file names and cap,
