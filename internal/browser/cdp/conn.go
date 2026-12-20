@@ -125,7 +125,11 @@ func (c *Conn) shutdown() {
 		close(c.closed)
 	}
 	c.mu.Unlock()
+	// A dispatcher checking closed is still holding qmu. Wait for it
+	// to park before broadcasting so it cannot miss the notification.
+	c.qmu.Lock()
 	c.qcond.Broadcast()
+	c.qmu.Unlock()
 }
 
 // Close closes our write end; the browser exits when its pipe closes.
