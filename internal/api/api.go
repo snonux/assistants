@@ -17,6 +17,7 @@ import (
 	"git.buetow.org/assistants/internal/browse"
 	"git.buetow.org/assistants/internal/chats"
 	"git.buetow.org/assistants/internal/llmproxy"
+	"git.buetow.org/assistants/internal/oura"
 	"git.buetow.org/assistants/internal/runner"
 	"git.buetow.org/assistants/internal/schedules"
 	"git.buetow.org/assistants/internal/sessions"
@@ -76,6 +77,7 @@ type Server struct {
 	Browser    *browse.Service
 	BrowserOff string
 	Vault      *vault.Store
+	Oura       *oura.Client
 
 	previews  previews   // generated avatars nobody has taken yet; see avatargen.go
 	read      readState  // the read marks; see read.go
@@ -99,6 +101,7 @@ func (s *Server) Handler() http.Handler {
 	s.scheduleRoutes(api)
 	s.avatarGenRoutes(api)
 	s.browserRoutes(api)
+	s.ouraRoutes(api)
 	api.HandleFunc("GET /api/info", s.info)
 	api.HandleFunc("POST /api/logout", func(w http.ResponseWriter, _ *http.Request) {
 		s.Auth.Logout(w)
@@ -191,6 +194,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 		"temporary": s.Chats.TempOff() == "",
 	}
 	s.browserInfo(answer)
+	s.ouraInfo(answer)
 	if s.BotUsers != nil {
 		// Whether every bot runs under a Linux user of its own, as the
 		// runner says; left out while the runner has not answered.

@@ -24,6 +24,7 @@ import (
 	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/chats"
 	"git.buetow.org/assistants/internal/llmproxy"
+	"git.buetow.org/assistants/internal/oura"
 	"git.buetow.org/assistants/internal/runner"
 	"git.buetow.org/assistants/internal/schedules"
 	"git.buetow.org/assistants/internal/sessions"
@@ -80,6 +81,7 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+	srv.Oura = oura.Open(filepath.Join(config, "oura"))
 	newTemp(srv, manager, rc)
 	if err := newBrowser(srv, manager, proxy, rc, config, home); err != nil {
 		return err

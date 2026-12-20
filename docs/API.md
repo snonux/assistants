@@ -1073,6 +1073,28 @@ attachments other than pictures. `/api/info` has `"shares":true` when
 they are on (`ASSISTANTS_SHARES=off` turns the routes off and every
 link answers 404).
 
+## Oura
+
+These optional owner routes use the same authentication as bot settings.
+Existing clients select `oura` through the usual bot skills list.
+`GET /api/info` includes `oura` (app configured) and, when supported,
+`oura_authorized` (tokens stored). Neither tests live access.
+
+| Owner request | Body or response |
+|---|---|
+| `GET /api/oura` | Returns `{"configured":false,"authorized":false}` before setup |
+| `PUT /api/oura` | Send `{"client_id":"…","client_secret":"…","redirect_uri":"…"}`. Changing credentials clears previous tokens |
+| `GET /api/oura/authorize-url` | Returns `{"url":"…"}` for browser consent. Only the latest state is valid for up to ten minutes or until restart |
+| `POST /api/oura/exchange` | Send `{"code":"…","state":"…"}` from the redirect query. Both writes return `{"ok":true}` on success |
+
+The private `POST /tools/oura` route checks the chat ticket, caller and
+current bot skill. It accepts `{"days":1,"health":false}` by default.
+The result's `text` contains JSON with `start_date`, `through` and arrays
+of daily activity and workout readings. The range is 1–14 days ending
+today in the schedule timezone. Health mode adds the profile and other
+collections listed in [setup](OURA-INTEGRATION.md). Individual 403s
+produce an error object in place of that collection.
+
 ## Uploads, models, files, skills
 
 | Route | |
