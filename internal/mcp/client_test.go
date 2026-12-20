@@ -28,6 +28,31 @@ func TestUnauthenticatedFixture(t *testing.T) {
 	}
 }
 
+func TestFixtureHTTPContract(t *testing.T) {
+	for _, tc := range []struct {
+		name, method, path, mediaType string
+		status                        int
+	}{
+		{"unknown path", http.MethodPost, "/other", "application/json", http.StatusNotFound},
+		{"unsupported method", http.MethodGet, "/mcp", "", http.StatusMethodNotAllowed},
+		{"unsupported content type", http.MethodPost, "/mcp", "text/plain", http.StatusUnsupportedMediaType},
+		{"missing protocol headers", http.MethodPost, "/mcp", "application/json", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := httptest.NewRequest(tc.method, tc.path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`))
+			req.Header.Set("Content-Type", tc.mediaType)
+			rec := httptest.NewRecorder()
+			Fixture(rec, req)
+			if rec.Code != tc.status {
+				t.Fatalf("status %d, want %d", rec.Code, tc.status)
+			}
+			if tc.status == http.StatusMethodNotAllowed && rec.Header().Get("Allow") != http.MethodPost {
+				t.Fatalf("Allow header %q, want POST", rec.Header().Get("Allow"))
+			}
+		})
+	}
+}
+
 func TestFixtureRejectsUnauthorisedToolWithoutCallingServer(t *testing.T) {
 	called := false
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
