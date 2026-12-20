@@ -25,6 +25,25 @@ class _SlowMessages extends FakeServer {
   }
 }
 
+/// Holds only the first messages response, snapshotted when asked, so a
+/// later settle can land while that refresh is still in flight.
+class _HoldFirstMessages extends FakeServer {
+  final gate = Completer<void>();
+  final bodies = <String>[];
+  var held = false;
+  @override
+  Future<HttpReply> request(String method, Uri url, {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
+    final reply = await super.request(method, url, headers: headers, body: body, onProgress: onProgress);
+    if (!url.path.endsWith('/messages')) return reply;
+    bodies.add(utf8.decode(reply.body));
+    if (!held) {
+      held = true;
+      await gate.future;
+    }
+    return reply;
+  }
+}
+
 void main() {
   for (final (label, token, proxy, missing) in [
     ('token refusal', 'invalid', null, false),
@@ -55,6 +74,37 @@ void main() {
       expect(store.chatListCache('b'), missing ? '[]' : chats);
     });
   }
+
+  test('a refresh during an active messages request still caches the settled answer', () async {
+    SharedPreferences.setMockInitialValues({});
+    final store = SettingsStore(await SharedPreferences.getInstance(), MemorySecrets());
+    final fake = _HoldFirstMessages()
+      ..addBot('b', 'Ada')
+      ..autoAnswer = false;
+    final chat = fake.addChat('b', 'c');
+    final session = ChatSession(
+      api: ApiClient(Endpoint(Uri.parse('https://h.example/'), token: 'tok'), fake),
+      botId: 'b', chatId: 'c', cache: store,
+    );
+    addTearDown(session.dispose);
+    session.start();
+    await settle();
+    await session.send('What is 2+2?');
+    await settle();
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(fake.held, isTrue, reason: 'the first messages refresh is in flight');
+    expect(fake.bodies, hasLength(1));
+    expect(fake.bodies.single, contains('What is 2+2?'));
+    expect(fake.bodies.single, isNot(contains('Four.')));
+    fake.answer(chat, 'Four.');
+    await settle();
+    // The settle asks for another refresh while the first request is still held.
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    fake.gate.complete();
+    await settle();
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(store.readHistory('b', 'c'), contains('Four.'));
+  });
 
   test('a disposed session cannot write a delayed history', () async {
     SharedPreferences.setMockInitialValues({});
