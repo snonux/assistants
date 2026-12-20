@@ -286,4 +286,28 @@ test('a budget error is one plain sentence and not a retry', () {
   expect(t.phase.kind, PhaseKind.idle);
   expect(budgetErrorText('the daily spending limit of this server is reached'), spendingLimitError);
 });
+
+test('a spending-limit error shows the reset time and is not a retry', () {
+  final t = Transcript();
+  final raw = {
+    'role': 'assistant',
+    'content': [],
+    'stopReason': 'error',
+    'errorMessage':
+        '429: {"message":"the daily spending limit of this server is reached: models that are billed per request answer again tomorrow"}',
+  };
+  t.apply({'type': 'message_end', 'message': raw});
+  t.apply({'type': 'message_end', 'message': raw});
+  expect(t.messages.where((m) => m.role == 'assistant'), hasLength(1));
+  expect(t.messages.last.errorMessage, spendingLimitError);
+  expect(t.hasBudgetError, isTrue);
+  final withReset = buildView(t, resetsAt: DateTime(2026, 12, 20, 2, 0)).whereType<AnswerView>().single;
+  expect(withReset.error, '$spendingLimitError It resets at 02:00.');
+  expect(withReset.error.contains("Today's budget is used up"), isFalse);
+  final absent = buildView(t).whereType<AnswerView>().single;
+  expect(absent.error, spendingLimitError);
+  expect(budgetWithReset(spendingLimitError, null), spendingLimitError);
+  t.apply({'type': 'auto_retry_start', 'attempt': 1, 'maxAttempts': 3, 'delayMs': 2000});
+  expect(t.phase.kind, PhaseKind.idle);
+});
 }

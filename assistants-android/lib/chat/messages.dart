@@ -22,13 +22,16 @@ String budgetErrorText(String raw) {
 
 bool isBudgetError(String text) => text == budgetUsedError || text == spendingLimitError;
 
-/// The budget sentence with the reset time the app already has from
-/// `/api/info`; the sentence itself when there is no usable time.
+/// The budget or spending-limit sentence with the reset time the app
+/// already has from `/api/info`; the sentence itself when there is no
+/// usable time. Each cap keeps its own wording.
 String budgetWithReset(String error, DateTime? resetsAt) {
-  if (error != budgetUsedError || resetsAt == null) return error;
+  if ((error != budgetUsedError && error != spendingLimitError) || resetsAt == null) return error;
   final local = resetsAt.toLocal();
   String two(int n) => n.toString().padLeft(2, '0');
-  return "Today's budget is used up. It resets at ${two(local.hour)}:${two(local.minute)}.";
+  final clock = '${two(local.hour)}:${two(local.minute)}';
+  if (error == budgetUsedError) return "Today's budget is used up. It resets at $clock.";
+  return '$error It resets at $clock.';
 }
 
 enum BlockKind { text, thinking, toolCall, image }

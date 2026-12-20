@@ -151,9 +151,15 @@ func (m *Model) renderAssistant(it Item, width int) string {
 	}
 	if it.Err != "" {
 		err := it.Err
-		if err == textBudgetUsed {
+		switch err {
+		case textBudgetUsed:
 			if line := budgetResetLine(m.info); line != "" {
 				err = line // the reset time the server's info names
+			}
+		case textSpendingLimit:
+			// Keep the spending-limit sentence; only add a known reset.
+			if m.info != nil && !m.info.ResetsAt.IsZero() {
+				err += " It resets at " + m.info.ResetsAt.Local().Format("15:04") + "."
 			}
 		}
 		out = append(out, m.st.errText.Render(ansi.Wrap("error: "+err, width-1, "")))

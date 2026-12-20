@@ -370,3 +370,45 @@ func TestBudgetErrorShowsReset(t *testing.T) {
 		t.Errorf("the rendered error has no reset time:\n%s", out)
 	}
 }
+
+func TestSpendingLimitShowsReset(t *testing.T) {
+	info := &client.Info{ResetsAt: time.Date(2026, 12, 20, 2, 0, 0, 0, time.Local)}
+	tr := NewTranscript()
+	raw := `{"type":"message_end","message":{"role":"assistant","content":[],"stopReason":"error","errorMessage":"429: {\"message\":\"the daily spending limit of this server is reached: models that are billed per request answer again tomorrow\"}"}}`
+	apply(t, tr,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		raw,
+		`{"type":"message_start","message":{"role":"assistant","content":[]}}`,
+		raw)
+	if len(tr.Items) != 1 {
+		t.Fatalf("the same spending-limit error is shown %d times", len(tr.Items))
+	}
+	if tr.Items[0].Err != textSpendingLimit {
+		t.Errorf("error = %q", tr.Items[0].Err)
+	}
+	if !tr.HasBudgetError() {
+		t.Error("the transcript does not know the daily spending limit is reached")
+	}
+	m := &Model{tr: tr, info: info}
+	if phase := m.phaseAfter(ev(t, `{"type":"auto_retry_start","attempt":1,"maxAttempts":3,"delayMs":2000}`)); phase != "" {
+		t.Errorf("a spending-limit error is shown as a retry: %q", phase)
+	}
+	out := m.renderAssistant(tr.Items[0], 200)
+	if !strings.Contains(out, textSpendingLimit) {
+		t.Errorf("the rendered error lost the spending-limit sentence:\n%s", out)
+	}
+	if !strings.Contains(out, "It resets at 02:00.") {
+		t.Errorf("the rendered spending-limit error has no reset time:\n%s", out)
+	}
+	if strings.Contains(out, "Today's budget is used up") {
+		t.Errorf("the spending-limit error was rewritten as a budget error:\n%s", out)
+	}
+	absent := (&Model{tr: tr}).renderAssistant(tr.Items[0], 200)
+	if !strings.Contains(absent, textSpendingLimit) || strings.Contains(absent, "It resets at") {
+		t.Errorf("absent reset time changed the spending-limit sentence:\n%s", absent)
+	}
+	zero := (&Model{tr: tr, info: &client.Info{}}).renderAssistant(tr.Items[0], 200)
+	if !strings.Contains(zero, textSpendingLimit) || strings.Contains(zero, "It resets at") {
+		t.Errorf("invalid reset time changed the spending-limit sentence:\n%s", zero)
+	}
+}
