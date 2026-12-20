@@ -19,7 +19,7 @@ spec:
 apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
-  name: {{ $name }}
+  name: {{ $name | quote }}
   labels:
     {{- include "assistants.labels" . | nindent 4 }}
   {{- if or .Values.traefik.basicAuth.enabled .Values.ingress.annotations }}
@@ -48,7 +48,7 @@ spec:
             pathType: Prefix
             backend:
               service:
-                name: {{ $name }}
+                name: {{ $name | quote }}
                 port:
                   number: {{ $port }}
     {{- end }}

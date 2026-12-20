@@ -8,9 +8,9 @@ import yaml
 CHART = Path(__file__).resolve().parent.parent / 'deploy' / 'helm' / 'assistants'
 
 
-def render_all(*sets, secret=True):
+def render_all(*sets, secret=True, release='rel'):
     """Every rendered document, in order."""
-    args = ['helm', 'template', 'rel', str(CHART), '--namespace', 'ns']
+    args = ['helm', 'template', release, str(CHART), '--namespace', 'ns']
     if secret:
         args += ['--set', 'secret.existingSecret=keys']
     for item in sets:
@@ -30,6 +30,20 @@ def containers(docs):
 
 
 class Chart(unittest.TestCase):
+    def test_boolean_release_name_stays_a_string(self):
+        docs = render_all('browser.enabled=true', 'ingress.enabled=true',
+                          'ingress.hosts[0]=a.example.org', release='true')
+        for doc in docs:
+            meta = doc['metadata']
+            with self.subTest(kind=doc['kind'], name=meta['name']):
+                self.assertIsInstance(meta['name'], str)
+                self.assertEqual(meta['labels']['app.kubernetes.io/instance'], 'true')
+        services = {d['metadata']['name'] for d in docs if d['kind'] == 'Service'}
+        self.assertEqual(services, {'true', 'true-browser'})
+        ingress = next(d for d in docs if d['kind'] == 'Ingress')
+        backend = ingress['spec']['rules'][0]['http']['paths'][0]['backend']
+        self.assertEqual(backend['service']['name'], 'true')
+
     def test_secret_is_required(self):
         with self.assertRaises(subprocess.CalledProcessError):
             render_all(secret=False)
