@@ -155,7 +155,7 @@ func (s *Server) patchChat(w http.ResponseWriter, r *http.Request) {
 	}
 	name := clean(body.Name, 80)
 	if name == "" {
-		fail(w, http.StatusBadRequest, errors.New("a chat needs a name"))
+		fail(w, http.StatusBadRequest, errors.New("A chat needs a name."))
 		return
 	}
 	s.withChat(w, r, func(ctx context.Context, c *chats.Chat) error { return c.Rename(ctx, name) })

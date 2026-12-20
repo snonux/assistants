@@ -146,14 +146,14 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 		Token string `json:"token"`
 	}
 	if !auth.OriginOK(r) {
-		fail(w, http.StatusForbidden, errors.New("login refused"))
+		fail(w, http.StatusForbidden, errors.New("Login refused."))
 		return
 	}
 	if !readJSON(w, r, &body) {
 		return // readJSON has answered
 	}
 	if !s.Auth.Login(w, r, body.Token) {
-		fail(w, http.StatusUnauthorized, errors.New("wrong password, or too many wrong tries: wait a minute"))
+		fail(w, http.StatusUnauthorized, errors.New("Wrong password, or too many wrong tries: wait a minute."))
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
@@ -309,7 +309,7 @@ func userMessage(err error) string {
 func readJSON(w http.ResponseWriter, r *http.Request, v any) bool {
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 	if err := dec.Decode(v); err != nil {
-		fail(w, http.StatusBadRequest, errors.New("bad JSON body: "+err.Error()))
+		fail(w, http.StatusBadRequest, errors.New("The JSON body could not be read."))
 		return false
 	}
 	return true

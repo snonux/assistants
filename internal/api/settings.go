@@ -82,7 +82,7 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	set := s.loadSettings()
 	if in.EditorKeys != nil {
 		if !validKeys(*in.EditorKeys) {
-			fail(w, http.StatusBadRequest, errors.New("editor_keys is standard, vi or helix"))
+			fail(w, http.StatusBadRequest, errors.New("Editor keys are standard, vi or helix."))
 			return
 		}
 		set.EditorKeys = *in.EditorKeys
@@ -97,11 +97,11 @@ func (s *Server) putSettings(w http.ResponseWriter, r *http.Request) {
 	data, _ := json.Marshal(set)
 	tmp := s.settingsFile() + ".tmp"
 	if err := os.WriteFile(tmp, data, 0o644); err != nil {
-		fail(w, http.StatusInternalServerError, errors.New("the settings could not be saved"))
+		fail(w, http.StatusInternalServerError, errors.New("The settings could not be saved."))
 		return
 	}
 	if err := os.Rename(tmp, s.settingsFile()); err != nil {
-		fail(w, http.StatusInternalServerError, errors.New("the settings could not be saved"))
+		fail(w, http.StatusInternalServerError, errors.New("The settings could not be saved."))
 		return
 	}
 	writeJSON(w, set)
@@ -114,19 +114,19 @@ func setThemes(set *Settings, theme, light, dark *string) error {
 	names := strings.Join(themes.Names(), ", ")
 	if theme != nil {
 		if !themes.Valid(*theme) {
-			return errors.New("theme is system or one of: " + names)
+			return errors.New("Theme is system or one of: " + names + ".")
 		}
 		set.Theme = *theme
 	}
 	if light != nil {
 		if !themes.ValidFor(*light, "light") {
-			return errors.New("theme_light is one of the light themes of: " + names)
+			return errors.New("Theme_light is one of the light themes of: " + names + ".")
 		}
 		set.ThemeLight = *light
 	}
 	if dark != nil {
 		if !themes.ValidFor(*dark, "dark") {
-			return errors.New("theme_dark is one of the dark themes of: " + names)
+			return errors.New("Theme_dark is one of the dark themes of: " + names + ".")
 		}
 		set.ThemeDark = *dark
 	}

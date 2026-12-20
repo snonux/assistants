@@ -238,7 +238,7 @@ func (s *Server) clientCommand(chat *chats.Chat, msg *clientMessage) (map[string
 	case "ping":
 		return map[string]any{"type": "pong"}, nil
 	}
-	return nil, errors.New("unknown message type " + msg.Type)
+	return nil, errors.New("Unknown message type " + msg.Type + ".")
 }
 
 // prompt delivers a message once. The ack tells the sender what became
@@ -254,7 +254,7 @@ func (s *Server) prompt(ctx context.Context, chat *chats.Chat, msg *clientMessag
 			return chats.Builtin, err
 		}
 		if strings.TrimSpace(msg.Text) == "" && len(msg.Attachments) == 0 {
-			return "", errors.New("an empty message")
+			return "", errors.New("The message is empty.")
 		}
 		return chat.PromptAs(ctx, msg.ClientID, msg.Text, msg.Attachments, msg.FollowUp)
 	})
@@ -288,7 +288,7 @@ func builtin(ctx context.Context, chat *chats.Chat, text string) (bool, error) {
 		return true, chat.SetThinking(ctx, arg)
 	case "/name":
 		if arg == "" {
-			return true, errors.New("usage: /name title")
+			return true, errors.New("Usage: /name title.")
 		}
 		return true, chat.Rename(ctx, clean(arg, 80))
 	}

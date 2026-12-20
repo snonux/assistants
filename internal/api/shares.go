@@ -109,7 +109,7 @@ func (s *Server) createShare(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.ExpiresDays < 0 || body.ExpiresDays > maxExpiresDays {
-		fail(w, http.StatusBadRequest, errors.New("expires_days is a number of days, 0 for a share that stays"))
+		fail(w, http.StatusBadRequest, errors.New("Expires_days is a number of days, 0 for a share that stays."))
 		return
 	}
 	bot, err := s.Bots.Get(body.Bot)
@@ -138,7 +138,7 @@ func (s *Server) createShare(w http.ResponseWriter, r *http.Request) {
 		sh.Expires = &until
 	}
 	if err := s.Shares.Create(sh, photos); err != nil {
-		fail(w, http.StatusInternalServerError, errors.New("the share could not be saved"))
+		fail(w, http.StatusInternalServerError, errors.New("The share could not be saved."))
 		return
 	}
 	created201(w, s.shareInfo(sh))

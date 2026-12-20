@@ -82,7 +82,7 @@ func wantsTemporary(w http.ResponseWriter, r *http.Request) (temporary, ok bool)
 	}
 	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16))
 	if err := dec.Decode(&body); err != nil && !errors.Is(err, io.EOF) {
-		fail(w, http.StatusBadRequest, errors.New("bad JSON body: "+err.Error()))
+		fail(w, http.StatusBadRequest, errors.New("The JSON body could not be read."))
 		return false, false
 	}
 	return body.Temporary, true

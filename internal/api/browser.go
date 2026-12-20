@@ -35,7 +35,7 @@ func (s *Server) browserInfo(answer map[string]any) {
 	answer["vault"] = s.Vault != nil
 }
 
-var errNoBrowser = errors.New("this server has no browser")
+var errNoBrowser = errors.New("This server has no browser.")
 
 func (s *Server) listConfirmations(w http.ResponseWriter, r *http.Request) {
 	list := []browse.Pending{}
@@ -67,7 +67,7 @@ func (s *Server) answerConfirmation(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if body.Answer != browse.AnswerYes && body.Answer != browse.AnswerNo {
-		fail(w, http.StatusBadRequest, errors.New(`the answer is "yes" or "no"`))
+		fail(w, http.StatusBadRequest, errors.New(`The answer is "yes" or "no".`))
 		return
 	}
 	if s.Browser == nil {
@@ -89,7 +89,7 @@ func (s *Server) answerConfirmation(w http.ResponseWriter, r *http.Request) {
 // vaultStore answers 404 itself when the server has no vault.
 func (s *Server) vaultStore(w http.ResponseWriter) *vault.Store {
 	if s.Vault == nil {
-		fail(w, http.StatusNotFound, errors.New("this server has no vault"))
+		fail(w, http.StatusNotFound, errors.New("This server has no vault."))
 	}
 	return s.Vault
 }

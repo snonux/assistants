@@ -17,7 +17,7 @@ import (
 // (tools=1); thinking is never in it.
 func (s *Server) exportChat(w http.ResponseWriter, r *http.Request) {
 	if f := r.URL.Query().Get("format"); f != "" && f != "md" {
-		fail(w, http.StatusBadRequest, errors.New("the only export format is md"))
+		fail(w, http.StatusBadRequest, errors.New("The only export format is md."))
 		return
 	}
 	bot, err := s.Bots.Get(r.PathValue("bot"))
