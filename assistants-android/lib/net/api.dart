@@ -371,6 +371,20 @@ class ApiClient {
   /// `bot_id` and `chat_id` (a server before the route answers 404).
   Future<List<Json>> confirmationsAll() async => objects(await getJson('/api/confirmations'), 'confirmations');
 
+  Future<String?> confirmationPushKey() async {
+    final config = await getJson('/api/confirmation-push');
+    return config['enabled'] == true ? config['vapid'] as String? : null;
+  }
+
+  Future<void> putConfirmationPush(String device, Json keys) => send(
+    'PUT',
+    '/api/confirmation-push/${Uri.encodeComponent(device)}',
+    json: keys,
+  );
+
+  Future<void> deleteConfirmationPush(String device) =>
+      send('DELETE', '/api/confirmation-push/${Uri.encodeComponent(device)}');
+
   /// The person's yes or no. 404 `confirmation_gone`
   /// ([ApiException.confirmationGone]) when it no longer waits.
   Future<void> answerConfirmation(String bot, String chat, String id, {required bool yes}) => send(

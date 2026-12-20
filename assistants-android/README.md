@@ -453,3 +453,27 @@ refresh the F-Droid repository at once. It writes `android/key.properties`
 from them; `android/app/build.gradle.kts` signs with it when it exists. A
 build without it is signed with the debug key and cannot update a
 released install. Never commit a keystore or `key.properties`.
+
+### Browser approval push check
+
+Use a fresh API 34+ emulator with the debug app installed. In the
+repository root, start the test server in a separate terminal.
+
+```sh
+go run -tags e2e ./assistants-android/test_e2e/approval_push 127.0.0.1:18535
+```
+
+With `ANDROID_HOME` set and Android build tools 36 installed, install the
+test distributor, then run the test with your emulator's serial.
+
+```sh
+fixture=$(mktemp -d)
+bash assistants-android/test_e2e/approval_push/build-distributor.sh "$fixture"
+adb -s emulator-5554 install "$fixture/distributor.apk"
+python3 assistants-android/test_e2e/approval_push/process.py emulator-5554 18535
+```
+
+The test configures the app against the loopback fixture, kills its
+process with Android's background process command, and sends encrypted
+expired and live messages. It checks that only the live message shows a
+notification and that tapping it opens the approvals list.

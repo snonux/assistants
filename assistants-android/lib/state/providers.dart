@@ -16,6 +16,7 @@ import '../models/server_info.dart';
 import '../net/api.dart';
 import '../net/transport.dart';
 import '../notify/answers.dart';
+import '../notify/approval_push.dart';
 import '../notify/confirm.dart';
 import '../offline/background.dart';
 import '../offline/queue.dart';
@@ -314,6 +315,12 @@ final queueRunnerProvider = Provider<QueueRunner>((ref) {
   return runner;
 });
 
+final approvalPushProvider = Provider<ApprovalPush>((ref) {
+  final push = ApprovalPush();
+  ref.onDispose(push.dispose);
+  return push;
+});
+
 class ServerNotifier extends Notifier<ServerSettings?> {
   @override
   ServerSettings? build() => ref.read(initialServerProvider);
@@ -322,12 +329,14 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     // Compare the saved record too, not only the loaded state: a broken
     /// unreadable record is still a server the new one must not inherit.
     final changed = serverChanged(ref.read(storeProvider).prefs.getString('server'), settings.url);
+    final oldApi = changed ? ref.read(apiProvider) : null;
     await ref.read(storeProvider).save(settings);
     if (changed) {
       // Only after the save succeeded: a keystore failure must not
       // destroy the configured server's queue. The store has already
       // dropped its caches by then.
       await ref.read(queueProvider).clear();
+      await ref.read(approvalPushProvider).disable(oldApi);
     }
     state = settings;
   }
@@ -349,6 +358,7 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     } on Object {
       // Notifications of that server do not matter any more.
     }
+    await ref.read(approvalPushProvider).disable(ref.read(apiProvider));
     await ref.read(storeProvider).forget();
     state = null;
   }

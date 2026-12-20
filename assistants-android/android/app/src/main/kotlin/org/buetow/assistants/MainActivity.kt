@@ -107,6 +107,9 @@ class MainActivity : FlutterFragmentActivity() {
         notifyChannel = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, NOTIFY_CHANNEL).also {
             it.setMethodCallHandler(::onNotifyCall)
         }
+        val approval = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ApprovalPush.CHANNEL)
+        approval.setMethodCallHandler { call, result -> ApprovalPush.handle(this, call, result) }
+        ApprovalPush.changed = { runOnUiThread { approval.invokeMethod("changed", null) } }
         if (pending == null) pending = readShare(intent)
         if (pendingOpen == null) pendingOpen = readOpen(intent)
     }
@@ -149,6 +152,7 @@ class MainActivity : FlutterFragmentActivity() {
 
     /** {"bot", "chat"} of a tapped notification's intent, or null. */
     private fun readOpen(intent: Intent?): Map<String, String>? {
+        if (intent?.action == ApprovalPush.ACTION) return mapOf("approval" to "pending")
         if (intent?.action != ACTION_OPEN) return null
         val bot = intent.getStringExtra("bot") ?: return null
         return mapOf("bot" to bot, "chat" to (intent.getStringExtra("chat") ?: ""))
@@ -171,7 +175,19 @@ class MainActivity : FlutterFragmentActivity() {
         }
     }
 
+    override fun onResume() {
+        super.onResume()
+        ApprovalPush.visible = true
+        ApprovalPush.clearNote(this)
+    }
+
+    override fun onPause() {
+        ApprovalPush.visible = false
+        super.onPause()
+    }
+
     override fun onDestroy() {
+        ApprovalPush.changed = null
         networkCallback?.let {
             try {
                 (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)

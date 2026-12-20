@@ -62,6 +62,11 @@
                 <data android:mimeType="application/*"/>
             </intent-filter>
         </activity>
+        <service android:name=".ApprovalPush" android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT"/>
+            </intent-filter>
+        </service>
         <!-- Files the app shares out (an exported chat, a picture): only
              cache/share_out, only to the app the user picks. -->
         <provider

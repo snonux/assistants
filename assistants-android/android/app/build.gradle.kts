@@ -66,3 +66,11 @@ kotlin {
 flutter {
     source = "../.."
 }
+
+dependencies {
+    implementation("org.unifiedpush.android:connector:3.3.6") {
+        // Secure storage already uses the Android variant of Tink.
+        exclude(group = "com.google.crypto.tink", module = "tink")
+    }
+    implementation("com.google.crypto.tink:tink-android:1.24.0")
+}

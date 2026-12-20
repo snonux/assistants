@@ -40,7 +40,8 @@ stack as webterm-android (Flutter, Riverpod, flutter_secure_storage).
   no message text unless `notify_text` is on, and the lock screen never
   shows any; a chat is announced once per `last_answer`. Showing goes
   through `packages/answer_notify`, because `MainActivity`'s channels
-  do not exist in the background engine. No push service.
+  do not exist in the background engine. Browser approvals can also
+  use the opt-in UnifiedPush service with a generic, expiring alert.
 - The server's password goes in `X-Assistants-Token` (the header keeps
   its old name; users only ever see "password"), never in `Authorization`: that
   header belongs to a reverse proxy's basic auth. No `Origin` is sent; the
