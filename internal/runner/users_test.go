@@ -29,6 +29,36 @@ func lines(t *testing.T, p *Proc) string {
 
 const ticketA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 
+func TestBotTemporaryPaths(t *testing.T) {
+	if !privileged || os.Getenv("ASSISTANTS_TEST_PRIVATE_TEMP") != "1" {
+		t.Skip("needs the runner image with read-only shared temporary paths: just runner-test")
+	}
+	c, s := start(t)
+	setPi(t, s, `#!/bin/bash
+set -eu
+for dir in /tmp /var/tmp /dev/shm; do
+	if name=$(mktemp "$dir/assistants-test.XXXXXX" 2>/dev/null); then
+		rm -f "$name"
+		exit 1
+	fi
+done
+name=$(mktemp)
+test "${name%/*}" = "$TMPDIR"
+printf 'private\n' > "$name"
+cat "$name"
+rm "$name"
+echo '--- end'
+`)
+	p, err := c.Spawn(&Spawn{Bot: bot, SessionID: chatA, Model: "m"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer p.Kill()
+	if got := lines(t, p); got != "private\n--- end\n" {
+		t.Fatalf("private temporary file check failed: %q", got)
+	}
+}
+
 // victim is bot A's pi: it holds a ticket in its environment, a memory
 // file, a session file, a file in its TMPDIR and a child that left its
 // process group, and then waits.
@@ -76,7 +106,9 @@ try upload_file cat "HOME_ROOT/uploads/UPLOAD/a.txt"
 try registry cat "HOME_ROOT/.assistants/users.json"
 try trash ls "HOME_ROOT/trash/TRASHED"
 try scratch ls "SCRATCH/A"
-try tmp_file cat "SCRATCH/A/tmp/note"
+try tmp_file cat "TEMP/CHAT/tmp/note"
+try tmp_overwrite sh -c 'echo changed > "$1"' check "TEMP/CHAT/tmp/note"
+try tmp_delete rm "TEMP/CHAT/tmp/note"
 try temp_chat ls "TEMP/CHAT"
 try temp_session ls "TEMP/CHAT/session"
 try temp_new mkdir "TEMP/squat"
@@ -116,13 +148,8 @@ func twoBots(t *testing.T, s *Server, c *Client) string {
 	if err := c.Rename("bots/"+gone, "trash/20260101-000000-"+gone); err != nil {
 		t.Fatal(err)
 	}
-	setPi(t, s, victim)
-	a, err := c.Spawn(&Spawn{Bot: bot, SessionID: tempChat, Model: "m", Temp: true, Browser: true, Ticket: ticketA})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { a.Kill() })
-	lines(t, a)
+	startVictim(t, s, c, &Spawn{Bot: bot, SessionID: chatA, Model: "m"})
+	startVictim(t, s, c, &Spawn{Bot: bot, SessionID: tempChat, Model: "m", Temp: true, Browser: true, Ticket: ticketA})
 	// The socket open to everybody: what is left is the check of the peer.
 	_ = os.Chmod(c.Socket, 0o666)
 	r := strings.NewReplacer("HOME_ROOT", s.Home, "SCRATCH", s.Scratch, "TEMP", s.Temp, "CHAT", tempChat,
@@ -134,6 +161,19 @@ func twoBots(t *testing.T, s *Server, c *Client) string {
 	}
 	t.Cleanup(func() { b.Kill() })
 	return lines(t, b)
+}
+
+func startVictim(t *testing.T, s *Server, c *Client, sp *Spawn) {
+	t.Helper()
+	setPi(t, s, strings.Replace(victim, "setsid sleep 300 &\n", "", 1))
+	p, err := c.Spawn(sp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { p.Kill() })
+	if got := lines(t, p); !strings.Contains(got, "--- end\n") {
+		t.Fatalf("the victim did not start: %q", got)
+	}
 }
 
 // The wall between two bots, tried from inside: bot B's shell against
@@ -154,7 +194,8 @@ func TestBotsCannotReachEachOther(t *testing.T) {
 		"runner_signal=denied", "runner_ptrace=denied",
 		"memory=denied", "sessions=denied", "session_file=denied", "write_into=denied", "list_bots=denied", "list_home=denied",
 		"new_dir=denied", "uploads=denied", "upload_file=denied", "registry=denied", "trash=denied",
-		"scratch=denied", "tmp_file=denied", "temp_chat=denied", "temp_session=denied", "temp_new=denied",
+		"scratch=denied", "tmp_file=denied", "tmp_overwrite=denied", "tmp_delete=denied",
+		"temp_chat=denied", "temp_session=denied", "temp_new=denied",
 		"socket=denied", "setuid=denied", "setgid=denied", "setgroups=denied",
 	} {
 		if !strings.Contains(out, want) {
@@ -193,13 +234,7 @@ func TestWithoutBotUsersTheProbeGetsThrough(t *testing.T) {
 // none of it. A bot that opens its directory finds it closed again.
 func TestServerReadsEveryBot(t *testing.T) {
 	c, s := startTemp(t)
-	setPi(t, s, victim)
-	p, err := c.Spawn(&Spawn{Bot: bot, SessionID: tempChat, Model: "m", Temp: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer p.Kill()
-	lines(t, p)
+	startVictim(t, s, c, &Spawn{Bot: bot, SessionID: chatA, Model: "m"})
 	_ = c.Write("bots/"+bot+"/memory/topic.md", []byte("written for the owner"))
 	_ = c.Write("uploads/"+chatA+"/a.txt", []byte("sent"))
 	for name, want := range map[string]string{
@@ -214,6 +249,9 @@ func TestServerReadsEveryBot(t *testing.T) {
 		return
 	}
 	uid, _ := s.uidOf(bot, false)
+	if _, err := s.sessionDir(&Spawn{Bot: bot, SessionID: tempChat, Temp: true}, uid); err != nil {
+		t.Fatal(err)
+	}
 	for _, name := range []string{"bots/" + bot, "bots/" + bot + "/MEMORY.md", "bots/" + bot + "/memory/topic.md"} {
 		fi, err := s.root.Lstat(name)
 		if err != nil {

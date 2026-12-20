@@ -219,7 +219,16 @@ spec:
             {{- if .Values.temporary.enabled }}
             - {name: temp, mountPath: /run/assistants-temp}
             {{- end }}
+            {{- if .Values.botUsers.enabled }}
+            - {name: agent-tmp, mountPath: /run/assistants-scratch}
+            # Keep hard-coded temporary paths empty even for tools that
+            # ignore TMPDIR. No other container writes to this volume.
+            - {name: closed-tmp, mountPath: /tmp, readOnly: true}
+            - {name: closed-tmp, mountPath: /var/tmp, readOnly: true}
+            - {name: closed-tmp, mountPath: /dev/shm, readOnly: true}
+            {{- else }}
             - {name: agent-tmp, mountPath: /tmp}
+            {{- end }}
       volumes:
         {{- include "assistants.volume" (list . "home") | nindent 8 }}
         {{- include "assistants.volume" (list . "config") | nindent 8 }}
@@ -239,6 +248,10 @@ spec:
           emptyDir: {}
         - name: agent-tmp
           emptyDir: {}
+        {{- if .Values.botUsers.enabled }}
+        - name: closed-tmp
+          emptyDir: {}
+        {{- end }}
         {{- with .Values.extraVolumes }}
         {{- toYaml . | nindent 8 }}
         {{- end }}

@@ -59,6 +59,8 @@ useradd --no-create-home --uid 1001 --shell /sbin/nologin assistantsd
 chmod 0750 /home/agent
 # Mount points with their owners; a fresh volume takes them over.
 install -d -o agent -g agent /run/assistants
+# The runner creates the per-bot scratch under this mount point.
+install -d -o agent -g agent -m 0751 /run/assistants-scratch
 # The scratch of the temporary chats: the pod mounts a memory-only
 # volume here. Without one the server makes no temporary chats (this
 # directory is on a disk, and it checks).

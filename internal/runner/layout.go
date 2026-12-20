@@ -8,7 +8,6 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"strings"
 )
 
 // Every path the runner writes, with its owner and mode on purpose.
@@ -26,7 +25,7 @@ import (
 //	<home>/trash/chats/<bot>       bot:1000  0750  the bot's deleted chats
 //	<temp>                         1000:1000 0771  memory-only
 //	<temp>/<chat>                  bot:1000  0750  a temporary chat of that bot
-//	<scratch>                      1000:1000 0771  /tmp/assistants
+//	<scratch>                      1000:1000 0771  /run/assistants-scratch/bots
 //	<scratch>/<bot>                bot:bot   0700  pi's agent directory, TMPDIR, XDG_RUNTIME_DIR
 //	<socket dir>                   1000:1000 0750  the socket itself 0660
 //
@@ -267,11 +266,7 @@ func (s *Server) mountPoints(socketDir string) error {
 			s.Temp = ""
 		}
 	}
-	// /tmp of the pod is an emptyDir, open to all and not sticky: with
-	// the sticky bit a bot cannot remove or replace another's file.
-	tmp := filepath.Dir(strings.TrimRight(s.Scratch, "/"))
-	if err := claim(tmp, 0o1777, self); err != nil {
-		log.Printf("runner: %v", err)
-	}
-	return nil
+	// Bots traverse the mount to reach their own scratch. Only the
+	// runner can list or create entries there.
+	return claim(filepath.Dir(s.Scratch), modeHome, self)
 }

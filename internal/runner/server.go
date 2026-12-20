@@ -131,7 +131,7 @@ func (s *Server) openScratch() error {
 	if fi, err := os.Lstat(s.Scratch); err != nil || !fi.IsDir() {
 		return fmt.Errorf("the scratch %s is not a directory", s.Scratch)
 	} else if uid, _ := owner(fi); uid != s.sw.self.uid {
-		// /tmp is open to the bots: the name could be somebody's.
+		// A pre-existing path must belong to the runner before it is emptied.
 		return fmt.Errorf("the scratch %s belongs to uid %d", s.Scratch, uid)
 	}
 	if err := os.Chmod(s.Scratch, modeParent); err != nil {

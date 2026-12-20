@@ -172,9 +172,10 @@ What was not chosen:
 | `<home>/trash/chats/<bot>` | bot:1000 | 0750 | the bot's deleted chats |
 | `/run/assistants-temp` | 1000:1000 | 0771 | memory |
 | `/run/assistants-temp/<chat>` | bot:1000 | 0750 | a temporary chat of that bot |
-| `/tmp` | root | 1777 | sticky, as everywhere; nothing is put here unasked |
-| `/tmp/assistants` | 1000:1000 | 0771 | |
-| `/tmp/assistants/<bot>` | bot:bot | 0700 | pi's agent directory, `TMPDIR`, `XDG_RUNTIME_DIR` of that bot |
+| `/tmp`, `/var/tmp`, `/dev/shm` | | read-only mounts | empty in the agent when bot users are enabled |
+| `/run/assistants-scratch` | 1000:1000 | 0751 | bots can traverse to their directories |
+| `/run/assistants-scratch/bots` | 1000:1000 | 0771 | |
+| `/run/assistants-scratch/bots/<bot>` | bot:bot | 0700 | pi's agent directory, `TMPDIR`, `XDG_RUNTIME_DIR` of that bot |
 | `/run/assistants` | 1000:1000 | 0750 | the runner's socket (0660) |
 | `/config` | 1001 | read-only mount | profiles, skills, prompts, extensions: world-readable, as before |
 
@@ -297,10 +298,14 @@ cannot be used without them until its files are chowned back.
   command line. Environment, memory, working directory and open
   files are closed (tested). pi's own command line holds the ids of
   the bot and the chat and no ticket.
-- **Shared places are shared.** `/tmp`, `/var/tmp` and `/dev/shm` are
-  sticky and world-writable, as on any system: what a bot writes
-  there by name, with open modes, another bot can read. Tools that
-  ask for a temporary file get the bot's own `TMPDIR`.
+- **Temporary files are per bot.** The chart and local Podman pod mount
+  empty, read-only directories at `/tmp`, `/var/tmp` and `/dev/shm` in
+  the agent when bot users are enabled. Tools get the bot's private
+  `TMPDIR` and `XDG_RUNTIME_DIR`; tools with hard-coded temporary paths
+  need to be configured to use them. Temporary chats use their own
+  memory-backed scratch. Custom container deployments need the three
+  read-only mounts and a writable scratch volume at
+  `/run/assistants-scratch`.
 - **Loopback is shared.** Every bot reaches the model proxy and the
   tool routes; the caps are global, and a bot that listens on a port
   can be reached by another.

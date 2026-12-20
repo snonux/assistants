@@ -24,6 +24,7 @@ DEV_NET := "assistants-dev"
 # 0 with the two capabilities that let the runner start each bot under
 # a Linux user of its own, and nothing else.
 AGENT_LIMITS := "--user 0:0 --cap-drop=ALL --cap-add=SETUID --cap-add=SETGID --security-opt no-new-privileges"
+AGENT_PRIVATE_TEMP := "--tmpfs /tmp:ro,mode=0555 --tmpfs /var/tmp:ro,mode=0555 --tmpfs /dev/shm:ro,mode=0555"
 BROWSER_LIMITS := "--user 0:0 --cap-drop=ALL --cap-add=SETUID,SETGID,CHOWN,DAC_OVERRIDE,KILL --security-opt no-new-privileges --security-opt seccomp=deploy/seccomp/assistants-browser.json --read-only --tmpfs /tmp --shm-size=256m --memory=2048m"
 
 default:
@@ -66,7 +67,7 @@ run: image
     podman volume exists assistants-dev-temp || podman volume create --opt type=tmpfs --opt device=tmpfs \
         --opt o=size=512m,mode=0750,uid=1000,gid=1000 assistants-dev-temp
     podman pod create --name assistants-dev --network {{DEV_NET}} -p 127.0.0.1:{{PORT}}:8080
-    podman run -d --pod assistants-dev --name assistants-dev-agent {{ if env("BOT_USERS", "on") == "off" { "--user 1000 --cap-drop=ALL -e ASSISTANTS_BOT_USERS=off" } else { AGENT_LIMITS } }} \
+    podman run -d --pod assistants-dev --name assistants-dev-agent {{ if env("BOT_USERS", "on") == "off" { "--user 1000 --cap-drop=ALL -e ASSISTANTS_BOT_USERS=off" } else { AGENT_LIMITS + " " + AGENT_PRIVATE_TEMP } }} \
         -v assistants-dev-home:/home/agent -v assistants-dev-config:/config:ro \
         -v assistants-dev-run:/run/assistants -v assistants-dev-temp:/run/assistants-temp \
         {{IMAGE}} tini -- assistants-runner
@@ -173,7 +174,8 @@ e2e-local:
 # against the other, and migrates an old home.
 runner-test:
     CGO_ENABLED=0 go test -c -o bin/runner.test ./internal/runner
-    podman run --rm {{AGENT_LIMITS}} -v ./bin/runner.test:/runner.test:ro,z {{IMAGE}} \
+    podman run --rm {{AGENT_LIMITS}} {{AGENT_PRIVATE_TEMP}} -e TMPDIR=/run/assistants-scratch \
+        -e ASSISTANTS_TEST_PRIVATE_TEMP=1 -v ./bin/runner.test:/runner.test:ro,z {{IMAGE}} \
         tini -- /runner.test -test.count=1 -test.v
 
 # Test an old home through isolated runner and server containers, without a model key.

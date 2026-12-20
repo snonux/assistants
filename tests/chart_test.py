@@ -85,6 +85,17 @@ class Chart(unittest.TestCase):
         self.assertIs(mounts['agent']['home'], False)
         self.assertIs(mounts['agent']['config'], True)
 
+    def test_agent_has_private_scratch_and_no_writable_shared_temp(self):
+        pod, c = containers(render())
+        agent_mounts = {m['mountPath']: m for m in c['agent']['volumeMounts']}
+        volume = agent_mounts['/run/assistants-scratch']['name']
+        self.assertNotIn(volume, {m['name'] for m in c['server']['volumeMounts']})
+        for path in ('/tmp', '/var/tmp', '/dev/shm'):
+            mount = agent_mounts[path]
+            self.assertIs(mount['readOnly'], True)
+            self.assertNotEqual(mount['name'], volume)
+            self.assertEqual(next(v for v in pod['volumes'] if v['name'] == mount['name'])['emptyDir'], {})
+
     def test_network_policy_blocks_private_ranges(self):
         policy = render()['NetworkPolicy']['spec']
         self.assertEqual(policy['policyTypes'], ['Ingress', 'Egress'])

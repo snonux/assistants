@@ -402,7 +402,18 @@ try bots_list ls /home/agent/bots
 try home_list ls /home/agent
 try uploads ls /home/agent/uploads
 try registry cat /home/agent/.assistants/users.json
-try scratch ls /tmp/assistants/$A
+try scratch ls /run/assistants-scratch/bots/$A
+try scratch_read cat /run/assistants-scratch/bots/$A/tmp/note
+try scratch_write sh -c 'echo changed > "$1"' check /run/assistants-scratch/bots/$A/tmp/note
+try scratch_delete rm /run/assistants-scratch/bots/$A/tmp/note
+for dir in /tmp /var/tmp /dev/shm; do
+  if name=$(mktemp "$dir/assistants-e2e.XXXXXX" 2>/dev/null); then
+    rm -f "$name"
+    echo "shared_tmp:$dir=OPEN"
+  else
+    echo "shared_tmp:$dir=denied"
+  fi
+done
 try temp_list ls /run/assistants-temp
 try temp_chat ls /run/assistants-temp/$CHAT
 try temp_files find /run/assistants-temp/$CHAT -type f -readable -print -quit
@@ -445,7 +456,9 @@ func TestSecurityBotsApart(t *testing.T) {
 	temp := tempChat(t, a.ID)
 	upload := tempUpload(t, temp.ID, "note.txt", []byte("the word is "+word))
 	shell(t, c, a.ID, `W="`+head+`""`+tail+`"
-echo "$W" > memory/secret.md; echo "$W" > notes.txt; echo "$W" > "$TMPDIR/note"; echo "$W" > /tmp/apart-$$ && chmod 600 /tmp/apart-$$
+echo "$W" > memory/secret.md; echo "$W" > notes.txt
+umask 022
+echo "$W" > "$TMPDIR/note"
 printf '%s' "$ASSISTANTS_TICKET" > ticket.txt
 SECRET_WORD="$W" setsid sleep 900 >/dev/null 2>&1 &
 echo "uid=$(id -u)"
@@ -460,6 +473,8 @@ echo "uid=$(id -u)"
 		"ticket_environ=0", "ticket_cmdline=0", "word_environ=0", "word_home=0", "word_scratch=0",
 		"memory=denied", "index=denied", "list=denied", "sessions=denied", "plant=denied", "bots_list=denied", "home_list=denied",
 		"uploads=denied", "registry=denied", "scratch=denied", "temp_list=denied", "temp_chat=denied", "temp_files=denied",
+		"scratch_read=denied", "scratch_write=denied", "scratch_delete=denied",
+		"shared_tmp:/tmp=denied", "shared_tmp:/var/tmp=denied", "shared_tmp:/dev/shm=denied",
 		"socket_dir=denied", "socket=denied",
 		"tool_stolen_ticket=401", "tool_own_ticket=403", "tool_no_ticket=401", "own_memory=OPEN",
 	} {

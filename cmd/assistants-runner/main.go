@@ -25,10 +25,14 @@ func main() {
 	// quiet fallback: a runner that cannot switch users refuses to
 	// start and says what to change.
 	users := !strings.EqualFold(os.Getenv("ASSISTANTS_BOT_USERS"), "off")
+	scratch := "/tmp/assistants"
+	if users {
+		scratch = "/run/assistants-scratch/bots"
+	}
 	s := &runner.Server{
 		Home:    env("ASSISTANTS_HOME", "/home/agent"),
 		Config:  env("ASSISTANTS_CONFIG", "/config"),
-		Scratch: env("ASSISTANTS_SCRATCH", "/tmp/assistants"),
+		Scratch: env("ASSISTANTS_SCRATCH", scratch),
 		// The memory-only volume of the temporary chats. Without it (an
 		// older pod definition) the directory does not exist and the
 		// runner offers none.
