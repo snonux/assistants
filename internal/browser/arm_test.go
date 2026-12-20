@@ -55,3 +55,28 @@ func TestArmedSubmitDistinguishesOptionsBody(t *testing.T) {
 		t.Fatal("an unreadable body must require explicit confirmation")
 	}
 }
+
+func TestOptionsSubmitChecksQueryAlongsideBody(t *testing.T) {
+	tab := &tab{
+		policy:    Policy{Mode: "ask"},
+		filled:    []filledValue{{label: "Search for", value: "marble"}},
+		confirmed: map[string]map[string]bool{"https://example.org": {"marble": true}},
+	}
+	for _, tt := range []struct {
+		query string
+		hold  bool
+	}{
+		{query: "page=2", hold: false},
+		{query: "sort=recent", hold: true},
+	} {
+		u, err := url.Parse("https://example.org/search?" + tt.query)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := &heldReq{u: u, method: "OPTIONS", resType: "Fetch", body: "search=marble",
+			ctype: "application/x-www-form-urlencoded"}
+		if got := tab.wantsHold(r, true); got != tt.hold {
+			t.Errorf("%s: hold=%t, want %t", tt.query, got, tt.hold)
+		}
+	}
+}

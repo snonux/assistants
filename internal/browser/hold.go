@@ -218,7 +218,8 @@ func sendsBody(method string) bool {
 
 // wantsHold applies the rules at the top of this file to one request.
 func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
-	maySendBody := hasBody || r.body != "" || sendsBody(r.method)
+	methodSendsBody := sendsBody(r.method)
+	maySendBody := hasBody || r.body != "" || methodSendsBody
 	t.mu.Lock()
 	policy, filled := t.policy, append([]filledValue(nil), t.filled...)
 	agreed := t.confirmed[originOf(r.u)]
@@ -256,13 +257,11 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 		switch {
 		case len(r.matched) == 0:
 			return true
-		case maySendBody:
-			if unknownBody(r, sent) {
-				return true
-			}
-		case transformed(r.u.Path, filled):
+		case maySendBody && unknownBody(r, sent):
 			return true
-		case r.u.RawQuery != "":
+		case !methodSendsBody && transformed(r.u.Path, filled):
+			return true
+		case !methodSendsBody && r.u.RawQuery != "":
 			if unknownQuery(r.u.Query(), sent, filled) {
 				return true
 			}
