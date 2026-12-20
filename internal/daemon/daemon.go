@@ -23,6 +23,7 @@ import (
 	"git.buetow.org/assistants/internal/auth"
 	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/groupchat"
 	"git.buetow.org/assistants/internal/llmproxy"
 	"git.buetow.org/assistants/internal/oura"
 	"git.buetow.org/assistants/internal/runner"
@@ -286,6 +287,7 @@ func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.L
 		Providers: map[string]bool{"ollama": os.Getenv("OLLAMA_API_KEY") != "", "openrouter": os.Getenv("OPENROUTER_API_KEY") != ""},
 	}
 	manager.Vision = srv.HasVision
+	srv.GroupChat = groupchat.Open(filepath.Join(config, "group-chat.json"), manager.GroupReply, manager.TempOff)
 	srv.BotUsers = botUsers(rc)
 	if srv.Shares, err = shareStore(config); err != nil {
 		return nil, nil, err

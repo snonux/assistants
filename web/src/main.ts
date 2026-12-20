@@ -11,6 +11,7 @@ import { mainMenu } from "./menu.js";
 import { setEditorKeys } from "./modalbind.js";
 import { botEditor, filesPage, libraryPage, memoryPage, sharesPage } from "./pages.js";
 import { vaultPage } from "./vaultpage.js";
+import { groupChatPage } from "./groupchat.js";
 import { botWaiting, isWaiting, noteWaiting, pollWaiting } from "./waiting.js";
 import { WAITING_MARK } from "./confirm.js";
 import { NO_BROWSER } from "./commands.js";
@@ -130,6 +131,8 @@ function drawSidebar(): void {
 	clear(sidebar);
 	const scroll = h("div", { class: "side-scroll" });
 	add(scroll, h("div", { class: "side-title" }, "Bots"));
+	if (state.info?.group_chat) scroll.append(h("button", { class: "bot-row", type: "button",
+		onclick: () => host.navigate("#/group-chat") }, h("span", { class: "name" }, "Group chat")));
 	if (!state.bots.length) scroll.appendChild(h("div", { class: "muted", style: "padding:.5rem" }, state.info?.ready === false ? "Setting up your first assistant…" : "No bots yet. The menu above has \"Create new bot\"."));
 	const sorted = [...state.bots].sort((a, b) => (b.last_active ?? b.created).localeCompare(a.last_active ?? a.created));
 	for (const bot of sorted) scroll.appendChild(botRow(bot));
@@ -507,6 +510,7 @@ function route(): void {
 	if (parts[0] === "library") return pageRoute("", libraryPage(host));
 	if (parts[0] === "shares" && host.shares) return pageRoute("", sharesPage(host));
 	if (parts[0] === "vault") return pageRoute("", vaultPage(host));
+	if (parts[0] === "group-chat" && state.info?.group_chat) return pageRoute("", groupChatPage(host));
 	// "#/schedules/<bot>": the tasks of all bots, opened from that bot's (the way back).
 	if (parts[0] === "schedules" && host.api >= 3) return pageRoute("", schedulesPage(null, host, state.bots.find((b) => b.id === parts[1]) ?? null));
 	if (!bot && parts[0] === "b" && parts[1] && !looked.has(parts[1])) {

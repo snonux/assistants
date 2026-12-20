@@ -66,6 +66,7 @@ const usage = `assistants: talk to your bots from the terminal
   assistants prompts list | show <name> | edit <name> | rm <name>
   assistants files [path] [-o file]  list the agent's home, or download a file
   assistants chats [bot]             list the chats; • marks an answer not seen yet
+  assistants group [message…]        read the group chat, or send and wait for replies
   assistants unread [--count]        the unread chats of all bots (nothing when none)
   assistants fork <bot> <chat|last> [--entry ID | --last]
                                      branch before one of your messages (default: the last);
@@ -97,6 +98,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = runChat(args, stderr)
 	case "ask":
 		return runAsk(args, stdin, stdout, stderr)
+	case "group":
+		err = runGroup(args, stdout, stderr)
 	case "login":
 		err = runLogin(stdin, stdout)
 	case "logout":

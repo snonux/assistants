@@ -16,6 +16,7 @@ import (
 	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/browse"
 	"git.buetow.org/assistants/internal/chats"
+	"git.buetow.org/assistants/internal/groupchat"
 	"git.buetow.org/assistants/internal/llmproxy"
 	"git.buetow.org/assistants/internal/oura"
 	"git.buetow.org/assistants/internal/runner"
@@ -78,6 +79,7 @@ type Server struct {
 	BrowserOff string
 	Vault      *vault.Store
 	Oura       *oura.Client
+	GroupChat  *groupchat.Room
 
 	previews  previews   // generated avatars nobody has taken yet; see avatargen.go
 	read      readState  // the read marks; see read.go
@@ -102,6 +104,7 @@ func (s *Server) Handler() http.Handler {
 	s.avatarGenRoutes(api)
 	s.browserRoutes(api)
 	s.ouraRoutes(api)
+	s.groupChatRoutes(api)
 	api.HandleFunc("GET /api/info", s.info)
 	api.HandleFunc("POST /api/logout", func(w http.ResponseWriter, _ *http.Request) {
 		s.Auth.Logout(w)
@@ -195,6 +198,7 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	}
 	s.browserInfo(answer)
 	s.ouraInfo(answer)
+	answer["group_chat"] = s.GroupChat != nil
 	if s.BotUsers != nil {
 		// Whether every bot runs under a Linux user of its own, as the
 		// runner says; left out while the runner has not answered.

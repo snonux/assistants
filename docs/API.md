@@ -191,6 +191,34 @@ for idle chats, after the run for a chat that is answering. A changed
 `model` applies to new chats; an existing chat keeps its model until it
 is switched (`PUT …/model` or `/model`).
 
+## Group chat
+
+`GET /api/info` advertises the room with `group_chat: true`.
+`GET /api/group-chat` returns the owner-only room:
+
+- `participants` contains each current bot's `id`, `name`, and `handle`.
+- `messages` contains the last 120 entries, oldest first. Each has
+  `id`, `name`, `text`, and `at` (RFC 3339). Bot replies also have a
+  `bot_id`.
+- `running` is true while the room is producing replies. `error` can
+  report partial failures. `off` explains when the runner cannot start
+  scratch replies.
+
+`POST /api/group-chat` accepts `{"id":"<client UUID>","text":"…"}`
+and returns 202 after saving the owner message. Text is limited to 4,000
+UTF-8 bytes. Reuse an ID with the same text to retry a message still in
+the transcript. A distinct message sent during a turn gets 409.
+Clients poll for newly settled messages while the room is open.
+
+A matching `@handle` takes the next turn. Otherwise a random eligible
+bot can answer or pass. Replies can address another participant, and
+short spontaneous follow-ups can occur. The server tries at most four
+bots per message, once per bot. Each reply uses the bot's model and
+persona with recent group text. The scratch reply process has no tools
+or private memory context. The shared transcript is stored separately
+from ordinary chats. Restarting during a turn keeps saved messages and
+leaves unfinished replies interrupted.
+
 ## Chats
 
 A chat is a pi session. Info: `{"id","name","created","modified","preview","last_preview","last_role","messages","model","thinking","unread","last_answer","forked_from","scheduled_by","scheduled_title","temporary","expires"}`;

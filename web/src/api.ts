@@ -297,6 +297,7 @@ export interface Info {
 	providers: Record<string, boolean>;
 	ready: boolean;
 	shares?: boolean; // public links can be made (see "Shares" in docs/API.md)
+	group_chat?: boolean;
 	// API level 3: whether the server can make pictures, and how many of
 	// the day's it has made (limit 0: no cap).
 	images?: { enabled: boolean; model?: string; used: number; limit: number };
@@ -310,6 +311,14 @@ export interface Info {
 	browser?: boolean;
 	browser_reason?: string;
 	vault?: boolean;
+}
+
+export interface GroupChat {
+	messages: { id: string; name: string; text: string; bot_id?: string; at: string }[];
+	participants: { id: string; name: string; handle: string }[];
+	running: boolean;
+	off?: string;
+	error?: string;
 }
 
 // A saved login as the vault lists it (API level 6). There is no
@@ -443,6 +452,8 @@ export const api = {
 	login: (password: string) => request<void>("POST", "/api/login", { token: password }),
 	logout: () => request<void>("POST", "/api/logout"),
 	info: () => request<Info>("GET", "/api/info"),
+	groupChat: () => request<GroupChat>("GET", "/api/group-chat"),
+	sendGroupChat: (id: string, text: string) => request<void>("POST", "/api/group-chat", { id, text }),
 
 	bots: async () => (await request<{ bots: Bot[] }>("GET", "/api/bots")).bots,
 	createBot: (bot: Partial<Bot>) => request<Bot>("POST", "/api/bots", bot),
