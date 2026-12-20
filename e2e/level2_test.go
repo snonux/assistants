@@ -384,8 +384,8 @@ func TestExportAndInlineImage(t *testing.T) {
 		t.Errorf("the export holds the attachment note:\n%s", md)
 	}
 	base := "/api/bots/" + bot.ID + "/chats/" + chat + "/export?format="
-	if code, html := call(t, "GET", base+"html", nil, nil); code != 200 || !strings.Contains(string(html), "What colour is this image?") {
-		t.Errorf("HTML export missing the question or failed with status %d", code)
+	if code, html := call(t, "GET", base+"html", nil, nil); code != 200 || !bytes.HasPrefix(html, []byte("<!doctype html>")) || !bytes.Contains(html, []byte("What colour is this image?")) {
+		t.Errorf("invalid HTML export or missing question (status %d)", code)
 	}
 	if code, _ := call(t, "GET", base+"unknown", nil, nil); code != 400 {
 		t.Errorf("another format: %d", code)

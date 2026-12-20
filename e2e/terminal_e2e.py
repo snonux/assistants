@@ -2,7 +2,7 @@
 
 ASSISTANTS_URL and ASSISTANTS_PASSWORD must point at the dev server.
 Run python3 e2e/terminal_e2e.py after go build -o bin/assistants ./cmd/assistants.
-Uses real model calls and briefly shares a synthetic chat on that server.
+Uses real model calls, writes to group history, and briefly shares a synthetic chat.
 """
 import json
 import os
@@ -51,6 +51,17 @@ class Terminal(unittest.TestCase):
         finally:
             self.env.update(ASSISTANTS_URL=url, ASSISTANTS_PASSWORD=password)
 
+    def test_group(self):
+        handle = '@' + self.name.lower()
+        self.assertIn(handle, self.cli('group'))
+        prompt = f'{handle} Reply with exactly the word cobalt.'
+        replies = self.cli('group', prompt)
+        self.assertIn(self.name + ':', replies)
+        self.assertIn('cobalt', replies.lower())
+        history = self.cli('group')
+        self.assertIn(prompt, history)
+        self.assertIn(replies.strip(), history)
+
     def test_commands(self):
         self.assertIn(MODEL, self.cli('models'))
         self.cli('bots', 'edit', self.bot, '--browser', 'on', '--browser-submit', 'ask')
@@ -62,7 +73,6 @@ class Terminal(unittest.TestCase):
         self.cli('memory', self.bot, '--rm', 'topic')
         self.assertNotIn('ember', self.cli('memory', self.bot))
         self.cli('vault', 'list')
-        self.cli('group')
         self.cli('files')
         self.cli('prompts', 'list')
         self.cli('skills', 'list')
