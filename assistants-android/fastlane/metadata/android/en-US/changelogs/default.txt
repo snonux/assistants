@@ -1,1 +1,1 @@
-Give selected bots access to Proton Mail. Review the recipient, subject and message before approving each email. Choose Deep Research and a thinking level for each scheduled task. One-time tasks now use the server clock, and you can rename completed tasks.
+Start a direct chat from the home screen even when your server is down. If no bots are cached, start without one and choose a bot when you reconnect. During chat retries, you can open a separate direct chat while your queued messages wait for the server.
