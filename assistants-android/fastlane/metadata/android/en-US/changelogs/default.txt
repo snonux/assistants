@@ -1,1 +1,1 @@
-Keep chatting when your Assistants server is down. Pair your phone once to use the server’s OpenRouter key, or enter your own in Settings. Direct mode supports photos, PDFs, text and Office documents. Chats sync when the server returns. If both sides changed, choose to merge them or keep a separate branch.
+Give selected bots access to Proton Mail. Review the recipient, subject and message before approving each email. Choose Deep Research and a thinking level for each scheduled task. One-time tasks now use the server clock, and you can rename completed tasks.
