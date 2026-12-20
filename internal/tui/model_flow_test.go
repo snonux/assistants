@@ -587,8 +587,36 @@ func TestStatusLineFormat(t *testing.T) {
 	d.open()
 	d.event(6, `{"type":"agent_start"}`)
 	d.m.now = func() time.Time { return time.Unix(1042, 0) }
-	if line := d.m.statusLine(); !strings.Contains(line, "Ada · gemma4 31B · Thinking… 0:42") {
+	if line := d.m.statusLine(); !strings.Contains(line, "Ada · gemma4 31B · ") || !strings.Contains(line, "Thinking… 0:42") {
 		t.Errorf("status = %q", line)
+	}
+}
+
+func TestThinkingStatusAnimatesUntilTheAnswerStreams(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.event(6, `{"type":"agent_start"}`)
+	first := d.m.statusLine()
+	d.m.now = func() time.Time { return time.Unix(1000, 100_000_000) }
+	second := d.m.statusLine()
+	if first == second {
+		t.Fatalf("thinking status stayed still: %q", first)
+	}
+	if !d.m.framePending {
+		t.Fatal("no tick scheduled to redraw the thinking status")
+	}
+	if _, cmd := d.m.Update(frameTickMsg{}); cmd == nil {
+		t.Fatal("animation tick stopped while the bot was thinking")
+	}
+
+	d.event(7, `{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"Hi"}}`)
+	streaming := d.m.statusLine()
+	d.m.now = func() time.Time { return time.Unix(1000, 200_000_000) }
+	if got := d.m.statusLine(); got != streaming {
+		t.Fatalf("status still animates while text streams: %q -> %q", streaming, got)
+	}
+	if _, cmd := d.m.Update(frameTickMsg{}); cmd != nil {
+		t.Fatal("animation tick rescheduled while text streams")
 	}
 }
 

@@ -323,6 +323,12 @@ const simStatusKey = "mac-studio-sim"
 // 7 of 25: example.org").
 const toolStatusKey = "assistants"
 
+var animationFrames = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")
+
+func (m *Model) showAnimation() bool {
+	return !m.reconnecting && (m.running || m.starting) && (m.phase != "" || m.statuses[toolStatusKey] != "")
+}
+
 // phaseText is what the bot is doing, with the run's clock: "Waking
 // up… 0:03", "Searching the web… 0:12", "Answering 0:42" while the
 // text streams. folded reports that a simulated model's "prefill ~24s"
@@ -348,6 +354,10 @@ func (m *Model) phaseText() (text string, folded bool) {
 		text = "Answering"
 	}
 	waited := m.now().Sub(m.runStarted)
+	if m.showAnimation() {
+		frame := max(0, waited) / animationInterval
+		text = string(animationFrames[frame%time.Duration(len(animationFrames))]) + " " + text
+	}
 	text += " " + elapsed(waited)
 	if md, ok := m.modelByID(m.currentModelID()); ok && md.Simulated && waited >= 30*time.Second {
 		text += " · " + textSimHint

@@ -105,6 +105,7 @@ type Model struct {
 	starting      bool
 	runStarted    time.Time
 	ticking       bool
+	framePending  bool
 	statuses      map[string]string
 	notify        string
 	notifyID      int
@@ -358,6 +359,7 @@ type (
 	searchTickMsg   struct{ id int }
 	draftTickMsg    struct{ id int }
 	tickMsg         struct{}
+	frameTickMsg    struct{}
 	refreshMsg      struct{}
 	expireNotifyMsg struct{ id int }
 	disarmQuitMsg   struct{}

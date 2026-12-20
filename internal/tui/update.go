@@ -31,7 +31,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if len(m.overlayLines()) != m.overlayRows || len(m.bannerLines()) != m.bannerRows || len(m.confirmCardLines()) != m.cardRows {
 		m.layout()
 	}
-	return model, cmd
+	return model, tea.Batch(cmd, m.startAnimation())
 }
 
 // update handles one message.
@@ -76,6 +76,9 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, nil
 	case tickMsg:
 		return m, m.onTick()
+	case frameTickMsg:
+		m.framePending = false
+		return m, nil
 	case refreshMsg:
 		return m, tea.Batch(m.refreshLists(), tea.Tick(20*time.Second, func(time.Time) tea.Msg { return refreshMsg{} }))
 	case expireNotifyMsg:
@@ -373,4 +376,15 @@ func (m *Model) startTicker() tea.Cmd {
 	}
 	m.ticking = true
 	return tea.Tick(time.Second, func(time.Time) tea.Msg { return tickMsg{} })
+}
+
+const animationInterval = 100 * time.Millisecond
+
+// Animation redraws the status line without refreshing the transcript.
+func (m *Model) startAnimation() tea.Cmd {
+	if m.framePending || !m.showAnimation() {
+		return nil
+	}
+	m.framePending = true
+	return tea.Tick(animationInterval, func(time.Time) tea.Msg { return frameTickMsg{} })
 }
