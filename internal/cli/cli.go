@@ -2,10 +2,7 @@
 package cli
 
 import (
-	"errors"
-	"flag"
 	"fmt"
-	"git.buetow.org/assistants/internal/client"
 	"io"
 
 	"git.buetow.org/assistants/internal/version"
@@ -133,12 +130,5 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		fmt.Fprint(stderr, usage)
 		return exitUsage
 	}
-	if errors.Is(err, flag.ErrHelp) {
-		// --help is a question, not a wrong command line: the answer ends well.
-		return exitOK
-	}
-	if err != nil {
-		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
-	}
-	return exitCode(err)
+	return reportExit(err, stderr)
 }

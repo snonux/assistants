@@ -3,6 +3,9 @@ package cli
 import (
 	"context"
 	"errors"
+	"flag"
+	"fmt"
+	"io"
 	"net"
 
 	"git.buetow.org/assistants/internal/client"
@@ -37,6 +40,18 @@ var (
 	// script must be able to tell that from a run that did everything.
 	errUnconfirmed = errors.New("not confirmed: a confirmation waited and nobody answered in time")
 )
+
+// reportExit treats help as success and prints a command error before
+// mapping it to the process exit code.
+func reportExit(err error, stderr io.Writer) int {
+	if errors.Is(err, flag.ErrHelp) {
+		return exitOK
+	}
+	if err != nil {
+		fmt.Fprintln(stderr, "assistants:", client.Printable(err.Error()))
+	}
+	return exitCode(err)
+}
 
 // exitCode maps an error to the process exit code.
 func exitCode(err error) int {
