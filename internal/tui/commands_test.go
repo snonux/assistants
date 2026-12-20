@@ -490,3 +490,17 @@ func TestCommandsPageListsEverything(t *testing.T) {
 		}
 	}
 }
+
+func TestCompletionEnterAfterTabWithEmptyPopup(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.typeText("/rename")
+	d.key("tab")
+	if d.m.ta.Value() != "/rename " || len(d.m.popup) != 0 || d.m.cycle == nil {
+		t.Fatalf("want a completed argument command and empty popup: %q, %d suggestions", d.m.ta.Value(), len(d.m.popup))
+	}
+	d.key("enter")
+	if d.m.cycle != nil {
+		t.Fatal("Enter should end the completion cycle")
+	}
+}

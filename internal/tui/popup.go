@@ -236,9 +236,10 @@ func (m *Model) popupKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		m.tabComplete()
 		return nil, true
 	case "enter":
+		m.cycle = nil
 		// A half-typed command name completes; a complete one (or an
 		// argument line) is sent as it stands.
-		if !m.exactCommand() {
+		if len(m.popup) > 0 && !m.exactCommand() {
 			m.acceptPopup()
 			return nil, true
 		}
