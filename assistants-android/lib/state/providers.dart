@@ -315,7 +315,16 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   ServerSettings? build() => ref.read(initialServerProvider);
 
   Future<void> save(ServerSettings settings) async {
+    // Compare the saved record too, not only the loaded state: a broken
+    /// unreadable record is still a server the new one must not inherit.
+    final changed = serverChanged(ref.read(storeProvider).prefs.getString('server'), settings.url);
     await ref.read(storeProvider).save(settings);
+    if (changed) {
+      // Only after the save succeeded: a keystore failure must not
+      // destroy the configured server's queue. The store has already
+      // dropped its caches by then.
+      await ref.read(queueProvider).clear();
+    }
     state = settings;
   }
 
@@ -493,8 +502,11 @@ class BotsNotifier extends AsyncNotifier<List<Bot>> {
   }
 
   Future<List<Bot>> _load(ApiClient api) async {
+    final generation = ref.read(storeProvider).cacheGeneration;
     final raw = objects(await api.getJson('/api/bots'), 'bots');
-    unawaited(ref.read(storeProvider).setBotsCache(jsonEncode(raw)));
+    // A response that was in flight while the server changed belongs
+    // to the old one; it must not refill the cleared cache.
+    unawaited(ref.read(storeProvider).writeServerCache(generation, () => ref.read(storeProvider).setBotsCache(jsonEncode(raw))));
     return raw.map(Bot.fromJson).toList();
   }
 

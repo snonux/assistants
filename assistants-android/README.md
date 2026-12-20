@@ -274,7 +274,8 @@ error, as before.
   keeps at most 200 entries and about 512 KB per chat; temporary chats
   are never stored. The caches are ordinary app preferences (the
   Android sandbox, not encryption), like the drafts and the queue. They
-  go on sign-out, and when the bot or chat is deleted. Settings →
+  go on sign-out, when the server address changes (the queue is dropped
+  then too), and when the bot or chat is deleted. Settings →
   "Unlock with fingerprint" can additionally ask for the phone's
   biometric or screen lock before the app opens; the server password
   is the fallback when the phone's lock cannot be used.

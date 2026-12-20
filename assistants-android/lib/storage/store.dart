@@ -70,11 +70,43 @@ EditorKeys? editorKeysNamed(Object? name) {
   return null;
 }
 
+/// Whether saving [nextURL] changes servers. A damaged or unreadable
+/// saved address is treated as a change: it must never leave old data
+/// visible to the new server.
+bool serverChanged(String? saved, String nextURL) {
+  if (saved == null) return false;
+  try {
+    final decoded = jsonDecode(saved);
+    if (decoded is! Map<String, dynamic>) return true;
+    final previous = decoded['url'];
+    if (previous is! String) return true;
+    return normalizeBaseUrl(previous) != normalizeBaseUrl(nextURL);
+  } on FormatException {
+    return true;
+  } on TypeError {
+    return true;
+  }
+}
+
 /// Reads and writes [ServerSettings], each part where it belongs.
 class SettingsStore implements HistoryCache {
   SettingsStore(this._prefs, this._secrets);
   final SharedPreferences _prefs;
   final SecretStore _secrets;
+  static int _generation = 0;
+  int _cacheGeneration = _generation;
+
+  /// A write that started before a server change belongs to the old
+  /// server and must not repopulate the new one's cache. The writers
+  /// carry the generation they read before their request.
+  int get cacheGeneration => _cacheGeneration;
+  bool cacheCurrent(int generation) => generation == _cacheGeneration;
+
+  /// A cache write on behalf of one server, conditional on no server
+  /// change having happened since [generation] was read.
+  Future<void> writeServerCache(int generation, Future<void> Function() write) async {
+    if (cacheCurrent(generation)) await write();
+  }
 
   /// The preferences themselves: the offline queue keeps its list there.
   SharedPreferences get prefs => _prefs;
@@ -239,20 +271,29 @@ class SettingsStore implements HistoryCache {
       // The preferences and the caches below are still removed.
     }
     await _prefs.remove(_serverKey);
-    await _prefs.remove('bots_cache');
-    // The cached chats belong to that server too.
-    for (final key in _prefs.getKeys().where((k) => k.startsWith('cache:')).toList()) {
-      await _prefs.remove(key);
-    }
-    // Unsent texts belong to that server's chats.
-    for (final key in _prefs.getKeys().where((k) => k.startsWith('draft:')).toList()) {
-      await _prefs.remove(key);
-    }
+    // Cached chats and unsent texts belong to that server too.
+    await _dropServerCaches();
   }
 
   Future<void> save(ServerSettings s) async {
+    // Persist the new credentials first: a failed keystore write must
+    // not erase the still-configured server's offline data.
     await _secrets.write(_tokenKey, s.token);
     await _secrets.write(_passwordKey, s.password);
+    if (serverChanged(_prefs.getString(_serverKey), s.url)) {
+      await _dropServerCaches();
+    }
     await _prefs.setString(_serverKey, jsonEncode({'url': s.url, 'username': s.username}));
+  }
+
+  /// Cached bots, chats and histories belong to the saved server, not
+  /// to a new address the owner typed. The offline queue is dropped by
+  /// the server notifier too; this store owns the read caches.
+  Future<void> _dropServerCaches() async {
+    _cacheGeneration = ++_generation;
+    await _prefs.remove('bots_cache');
+    for (final key in _prefs.getKeys().where((k) => k.startsWith('cache:') || k.startsWith('draft:')).toList()) {
+      await _prefs.remove(key);
+    }
   }
 }

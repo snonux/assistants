@@ -51,6 +51,9 @@ Future<App> pumpApp(WidgetTester tester,
   SharedPreferences.setMockInitialValues(prefs);
   final secrets = MemorySecrets();
   final store = SettingsStore(await SharedPreferences.getInstance(), secrets);
+  // The configured fixture acts like the app after a real first save:
+  // the saved record must exist for the server-change check.
+  if (configured) await store.save(settings ?? testServer);
   final server = fake ?? FakeServer();
   final picker = FakePicker();
   final saver = FakeSaver();

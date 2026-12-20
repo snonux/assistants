@@ -89,7 +89,9 @@ Finder get no => find.byKey(const ValueKey('confirm-no'));
 
 Future<String> stored() async {
   final prefs = await SharedPreferences.getInstance();
-  return [for (final k in prefs.getKeys()) '$k=${prefs.get(k)}'].join('\n');
+  // The configured server's own address is not page content; the
+  // browser's untrusted text must not appear in any other preference.
+  return [for (final k in prefs.getKeys().where((k) => k != 'server')) '$k=${prefs.get(k)}'].join('\n');
 }
 
 Future<void> command(WidgetTester tester, String line) async {
