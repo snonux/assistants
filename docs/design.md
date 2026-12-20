@@ -257,6 +257,13 @@ as it was, its bot cannot be started and the log says so in capitals;
 the next start tries again. When all is done a marker
 (`.assistants/layout`) is written and later starts do not look.
 
+`just e2e-migration` seeds an old home and starts the runner and
+server from the local image in isolated Podman containers. It checks
+that the API still serves chats, memory and files, that the bots have
+separate access to their files, and that restarting leaves the migrated
+files and layout marker in place. The check uses synthetic data and
+needs no model key.
+
 Attachments of chats from before the upgrade stay in `uploads/`: the
 clients still show them, a bot can no longer open them (they were
 everybody's). Attach the file again where a bot must read it again.

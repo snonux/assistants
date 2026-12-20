@@ -176,6 +176,10 @@ runner-test:
     podman run --rm {{AGENT_LIMITS}} -v ./bin/runner.test:/runner.test:ro,z {{IMAGE}} \
         tini -- /runner.test -test.count=1 -test.v
 
+# Test an old home through isolated runner and server containers, without a model key.
+e2e-migration $E2E_MIGRATION_IMAGE=IMAGE:
+    go test -count=1 -tags e2e -timeout 3m -run '^TestSecurityHomeMigration$' ./e2e/
+
 # The security checks against the local pod: what a bot's bash can and
 # cannot reach, also of another bot. The runner's privileged tests first.
 e2e-security: runner-test
