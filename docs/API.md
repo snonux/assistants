@@ -718,7 +718,9 @@ together are made one after the other.
 An unknown schedule, or one of another bot, is 404 `not_found`.
 
 What the server guarantees: a run that had started when the server
-stopped is recorded as `failed` and never made again; after the server
+stopped is recorded as `failed` at startup, with `finished` set to the
+time it was recovered. It is never made again. Older history entries
+without `finished` keep their original timestamps. After the server
 was away, a schedule runs at most once for all the times it missed,
 and not at all for a time missed by 24 hours or more (`skipped`); a
 run counts against the day's caps like any chat, and at a cap it is

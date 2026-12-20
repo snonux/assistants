@@ -172,6 +172,20 @@ func TestCrashDuringARunDoesNotFireAgain(t *testing.T) {
 	if got.LastRun.Status != Failed || !strings.Contains(got.LastRun.Error, "restarted") || got.Failures != 1 || !got.Enabled {
 		t.Errorf("after the crash: %+v %+v", got, got.LastRun)
 	}
+	recoveredAt := w.now.Add(-time.Minute).UTC()
+	if got.LastRun.Finished == nil || !got.LastRun.Finished.Equal(recoveredAt) {
+		t.Fatalf("interrupted run's finish = %v, want %s", got.LastRun.Finished, recoveredAt)
+	}
+
+	w.open()
+	w.s.Recover()
+	runs, err := w.s.Runs("bot-1", sch.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(runs) != 1 || runs[0].Finished == nil || !runs[0].Finished.Equal(recoveredAt) {
+		t.Fatalf("history after a second startup: %+v", runs)
+	}
 }
 
 // After the server was away: one run for what was missed, however many

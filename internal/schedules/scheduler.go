@@ -111,17 +111,18 @@ func (s *Scheduler) Start(ctx context.Context, interval time.Duration) {
 func (s *Scheduler) Recover() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	recoveredAt := s.now().UTC()
 	found := false
 	for _, e := range s.data.Schedules {
 		if !e.InFlight {
 			continue
 		}
 		found = true
-		at := s.now()
+		at := recoveredAt
 		if e.LastStarted != nil {
 			at = *e.LastStarted
 		}
-		s.endLocked(e, Run{At: at, Status: Failed, Error: "the server restarted during this run"})
+		s.endLocked(e, Run{At: at, Finished: &recoveredAt, Status: Failed, Error: "the server restarted during this run"})
 	}
 	if found {
 		if err := s.saveLocked(); err != nil {
