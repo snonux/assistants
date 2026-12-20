@@ -38,7 +38,7 @@ type Result struct {
 }
 
 // Confirmation is a request the daemon holds until the user agreed.
-// Requests is passed to the clients as the daemon built it.
+// Requests is used for the sign-in grant, then scrubbed for clients.
 type Confirmation struct {
 	Token     string          `json:"token"`
 	ExpiresIn int             `json:"expires_in_seconds"`
@@ -49,12 +49,19 @@ type Confirmation struct {
 	NoGrant bool `json:"no_grant,omitempty"`
 }
 
-// heldRequest is the part of a held request this package reads itself.
+// heldRequest is the daemon's submit summary. Keep its protocol
+// fields separate from the page text shown to the person.
 type heldRequest struct {
 	Origin string `json:"origin"`
+	Path   string `json:"path"`
+	Method string `json:"method"`
 	Fields []struct {
-		Masked bool `json:"masked"`
+		Label  string `json:"label"`
+		Value  string `json:"value"`
+		Masked bool   `json:"masked,omitempty"`
 	} `json:"fields"`
+	Files       []string `json:"files,omitempty"`
+	OtherFields []string `json:"other_fields,omitempty"`
 }
 
 // Download is a file the browser saved, to be fetched by its handle.

@@ -11,6 +11,7 @@ import (
 
 	"git.buetow.org/assistants/internal/browser/cdp"
 	"git.buetow.org/assistants/internal/browser/outline"
+	"git.buetow.org/assistants/internal/secrettext"
 )
 
 // Request is one verb call. The fields mirror the `browser` tool's
@@ -144,17 +145,12 @@ func (t *tab) act(req Request) Result {
 	return errResult("unknown-action", "unknown action %q. The actions are: %s.", req.Action, actions)
 }
 
-// redact removes secrets from a result, wherever a page may have
-// echoed them: no result ever carries a value given to fill_secret.
+// redact masks recognized copies of a value given to fill_secret.
 func (t *tab) redact(s string) string {
 	t.mu.Lock()
-	defer t.mu.Unlock()
-	for _, sec := range t.secrets {
-		if len(sec) >= 4 {
-			s = strings.ReplaceAll(s, sec, maskText)
-		}
-	}
-	return s
+	secrets := append([]string(nil), t.secrets...)
+	t.mu.Unlock()
+	return secrettext.New(secrets).Text(s)
 }
 
 // waiting is the result while a confirmation is open.

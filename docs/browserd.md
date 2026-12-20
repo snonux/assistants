@@ -280,12 +280,12 @@ text field:
   `origin` (scheme, host, port) as its security origin, as the browser
   records it (`Page.getFrameTree`), not as the page's script reports
   it. A field in an embedded frame goes by the frame's origin.
-- **Never echoed.** The result says `(the stored login, hidden)`. The
+- **Masked in text.** The result says `(the stored login, hidden)`. The
   field shows as `(filled, hidden)` in every outline afterwards, also
-  when the page turns it into a plain text field. Every result text of
-  the chat is searched for the value and scrubbed, so a page that prints
-  it back does not reveal it. The value is not logged; the daemon logs
-  no argument of any call.
+  when the page turns it into a plain text field. Result text and
+  confirmation summaries mask recognized copies of the password,
+  including case and whitespace variants and common URL and JSON
+  escapes. The daemon keeps call arguments out of its logs.
 - **Held.** The value counts as filled: the request that carries it
   needs a confirmation, where it is shown masked.
 

@@ -76,7 +76,7 @@ func (s *Service) decide(c *call, held *Confirmation, round int) string {
 	wait := max(time.Duration(held.ExpiresIn)*time.Second-confirmMargin, floor)
 	// The summary is the daemon's, with secrets shown as dots. Scrubbed
 	// once more here: it goes to the clients, and into no log.
-	ask := &Pending{Kind: KindSubmit, Text: c.sess.scrub(held.Text), Requests: c.sess.scrubJSON(held.Requests)}
+	ask := &Pending{Kind: KindSubmit, Text: c.sess.scrub(held.Text), Requests: c.sess.scrubRequests(held.Requests)}
 	return s.Confirms.Ask(c.ctx, c.caller, ask, wait)
 }
 
