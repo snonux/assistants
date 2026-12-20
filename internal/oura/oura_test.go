@@ -1,6 +1,7 @@
 package oura
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -8,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -24,6 +26,9 @@ type tokenServer struct {
 func newTokenServer(t *testing.T) *tokenServer {
 	s := &tokenServer{}
 	s.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.UserAgent(), "assistants/") {
+			t.Error("missing assistants user agent for token request")
+		}
 		r.ParseForm()
 		s.got = r.PostForm
 		switch r.PostForm.Get("grant_type") {
@@ -334,5 +339,54 @@ func TestActivitySummary(t *testing.T) {
 	}
 	if strings.Contains(string(data), "private") || strings.Contains(string(data), "9999") {
 		t.Fatalf("unrequested data: %s", data)
+	}
+}
+
+func TestConcurrentRejectionsShareRefresh(t *testing.T) {
+	tok := newTokenServer(t)
+	c := testClient(t, tok)
+	if err := exchange(t, c, "code"); err != nil {
+		t.Fatal(err)
+	}
+	old, err := c.readTokens()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Both requests must leave with the old token before either can refresh.
+	var rejected atomic.Int32
+	both := make(chan struct{})
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.UserAgent(), "assistants/") {
+			t.Error("missing assistants user agent for data request")
+		}
+		if r.Header.Get("Authorization") == "Bearer "+old.AccessToken {
+			if rejected.Add(1) == 2 {
+				close(both)
+			}
+			select {
+			case <-both:
+			case <-r.Context().Done():
+				return
+			}
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		_, _ = w.Write([]byte(`{"data":[]}`))
+	}))
+	defer api.Close()
+	c.APIBase = api.URL + "/"
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	results := make(chan error, 2)
+	for range 2 {
+		go func() { _, err := c.Get(ctx, "workout", nil); results <- err }()
+	}
+	for range 2 {
+		if err := <-results; err != nil {
+			t.Fatal(err)
+		}
+	}
+	if tok.refreshes != 1 || rejected.Load() != 2 {
+		t.Fatalf("%d refreshes for %d rejected requests", tok.refreshes, rejected.Load())
 	}
 }
