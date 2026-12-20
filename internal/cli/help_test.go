@@ -13,7 +13,7 @@ func TestHelpExitsZero(t *testing.T) {
 		{"--help"}, {"-h"}, {"help"},
 		{"vault", "--help"}, {"vault", "add", "--help"}, {"vault", "edit", "-h"}, {"vault", "rm", "--help"},
 		{"bots", "--help"}, {"bots", "create", "--help"}, {"bots", "edit", "--help"},
-		{"confirm", "--help"}, {"ask", "--help"},
+		{"confirm", "--help"}, {"ask", "--help"}, {"group", "--help"},
 	} {
 		if _, _, code := cli(t, "", args...); code != exitOK {
 			t.Errorf("assistants %s: exit code %d for a question about the command, want 0", strings.Join(args, " "), code)

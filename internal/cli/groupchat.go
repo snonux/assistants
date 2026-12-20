@@ -12,6 +12,10 @@ import (
 )
 
 func runGroup(args []string, out, progress io.Writer) error {
+	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
+		fmt.Fprintln(out, "usage: assistants group [message…]")
+		return nil
+	}
 	c, err := connect()
 	if err != nil {
 		return err
