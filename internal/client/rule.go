@@ -27,9 +27,9 @@ const RuleExamples = `"daily 07:30", "weekdays mon,wed 07:30", "every 6 hours" o
 const maxRuleHours = 24 * 31
 
 var (
-	ruleClock    = regexp.MustCompile(`^(\d{1,2})[:.](\d{2})$`)
+	ruleClock    = regexp.MustCompile(`^(\d{1,2})[:.](\d{2})(?::(\d{2}))?$`)
 	ruleDate     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	ruleDateTime = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})t(\d{1,2}[:.]\d{2})(:\d{2})?$`)
+	ruleDateTime = regexp.MustCompile(`^(\d{4}-\d{2}-\d{2})t(\d{1,2}[:.]\d{2}(?::\d{2})?)$`)
 	ruleHoursRE  = regexp.MustCompile(`^(\d+)(h|hr|hrs|hours?)$`)
 	weekDays     = []string{"mon", "tue", "wed", "thu", "fri", "sat", "sun"}
 	longDays     = []string{"mondays", "tuesdays", "wednesdays", "thursdays", "fridays", "saturdays", "sundays"}
@@ -62,6 +62,8 @@ func ParseRule(text string) (Rule, error) {
 			return Rule{}, errors.New(`a once rule needs a date and a time: "once 2026-12-24 18:00"`)
 		}
 		return Rule{Kind: "once", At: w.date + " " + w.clock}, nil
+	case len(w.clock) > len("15:04"):
+		return Rule{}, errors.New("only a once rule can include seconds")
 	case w.unit != "" || w.hourly:
 		return hoursRule(w)
 	case len(w.days) > 0:
@@ -175,13 +177,17 @@ func sortDays(days []string) []string {
 	return slices.Compact(named)
 }
 
-// ruleTime reads a clock time ("7:30", "7.30") as "HH:MM".
+// Keep nonzero seconds for one-time jobs. Recurring jobs use minutes.
 func ruleTime(s string) (string, error) {
 	m := ruleClock.FindStringSubmatch(s)
 	h, _ := strconv.Atoi(m[1])
 	min, _ := strconv.Atoi(m[2])
-	if h > 23 || min > 59 {
+	sec, _ := strconv.Atoi(m[3])
+	if h > 23 || min > 59 || sec > 59 {
 		return "", fmt.Errorf(`%q is not a clock time: write it like "07:30"`, s)
+	}
+	if sec != 0 {
+		return fmt.Sprintf("%02d:%02d:%02d", h, min, sec), nil
 	}
 	return fmt.Sprintf("%02d:%02d", h, min), nil
 }
@@ -205,7 +211,9 @@ func (r Rule) Words() string {
 		return "every " + strconv.Itoa(r.Hours) + " hours"
 	case "once":
 		at := r.At
-		if len(at) >= 16 {
+		if len(at) >= 19 && at[16] == ':' && at[17:19] != "00" {
+			at = strings.Replace(at[:19], "T", " ", 1)
+		} else if len(at) >= 16 {
 			at = strings.Replace(at[:16], "T", " ", 1)
 		}
 		return "once " + at

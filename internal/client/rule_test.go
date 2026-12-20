@@ -26,6 +26,8 @@ func TestParseRule(t *testing.T) {
 		"once 2026-12-24T18:00":      {Kind: "once", At: "2026-12-24 18:00"},
 		"on 2026-12-24 at 6:15":      {Kind: "once", At: "2026-12-24 06:15"},
 		"once 2026-12-24T18:00:00":   {Kind: "once", At: "2026-12-24 18:00"},
+		"once 2028-01-01T10:30:45":   {Kind: "once", At: "2028-01-01 10:30:45"},
+		"once 2028-01-01 9:30:59":    {Kind: "once", At: "2028-01-01 09:30:59"},
 		"weekdays sat sun mon 10:00": {Kind: "weekdays", Time: "10:00", Days: []string{"mon", "sat", "sun"}},
 	}
 	for text, want := range cases {
@@ -65,6 +67,7 @@ func TestParseRuleErrorsNameTheFix(t *testing.T) {
 // must read back as the same rule.
 func TestRuleWordsRoundTrip(t *testing.T) {
 	for _, r := range []Rule{
+		{Kind: "once", At: "2028-01-01 10:30:45"},
 		{Kind: "daily", Time: "07:30"},
 		{Kind: "weekdays", Time: "18:05", Days: []string{"mon", "fri"}},
 		{Kind: "weekdays", Time: "08:00", Days: []string{"mon", "tue", "wed", "thu", "fri"}},
@@ -79,5 +82,17 @@ func TestRuleWordsRoundTrip(t *testing.T) {
 	once := Rule{Kind: "once", At: "2026-12-24T18:00:00+02:00"}
 	if got := once.Words(); got != "once 2026-12-24 18:00" {
 		t.Errorf("once words: %q", got)
+	}
+	once.At = "2028-01-01T10:30:45+02:00"
+	if got := once.Words(); got != "once 2028-01-01 10:30:45" {
+		t.Errorf("lost seconds in %q", got)
+	}
+}
+
+func TestRuleRejectsInvalidSeconds(t *testing.T) {
+	for _, text := range []string{"once 2028-01-01T10:30:99", "once 2028-01-01 10:30:60", "daily 10:30:45", "mon 10:30:45"} {
+		if got, err := ParseRule(text); err == nil {
+			t.Errorf("accepted %q as %+v", text, got)
+		}
 	}
 }
