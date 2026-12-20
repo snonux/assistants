@@ -788,6 +788,11 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.dock.add(raw);
 	}
 
+	// Ask for the current draft instead of reconstructing it from tool arguments.
+	recoverApproval(): void {
+		if (!this.dock.waiting) void this.dock.sync();
+	}
+
 	confirmClosed(id: string, answer: string): void {
 		this.dock.closed(id, answer);
 	}

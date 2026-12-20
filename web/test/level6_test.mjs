@@ -342,3 +342,15 @@ test("mail approval displays the entire email and recipient", () => {
 	assert.equal(q.text, text);
 	assert.equal(noLabel(q), "Don't send");
 });
+
+test("the open chat recovers a missed mail prompt without replacing a visible one", async () => {
+	globalThis.matchMedia ??= () => ({ matches: false });
+	const { ChatView } = await import("../dist/chatview.js");
+	let syncs = 0;
+	const view = { dock: { waiting: false, sync() { syncs++; } } };
+	ChatView.prototype.recoverApproval.call(view);
+	assert.equal(syncs, 1);
+	view.dock.waiting = true;
+	ChatView.prototype.recoverApproval.call(view);
+	assert.equal(syncs, 1);
+});

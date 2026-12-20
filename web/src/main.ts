@@ -451,9 +451,12 @@ async function refresh(): Promise<void> {
 		return; // offline or signed out: the next round tries again
 	}
 	countUnread();
-	// Chats of other bots, and chats that were left, may wait for an
-	// answer to the browser's question: asked for with the lists.
-	if (host.api >= 6 && host.browser) void pollWaiting(state.bots, state.chats, state.bot, state.view?.chatID ?? "").then((changed) => { if (changed) redrawSidebar(); });
+	// The list can discover an approval that the live stream missed.
+	if (host.api >= 6 && host.browser) void pollWaiting(state.bots, state.chats, state.bot, state.view?.chatID ?? "").then((changed) => {
+		if (changed) redrawSidebar();
+		const view = state.view;
+		if (view?.chatID && isWaiting(view.chatID, Date.now())) view.recoverApproval();
+	});
 	if (!countedTemporary && host.api >= 4) {
 		// Once, when the page has loaded: a temporary chat left open by a
 		// page that died is offered in the chat menu. Not with every

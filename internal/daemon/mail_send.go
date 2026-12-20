@@ -79,12 +79,22 @@ func (t *tools) sendMail(w http.ResponseWriter, r *http.Request, ticket string) 
 	_ = json.NewEncoder(w).Encode(map[string]string{"text": msg})
 }
 
-const mailDeclined = "Email not sent. Approval was missing, declined or expired, or access was revoked. Do not retry."
+// Older tabs ignore the mail confirmation kind. They can still show a
+// status line and recover the same pending draft by reloading the chat.
+func askEmail(ctx context.Context, registry *browse.Confirms, c *browse.Caller, d emailDraft) string {
+	q := &browse.Pending{Kind: browse.KindMail, Recipient: d.To, Text: "To: " + d.To + "\nSubject: " + d.Subject + "\n\n" + d.Body}
+	status := func(text string) {
+		c.Note("extension_ui_request", map[string]any{"method": "setStatus", "statusKey": "assistants", "statusText": text})
+	}
+	status("Email approval pending. If you see no Send button, reload this chat.")
+	defer status("")
+	return registry.Ask(ctx, c, q, 2*time.Minute)
+}
 
 func approveEmail(ctx context.Context, registry *browse.Confirms, c *browse.Caller, d emailDraft, allowed func() bool, send func(context.Context) error) string {
 	over := c.RunDone()
 	if over == nil || c.Unattended() {
-		return mailDeclined
+		return "Email not sent. An active interactive chat is required. Do not retry."
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
@@ -97,9 +107,20 @@ func approveEmail(ctx context.Context, registry *browse.Confirms, c *browse.Call
 	}()
 	// Approval always covers this immutable draft. Browser auto-submit rules
 	// do not apply, even when the owner has allowed every site.
-	q := &browse.Pending{Kind: browse.KindMail, Recipient: d.To, Text: "To: " + d.To + "\nSubject: " + d.Subject + "\n\n" + d.Body}
-	if registry.Ask(ctx, c, q, 2*time.Minute) != browse.AnswerYes || ctx.Err() != nil || !allowed() || c.RunDone() != over || c.Unattended() {
-		return mailDeclined
+	switch askEmail(ctx, registry, c, d) {
+	case browse.AnswerExpired:
+		return "Email not sent. Approval expired after two minutes. If the Send button was missing, reload the chat before requesting a fresh approval. Do not retry automatically."
+	case browse.AnswerNo:
+		return "Email not sent. Approval was declined or unavailable. Do not retry."
+	case browse.AnswerYes:
+		if ctx.Err() != nil || c.RunDone() != over || c.Unattended() {
+			return "Email not sent. The run ended before submission. Do not retry."
+		}
+		if !allowed() {
+			return "Email not sent. Mail sending access was revoked. Do not retry."
+		}
+	default:
+		return "Email not sent. Approval was cancelled. Do not retry."
 	}
 	sendCtx, stop := context.WithTimeout(ctx, 30*time.Second)
 	defer stop()
