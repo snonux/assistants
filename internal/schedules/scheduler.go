@@ -43,6 +43,9 @@ type Deps struct {
 	// Continued reports whether the person wrote in a result chat. Such
 	// a chat is theirs: retention leaves it alone.
 	Continued func(bot, chat string) bool
+	// AskMissed publishes an approval question in the bot's chat. Retries
+	// receive the same chat ID so an interrupted publication can be retried.
+	AskMissed func(sch Schedule, chat string, missed, asked time.Time) error
 }
 
 // Scheduler starts the runs. One at a time: a run is a pi process and a
@@ -55,8 +58,9 @@ type Scheduler struct {
 
 	queue chan job
 
-	qmu     sync.Mutex
-	pending map[string]bool // schedule ids that wait for the worker or are running
+	qmu          sync.Mutex
+	pending      map[string]bool // schedule ids that wait for the worker or are running
+	missedBefore time.Time       // startup cutoff, cleared after the missed slots are saved
 }
 
 // job is one run to make. manual: asked for with "run now", outside the
@@ -64,6 +68,7 @@ type Scheduler struct {
 type job struct {
 	id     string
 	manual bool
+	missed string
 }
 
 // NewScheduler wires a scheduler on a store. timeout 0 is the default.
@@ -111,6 +116,14 @@ func (s *Scheduler) Start(ctx context.Context, interval time.Duration) {
 // crashes in a loop must not ask the model the same thing every time it
 // comes up.
 func (s *Scheduler) Recover() {
+	s.recoverInFlight()
+	s.mu.Lock()
+	s.missedBefore = s.now()
+	s.mu.Unlock()
+	s.saveMissedSlots()
+}
+
+func (s *Scheduler) recoverInFlight() {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	recoveredAt := s.now().UTC()
@@ -137,6 +150,10 @@ func (s *Scheduler) Recover() {
 // or more (the server was off) is not made up for: it is recorded as
 // skipped and the schedule goes on with its next time.
 func (s *Scheduler) Tick() {
+	if !s.saveMissedSlots() {
+		return // a failed startup write must not become an automatic run
+	}
+	s.deliverMissed()
 	now := s.now()
 	s.mu.Lock()
 	var due []string
@@ -241,6 +258,14 @@ func (s *Store) begin(j job, skip string) (Schedule, bool) {
 		return Schedule{}, false
 	}
 	before := *e
+	if j.missed != "" {
+		if e.Missed == nil || e.Missed.Chat != j.missed || e.Missed.Decision != missedApproved {
+			return Schedule{}, false
+		}
+		consumed := *e.Missed
+		consumed.Decision = missedConsumed
+		e.Missed = &consumed
+	}
 	if !j.manual {
 		s.advanceLocked(e, now)
 	}

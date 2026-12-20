@@ -730,10 +730,14 @@ What the server guarantees: a run that had started when the server
 stopped is recorded as `failed` at startup, with `finished` set to the
 time it was recovered. It is never made again. Older history entries
 without `finished` keep their original timestamps. After the server
-was away, a schedule runs at most once for all the times it missed,
-and not at all for a time missed by 24 hours or more (`skipped`); a
-run counts against the day's caps like any chat, and at a cap it is
-`skipped` rather than started.
+was away, each affected schedule records the missed slot as `skipped`
+and advances its regular plan. The owner gets one unread question in
+the bot's chats for the missed slots. Reply `run missed` in that chat
+to queue one manual run, or `skip missed` to dismiss it. The server
+acknowledges either reply as `builtin` and sends a notice in the chat.
+Deleting an unanswered question dismisses it. An answered question
+cannot queue a second run. An approved run counts against the day's
+caps like any chat, and at a cap it is `skipped`.
 
 **A model that has gone.** When a schedule names a `model` and the
 server no longer has it at the time of a run (it left the

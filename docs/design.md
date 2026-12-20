@@ -445,9 +445,11 @@ like any other and no client needs a second inbox.
   together with the time of the run after it. A server that dies
   during a run finds the mark when it comes up, records the run as
   failed and does not make it again: a crash loop does not ask the
-  model the same thing with every restart. For the same reason a
-  schedule is never run twice to make up for missed times, and a time
-  missed by a day or more is skipped.
+  model the same thing with every restart. Startup advances schedules
+  past slots missed during downtime and writes one unread question per
+  affected schedule in the bot's chats. The owner's explicit reply in
+  that chat can queue one run outside the regular plan. The decision is
+  saved before the worker starts the run.
 - A run is bounded: a timeout stops it (pi's abort), three failures in
   a row switch the schedule off, the day's caps skip it rather than
   fail it, and only so many result chats are kept.

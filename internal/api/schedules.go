@@ -45,6 +45,7 @@ func (s *Server) ScheduleDeps(budget func(botID string) string) schedules.Deps {
 		Budget:    budget,
 		Trash:     s.trashChat,
 		Continued: s.continued,
+		AskMissed: s.askMissedRun,
 	}
 }
 

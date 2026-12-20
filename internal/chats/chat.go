@@ -232,6 +232,13 @@ func (c *Chat) noteLocked(keep bool, typ string, fields map[string]any) {
 	c.emitLocked(data, keep && c.running)
 }
 
+// Notify shows feedback about an owner action that did not start Pi.
+func (c *Chat) Notify(message string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.noteLocked(false, "extension_ui_request", map[string]any{"method": "notify", "message": message})
+}
+
 // maxDialogs is how many dialogs of a chat may wait for an answer.
 const maxDialogs = 16
 

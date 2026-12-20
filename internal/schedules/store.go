@@ -110,6 +110,7 @@ type Schedule struct {
 // entry is a schedule as it is stored: with what only the server needs.
 type entry struct {
 	Schedule
+	Missed *missedRun `json:"missed,omitempty"`
 	// Anchor is where "every N hours" counts from.
 	Anchor time.Time `json:"anchor"`
 	// LastStarted is written before a run's prompt is sent, and
@@ -483,6 +484,12 @@ func (s *Store) ForgetChats(chatIDs ...string) {
 		if _, ok := s.data.Chats[id]; ok {
 			delete(s.data.Chats, id)
 			dropped = true
+		}
+		for _, e := range s.data.Schedules {
+			if e.Missed != nil && e.Missed.Chat == id && e.Missed.Decision == "" {
+				e.Missed.Decision = missedDeclined
+				dropped = true
+			}
 		}
 	}
 	if dropped {

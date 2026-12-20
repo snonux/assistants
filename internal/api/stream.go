@@ -249,6 +249,15 @@ func (s *Server) clientCommand(chat *chats.Chat, msg *clientMessage) (map[string
 // (chats.Chat.Once).
 func (s *Server) prompt(ctx context.Context, chat *chats.Chat, msg *clientMessage) (string, error) {
 	return chat.Once(msg.ClientID, func() (string, error) {
+		if s.Schedules != nil && len(msg.Attachments) == 0 {
+			notice, handled, err := s.Schedules.AnswerMissed(chat.BotID, chat.ID, msg.Text)
+			if handled {
+				if err == nil {
+					chat.Notify(notice)
+				}
+				return chats.Builtin, err
+			}
+		}
 		handled, err := builtin(ctx, chat, msg.Text)
 		if handled {
 			return chats.Builtin, err
