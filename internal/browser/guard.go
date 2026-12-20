@@ -29,6 +29,13 @@ func pageGuard(allow map[string]bool) string {
 }
 
 const pageGuardJS = `(function(){
+  // The daemon reports and closes extra windows. Chromium can return
+  // a blank window before the daemon sees its target, so ask Chromium
+  // itself to keep the new window disconnected from the opener.
+  const open = window.open.bind(window);
+  window.open = function(url, target) {
+    return open(url, target, 'noopener');
+  };
   const allowed = new Set(__ALLOWED_HOSTS__);
   function hostOf(u) {
     try {

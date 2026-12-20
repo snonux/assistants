@@ -438,7 +438,8 @@ that, 2 and 4.
 - **Page loads.** More than the cap per minute are stopped and said.
 - **New windows.** A chat has one tab. A link or form with a target
   opens in the tab. A window a script opens is closed before it loads
-  anything, and the model is told its address.
+  anything, and the model is told its address when one is available.
+  Scripts receive no window handle, including for `about:blank`.
 - **Identity.** The user agent is the browser's own with `Headless`
   taken out: the same engine, version and platform, nothing invented.
   Sites that sniff further (client hints, behaviour) may still see an

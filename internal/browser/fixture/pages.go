@@ -318,5 +318,6 @@ r.querySelector('button').onclick=()=>{document.getElementById('out').textConten
 	"/stream": {"Live ticker", `<h1>Live ticker</h1><p id=t>waiting</p>
 <script>new EventSource('/api/events').onmessage=e=>{document.getElementById('t').textContent=e.data}</script>`},
 	"/popup": {"Windows", `<h1>Windows</h1><button onclick="window.open('/news')">Open the news in a window</button>
+<button onclick="window.blankPopupResult=window.open('about:blank')">Open about blank</button>
 <p><a href="/contact" target="_blank">Contact (new tab)</a></p>`},
 }

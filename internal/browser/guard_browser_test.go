@@ -75,3 +75,13 @@ func TestGuardWithEmptyAllowList(t *testing.T) {
 		t.Errorf("a blind channel was opened: %+v", got)
 	}
 }
+
+func TestAboutBlankPopupIsDisconnected(t *testing.T) {
+	m, site := shared(t)
+	c := newChat(t, m)
+	c.open(site.A + "/popup")
+	c.ok(Request{Action: "click", Ref: "Open about blank"})
+	if got := evalJS(t, c, `String(window.blankPopupResult)`); got != "null" {
+		t.Errorf("window.open returned %s, want null", got)
+	}
+}
