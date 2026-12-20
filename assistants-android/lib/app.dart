@@ -25,6 +25,19 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
   final _navigator = GlobalKey<NavigatorState>();
   StreamSubscription<SharedContent>? _shares;
   StreamSubscription<ChatTarget>? _taps;
+  bool _resetting = false;
+
+  /// Signing out, also from the lock's recovery: hide the navigator at
+  /// once, take every chat route off it, and only then show the setup
+  /// screen. Otherwise the route that was on screen before the lock
+  /// would flash back during the pop.
+  Future<void> _resetForSignOut() async {
+    if (_resetting) return;
+    setState(() => _resetting = true);
+    _navigator.currentState?.popUntil((route) => route.isFirst);
+    await Future<void>.delayed(const Duration(milliseconds: 350));
+    if (mounted) setState(() => _resetting = false);
+  }
 
   @override
   void initState() {
@@ -81,6 +94,12 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
   @override
   Widget build(BuildContext context) {
     final configured = ref.watch(serverProvider) != null;
+    // Signing out (or the lock's "forget this server") leaves no chat
+    // route on the navigator: the next person starts at the setup
+    // screen, not at a conversation that was on screen before.
+    ref.listen(serverProvider, (before, now) {
+      if (now == null && before != null) unawaited(_resetForSignOut());
+    });
     // Kept alive from the start, so the server's "Editor keys" are read
     // when the app connects, not when the first text field opens.
     ref.listen(editorKeysProvider, (_, _) {});
@@ -102,7 +121,7 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
       // notification or share opened while locked must not put a chat
       // on screen above the lock.
       builder: (context, child) {
-        final content = child ?? const SizedBox.shrink();
+        final content = _resetting ? const Scaffold(body: Center(child: CircularProgressIndicator())) : (child ?? const SizedBox.shrink());
         return AnnotatedRegion<SystemUiOverlayStyle>(
             value: systemBars(Theme.of(context)),
             child: configured ? BiometricGate(child: content) : content);

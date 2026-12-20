@@ -65,7 +65,27 @@ void main() {
     expect(find.text('Use the server password'), findsNothing);
     await tapAndWait(tester, find.text('Forget this server'));
     await tapAndWait(tester, find.widgetWithText(FilledButton, 'Forget'));
+    await frames(tester, 20);
     expect(find.text('Connect the app to your assistants server.'), findsOneWidget);
+  });
+
+  testWidgets('forgetting the server leaves no chat route on screen', (tester) async {
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    fake.offline = true;
+    final bio = FakeBiometric(ok: false);
+    await pumpApp(tester,
+        fake: fake,
+        prefs: {'bots_cache': jsonEncode(fake.bots), 'biometric_lock': true},
+        biometric: bio);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator, skipOffstage: false).first);
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('secret chat')))));
+    await frames(tester);
+    expect(find.text('secret chat'), findsNothing);
+    await tapAndWait(tester, find.text('Forget this server'));
+    await tapAndWait(tester, find.widgetWithText(FilledButton, 'Forget'));
+    await frames(tester, 20);
+    expect(find.text('Connect the app to your assistants server.'), findsOneWidget);
+    expect(find.text('secret chat'), findsNothing);
   });
 
   testWidgets('the server password is the way back in when the lock refuses', (tester) async {
