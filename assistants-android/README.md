@@ -202,10 +202,7 @@ marks, export, share links and pictures made by tools.
   the phone and is sent later; see [Offline](#offline).
 - Light and dark follow the system. Icon buttons have TalkBack labels.
 
-The app keeps no background service and nothing is pushed to it. Its
-background work is one periodic job: the retry of messages that could
-not be sent (only while there are such messages) and, if switched on,
-the check for new answers.
+One periodic job retries queued messages and checks for new answers when enabled. Browser approval push uses a separate, optional UnifiedPush distributor.
 
 ## Notifications
 
@@ -213,8 +210,9 @@ Settings → "Check for new answers in the background": Off, every 15 min,
 hourly, every 6 hours. The job asks the server `GET /api/unread` at about
 that interval, while the app is not on screen. Android may delay
 background work to save battery, so a notification can come later than
-chosen; there is no push service (that would need Google's, or a server
-of its own).
+chosen. For browser approvals, enable **Browser approval alerts** and select
+a UnifiedPush distributor configured for your server’s relay. The alert
+opens the current approval list.
 
 - One notification per bot with unread chats: "Coach: 2 new answers".
   The text of the newest answer is added only with "Show message text

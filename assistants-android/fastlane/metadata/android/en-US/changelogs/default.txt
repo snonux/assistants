@@ -1,1 +1,1 @@
-Open cached bots and chats with no server and write a message; it is queued and sent when the server is back. Optional fingerprint or screen-lock unlock for the cached chats. A waiting browser question is found in one request. A reached daily model budget is one plain sentence with its reset time, instead of a retry notice.
+Get browser approval alerts when Assistants is closed using an optional UnifiedPush distributor such as ntfy. Tap an alert to see the approvals still waiting. Start a hands-free voice conversation from the chat composer.
