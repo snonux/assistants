@@ -211,10 +211,17 @@ Next you can: click an element by its number, fill form fields, read the full te
   `Error, NOT filled: …` in front.
 - An open modal dialog hides the page: `A dialog is open ("Cookie
   consent"). Only the dialog is listed; close or answer it first.`
-- What happened behind the model's back is said in the next result: a
-  JavaScript dialog (`The page asked: "Delete?" — it was answered
-  Cancel.`; dialogs are always dismissed), a blocked address, a closed
-  window, a confirmation that timed out.
+- The next result reports blocked addresses, closed windows and
+  confirmations that timed out.
+- Native JavaScript dialogs block the renderer, so the daemon resolves
+  them immediately. It dismisses `alert()`, answers `confirm()` with
+  Cancel (`false`), and cancels `prompt()` (`null`, including when the page
+  supplied a default). It allows navigation to proceed through a
+  `beforeunload` dialog. The next result reports alert, confirm and
+  prompt messages as untrusted page text. The page continues along
+  its cancellation path when it asks for confirmation or input. HTML
+  dialogs such as the cookie consent example above use the browser's
+  regular click and fill actions.
 - Errors name the fix, in the daemon's words, and list what the page
   has in a wrapper below: `Error: there is no element [99] on this
   page. The elements are:` and the elements, `Error: several elements
