@@ -156,6 +156,66 @@ func TestBotCommandSwitches(t *testing.T) {
 	d.wantView("no bot is called zed")
 }
 
+// The popup completes "/bot " with the bots (by name or role, the
+// words switchBot takes) beside the subcommands, and Tab + Enter
+// switches.
+func TestBotCompletionCompletesBotNames(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.be.bots[1].Role = "Nutritionist"
+	d.m.bots = d.be.bots
+	d.typeText("/bot ")
+	labels := map[string]bool{}
+	for _, it := range d.m.popup {
+		labels[it.label] = true
+	}
+	if !labels["Ada"] || !labels["Grace"] || !labels["edit"] {
+		t.Errorf("the bots and the subcommands should be in the completion: %+v", d.m.popup)
+	}
+	d.m.ta.SetValue("/bot nut") // narrows by the role
+	d.m.updatePopup()
+	if len(d.m.popup) != 1 || d.m.popup[0].insert != "/bot Grace" {
+		t.Fatalf("filtering by role: %+v", d.m.popup)
+	}
+	d.key("tab")
+	d.key("enter")
+	if d.m.botID != "b2" {
+		t.Errorf("tab then enter did not switch the bot: %s", d.m.botID)
+	}
+}
+
+// Tab again cycles through the same lines, as in a shell; typing
+// anything ends the cycle.
+func TestCompletionTabCycles(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.m.bots = d.be.bots
+	d.typeText("/bot ")
+	d.key("tab") // the chosen line: Ada
+	if d.m.ta.Value() != "/bot Ada" {
+		t.Fatalf("the first tab: %q", d.m.ta.Value())
+	}
+	d.key("tab") // the next bot
+	if d.m.ta.Value() != "/bot Grace" {
+		t.Errorf("the second tab: %q", d.m.ta.Value())
+	}
+	d.key("tab") // then the subcommands
+	if d.m.ta.Value() != "/bot edit" {
+		t.Errorf("the third tab: %q", d.m.ta.Value())
+	}
+	for i := 0; i < 5; i++ {
+		d.key("tab") // new, duplicate, delete, avatar... and round again
+	}
+	if d.m.ta.Value() != "/bot Ada" {
+		t.Errorf("the cycle did not wrap: %q", d.m.ta.Value())
+	}
+	d.key("backspace")
+	d.key("tab") // typed on: the cycle is over, the first line again
+	if d.m.ta.Value() != "/bot Ada" {
+		t.Errorf("after typing, the first line should come again: %q", d.m.ta.Value())
+	}
+}
+
 func TestNewCommands(t *testing.T) {
 	d := newDriver(t, 100)
 	d.open()

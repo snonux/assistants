@@ -100,7 +100,7 @@ func (m *Model) updatePopup() {
 	case name == "/browser":
 		m.popup = wordItems(name, arg, []string{"on", "off"}, func(string) string { return "" })
 	case name == "/bot":
-		m.popup = wordItems(name, arg, []string{"edit", "new", "duplicate", "delete", "avatar"}, func(string) string { return "" })
+		m.popup = m.botItems(arg)
 	case name == "/attach":
 		for _, p := range completePath(strings.TrimSpace(arg)) {
 			m.popup = append(m.popup, popupItem{label: p, insert: "/attach " + p})
@@ -173,6 +173,33 @@ func (m *Model) modelItems(typed string) []popupItem {
 	return items
 }
 
+// botItems completes "/bot ": the bots, by name or role (the same
+// words switchBot takes), then the subcommands, on what is typed.
+func (m *Model) botItems(typed string) []popupItem {
+	want := strings.ToLower(strings.TrimSpace(typed))
+	var items []popupItem
+	for _, b := range m.bots {
+		name := client.Printable(b.Name)
+		if strings.EqualFold(name, strings.TrimSpace(typed)) {
+			continue // the one already chosen is not a choice
+		}
+		if want != "" && !strings.Contains(strings.ToLower(name+" "+b.Role), want) {
+			continue
+		}
+		items = append(items, popupItem{label: name, desc: client.Printable(b.Role), insert: "/bot " + name})
+	}
+	subs := map[string]string{
+		"edit": "Edit this bot's settings", "new": "Create a bot", "duplicate": "Make a copy of this bot",
+		"delete": "Delete this bot", "avatar": "Change this bot's picture",
+	}
+	for _, w := range []string{"edit", "new", "duplicate", "delete", "avatar"} {
+		if strings.HasPrefix(w, want) && w != want {
+			items = append(items, popupItem{label: w, desc: subs[w], insert: "/bot " + w})
+		}
+	}
+	return items
+}
+
 // wordItems completes a command's one argument from a fixed list.
 func wordItems(cmd, typed string, words []string, describe func(string) string) []popupItem {
 	typed = strings.ToLower(strings.TrimSpace(typed))
@@ -196,7 +223,10 @@ func (m *Model) popupKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 		m.popupSel = (m.popupSel + 1) % len(m.popup)
 		return nil, true
 	case "tab":
-		m.acceptPopup()
+		if m.cycle != nil && m.ta.Value() != m.cycleAfter {
+			m.cycle = nil // typed on since the last Tab: the cycle is over
+		}
+		m.tabComplete()
 		return nil, true
 	case "enter":
 		// A half-typed command name completes; a complete one (or an
@@ -225,6 +255,30 @@ func (m *Model) exactCommand() bool {
 func (m *Model) acceptPopup() {
 	it := m.popup[m.popupSel]
 	m.ta.SetValue(it.insert)
+	m.updatePopup()
+	m.layout()
+}
+
+// tabComplete is Tab: the line the popup is on is inserted, and each
+// further Tab (while the box holds what the last one inserted) cycles
+// through the same lines, as in a shell, wrapping round. Typing any
+// other key ends the cycle.
+func (m *Model) tabComplete() {
+	var it popupItem
+	if m.cycle == nil {
+		if len(m.popup) == 0 {
+			return
+		}
+		m.cycle = make([]popupItem, len(m.popup))
+		copy(m.cycle, m.popup)
+		it = m.popup[m.popupSel] // the first Tab is as it was: the chosen line
+		m.cycleSel = (m.popupSel + 1) % len(m.cycle)
+	} else {
+		it = m.cycle[m.cycleSel]
+		m.cycleSel = (m.cycleSel + 1) % len(m.cycle)
+	}
+	m.ta.SetValue(it.insert)
+	m.cycleAfter = it.insert
 	m.updatePopup()
 	m.layout()
 }

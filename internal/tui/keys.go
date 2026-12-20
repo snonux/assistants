@@ -49,7 +49,7 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if cmd, handled := m.globalKey(msg); handled {
 		return m, cmd
 	}
-	if len(m.popup) > 0 {
+	if len(m.popup) > 0 || m.cycle != nil {
 		if cmd, handled := m.popupKey(msg); handled {
 			return m, cmd
 		}

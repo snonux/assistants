@@ -123,6 +123,9 @@ type Model struct {
 	mode                    mode
 	popup                   []popupItem
 	popupSel                int
+	cycle                   []popupItem // the lines Tab cycles through, once it has begun one
+	cycleSel                int         // the line the next Tab inserts
+	cycleAfter              string      // the box text that keeps the cycle going
 	atts                    []*attachment
 	switcher                switcherState
 	search                  searchState
