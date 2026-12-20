@@ -1,0 +1,115 @@
+"""Private server helper. No raw IMAP commands or endpoints from the caller."""
+import email
+import email.policy
+import html.parser
+import imaplib
+import json
+import re
+import ssl
+import sys
+
+
+class Text(html.parser.HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.parts = []
+        self.hidden = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('style', 'script', 'head'):
+            self.hidden = True
+
+    def handle_endtag(self, tag):
+        if tag in ('style', 'script', 'head'):
+            self.hidden = False
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.parts.append(data)
+
+
+def quote(value):
+    if not isinstance(value, str) or not re.fullmatch(r'[^\x00-\x1f\x7f]{1,256}', value):
+        raise ValueError()
+    return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def ok(response):
+    status, data = response
+    if status != 'OK':
+        raise ValueError()
+    return data
+
+
+def body(message):
+    part = message.get_body(preferencelist=('plain', 'html'))
+    if part is None:
+        return ''
+    text = part.get_content()
+    if part.get_content_subtype() == 'html':
+        parser = Text()
+        parser.feed(text)
+        text = ' '.join(parser.parts)
+    return text
+
+
+def fetch(conn, uid, validity, full):
+    section = '' if full else 'HEADER.FIELDS (DATE FROM SUBJECT)'
+    size = 131072 if full else 8192
+    data = ok(conn.uid('FETCH', uid, f'(BODY.PEEK[{section}]<0.{size}>)'))
+    raw = next(item[1] for item in data if isinstance(item, tuple))
+    msg = email.message_from_bytes(raw, policy=email.policy.default)
+    result = {key: str(msg.get(key, ''))[:240] for key in ('date', 'from', 'subject')}
+    result['id'] = validity + ':' + uid
+    if full:
+        text = body(msg)
+        result.update(body=text[:12000], truncated=len(raw) >= size or len(text) > 12000)
+    return result
+
+
+def query(conn, req):
+    action = req['action']
+    if action == 'folders':
+        return [row.partition(b') ')[2].split(b' ', 1)[-1].decode().strip('"') for row in ok(conn.list())
+                if row and b'\\Noselect' not in row][:200]
+    if action not in ('count', 'search', 'read'):
+        raise ValueError()
+    folder = quote(req.get('folder', 'INBOX'))
+    ok(conn.select(folder, readonly=True))
+    validity = conn.response('UIDVALIDITY')[1][0].decode('ascii')
+    if action == 'read':
+        epoch, uid = req['id'].split(':')
+        if epoch != validity or not re.fullmatch('[1-9][0-9]{0,9}', uid):
+            raise ValueError()
+        return fetch(conn, uid, validity, True)
+    limit = req.get('limit', 5)
+    if type(limit) is not int or not 1 <= limit <= 20 or type(req.get('unread', False)) is not bool:
+        raise ValueError()
+    terms = ['UNSEEN' if req.get('unread') else 'ALL']
+    for key, field in [('sender', 'FROM'), ('subject', 'SUBJECT')]:
+        if key in req:
+            terms.extend((field, quote(req[key]).encode('utf-8')))
+    data = ok(conn.uid('SEARCH', 'CHARSET', 'UTF-8', *terms))
+    ids = data[0].split()
+    if action == 'count':
+        return {'count': len(ids)}
+    return [fetch(conn, uid.decode('ascii'), validity, False) for uid in reversed(ids[-limit:])]
+
+
+def run(cfg, req):
+    # Bridge uses a self-signed loopback certificate even across a cluster.
+    # Trust only the configured certificate and compare the leaf before LOGIN.
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.load_verify_locations(cadata=cfg['certificate'])
+    with imaplib.IMAP4(cfg['host'], cfg.get('port', 1143), timeout=12) as conn:
+        conn.starttls(ssl_context=ctx)
+        if conn.sock.getpeercert(True) != ssl.PEM_cert_to_DER_cert(cfg['certificate']):
+            raise ValueError()
+        ok(conn.login(cfg['user'], cfg['password']))
+        return query(conn, req)
+
+
+if __name__ == '__main__':
+    config, request = json.load(sys.stdin)
+    print(json.dumps(run(json.loads(config), request), ensure_ascii=False))

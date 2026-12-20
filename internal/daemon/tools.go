@@ -104,6 +104,8 @@ func (t *tools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	switch {
+	case r.URL.Path == "/tools/mail":
+		t.mail(w, r, ticket)
 	case r.URL.Path == "/tools/oura":
 		t.oura(w, r, ticket)
 	case r.URL.Path == "/tools/bots":

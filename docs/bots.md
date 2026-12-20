@@ -43,3 +43,30 @@ Studio M5 Max with 64 GB running them locally: a wait before the first
 token that grows with the conversation, then about 35 tokens per second.
 They are for finding out what local hardware would feel like before
 buying it. `/macsim` in a chat shows and changes the pacing.
+
+## Read-only Proton Mail
+
+Enable the `mail` skill on each bot that may read the owner's mailbox.
+Open a new chat after enabling it. Disabling it blocks subsequent tool calls
+in existing chats too. Ask for unread counts, recent mail, a sender or
+subject search, or the text of a specific message. A grant covers all
+selectable folders. There is no send, delete, move or mark-read operation.
+
+The model provider receives the returned mail. Normal chats can retain
+it, and bots with the `bots` skill can read saved conversations. Use a
+temporary chat to avoid retaining the conversation on the server.
+
+Set `ASSISTANTS_MAIL_CONFIG` on the **server container only** from a
+Secret. It contains one JSON object with `host`, integer `port` (default
+1143), `user`, `password` (the Bridge-generated IMAP password) and
+`certificate` (the single pinned Bridge PEM certificate including newlines).
+For Helm, add a server `env` entry using `valueFrom.secretKeyRef`.
+Allow the pod to reach the Bridge IMAP port. After credential or certificate
+rotation, update the Secret and restart the server. Keep this configuration
+out of the agent, shared volumes, git and chat.
+
+The server uses Python 3's standard library (included in the image),
+STARTTLS, read-only mailbox selection and BODY.PEEK. Search returns up to
+20 headers. Reading fetches at most the first 128 KiB and returns up to
+12,000 characters of plain text or text extracted from HTML. Large or
+attachment-heavy messages can have incomplete or missing text.

@@ -359,6 +359,9 @@ func switches(sp *Spawn) []string {
 		// which chat, and so which bot, is asking. No other bot can
 		// read it here: the environment of a process is its user's.
 		env = append(env, "ASSISTANTS_TICKET="+sp.Ticket)
+		if slices.Contains(sp.Skills, "mail") {
+			env = append(env, "ASSISTANTS_MAIL=1")
+		}
 		if slices.Contains(sp.Skills, "oura") {
 			env = append(env, "ASSISTANTS_OURA=1")
 		}
