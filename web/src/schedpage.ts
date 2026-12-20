@@ -236,9 +236,10 @@ function scheduleEditor(o: EditorOptions): HTMLElement {
 	const error = h("div", { class: "errbox schedule-error hidden", role: "alert" });
 	const save = h("button", { type: "button", class: "primary schedule-save" }, s ? "Save" : "Create task");
 	save.addEventListener("click", async () => {
-		const now = { title: title.value.trim(), prompt: taskPrompt(prompt.value, deep.checked), form: rule.form(), keep: Number(keep.value) || DEFAULT_KEEP, enabled: enabled.checked, model: model?.value, thinking: thinking?.value };
+		const now = { title: title.value.trim(), prompt: taskPrompt(prompt.value, deep.checked), form: rule.form(), keep: keep.valueAsNumber, enabled: enabled.checked, model: model?.value, thinking: thinking?.value };
 		const problem = !researchParts(now.prompt).question.trim() ? "Write what the bot is asked each time."
 			: [...now.prompt].length > 8000 ? "Shorten the message to fit 8000 characters including the command."
+			: !Number.isInteger(now.keep) || now.keep < 1 || now.keep > 500 ? "Choose a whole number of chats to keep from 1 to 500."
 			: ruleProblem(now.form);
 		error.textContent = problem;
 		error.classList.toggle("hidden", !problem);

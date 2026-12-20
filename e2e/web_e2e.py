@@ -779,6 +779,7 @@ def scheduled_tasks(cdp, bot):
     cdp.click('.schedule-deepresearch')
     fill(cdp, 'select.schedule-thinking', 'high')
     fill(cdp, '.schedule-title-input', 'Nut of the day')
+    fill(cdp, '.schedule-keep', '100')
     fill(cdp, '.schedule-kind', 'weekdays')
     check(cdp.js('!document.querySelector(".schedule-days").classList.contains("hidden") && document.querySelector(".schedule-at").classList.contains("hidden")'),
           'the rule builder shows the controls of the chosen kind')
@@ -795,6 +796,7 @@ def scheduled_tasks(cdp, bot):
     check(api(cdp, 'GET', '/api/bots/%s/schedules' % bot['id'])['schedules'][0]['enabled'] is False, 'the switch turns the task off on the server')
     cdp.click('.schedule-edit')
     cdp.wait('!!document.querySelector(".schedule-editor .schedule-kind")', 'the editor of the task')
+    check_retention(cdp, bot)
     check(cdp.js('document.querySelector(".schedule-kind").value') == 'weekdays' and cdp.js('document.querySelector(".schedule-time").value') == '18:05'
           and cdp.js('[...document.querySelectorAll(".schedule-days [aria-pressed=true]")].map(c => c.dataset.day).join()') == 'mon,fri',
           'the editor shows the stored rule')
@@ -873,6 +875,18 @@ def task_model(cdp, bot):
     cdp.click('.schedule-save')
     cdp.wait('!!document.querySelector(".schedule-card") && !document.querySelector(".schedule-card .schedule-model")', 'the task back on the default', 20)
     check('model' not in api(cdp, 'GET', '/api/bots/%s/schedules' % bot['id'])['schedules'][0], 'the bot\'s default clears the task\'s model')
+
+
+def check_retention(cdp, bot):
+    """An invalid retention count must never replace the owner's choice."""
+    for value in ('', '0', '1.5', '501'):
+        fill(cdp, '.schedule-keep', value)
+        cdp.click('.schedule-save')
+        check(cdp.js('!!document.querySelector(".schedule-error:not(.hidden)")'),
+              'invalid retention %r stays in the editor' % value)
+    tasks = api(cdp, 'GET', '/api/bots/%s/schedules' % bot['id'])['schedules']
+    check(tasks[0]['keep'] == 100, 'invalid retention preserves the stored count')
+    fill(cdp, '.schedule-keep', '100')
 
 
 def scheduled_run(cdp, bot):
