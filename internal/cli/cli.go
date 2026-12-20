@@ -35,6 +35,7 @@ const usage = `assistants: talk to your bots from the terminal
       124 timeout, 130 interrupted.
   assistants login                   set up the server URL and password
   assistants logout                  forget the stored password
+  assistants oura status | connect | enable <bot> | disable <bot>
   assistants memory <bot> [file] [--edit]
   assistants memory <bot> --new <topic> [--about text]   a topic file and its index line
   assistants memory <bot> --rm <topic>                   delete both
@@ -100,6 +101,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = runGroup(args, stdout, stderr)
 	case "login":
 		err = runLogin(stdin, stdout)
+	case "oura":
+		err = runOura(args, stdin, stdout)
 	case "logout":
 		err = runLogout(stdout)
 	case "skills", "prompts":

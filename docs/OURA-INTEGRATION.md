@@ -2,6 +2,35 @@
 
 Review the [privacy policy](privacy.md) and [terms of service](terms.md) before connecting. Check whether your chat storage and model provider meet Oura's data handling requirements.
 
+## Connect from the terminal
+
+Use the same personal app and redirect URI as `oura-today`. The viewer
+keeps its login in memory, so Assistants needs its own consent.
+
+1. In [Oura My Applications](https://cloud.ouraring.com/oauth/applications),
+   register `http://localhost:18733/callback` exactly. Close the standalone
+   viewer so the terminal client can listen on that port.
+2. Run `assistants oura connect` on the computer with your browser.
+   Enter the app ID and secret at the prompts. Open the printed link
+   within ten minutes and approve the desired scopes. The local listener
+   sends the code to your Assistants server and exits. Changing the app
+   credentials or redirect URI clears any previous authorization.
+   To retry with the saved app, press Enter at the client ID prompt.
+   To correct a secret, enter the client ID again and supply the new secret.
+3. Run `assistants oura status` to check stored authorization. This does
+   not test live access.
+4. Run `assistants oura enable <bot>` with a bot name or ID, or select
+   `oura` in the bot’s skills in the web or Android client. Other skills
+   stay enabled. Use `assistants oura disable <bot>` to stop future reads,
+   including in open chats. Previous messages remain in history.
+
+Ask “How many steps and workouts have synced today?” or “Compare my
+sleep and readiness over the past seven days.” The tool covers up to
+14 calendar days including today. For a food budget, also enable
+`nutrition` and give the bot your target.
+
+## Connect through the owner API
+
 Register a personal OAuth app as described below. Keep its credentials
 out of chat, prompts and the agent home. Use an authenticated HTTP
 client over HTTPS with the [owner API](API.md#oura).
@@ -13,7 +42,7 @@ client over HTTPS with the [owner API](API.md#oura).
 3. Send both the code and state from the redirect to
    `POST /api/oura/exchange`. Check `GET /api/oura` for stored authorization.
    Repeat consent to add missing scopes.
-4. Enable `oura` and `nutrition` on the intended bot. Any bot with
+4. Enable `oura` on the intended bot. Any bot with
    `oura` can read the owner's authorized data. Tool results enter model
    context and may appear in chat history. Remove the skill to stop
    future reads by that bot, or revoke the app at Oura.

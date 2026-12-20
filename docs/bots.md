@@ -14,6 +14,11 @@ in the web UI; your own survive upgrades, and built-in ones you have
 not touched are updated with the image. The `mcp` skill enables calls to the
 [synthetic MCP fixture](mcp.md) when the server has it enabled.
 
+The [Oura skill](OURA-INTEGRATION.md) lets any bot you enable read the
+owner’s activity, workouts and health summaries. Readings can enter chat
+history and go to the bot’s model provider. OAuth credentials stay on
+the server.
+
 `/deepresearch <question>` reads pages, keeps notes and writes a
 report. `/deepresearch --depth N <question>` asks for N pages; without
 `--depth` the run still asks for three. N is held to half the source

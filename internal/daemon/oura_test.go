@@ -42,6 +42,10 @@ func TestOuraTool(t *testing.T) {
 	writeProfile(`{"model":"openrouter/model","skills":["oura"]}`)
 	day := time.Now().UTC().Format(time.DateOnly)
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/sleep" {
+			_, _ = fmt.Fprintf(w, `{"data":[{"day":%q,"average_hrv":55,"id":"private"}]}`, day)
+			return
+		}
 		if r.URL.Path == "/workout" {
 			http.Error(w, "private", http.StatusForbidden)
 			return
@@ -67,6 +71,9 @@ func TestOuraTool(t *testing.T) {
 		if tc.status == 200 && (!strings.Contains(body, "2000") || !strings.Contains(body, "403")) {
 			t.Fatal(body)
 		}
+	}
+	if rec := read(`{"health":true}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), "average_hrv") || strings.Contains(rec.Body.String(), "private") {
+		t.Fatalf("health summary: %d %s", rec.Code, rec.Body)
 	}
 	writeProfile(`{"model":"openrouter/model","skills":[]}`)
 	if rec := read(`{}`); rec.Code != http.StatusForbidden {

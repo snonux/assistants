@@ -30,6 +30,9 @@ assistants schedules edit Ada "Morning news" --deepresearch=false   # keep the q
 assistants schedules edit Ada "Morning news" --model ""   # back to the bot's model; also --title, --rule, --keep, --prompt, --thinking
 assistants schedules runs Ada "Morning news"   # its past runs: when, result, model, duration, chat (--json)
 assistants schedules run Ada "Morning news"   # run it now and wait; also on, off, rm (by id or title)
+assistants oura connect               # one-time browser consent
+assistants oura status                # check stored authorization
+assistants oura enable Ada            # disable Ada to remove access
 assistants skills list                # and prompts: list, show, edit, rm
 assistants files bots                 # what the bots wrote; -o saves a file
 assistants chats Ada                  # • marks a chat with an answer you have not seen
