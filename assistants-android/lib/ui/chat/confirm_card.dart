@@ -173,7 +173,7 @@ class _ConfirmCardState extends State<ConfirmCard> {
           ),
       ]),
       const SizedBox(height: 4),
-      Text(c.isLogin ? 'On this site:' : 'To this site:', style: theme.textTheme.bodySmall),
+      Text(c.isMail ? 'To:' : c.isLogin ? 'On this site:' : 'To this site:', style: theme.textTheme.bodySmall),
       // Plain text, whole: the origin is what the answer is about, so
       // it is never cut short and never a link.
       Text(c.origin.isEmpty ? '(the server named no site)' : c.origin,

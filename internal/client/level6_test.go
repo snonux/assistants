@@ -171,3 +171,10 @@ func TestBrowserAndVaultAvailability(t *testing.T) {
 		t.Error("policy labels")
 	}
 }
+
+func TestEmailConfirmation(t *testing.T) {
+	c := Confirmation{Kind: "mail", Recipient: "a@example.org", Text: "Subject: Hello\n\nBody"}.Clean()
+	if c.Title() != "Send this email?" || c.Origin() != "a@example.org" || len(c.Body()) != 3 || c.Body()[2] != "Body" {
+		t.Fatal(c)
+	}
+}

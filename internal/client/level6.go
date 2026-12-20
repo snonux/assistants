@@ -105,7 +105,8 @@ type ConfirmLogin struct {
 // route. Every string in it may come from a web page.
 type Confirmation struct {
 	ID        string           `json:"id"`
-	Kind      string           `json:"kind"` // submit or login
+	Kind      string           `json:"kind"` // submit, login or mail
+	Recipient string           `json:"recipient,omitempty"`
 	Text      string           `json:"text"`
 	Requests  []ConfirmRequest `json:"requests"`
 	Login     *ConfirmLogin    `json:"login"`
@@ -147,6 +148,9 @@ func (c Confirmation) Title() string {
 	if c.IsLogin() {
 		return "Sign in with a saved login?"
 	}
+	if c.Kind == "mail" {
+		return "Send this email?"
+	}
 	return "Send this form?"
 }
 
@@ -169,6 +173,9 @@ func (c Confirmation) NoLabel() string {
 // Origin is where the data goes: the saved login's site, or the held
 // requests' origins (one, usually). It is shown first and whole.
 func (c Confirmation) Origin() string {
+	if c.Kind == "mail" {
+		return c.Recipient
+	}
 	if c.Login != nil && c.Login.Origin != "" {
 		return c.Login.Origin
 	}
@@ -265,6 +272,7 @@ func (c Confirmation) Body() []string {
 // reading direction around (an origin must read as it is), and one
 // line for everything but the text. A page wrote these strings.
 func (c Confirmation) Clean() Confirmation {
+	c.Recipient = line(c.Recipient)
 	c.ID, c.Kind, c.Text = line(c.ID), line(c.Kind), plain(c.Text)
 	if c.Login != nil {
 		l := ConfirmLogin{line(c.Login.Label), line(c.Login.Origin), line(c.Login.Username)}

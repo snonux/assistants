@@ -69,6 +69,10 @@ func (r *askRun) showQuestion() {
 		fmt.Fprintln(r.stderr, "  "+row)
 	}
 	if r.confirmIn == nil {
+		if q.Kind == "mail" {
+			fmt.Fprintf(r.stderr, "Approve only this email with assistants confirm %s %s yes --id %s (or: no). Without approval it will not be sent.\n", r.botID, r.res.ChatID, q.ID)
+			return
+		}
 		fmt.Fprintf(r.stderr, "A confirmation is waiting, and there is no terminal to ask on. Answer it from another one:\n  assistants confirm %s %s yes    (or: no)\nWithout an answer it counts as no when its time is up.\n", r.botID, r.res.ChatID)
 		return
 	}

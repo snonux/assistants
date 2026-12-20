@@ -62,6 +62,7 @@ class Confirmation {
     required this.id,
     required this.kind,
     this.text = '',
+    this.recipient = '',
     this.requests = const [],
     this.loginLabel = '',
     this.loginOrigin = '',
@@ -79,18 +80,20 @@ class Confirmation {
 
   /// The whole question in the server's words; enough by itself.
   final String text;
+  final String recipient;
   final List<ConfirmRequest> requests;
   final String loginLabel;
   final String loginOrigin;
   final String loginUsername;
   final DateTime? expiresAt;
 
+  bool get isMail => kind == 'mail';
   bool get isLogin => kind == 'login';
 
   /// Where the data goes: shown above everything else.
-  String get origin => isLogin ? loginOrigin : (requests.isEmpty ? '' : requests.first.origin);
+  String get origin => isMail ? recipient : isLogin ? loginOrigin : (requests.isEmpty ? '' : requests.first.origin);
 
-  String get title => isLogin ? 'Sign in with a saved login?' : 'Send this form?';
+  String get title => isMail ? 'Send this email?' : isLogin ? 'Sign in with a saved login?' : 'Send this form?';
   String get yesLabel => isLogin ? 'Sign in' : 'Send';
   String get noLabel => isLogin ? 'Don\'t sign in' : 'Don\'t send';
 
@@ -108,6 +111,7 @@ class Confirmation {
       id: id,
       kind: str(j, 'kind', 'submit'),
       text: plain(str(j, 'text'), lines: true),
+      recipient: plain(str(j, 'recipient')),
       requests: objects(j, 'requests').map(ConfirmRequest.fromJson).toList(),
       loginLabel: plain(str(login, 'label')),
       loginOrigin: plain(str(login, 'origin')),

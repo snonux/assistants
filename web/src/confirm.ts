@@ -24,7 +24,8 @@ export interface ConfirmRequest {
 
 export interface Confirmation {
 	id: string;
-	kind: "submit" | "login";
+	kind: "submit" | "login" | "mail";
+	recipient?: string;
 	text: string; // the server's own summary, enough on its own
 	requests: ConfirmRequest[]; // submit
 	login: { label: string; origin: string; username: string } | null; // login
@@ -77,12 +78,15 @@ export function parseConfirmation(raw: unknown, now: number): Confirmation | nul
 	if (typeof raw !== "object" || raw === null) return null;
 	const r = raw as Record<string, unknown>;
 	const id = typeof r.id === "string" ? r.id : "";
-	if (!id || (r.kind !== "submit" && r.kind !== "login")) return null;
+	if (!id || (r.kind !== "submit" && r.kind !== "login" && r.kind !== "mail")) return null;
 	const l = (typeof r.login === "object" && r.login !== null ? r.login : null) as Record<string, unknown> | null;
 	const at = typeof r.expires_at === "string" ? Date.parse(r.expires_at) : NaN;
 	const left = typeof r.expires_in_seconds === "number" ? now + r.expires_in_seconds * 1000 : 0;
 	return {
-		id, kind: r.kind, text: block(r.text),
+		id, kind: r.kind,
+		// Mail is bounded by the server. Show the complete draft, including long lines.
+		text: r.kind === "mail" && typeof r.text === "string" ? r.text : block(r.text),
+		...(r.kind === "mail" ? { recipient: plain(r.recipient, 254) } : {}),
 		requests: (Array.isArray(r.requests) ? r.requests : []).slice(0, 8).map(requestOf).filter((x): x is ConfirmRequest => x !== null),
 		login: r.kind === "login" && l ? { label: plain(l.label, 80), origin: plain(l.origin), username: plain(l.username, 120) } : null,
 		expiresAt: Number.isNaN(at) ? left : at,
@@ -92,11 +96,13 @@ export function parseConfirmation(raw: unknown, now: number): Confirmation | nul
 // originsOf are the places the data would go, each once: the line the
 // card shows largest.
 export function originsOf(c: Confirmation): string[] {
+	if (c.kind === "mail") return [c.recipient ?? ""];
 	const all = c.kind === "login" ? [c.login?.origin ?? ""] : c.requests.map((r) => r.origin);
 	return [...new Set(all.filter(Boolean))];
 }
 
 export function titleOf(c: Confirmation): string {
+	if (c.kind === "mail") return "Send this email?";
 	return c.kind === "login" ? "Sign in with a saved login?" : "Send this form?";
 }
 

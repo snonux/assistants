@@ -376,6 +376,9 @@ func answerConfirmation(c *client.Client, botID, chatID string, list []client.Co
 	if q == nil {
 		return errors.New(client.ConfirmGone)
 	}
+	if yes && q.Kind == "mail" && id == "" {
+		return errors.New("review the email and pass --id with its confirmation ID")
+	}
 	err := c.AnswerConfirmation(botID, chatID, q.ID, yes)
 	if client.IsConfirmationGone(err) {
 		return errors.New(client.ConfirmGone)

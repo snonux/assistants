@@ -986,8 +986,14 @@ have `"files":["report.pdf"]`, the names of the files a file field
 sends, and `"other_fields":["csrf","newsletter"]`, the names (never the
 values) of what the request carries that the browser did not type:
 show them as "Also in the request, not typed by the browser: …". All
-of these strings are the page's: show them as plain text. `kind` is `submit`
-or `login`. A `login` question asks whether a saved login may be typed
+of these strings are the page's: show them as plain text. `kind` is `submit`,
+`mail` or `login`. A `mail` question has a single `recipient` and
+the complete email in `text`, including To, Subject and the plain-text body.
+Display it in full without truncation. Each email needs a new explicit yes
+for its own question ID, including retries. No response, a stopped run,
+revoked permission or a scheduled run cannot authorize sending.
+Approval permits one submission. Only the tool result reports acceptance
+by the mail server. A `login` question asks whether a saved login may be typed
 into the page that is open; it has no `requests` but
 `"login":{"label","origin","username"}`. Show `origin` prominently in
 both kinds: it is where the data goes.

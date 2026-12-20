@@ -24,8 +24,9 @@ const (
 	AnswerAborted = "aborted" // the run was stopped, or the chat ended: counts as no
 )
 
-// The two things a user is asked.
+// The things a user is asked.
 const (
+	KindMail   = "mail"   // the owner approves a single email
 	KindSubmit = "submit" // a page wants to send what the browser typed
 	KindLogin  = "login"  // the bot wants a saved login typed into a page
 )
@@ -55,7 +56,8 @@ type Pending struct {
 	// Text is the question in sentences. For a submit it is the
 	// daemon's summary of the held request, built from the request
 	// itself and not from anything the model said.
-	Text string `json:"text"`
+	Text      string `json:"text"`
+	Recipient string `json:"recipient,omitempty"`
 	// Requests are the held requests in structured form (submit only).
 	Requests json.RawMessage `json:"requests,omitempty"`
 	Login    *LoginAsk       `json:"login,omitempty"`
@@ -134,6 +136,9 @@ func (c *Confirms) Ask(ctx context.Context, caller *Caller, p *Pending, wait tim
 	defer c.remove(p.ID)
 	event := map[string]any{"id": p.ID, "kind": p.Kind, "text": p.Text, "expires_at": p.Expires,
 		"expires_in_seconds": int(wait.Seconds())}
+	if p.Recipient != "" {
+		event["recipient"] = p.Recipient
+	}
 	if p.Requests != nil {
 		event["requests"] = p.Requests
 	}
@@ -183,7 +188,7 @@ func (c *Confirms) Answer(botID, chatID, id string, yes bool) error {
 	if yes {
 		answer = AnswerYes
 	}
-	if p.answered {
+	if p.answered || !p.Expires.After(c.now()) {
 		return ErrNoConfirmation
 	}
 	p.answered = true

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -333,5 +334,13 @@ func TestBotsListShowsBrowserAndVault(t *testing.T) {
 		if !strings.HasSuffix(lines[n], want) {
 			t.Errorf("bot %d: %q, want it to end with %q", n+1, lines[n], want)
 		}
+	}
+}
+
+func TestMailApprovalNeedsSpecificID(t *testing.T) {
+	list := []client.Confirmation{{ID: "first", Kind: "mail"}}
+	err := answerConfirmation(nil, "bot", "chat", list, "", true, io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "--id") {
+		t.Fatal(err)
 	}
 }

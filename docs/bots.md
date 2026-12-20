@@ -70,3 +70,17 @@ STARTTLS, read-only mailbox selection and BODY.PEEK. Search returns up to
 20 headers. Reading fetches at most the first 128 KiB and returns up to
 12,000 characters of plain text or text extracted from HTML. Large or
 attachment-heavy messages can have incomplete or missing text.
+
+## Sending Proton Mail
+
+Sending requires a separate `mail-send` skill and server opt-in with
+`ASSISTANTS_MAIL_SEND=1`. The server uses the same pinned certificate and
+account as above. Configure `smtp_port` in the same JSON object if the
+Bridge STARTTLS port differs from 1025. Allow access to that port and
+enable the browser service for its approval registry.
+
+Each plain-text message has one recipient. Review the full email and
+choose Send within two minutes. No browser allowlist, prior approval or
+scheduled job can authorize submission. Cancelling or ignoring the prompt
+leaves the message unsent. If submission is uncertain, check Sent before
+requesting a new attempt.

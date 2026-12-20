@@ -39,7 +39,7 @@ func (t *tools) mail(w http.ResponseWriter, r *http.Request, ticket string) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	text, err := readMail(ctx, cfg, req)
+	text, err := mailCommand(ctx, mailReader, cfg, req)
 	if err != nil {
 		toolError(w, 502, "mail unavailable")
 		return
@@ -51,12 +51,12 @@ func (t *tools) mail(w http.ResponseWriter, r *http.Request, ticket string) {
 
 // Python's standard IMAP and MIME parsers run in the server container.
 // Only stdin carries the configuration. Never relay stderr to the bot.
-func readMail(ctx context.Context, cfg string, req map[string]any) (string, error) {
+func mailCommand(ctx context.Context, script, cfg string, req any) (string, error) {
 	input, err := json.Marshal([]any{cfg, req})
 	if err != nil {
 		return "", err
 	}
-	cmd := exec.CommandContext(ctx, "python3", "-I", "-c", mailReader)
+	cmd := exec.CommandContext(ctx, "python3", "-I", "-c", script)
 	cmd.Env = []string{"LANG=C.UTF-8"}
 	cmd.Stdin = bytes.NewReader(input)
 	out, err := cmd.Output()

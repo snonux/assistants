@@ -147,6 +147,14 @@ void main() {
   });
 
   group('a question, read', () {
+    test('email approval identifies the recipient and shows the full draft', () {
+      final draft = 'Subject: Hello\n\n${'x' * 7900}';
+      final c = Confirmation.fromJson({'id': 'q', 'kind': 'mail', 'recipient': 'a@example.org', 'text': draft})!;
+      expect(c.title, 'Send this email?');
+      expect(c.origin, 'a@example.org');
+      expect(c.text, draft);
+    });
+
     test('a submit has where it goes, the typed fields, files and what was not typed', () {
       final c = Confirmation.fromJson(submit('q1'))!;
       expect((c.title, c.yesLabel, c.noLabel), ('Send this form?', 'Send', 'Don\'t send'));

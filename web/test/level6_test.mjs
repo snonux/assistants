@@ -333,3 +333,12 @@ test("the web UI's commands of level 6 are the shared list's", () => {
 		assert.deepEqual([got.aliases, got.args, got.group, got.does, got.level, got.feature], [want.aliases, want.args, want.group, want.does, want.level, want.feature]);
 	}
 });
+
+test("mail approval displays the entire email and recipient", () => {
+	const text = "To: a@example.org\nSubject: Hello\n\n" + "x".repeat(7900);
+	const q = parseConfirmation({ id: "email", kind: "mail", recipient: "a@example.org", text });
+	assert.equal(titleOf(q), "Send this email?");
+	assert.deepEqual(originsOf(q), ["a@example.org"]);
+	assert.equal(q.text, text);
+	assert.equal(noLabel(q), "Don't send");
+});

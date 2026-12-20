@@ -185,8 +185,8 @@ func first(t *testing.T, c *Client, sp *Spawn) string {
 func TestSpawnBrowserEnvAndMissingSkill(t *testing.T) {
 	s := newServer(t, false)
 	ticket := "0123456789abcdef0123456789abcdef"
-	env := strings.Join(s.env(&Spawn{Skills: []string{"oura", "mail"}, Browser: true, Vault: true, Ticket: ticket}, "/s"), "\n")
-	for _, want := range []string{"ASSISTANTS_MAIL=1", "ASSISTANTS_OURA=1", "ASSISTANTS_BROWSER=1", "ASSISTANTS_VAULT=1", "ASSISTANTS_TICKET=" + ticket} {
+	env := strings.Join(s.env(&Spawn{Skills: []string{"oura", "mail", "mail-send"}, Browser: true, Vault: true, Ticket: ticket}, "/s"), "\n")
+	for _, want := range []string{"ASSISTANTS_MAIL_SEND=1", "ASSISTANTS_MAIL=1", "ASSISTANTS_OURA=1", "ASSISTANTS_BROWSER=1", "ASSISTANTS_VAULT=1", "ASSISTANTS_TICKET=" + ticket} {
 		if !strings.Contains(env, want) {
 			t.Errorf("want %s in the environment:\n%s", want, env)
 		}

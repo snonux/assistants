@@ -401,6 +401,7 @@ interface ToolReply {
 }
 
 function toolFailed(route: string, status: number): string {
+	if (route === "mail_send") return status === 400 ? "Invalid email. Use one bare address, subject and plain text." : "Email submission unconfirmed. Do not retry automatically. Check Sent.";
 	if (route === "mail") return "Mail unavailable. Check access, folder, filters or message ID. Never ask for credentials.";
 	if (route !== "oura") return browserFailed(status);
 	if (status === 503) return "Ask the owner to connect Oura through the server. Never request credentials in chat.";
@@ -521,6 +522,23 @@ function today(): string {
 	return new Date().toLocaleDateString("en-GB", { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 }
 
+function registerMailSend(pi: ExtensionAPI): void {
+	pi.registerTool({
+		name: "mail_send",
+		label: "Send email",
+		description: "Only when the owner asks to send email. Submit one plain-text email for explicit owner approval. Never retry automatically.",
+		parameters: Type.Object({
+			to: Type.String({ description: "One bare email address" }),
+			subject: Type.String({ maxLength: 200 }),
+			body: Type.String({ description: "Plain text, up to 8000 UTF-8 bytes" }),
+		}),
+		async execute(_id, params, signal) {
+			const reply = await toolCall("mail_send", params, signal);
+			return { content: [{ type: "text", text: reply.text ?? toolFailed("mail_send", 0) }], details: {} };
+		},
+	});
+}
+
 function registerMail(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "mail",
@@ -565,6 +583,7 @@ export default function (pi: ExtensionAPI) {
 		registerDeepResearch(pi);
 	}
 	if (IMAGES) registerImageTool(pi);
+	if (TICKET && process.env.ASSISTANTS_MAIL_SEND === "1") registerMailSend(pi);
 	if (TICKET && process.env.ASSISTANTS_MAIL === "1") registerMail(pi);
 	if (TICKET && process.env.ASSISTANTS_OURA === "1") registerOura(pi);
 	if (BROWSER && TICKET) {
