@@ -3,8 +3,11 @@ package cli
 import (
 	"context"
 	"errors"
+	"io"
 	"io/fs"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -67,6 +70,38 @@ func TestConfigHonoursXDGAndLegacyJSON(t *testing.T) {
 	cfg, err := readConfigFile()
 	if err != nil || cfg.URL != "http://old" || cfg.Token != "oldtok" || cfg.BasicPass != "p" {
 		t.Errorf("legacy: %+v, %v", cfg, err)
+	}
+}
+
+func TestBotsListUsesPasswordFromConfigFile(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("ASSISTANTS_URL", "")
+	t.Setenv("ASSISTANTS_TOKEN", "")
+	t.Setenv("ASSISTANTS_PASSWORD", "")
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Assistants-Token") != "file-password" {
+			http.Error(w, "wrong password", http.StatusUnauthorized)
+			return
+		}
+		io.WriteString(w, `{"bots":[{"id":"b1","name":"Ada"}]}`)
+	}))
+	defer srv.Close()
+
+	// A stored password authenticates even if a command is still configured.
+	cfg := Config{URL: srv.URL, Token: "file-password", TokenCmd: "exit 99"}
+	if err := writeConfigFile(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if out, errOut, code := cli(t, "", "bots", "list"); code != exitOK || !strings.Contains(out, "Ada") {
+		t.Fatalf("exit %d, stdout %q, stderr %q", code, out, errOut)
+	}
+
+	cfg.Token = "wrong-password"
+	if err := writeConfigFile(cfg); err != nil {
+		t.Fatal(err)
+	}
+	if _, errOut, code := cli(t, "", "bots", "list"); code != exitAuth {
+		t.Fatalf("wrong stored password: exit %d, stderr %q", code, errOut)
 	}
 }
 

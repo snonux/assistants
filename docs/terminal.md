@@ -41,6 +41,21 @@ assistants ask --temp "a question that should leave nothing behind"   # a tempor
 assistants logout                     # forget the stored password
 ```
 
+To configure the terminal client directly, add these settings to
+`~/.config/assistants/config.toml` (or
+`$XDG_CONFIG_HOME/assistants/config.toml`).
+
+```toml
+url = "https://assistants.example.org"
+password = "your-server-password"
+```
+
+Keep the file readable only by your user (`chmod 600`). Running
+`assistants login` writes the same settings with that permission.
+For a password-manager lookup, use `password_cmd`. The client runs it
+only when neither the environment nor the `password` field supplies a
+password.
+
 The chat does what the web UI does, with keys and commands (`?` lists
 them, `/help` lists every command): `/settings` (or `/bot edit`) edits
 the open bot field by field, `/bot [name]` switches to another bot by
