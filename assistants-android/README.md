@@ -210,9 +210,8 @@ Settings → "Check for new answers in the background": Off, every 15 min,
 hourly, every 6 hours. The job asks the server `GET /api/unread` at about
 that interval, while the app is not on screen. Android may delay
 background work to save battery, so a notification can come later than
-chosen. For browser approvals, enable **Browser approval alerts** and select
-a UnifiedPush distributor configured for your server’s relay. The alert
-opens the current approval list.
+chosen. [Browser approval alerts](#browser-approval-alerts) use a separate
+push connection to reach the phone while Assistants is closed.
 
 - One notification per bot with unread chats: "Coach: 2 new answers".
   The text of the newest answer is added only with "Show message text
@@ -229,6 +228,34 @@ opens the current approval list.
   On Android 12 and earlier, where no permission is needed, the check
   is hourly until changed.
 - "Sign out" clears the notifications and what was remembered.
+
+### Browser approval alerts
+
+1. Install [ntfy from F-Droid](https://f-droid.org/packages/io.heckel.ntfy/)
+   in the same Android profile as Assistants. On GrapheneOS, allow
+   Network access for both apps.
+2. Open ntfy and set **Settings → General → Default server** to the
+   HTTPS ntfy relay URL configured by your Assistants server operator.
+   Enable **UnifiedPush** in ntfy if it is off. Allow ntfy to run with
+   unrestricted battery usage if prompted so it can keep its connection
+   open in the background. [ntfy distributor setup](https://unifiedpush.org/users/distributors/ntfy/)
+3. In Assistants, open **Settings → Notifications**, turn on
+   **Browser approval alerts**, allow notifications, and select ntfy.
+   **Push is registered on this device** confirms the subscription was
+   saved. Assistants and ntfy create the topic automatically.
+4. To check delivery, put Assistants in the background and trigger a
+   browser action that asks for approval from another client. Tap
+   **Browser approval needed** to open the approvals still waiting. The
+   alert contains no bot, site, or chat details.
+
+Android's **Force stop** can prevent delivery until you reopen the app.
+
+If ntfy is down, open the bot marked **waiting for you** in Assistants
+or open its chat in the web client. You can answer there while the
+request is still pending. The approval window is normally two minutes.
+If it expires, the browser action that needed approval is blocked.
+Assistants drops push alerts missed during the outage. New approvals
+can send alerts again once ntfy reconnects.
 
 ## Offline
 
@@ -414,15 +441,14 @@ retry of the offline queue and the check for new answers;
 `local_auth` (BSD-3) is the optional fingerprint/screen-lock gate over
 the cached chats (AndroidX Biometric, no Play services). Sharing and
 the network listener need no plugin: they are a few lines in
-`MainActivity.kt`. Notifications need none from outside either:
-`packages/answer_notify` is part of this repository (under its
-licence) and uses only `android.app.NotificationManager`; no Play
-services, no Firebase messaging.
+`MainActivity.kt`. Answer notifications use `packages/answer_notify`
+and Android's notification manager. Browser approval push uses the
+open-source UnifiedPush connector and a distributor such as ntfy.
 
 Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `RECORD_AUDIO`
 (dictation, asked when used), `POST_NOTIFICATIONS` (asked when the
-check for new answers is switched on) and `USE_BIOMETRIC` (only used
-when the fingerprint lock is switched on).
+check for new answers or browser approval alerts is switched on) and
+`USE_BIOMETRIC` (only used when the fingerprint lock is switched on).
 
 ## Release
 

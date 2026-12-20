@@ -28,17 +28,15 @@ front of it is possible and works with all clients, but not needed.
 
 ## Android browser approval alerts
 
-With the browser enabled, add `ASSISTANTS_CONFIRM_PUSH_ORIGIN` to the
-chart's server `env` and set it to the HTTPS origin of your ntfy relay.
-The Assistants server needs network access to that origin. Set the same default server in the ntfy Android app and enable its
-UnifiedPush distributor. If ntfy denies anonymous requests by default,
-allow publishing to its UnifiedPush topics as described in the
-[ntfy distributor setup](https://unifiedpush.org/users/distributors/).
-Select **Browser approval alerts** in Assistants settings and pick ntfy.
-The app asks for Android notification permission at that point.
+Enable the browser and set `ASSISTANTS_CONFIRM_PUSH_ORIGIN` in the
+chart's server `env` to your ntfy relay's HTTPS origin, for example
+`https://ntfy.example.org`. The Assistants server needs network access
+to that origin. If your relay denies anonymous requests by default,
+allow Assistants to publish to the UnifiedPush topics and give the
+Android distributor permission to subscribe. [ntfy relay setup](https://unifiedpush.org/users/distributors/ntfy/#restricting-access-with-access-control-lists-acl)
 
-A notification contains no bot, site, or chat details. Tap it to load the
-approvals that are still waiting. The server bounds an alert's lifetime
-to the approval window, and the phone drops it if it arrives after
-expiry. Android's system **Force stop** can prevent delivery until the
-app is opened again.
+Use the same relay URL in ntfy on the phone and follow the
+[Android setup steps](../assistants-android/README.md#browser-approval-alerts).
+Push is optional. If the relay is down, pending approvals still appear
+in the chat while Assistants is reachable. The server skips failed
+push deliveries and sends new alerts when the relay is reachable again.
