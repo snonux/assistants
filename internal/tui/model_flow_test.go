@@ -436,19 +436,51 @@ func TestSearchOpensTheHitsChat(t *testing.T) {
 }
 
 func TestExtensionDialogSelect(t *testing.T) {
-	d := newDriver(t, 80)
-	d.open()
-	d.event(6, `{"type":"extension_ui_request","id":"d1","method":"select","title":"Pick a colour","options":["red","green","blue"]}`)
-	d.wantView("Pick a colour", "red", "green", "blue")
-	d.key("down")
-	d.key("enter")
-	if len(d.be.conn.answers) != 1 || d.be.conn.answers[0]["id"] != "d1" {
-		t.Fatalf("answers = %+v", d.be.conn.answers)
+	for _, tt := range []struct {
+		name    string
+		options string
+		initial int
+		keys    []string
+		value   string
+	}{
+		{"next option", `["red","green","blue"]`, 0, []string{"down", "enter"}, "green"},
+		{"first option", `["red","green","blue"]`, 0, []string{"up", "k", "enter"}, "red"},
+		{"last option", `["red","green","blue"]`, 0, []string{"down", "j", "down", "enter"}, "blue"},
+		{"empty enter", `[]`, 0, []string{"down", "enter"}, ""},
+		{"empty escape", `[]`, 0, []string{"up", "j", "k", "esc"}, ""},
+		{"stale negative enter", `["red","green","blue"]`, -1, []string{"enter"}, ""},
+		{"stale positive enter", `["red","green","blue"]`, 3, []string{"enter"}, ""},
+		{"stale negative moves", `["red","green","blue"]`, -3, []string{"j", "enter"}, "red"},
+		{"stale positive moves", `["red","green","blue"]`, 5, []string{"k", "enter"}, "blue"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			d := newDriver(t, 80)
+			d.open()
+			d.event(6, `{"type":"extension_ui_request","id":"d1","method":"select","title":"Pick a colour","options":`+tt.options+`}`)
+			d.wantView("Pick a colour")
+			if tt.options == `[]` {
+				d.wantView("No choices available")
+			} else {
+				d.wantView("red", "green", "blue")
+			}
+			d.m.dlg.sel = tt.initial
+			for _, key := range tt.keys {
+				d.key(key)
+			}
+			if len(d.be.conn.answers) != 1 || d.be.conn.answers[0]["id"] != "d1" {
+				t.Fatalf("answers = %+v", d.be.conn.answers)
+			}
+			a := d.be.conn.answers[0]["answer"].(map[string]any)
+			if tt.value == "" {
+				if len(a) != 1 || a["cancelled"] != true {
+					t.Errorf("answer = %v, want cancellation", a)
+				}
+			} else if len(a) != 1 || a["value"] != tt.value {
+				t.Errorf("answer = %v, want %q", a, tt.value)
+			}
+			d.wantNotView("Pick a colour")
+		})
 	}
-	if a := d.be.conn.answers[0]["answer"].(map[string]any); a["value"] != "green" {
-		t.Errorf("answer = %v", a)
-	}
-	d.wantNotView("Pick a colour")
 }
 
 func TestExtensionDialogConfirmCancelAndClosedByAnotherClient(t *testing.T) {

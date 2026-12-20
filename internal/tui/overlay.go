@@ -363,16 +363,7 @@ func (m *Model) dialogKey(msg tea.KeyMsg) tea.Cmd {
 	}
 	switch d.method {
 	case "select":
-		switch key {
-		case "up", "k":
-			d.sel = max(0, d.sel-1)
-		case "down", "j":
-			d.sel = min(len(d.options)-1, d.sel+1)
-		case "enter":
-			if d.sel < len(d.options) {
-				return m.answerDialog(d.id, nil, map[string]any{"value": d.options[d.sel]})
-			}
-		}
+		return m.dialogSelectKey(d, key)
 	case "confirm":
 		switch strings.ToLower(key) {
 		case "y", "enter":
@@ -395,6 +386,22 @@ func (m *Model) dialogKey(msg tea.KeyMsg) tea.Cmd {
 	return nil
 }
 
+func (m *Model) dialogSelectKey(d *dialogState, key string) tea.Cmd {
+	last := len(d.options) - 1
+	switch key {
+	case "up", "k":
+		d.sel = max(0, min(last, d.sel-1))
+	case "down", "j":
+		d.sel = max(0, min(last, d.sel+1))
+	case "enter":
+		if d.sel < 0 || d.sel > last {
+			return m.answerDialog(d.id, nil, map[string]any{"cancelled": true})
+		}
+		return m.answerDialog(d.id, nil, map[string]any{"value": d.options[d.sel]})
+	}
+	return nil
+}
+
 // editorDialog hands an extension's editor request to $EDITOR.
 func (m *Model) editorDialog(d *dialogState) tea.Cmd {
 	f, err := tempFile(d.prefill)
@@ -409,6 +416,9 @@ func (m *Model) dialogLines() []string {
 	lines := []string{m.st.accent.Render(d.title)}
 	switch d.method {
 	case "select":
+		if len(d.options) == 0 {
+			return append(lines, m.st.dim.Render("No choices available · Enter or Esc closes"))
+		}
 		for i, o := range d.options {
 			if i == d.sel {
 				lines = append(lines, m.st.sel.Render(" "+o+" "))
