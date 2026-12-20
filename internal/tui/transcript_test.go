@@ -162,6 +162,48 @@ func TestReducerAssistantError(t *testing.T) {
 	}
 }
 
+// Two settled provider failures with the same sentence are two history
+// entries: each keeps its id, text, tools and model.
+func TestHistoryKeepsRepeatedOrdinaryAssistantErrors(t *testing.T) {
+	tr := NewTranscript()
+	tr.LoadEntries([]sessions.Entry{
+		entry("u1", `{"role":"user","content":[{"type":"text","text":"try again"}]}`),
+		entry("a1", `{"role":"assistant","provider":"ollama","model":"qwen","content":[{"type":"text","text":"Looking."},{"type":"toolCall","id":"c1","name":"web_search","arguments":{"query":"go"}}],"stopReason":"error","errorMessage":"The provider returned an error."}`),
+		entry("t1", `{"role":"toolResult","toolCallId":"c1","toolName":"web_search","content":[{"type":"text","text":"3 results"}]}`),
+		entry("a2", `{"role":"assistant","provider":"openrouter","model":"other","content":[{"type":"text","text":"Still looking."}],"stopReason":"error","errorMessage":"The provider returned an error."}`),
+	})
+	if kinds(tr) != "U:try again | A:Looking. | T:Searched the web: go | A:Still looking." {
+		t.Fatalf("history = %s", kinds(tr))
+	}
+	if len(tr.Items) != 4 {
+		t.Fatalf("items = %d", len(tr.Items))
+	}
+	first, second := tr.Items[1], tr.Items[3]
+	if first.Key != "a1" || first.Err != "The provider returned an error." || first.Provider != "ollama" || first.Model != "qwen" || first.Text != "Looking." {
+		t.Errorf("first = %+v", first)
+	}
+	if second.Key != "a2" || second.Err != "The provider returned an error." || second.Provider != "openrouter" || second.Model != "other" || second.Text != "Still looking." {
+		t.Errorf("second = %+v", second)
+	}
+	if tr.Items[2].Key != "c1" || tr.Items[2].Output != "3 results" {
+		t.Errorf("tool = %+v", tr.Items[2])
+	}
+}
+
+func TestHistoryKeepsRepeatedOrdinaryErrorsWithoutTools(t *testing.T) {
+	tr := NewTranscript()
+	tr.LoadEntries([]sessions.Entry{
+		entry("e1", `{"role":"assistant","provider":"ollama","model":"a","content":[],"stopReason":"error","errorMessage":"overloaded"}`),
+		entry("e2", `{"role":"assistant","provider":"ollama","model":"b","content":[],"stopReason":"error","errorMessage":"overloaded"}`),
+	})
+	if len(tr.Items) != 2 || tr.Items[0].Key != "e1" || tr.Items[1].Key != "e2" {
+		t.Fatalf("repeated ordinary errors: %s", kinds(tr))
+	}
+	if tr.Items[0].Model != "a" || tr.Items[1].Model != "b" || tr.Items[0].Err != "overloaded" || tr.Items[1].Err != "overloaded" {
+		t.Errorf("entries = %+v %+v", tr.Items[0], tr.Items[1])
+	}
+}
+
 func TestReducerLocalMessageLifecycle(t *testing.T) {
 	tr := NewTranscript()
 	tr.AddLocalUser("c1", "hello", []Attachment{{Name: "a.txt", Kind: "file"}})
@@ -354,6 +396,24 @@ func TestBudgetErrorIsPlainAndNotRetried(t *testing.T) {
 	}
 	if got := budgetErrorText("the daily spending limit of this server is reached: models that are billed per request answer again tomorrow"); got != textSpendingLimit {
 		t.Errorf("spending limit = %q", got)
+	}
+}
+
+func TestHistoryBudgetErrorsStayDeduplicated(t *testing.T) {
+	raw := `{"role":"assistant","provider":"ollama","model":"qwen","content":[],"stopReason":"error","errorMessage":"429: {\"message\":\"the daily LLM budget of this server is used up\"}"}`
+	tr := NewTranscript()
+	tr.LoadEntries([]sessions.Entry{entry("b1", raw), entry("b2", raw)})
+	if len(tr.Items) != 1 {
+		t.Fatalf("the same budget error is shown %d times", len(tr.Items))
+	}
+	if tr.Items[0].Key != "b1" || tr.Items[0].Err != textBudgetUsed || tr.Items[0].Model != "qwen" {
+		t.Errorf("kept = %+v", tr.Items[0])
+	}
+	spend := `{"role":"assistant","content":[],"stopReason":"error","errorMessage":"429: {\"message\":\"the daily spending limit of this server is reached: models that are billed per request answer again tomorrow\"}"}`
+	tr = NewTranscript()
+	tr.LoadEntries([]sessions.Entry{entry("s1", spend), entry("s2", spend)})
+	if len(tr.Items) != 1 || tr.Items[0].Err != textSpendingLimit {
+		t.Errorf("spending-limit history = %+v", tr.Items)
 	}
 }
 

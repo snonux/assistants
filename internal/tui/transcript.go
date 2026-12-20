@@ -142,6 +142,12 @@ func (t *Transcript) lastIsBudgetError() bool {
 	return it.Kind == KindAssistant && (it.Err == textBudgetUsed || it.Err == textSpendingLimit)
 }
 
+// isBudgetError is a settled assistant refusal after parseMessage has
+// turned the proxy's 429 into the one sentence the clients show.
+func isBudgetError(m message) bool {
+	return m.StopReason == "error" && (m.ErrorMessage == textBudgetUsed || m.ErrorMessage == textSpendingLimit)
+}
+
 // message is the part of a pi message the reducer reads.
 type message struct {
 	Role         string          `json:"role"`
@@ -298,9 +304,9 @@ func mustJSON(v any) json.RawMessage {
 // tool items right after it.
 func (t *Transcript) finishAssistant(idx int, id string, m message) {
 	text, thinking := m.text()
-	if m.StopReason == "error" && m.ErrorMessage != "" && t.lastAssistantError() == m.ErrorMessage && (idx < 0 || idx == len(t.Items)-1) {
-		// pi retries a refused request; the same sentence is not a new
-		// answer.
+	if isBudgetError(m) && t.lastAssistantError() == m.ErrorMessage && (idx < 0 || idx == len(t.Items)-1) {
+		// pi retries a refused budget request; the same sentence is not
+		// a new answer. Ordinary provider errors stay as distinct entries.
 		if idx >= 0 && idx < len(t.Items) {
 			t.Items[idx].Done = true
 		}
