@@ -141,25 +141,32 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
     Navigator.of(context).pop();
   }
 
-  Future<void> _duplicate() => _run(() => _api.duplicateBot(_draft.id));
+  Future<void> _duplicate() async {
+    await _run(() => _api.duplicateBot(_draft.id));
+  }
 
   Future<void> _delete() async {
     if (!await confirmDelete(context, _draft)) return;
-    await _run(() => _api.deleteBot(_draft.id));
+    final id = _draft.id;
+    if (!await _run(() => _api.deleteBot(id))) return;
+    // Its cached chat list and histories are the server's no more.
+    unawaited(ref.read(storeProvider).forgetBot(id));
   }
 
   /// Runs a change, refreshes the list and closes the editor; an error
-  /// keeps it open with what was typed.
-  Future<void> _run(Future<void> Function() change) async {
+  /// keeps it open with what was typed. False: nothing was changed.
+  Future<bool> _run(Future<void> Function() change) async {
     setState(() => _busy = true);
     try {
       await change();
     } on ApiException catch (e) {
       if (mounted) setState(() => _busy = false);
-      return _snack(e.message);
+      _snack(e.message);
+      return false;
     }
     await ref.read(botsProvider.notifier).refresh();
     if (mounted) Navigator.of(context).pop();
+    return true;
   }
 
   void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));

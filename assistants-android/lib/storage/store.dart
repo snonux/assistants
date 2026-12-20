@@ -8,6 +8,7 @@ import 'dart:convert';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import '../chat/chat_session.dart';
 import '../chat/reader.dart';
 import '../editing/modal.dart';
 import '../net/endpoint.dart';
@@ -70,13 +71,18 @@ EditorKeys? editorKeysNamed(Object? name) {
 }
 
 /// Reads and writes [ServerSettings], each part where it belongs.
-class SettingsStore {
+class SettingsStore implements HistoryCache {
   SettingsStore(this._prefs, this._secrets);
   final SharedPreferences _prefs;
   final SecretStore _secrets;
 
   /// The preferences themselves: the offline queue keeps its list there.
   SharedPreferences get prefs => _prefs;
+
+  /// "Unlock with fingerprint": ask for the phone's biometrics or
+  /// screen lock before showing the chats cached on it.
+  bool biometricLock() => _prefs.getBool('biometric_lock') ?? false;
+  Future<void> setBiometricLock(bool on) => _prefs.setBool('biometric_lock', on);
 
   /// "Retry queued messages in the background" (the setting's name).
   String? backgroundRetry() => _prefs.getString('queue_background');
@@ -100,6 +106,47 @@ class SettingsStore {
   /// has something to show when the app starts without a connection.
   String botsCache() => _prefs.getString('bots_cache') ?? '';
   Future<void> setBotsCache(String json) => _prefs.setString('bots_cache', json);
+
+  /// The chat list of one bot, and one chat's history, as the server
+  /// last sent them. They are what makes a chat readable and a new
+  /// message queueable when the app starts without a connection.
+  /// Ordinary app-private preferences, not encrypted: the offline
+  /// queue and the drafts live in the same place.
+  String chatListCache(String bot) => _prefs.getString('cache:chats:$bot') ?? '';
+  Future<void> setChatListCache(String bot, String json) => _prefs.setString('cache:chats:$bot', json);
+
+  @override
+  String readHistory(String bot, String chat) => _prefs.getString('cache:history:$bot:$chat') ?? '';
+
+  @override
+  Future<void> writeHistory(String bot, String chat, String json) =>
+      _prefs.setString('cache:history:$bot:$chat', json);
+
+  @override
+  Future<void> dropHistory(String bot, String chat) => _prefs.remove('cache:history:$bot:$chat');
+
+  /// A deleted chat: its history and its row in the cached list.
+  Future<void> dropCachedChat(String bot, String chat) async {
+    await dropHistory(bot, chat);
+    final raw = chatListCache(bot);
+    if (raw.isEmpty) return;
+    try {
+      final list = jsonDecode(raw);
+      if (list is! List) return;
+      final kept = [for (final c in list) if (c is! Map || c['id'] != chat) c];
+      await setChatListCache(bot, jsonEncode(kept));
+    } on FormatException {
+      await _prefs.remove('cache:chats:$bot');
+    }
+  }
+
+  /// A bot's cached chats: also called when its chat list is gone.
+  Future<void> forgetBot(String bot) async {
+    await _prefs.remove('cache:chats:$bot');
+    for (final key in _prefs.getKeys().where((k) => k.startsWith('cache:history:$bot:')).toList()) {
+      await _prefs.remove(key);
+    }
+  }
 
   /// The saved server, or null before the first setup. A keystore that
   /// cannot be read leaves the secrets empty: setup then asks again.
@@ -184,6 +231,10 @@ class SettingsStore {
     await _secrets.write(_passwordKey, '');
     await _prefs.remove(_serverKey);
     await _prefs.remove('bots_cache');
+    // The cached chats belong to that server too.
+    for (final key in _prefs.getKeys().where((k) => k.startsWith('cache:')).toList()) {
+      await _prefs.remove(key);
+    }
     // Unsent texts belong to that server's chats.
     for (final key in _prefs.getKeys().where((k) => k.startsWith('draft:')).toList()) {
       await _prefs.remove(key);

@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:assistants/app.dart';
+import 'package:assistants/platform/biometric.dart';
 import 'package:assistants/platform/speech.dart';
 import 'package:assistants/state/providers.dart';
 import 'package:assistants/storage/store.dart';
@@ -40,6 +41,7 @@ Future<App> pumpApp(WidgetTester tester,
     FakeTts? tts,
     FakeNotes? notes,
     FakeGate? gate,
+    Biometric? biometric,
     Size size = const Size(1080, 2400)}) async {
   // A phone's portrait screen, not the test's default landscape window.
   tester.view.physicalSize = size;
@@ -64,6 +66,7 @@ Future<App> pumpApp(WidgetTester tester,
       storeProvider.overrideWithValue(store),
       initialServerProvider.overrideWithValue(configured ? testServer : null),
       transportProvider.overrideWithValue(server),
+      biometricProvider.overrideWithValue(biometric ?? const NoBiometric()),
       pickerProvider.overrideWithValue(picker),
       saverProvider.overrideWithValue(saver),
       prepareProvider.overrideWithValue((f) async => f),

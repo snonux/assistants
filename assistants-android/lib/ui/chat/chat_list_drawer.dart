@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -7,6 +8,7 @@ import '../../chat/confirmations.dart';
 import '../../chat/temporary.dart';
 import '../../models/chat.dart';
 import '../../net/api.dart';
+import '../../offline/queue.dart' show Failure, classify;
 import '../../state/providers.dart';
 import '../bot_tile.dart';
 import '../format.dart';
@@ -158,13 +160,32 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
 
   Future<void> _load() async {
     try {
-      final chats = await _api.chats(widget.botId);
+      final raw = await _api.chatsRaw(widget.botId);
+      final chats = raw.map(ChatInfo.fromJson).toList();
+      // For a start without the server: the chats can be opened from
+      // the phone, with the histories ChatSession keeps.
+      unawaited(ref.read(storeProvider).setChatListCache(widget.botId, jsonEncode(raw)));
       if (!mounted) return;
       setState(() => _chats = chats);
       // Which of the answering chats wait for the person (level 6).
       if (ref.read(level6Provider)) await ref.read(confirmNotesProvider).check(_api, widget.botId, chats);
     } on ApiException catch (e) {
-      if (mounted) setState(() => _error = e.message);
+      if (!mounted) return;
+      final cached = classify(e) == Failure.unreachable ? _cachedChats() : null;
+      setState(() {
+        _chats = cached ?? _chats;
+        _error = cached == null ? e.message : null;
+      });
+    }
+  }
+
+  List<ChatInfo>? _cachedChats() {
+    try {
+      final raw = jsonDecode(ref.read(storeProvider).chatListCache(widget.botId));
+      if (raw is! List) return null;
+      return raw.whereType<Map<String, dynamic>>().map(ChatInfo.fromJson).toList();
+    } on FormatException {
+      return null;
     }
   }
 
@@ -207,6 +228,7 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
       if (current) widget.onDeletingCurrent?.call(false);
       return;
     }
+    unawaited(ref.read(storeProvider).dropCachedChat(widget.botId, chat.id));
     if (!mounted) return;
     setState(() => _chats = [for (final c in _chats ?? <ChatInfo>[]) if (c.id != chat.id) c]);
     messenger.showSnackBar(SnackBar(

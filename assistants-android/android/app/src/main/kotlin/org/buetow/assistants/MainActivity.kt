@@ -15,7 +15,7 @@ import android.provider.OpenableColumns
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import androidx.core.content.FileProvider
-import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.android.FlutterFragmentActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
@@ -59,7 +59,7 @@ import java.io.File
  * Shared files are copied into the cache, so Dart reads plain paths and
  * the other app's temporary grant to its content:// URI may lapse.
  */
-class MainActivity : FlutterActivity() {
+class MainActivity : FlutterFragmentActivity() {
     private var channel: MethodChannel? = null
     private var pending: Map<String, Any>? = null
     private var ttsChannel: MethodChannel? = null

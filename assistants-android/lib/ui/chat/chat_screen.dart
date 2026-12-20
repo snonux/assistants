@@ -108,7 +108,12 @@ class ChatScreen extends ConsumerStatefulWidget {
 class _ChatScreenState extends ConsumerState<ChatScreen> {
   late final ApiClient _api = ref.read(apiProvider)!;
   late final ChatSession session = ChatSession(
-      api: _api, botId: widget.botId, chatId: widget.chatId, temporary: widget.temporary, expires: widget.expires);
+      api: _api,
+      botId: widget.botId,
+      chatId: widget.chatId,
+      temporary: widget.temporary,
+      expires: widget.expires,
+      cache: widget.temporary ? null : ref.read(storeProvider));
 
   /// The temporary chats in memory, and the window's FLAG_SECURE: held
   /// from the start, since dispose() may not ask for them.

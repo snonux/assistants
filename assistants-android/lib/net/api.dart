@@ -289,8 +289,10 @@ class ApiClient {
 
   // Chats.
 
+  Future<List<Json>> chatsRaw(String bot) async => objects(await getJson('${_bot(bot)}/chats'), 'chats');
+
   Future<List<ChatInfo>> chats(String bot) async =>
-      objects(await getJson('${_bot(bot)}/chats'), 'chats').map(ChatInfo.fromJson).toList();
+      (await chatsRaw(bot)).map(ChatInfo.fromJson).toList();
 
   /// Creates an empty chat. [temporary] (level 4) makes one that is not
   /// kept: refused with 403 `temporary_off` or 429 `temporary_limit`,

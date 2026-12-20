@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'platform/notification_gate.dart';
 import 'platform/share_intake.dart';
 import 'state/providers.dart';
+import 'ui/biometric_gate.dart';
 import 'ui/chat/chat_screen.dart';
 import 'ui/home_screen.dart';
 import 'ui/setup_screen.dart';
@@ -99,7 +100,7 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
       // The status bar and the navigation bar wear the theme too.
       builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
           value: systemBars(Theme.of(context)), child: child ?? const SizedBox.shrink()),
-      home: configured ? const HomeScreen() : const SetupScreen(firstRun: true),
+      home: configured ? const BiometricGate(child: HomeScreen()) : const SetupScreen(firstRun: true),
     );
   }
 }

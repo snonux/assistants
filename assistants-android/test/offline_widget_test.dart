@@ -236,4 +236,46 @@ void main() {
     expect(tester.widget<ChoiceChip>(chip('Off')).selected, isTrue);
     expect((await SharedPreferences.getInstance()).getString('queue_background'), 'off');
   });
+
+  testWidgets('a cold start offline opens the cached chat, shows its messages and queues a new one', (tester) async {
+    final fake = FakeServer();
+    fake.addBot('ada', 'Ada', lastActive: DateTime.now(), lastChat: 'c1');
+    fake.addChat('ada', 'c1', name: 'Haiku');
+    final app = await pumpApp(tester, fake: fake);
+    await tapAndWait(tester, find.text('Ada'));
+    await sendMessage(tester, 'before the tunnel');
+    expect(find.text('Hello from the fake.'), findsOneWidget);
+    // The chat list and the history are now on the phone.
+    await tapAndWait(tester, find.byTooltip('Chats'));
+    expect(find.text('Haiku'), findsWidgets);
+    await tester.tapAt(const Offset(80, 400));
+    await frames(tester);
+    final prefs = await SharedPreferences.getInstance();
+    final saved = <String, Object>{for (final k in prefs.getKeys()) if (prefs.get(k) != null) k: prefs.get(k)!};
+    await finish(app);
+
+    // The phone is offline, and this is a new start of the app.
+    fake.offline = true;
+    await tester.pumpWidget(const SizedBox.shrink());
+    final offline = await pumpApp(tester, fake: fake, prefs: saved);
+    await tapAndWait(tester, find.text('Ada'));
+    await tapAndWait(tester, find.byTooltip('Chats'));
+    expect(find.descendant(of: find.byType(Drawer), matching: find.text('Haiku')), findsOneWidget,
+        reason: 'the chat list came from the phone');
+    await tapAndWait(tester, find.descendant(of: find.byType(Drawer), matching: find.text('Haiku')));
+    expect(find.text('before the tunnel'), findsOneWidget, reason: 'the cached history is on screen');
+    expect(find.text('Hello from the fake.'), findsOneWidget);
+    await sendMessage(tester, 'from the tunnel');
+    expect(find.text('Waiting for the server'), findsOneWidget);
+    expect(offline.container.read(queueProvider).items.single.text, 'from the tunnel');
+    expect(offline.container.read(queueProvider).items.single.chat, 'c1');
+
+    fake.offline = false;
+    await tapAndWait(tester, find.text('Try all again'));
+    await frames(tester, 16);
+    expect(offline.container.read(queueProvider).isEmpty, isTrue);
+    expect(users(fake, 'c1'), ['before the tunnel', 'from the tunnel'], reason: 'sent exactly once');
+    await finish(offline);
+  });
+
 }

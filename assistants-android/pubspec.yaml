@@ -64,6 +64,10 @@ dependencies:
   # path_provider: the app's private directory, where the files of
   # queued messages wait for their upload (BSD-3, Flutter team).
   path_provider: ^2.1.7
+  # local_auth: optional fingerprint / device-credential gate for the
+  # chats cached on the phone (BSD-3; AndroidX Biometric, no Play
+  # services). The server password still does the server's auth.
+  local_auth: ^3.0.2
   # answer_notify: this repository's own few lines over Android's
   # NotificationManager (packages/answer_notify), for "new answers".
   # A plugin so that the background job's engine has it; no dependency

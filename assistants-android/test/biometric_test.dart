@@ -1,0 +1,67 @@
+// The optional local lock in front of the chats cached on the phone.
+import 'dart:convert';
+
+import 'package:assistants/platform/biometric.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+import 'fakes.dart';
+import 'harness.dart';
+
+class FakeBiometric implements Biometric {
+  FakeBiometric({this.ok = true});
+  bool ok;
+  int calls = 0;
+
+  @override
+  Future<bool> available() async => true;
+
+  @override
+  Future<bool> authenticate(String reason) async {
+    calls++;
+    return ok;
+  }
+}
+
+void main() {
+  testWidgets('the lock asks first and opens the cached bots after a yes', (tester) async {
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    fake.offline = true;
+    final bio = FakeBiometric();
+    await pumpApp(tester,
+        fake: fake,
+        prefs: {'bots_cache': jsonEncode(fake.bots), 'biometric_lock': true},
+        biometric: bio);
+    expect(bio.calls, greaterThanOrEqualTo(1));
+    expect(find.text('Ada'), findsOneWidget);
+  });
+
+  testWidgets('the server password is the way back in when the lock refuses', (tester) async {
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    fake.offline = true;
+    final bio = FakeBiometric(ok: false);
+    await pumpApp(tester,
+        fake: fake,
+        prefs: {'bots_cache': jsonEncode(fake.bots), 'biometric_lock': true},
+        biometric: bio);
+    await tapAndWait(tester, find.text('Use the server password'));
+    await tester.enterText(find.byType(TextField), 'tok');
+    await tapAndWait(tester, find.widgetWithText(FilledButton, 'Unlock'));
+    expect(find.text('Ada'), findsOneWidget);
+  });
+
+  testWidgets('a refused fingerprint leaves the cached chats shut', (tester) async {
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    fake.offline = true;
+    final bio = FakeBiometric(ok: false);
+    await pumpApp(tester,
+        fake: fake,
+        prefs: {'bots_cache': jsonEncode(fake.bots), 'biometric_lock': true},
+        biometric: bio);
+    expect(find.text('Unlock with your fingerprint'), findsOneWidget);
+    expect(find.text('Ada'), findsNothing);
+    await tapAndWait(tester, find.text('Try again'));
+    expect(bio.calls, greaterThanOrEqualTo(2));
+    expect(find.text('Ada'), findsNothing);
+  });
+}

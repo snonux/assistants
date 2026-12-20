@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **Android can really be used offline.** A cold start without the
+  server opens the cached bot list, chat list and chat history, so a
+  message can be written into an existing chat and queued; it is sent
+  once when the server answers again. The optional "Unlock with
+  fingerprint" setting gates the cached chats behind the phone's
+  biometric or screen lock. Caches are kept in the app's private
+  preferences and removed on sign-out and with their bot or chat.
 - **Web search and fetch no longer depend on a model provider's
   account.** The bots' `web_search` and `web_fetch` use the server's
   own `/web/search` and `/web/fetch` routes: a public search service

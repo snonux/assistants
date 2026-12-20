@@ -168,6 +168,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
               ],
             ),
             if (!widget.firstRun) const EditorKeysSetting(),
+            if (!widget.firstRun) const BiometricSetting(),
             if (!widget.firstRun) const ReadAloudSetting(),
             if (!widget.firstRun) const NotifySetting(),
             if (!widget.firstRun) const TemporarySetting(),
@@ -247,6 +248,34 @@ class EditorKeysSetting extends ConsumerWidget {
             onSelectionChanged: (s) => unawaited(_choose(context, ref, s.single)),
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// "Unlock with fingerprint": a local lock in front of the chats and
+/// drafts kept on this phone. It does not replace the server password.
+class BiometricSetting extends ConsumerWidget {
+  const BiometricSetting({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    if (!(ref.watch(biometricAvailableProvider).value ?? false)) return const SizedBox.shrink();
+    final on = ref.watch(biometricLockProvider);
+    return Padding(
+      padding: const EdgeInsets.only(top: 24),
+      child: SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: const Text('Unlock with fingerprint'),
+        subtitle: const Text(
+            "Ask for your fingerprint or the phone's screen lock before showing the chats kept on this phone."),
+        value: on,
+        onChanged: (v) async {
+          final messenger = ScaffoldMessenger.of(context);
+          if (!await ref.read(biometricLockProvider.notifier).set(v)) {
+            messenger.showSnackBar(const SnackBar(content: Text('The phone could not confirm it is you.')));
+          }
+        },
       ),
     );
   }

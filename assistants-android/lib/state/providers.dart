@@ -20,6 +20,7 @@ import '../notify/confirm.dart';
 import '../offline/background.dart';
 import '../offline/queue.dart';
 import '../offline/runner.dart';
+import '../platform/biometric.dart';
 import '../platform/image_prep.dart';
 import '../platform/network_watch.dart';
 import '../platform/notification_gate.dart';
@@ -41,6 +42,32 @@ final initialServerProvider = Provider<ServerSettings?>((ref) => null);
 final transportProvider = Provider<Transport>((ref) => IoTransport());
 
 final pickerProvider = Provider<AttachmentPicker>((ref) => const DevicePicker());
+
+/// Fingerprint / device-credential lock of the cached chats.
+final biometricProvider = Provider<Biometric>((ref) => DeviceBiometric());
+
+/// Whether this phone can offer the lock.
+final biometricAvailableProvider = FutureProvider<bool>((ref) => ref.watch(biometricProvider).available());
+
+class BiometricLockNotifier extends Notifier<bool> {
+  @override
+  bool build() => ref.read(storeProvider).biometricLock();
+
+  /// Turning it on asks once, so a phone without a working lock cannot
+  /// be locked by accident.
+  Future<bool> set(bool on) async {
+    final bio = ref.read(biometricProvider);
+    if (on) {
+      if (!await bio.available()) return false;
+      if (!await bio.authenticate('Confirm your identity to lock your chats')) return false;
+    }
+    await ref.read(storeProvider).setBiometricLock(on);
+    state = on;
+    return true;
+  }
+}
+
+final biometricLockProvider = NotifierProvider<BiometricLockNotifier, bool>(BiometricLockNotifier.new);
 
 /// Where a downloaded file goes; tests collect them instead.
 final saverProvider = Provider<FileSaver>((ref) => const DeviceSaver());

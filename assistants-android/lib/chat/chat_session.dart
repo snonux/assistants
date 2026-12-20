@@ -76,6 +76,15 @@ class ChatGone extends SessionSignal {
   final String message;
 }
 
+/// The last chat lists and histories the server sent, so a chat can be
+/// opened and a message queued when the app starts without a server.
+/// SettingsStore implements it; null keeps nothing (a temporary chat).
+abstract class HistoryCache {
+  String readHistory(String bot, String chat);
+  Future<void> writeHistory(String bot, String chat, String json);
+  Future<void> dropHistory(String bot, String chat);
+}
+
 class ChatSession extends ChangeNotifier {
   ChatSession({
     required this.api,
@@ -84,6 +93,7 @@ class ChatSession extends ChangeNotifier {
     this.temporary = false,
     this.expires,
     DateTime Function()? now,
+    this.cache,
   })  : _now = now ?? clock.now,
         transcript = Transcript(now: now) {
     link = chatId == null ? LinkState.draft : LinkState.connecting;
@@ -93,6 +103,10 @@ class ChatSession extends ChangeNotifier {
   final String botId;
   final DateTime Function() _now;
   final Transcript transcript;
+
+  /// Where the last history is kept for a cold start without the
+  /// server. Null for a temporary chat: nothing of it is written.
+  final HistoryCache? cache;
 
   /// Null while the chat is a draft.
   String? chatId;
@@ -183,6 +197,8 @@ class ChatSession extends ChangeNotifier {
   StreamSubscription<String>? _sub;
   Timer? _retry;
   Timer? _heartbeat;
+  Timer? _cacheTimer;
+  bool _caching = false;
   int _attempt = 0;
   int _generation = 0;
   bool _disposed = false;
@@ -209,7 +225,62 @@ class ChatSession extends ChangeNotifier {
   }
 
   void start() {
-    if (chatId != null) unawaited(_connect());
+    final id = chatId;
+    if (id == null) return;
+    // Show what the phone has while the connection is tried: the
+    // person can read and write at once. The server's history replaces
+    // it when the stream opens.
+    _restoreHistory(id);
+    unawaited(_connect());
+  }
+
+  /// The last history kept for this chat, if any. Nothing is trusted
+  /// beyond a readable shape; the server's own history takes over as
+  /// soon as it answers.
+  void _restoreHistory(String id) {
+    final store = cache;
+    if (store == null || temporary) return;
+    final raw = store.readHistory(botId, id);
+    if (raw.isEmpty) return;
+    try {
+      final data = jsonDecode(raw);
+      if (data is! Json) return;
+      final entries = objects(data, 'entries');
+      if (entries.isEmpty) return;
+      transcript.loadHistory(entries,
+          model: str(data, 'model'), thinking: str(data, 'thinking'), name: str(data, 'name'));
+      link = LinkState.reconnecting;
+      error = 'Server not reachable';
+    } on FormatException {
+      return; // a damaged cache is no reason not to try the server
+    }
+  }
+
+  /// Writes the history a server just sent for a later offline start.
+  void _storeHistory(List<Json> entries) {
+    final store = cache;
+    final id = chatId;
+    if (store == null || id == null || temporary || entries.isEmpty) return;
+    final text = _historyJSON(entries);
+    if (text.isNotEmpty) unawaited(store.writeHistory(botId, id, text));
+  }
+
+  /// Bounded like the phone's other caches: the last 200 entries, and
+  /// at most about 512 KB. A single huge entry is not written at all.
+  String _historyJSON(List<Json> entries) {
+    var keep = entries.length < 200 ? entries.length : 200;
+    while (true) {
+      final from = entries.length > keep ? entries.length - keep : 0;
+      final text = jsonEncode({
+        'entries': entries.sublist(from),
+        'model': transcript.model,
+        'thinking': transcript.thinking,
+        'name': transcript.name,
+      });
+      if (text.length <= 512 * 1024) return text;
+      if (keep <= 20) return text.length <= 1024 * 1024 ? text : '';
+      keep = (keep * 3) ~/ 4;
+    }
   }
 
   /// Sends a message; a draft first becomes a chat on the server.
@@ -428,6 +499,8 @@ class ChatSession extends ChangeNotifier {
   void _gone(String message) {
     _drop();
     _retry?.cancel();
+    final id = chatId;
+    if (id != null && cache != null) unawaited(cache!.dropHistory(botId, id));
     link = LinkState.gone;
     error = message;
     _signals.add(ChatGone(message));
@@ -522,8 +595,10 @@ class ChatSession extends ChangeNotifier {
     scheduledTitle = chat.scheduledTitle;
     temporary = temporary || chat.temporary;
     if (chat.expires != null) expires = chat.expires;
-    transcript.loadHistory(objects(rec, 'entries'),
+    final entries = objects(rec, 'entries');
+    transcript.loadHistory(entries,
         running: running, model: str(rec, 'model'), thinking: chat.thinking, name: chat.name, runStarted: time(rec, 'run_started'));
+    _storeHistory(entries);
     // The opening's seq is the last event sent so far; the run in
     // flight's events (all at or below it) follow as the replay and
     // raise seq as they are applied. Without a run there is no replay.
@@ -677,6 +752,7 @@ class ChatSession extends ChangeNotifier {
         // ("/nutrition" with a photo) it may not. What this client sent
         // is known here, so the bubble keeps its thumbnails.
         if (msg.attachments.isEmpty) msg.attachments = o.attachments;
+        _cacheSoon();
       case QueueCleared():
         // The event's texts are every client's, and pi's (a template
         // arrives expanded): this client puts back only its own queued
@@ -688,6 +764,7 @@ class ChatSession extends ChangeNotifier {
         // Started messages that produced no user message (an extension
         // took them) have nothing left to wait for.
         outbox.removeWhere((o) => o.state == SendState.sent);
+        _cacheSoon();
       default:
         _signals.add(ShowEffect(effect));
     }
@@ -747,6 +824,28 @@ class ChatSession extends ChangeNotifier {
 
   ChatInfo get info => ChatInfo(id: chatId ?? '', name: transcript.name, model: transcript.model);
 
+  /// The latest messages are fetched once things settle, so the next
+  /// offline start has them. A failed fetch leaves the older cache.
+  void _cacheSoon() {
+    if (cache == null || chatId == null || temporary) return;
+    _cacheTimer?.cancel();
+    _cacheTimer = Timer(const Duration(milliseconds: 500), () => unawaited(_cacheNow()));
+  }
+
+  Future<void> _cacheNow() async {
+    final store = cache;
+    final id = chatId;
+    if (store == null || id == null || temporary || _caching) return;
+    _caching = true;
+    try {
+      _storeHistory(await api.messages(botId, id));
+    } on ApiException {
+      // The server went away: the cache of the last opening stays.
+    } finally {
+      _caching = false;
+    }
+  }
+
   void _changed() {
     if (!_disposed) notifyListeners();
   }
@@ -755,6 +854,7 @@ class ChatSession extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _retry?.cancel();
+    _cacheTimer?.cancel();
     _drop();
     unawaited(_signals.close());
     super.dispose();

@@ -267,11 +267,17 @@ error, as before.
   until the server has acknowledged it: if the app is closed or killed
   in that moment, the next start (or the background job, two minutes
   later) sends it again under its `client_id`.
-- **What you can read offline.** The bot list of the last successful
-  load is shown when the app starts without a connection, and a chat
-  that is open stays on screen as it is. Chats are not stored on the
-  phone: opening another chat, the chat list or the search needs the
-  server.
+- **What you can read offline.** The bot list, the chat lists and the
+  histories of opened chats are kept from the last successful answer,
+  so a chat can be opened and read when the app starts without a
+  connection, and a message typed there goes into the queue. A history
+  keeps at most 200 entries and about 512 KB per chat; temporary chats
+  are never stored. The caches are ordinary app preferences (the
+  Android sandbox, not encryption), like the drafts and the queue. They
+  go on sign-out, and when the bot or chat is deleted. Settings →
+  "Unlock with fingerprint" can additionally ask for the phone's
+  biometric or screen lock before the app opens; the server password
+  is the fallback when the phone's lock cannot be used.
 - The queue is in the app's preferences, its files under the app's
   private directory; "Sign out" deletes both.
 
@@ -397,7 +403,9 @@ draws SVG answers; `flutter_tts` (MIT) talks to the phone's own
 text-to-speech engine through `android.speech.tts`; `workmanager` (MIT)
 wraps `androidx.work` (Apache-2.0, part of AndroidX) for the background
 retry of the offline queue and the check for new answers;
-`path_provider` (BSD-3) finds the app's private directory. Sharing and
+`path_provider` (BSD-3) finds the app's private directory;
+`local_auth` (BSD-3) is the optional fingerprint/screen-lock gate over
+the cached chats (AndroidX Biometric, no Play services). Sharing and
 the network listener need no plugin: they are a few lines in
 `MainActivity.kt`. Notifications need none from outside either:
 `packages/answer_notify` is part of this repository (under its
@@ -405,8 +413,9 @@ licence) and uses only `android.app.NotificationManager`; no Play
 services, no Firebase messaging.
 
 Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `RECORD_AUDIO`
-(dictation, asked when used) and `POST_NOTIFICATIONS` (asked when the
-check for new answers is switched on).
+(dictation, asked when used), `POST_NOTIFICATIONS` (asked when the
+check for new answers is switched on) and `USE_BIOMETRIC` (only used
+when the fingerprint lock is switched on).
 
 ## Release
 
