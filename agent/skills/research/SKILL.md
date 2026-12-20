@@ -32,14 +32,14 @@ Keep it as long as the question deserves, and no longer.
 
 `/deepresearch <question>` is the long form of this skill: many sources, notes kept in a file, and a written report. The user starts it; you cannot start it yourself. `/deepresearch --depth N <question>` asks for N pages; without `--depth` the run keeps the default. If a question needs it and the user did not use the command, answer as well as you can with the procedure above and mention that `/deepresearch` gives a full report.
 
-While it runs, your instructions hold the exact steps and file names. In short:
+Use the exact paths in this run’s instructions. Each run has its own identifier (`<run>`) in both filenames, even for the same question on the same day.
 
 1. **Plan.** 3 to 6 sub-questions, numbered 1., 2., 3. Save them with `research_note`.
 2. **Search** one sub-question with `web_search`.
 3. **Read** the best result with `web_fetch`. Pages are cut to about 12,000 characters; ask for more with `max_chars` only when the part you need was cut off. Prefer primary sources for precise dates and figures. Redirects and canonical aliases share one source number.
-4. **Note.** After every page, call `research_note` with the facts, figures and dates you learned, in your own words. Keep separate dates for separate events. Mark disagreements and specifics the source could not establish. The note is filed under that page's number in `research/<topic>-notes.md` for you.
+4. **Note.** After every page, call `research_note` with the facts, figures and dates you learned, in your own words. Keep separate dates for separate events. Mark disagreements and specifics the source could not establish. The note is filed under that page's number in `research/<date>-<topic>-<run>-notes.md` for you.
 5. **Repeat** 2 to 4 for each sub-question. There is a limit on web calls (every search and every page counts); each tool result says how many are left. When a tool says "Source limit reached", stop searching.
-6. **Report.** Read the number of pages given in the run's instructions with `web_fetch` before writing the report. Before you reach that target, the report is refused. Search results do not count as pages. Write `research/<date>-<topic>.md` with the `write` tool, under the exact name your instructions give: the question, a short answer, and the findings by sub-question. Cite each fact with the number of its source, like [2]: `web_fetch` tells you each page's number. Do not write the list of sources: the numbered list of the pages you fetched is added to the end of the report for you.
+6. **Report.** Read the number of pages given in the run's instructions with `web_fetch` before writing the report. Before you reach that target, the report is refused. Search results do not count as pages. Write `research/<date>-<topic>-<run>.md` with the `write` tool, under the exact name your instructions give: the question, a short answer, and the findings by sub-question. Cite each fact with the number of its source, like [2]: `web_fetch` tells you each page's number. Do not write the list of sources: the numbered list of the pages you fetched is added to the end of the report for you.
 7. **Summary.** Answer in the chat with 3 to 5 sentences and the name of the report file. Keep any uncertainty from the report. Do not paste the report.
 
 A worked example, for "Is a heat pump worth it in a 1970s house?":
@@ -47,7 +47,7 @@ A worked example, for "Is a heat pump worth it in a 1970s house?":
 - `research_note`: "Plan: 1. What does it cost to install? 2. What does it save per year? 3. Does it work with old radiators? 4. What subsidies exist?"
 - `web_search`: "heat pump installation cost old house 2026" → `web_fetch` the manufacturer association's page → `research_note`: "Installation 18,000 to 30,000 EUR including new radiators (2026 figures). Source is an industry body: may be optimistic."
 - … the same for sub-questions 2 to 4 …
-- `write` the report → then in the chat: "A heat pump pays off in a 1970s house only if … The full report with 7 sources is in research/2026-12-19-is-a-heat-pump-worth-it.md."
+- `write` the report → then in the chat: "A heat pump pays off in a 1970s house only if … The full report with 7 sources is in research/2026-12-19-is-a-heat-pump-worth-it-5e2e8a43c1f097db.md."
 
 ## Keeping it
 

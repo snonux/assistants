@@ -1122,9 +1122,11 @@ names the report. It can take many minutes. What a client sees:
   the report is the final address of the first fetch for that source.
   Redirects and same-origin canonical aliases share a number and each
   fetch still uses a web call.
-- Two files in the bot's home are `bots/<bot id>/research/<topic>-notes.md`
+- Each run uses a fresh 16-digit hexadecimal identifier (`<run>`) for
+  both files, so repeated questions keep separate notes and reports.
+  The two files are `bots/<bot id>/research/<date>-<topic>-<run>-notes.md`
   (the notes, with the address of each source used) and
-  `bots/<bot id>/research/<date>-<topic>.md` (the report, in Markdown,
+  `bots/<bot id>/research/<date>-<topic>-<run>.md` (the report, in Markdown,
   ending with "## Sources", the numbered list of the pages that were
   read). That section is always there and always written by the
   server's extension from the pages really fetched, whatever the model
