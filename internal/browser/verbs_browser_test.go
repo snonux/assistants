@@ -230,6 +230,19 @@ func TestPopupsAreClosedAndReported(t *testing.T) {
 	wantText(t, res, "Page: Contact - Rila Gazette")
 }
 
+func TestOutlineFindsRolelessClickableByLabel(t *testing.T) {
+	m, site := shared(t)
+	c := newChat(t, m)
+	c.open(site.A + "/clickables")
+	res := c.ok(Request{Action: "outline"})
+	wantText(t, res, `clickable "Show archive years"`, `button "Print index"`)
+	noText(t, res, `clickable "Calendar caption"`, `clickable "Hidden archive action"`, `clickable "Archive options"`)
+	res = c.ok(Request{Action: "find", Text: "archive years"})
+	wantText(t, res, `clickable "Show archive years"`)
+	res = c.ok(Request{Action: "click", Ref: "Show archive years"})
+	wantText(t, res, "Available years: 2024 and 2025")
+}
+
 func TestErrorsNameTheFix(t *testing.T) {
 	m, site := shared(t)
 	c := newChat(t, m)

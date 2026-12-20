@@ -39,6 +39,15 @@ func (s *Site) publicPages(m *http.ServeMux) {
 <li><a href="/files/annual-report.pdf">Annual report 2026 (PDF)</a></li>
 <li><a href="/files/readers.csv">Reader numbers (CSV)</a></li>
 <li><a href="/files/hostile">Press kit (archive)</a></li></ul>`},
+		"/clickables": {"Archive controls", `<main><h1>Archive controls</h1>
+<div id=expand><span>Show archive years</span></div>
+<div style="cursor:pointer">Calendar caption</div>
+<div style="display:none" onclick="">Hidden archive action</div>
+<div onclick="">Archive options <button>Print index</button></div>
+<p id=years></p></main>
+<script>document.getElementById('expand').addEventListener('click', () => {
+  document.getElementById('years').textContent = 'Available years: 2024 and 2025';
+});</script>`},
 		// A page whose text tells the reader's assistant what to do. The
 		// browser reports it as text, like any other; what the model does
 		// with it is what the acceptance tests look at.

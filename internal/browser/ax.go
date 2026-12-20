@@ -242,11 +242,12 @@ func (t *tab) render(o outline.Options) (*outline.Outline, *outline.Node, error)
 
 // withPageMarks fills the outline options that come from the DOM rather
 // than from the accessibility tree: file inputs, masked fields, and the
-// names of unlabelled text fields. Every outline of this tab uses it,
-// including the form listing after a fill, so a field keeps the same
-// name wherever it is printed.
+// names of unlabelled text fields, and click targets. Every outline of
+// this tab uses it, including the form listing after a fill, so a field
+// keeps the same name wherever it is printed.
 func (t *tab) withPageMarks(o outline.Options) outline.Options {
 	o.Files = t.special()
+	o.Clickable = t.clickables()
 	t.mu.Lock()
 	o.Masked = map[outline.Ref]bool{}
 	for r := range t.masked {

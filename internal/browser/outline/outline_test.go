@@ -294,6 +294,32 @@ func TestHintsNameUnlabelledFields(t *testing.T) {
 	}
 }
 
+func TestRolelessClickablesUseNamesAndKeepNativeControls(t *testing.T) {
+	root := &Node{Children: []*Node{
+		{Role: "generic", Ref: Ref{Backend: 1}, Children: []*Node{{Role: "StaticText", Name: "Expand details"}}},
+		{Role: "generic", Ref: Ref{Backend: 2}, Value: "value only"},
+		{Role: "generic", Ref: Ref{Backend: 3}, Name: "Hidden action", Ignored: true},
+		{Role: "generic", Ref: Ref{Backend: 4}, Name: "Outer action",
+			Children: []*Node{{Role: "button", Ref: Ref{Backend: 5}, Name: "Print index"}}},
+		{Role: "generic", Ref: Ref{Backend: 6}, Name: "Named action"},
+		{Role: "generic", Ref: Ref{Backend: 7}, Name: "Plain label"},
+	}}
+	targets := map[Ref]bool{{Backend: 1}: true, {Backend: 2}: true, {Backend: 3}: true,
+		{Backend: 4}: true, {Backend: 5}: true, {Backend: 6}: true}
+	out := Render(root, Options{Clickable: targets})
+	if len(out.Items) != 3 {
+		t.Fatalf("outline listed the wrong elements:\n%s", out.Text)
+	}
+	for i, want := range []struct {
+		kind, name string
+		id         int64
+	}{{"clickable", "Expand details", 1}, {"button", "Print index", 5}, {"clickable", "Named action", 6}} {
+		if got := out.Items[i]; got.Kind != want.kind || got.Name != want.name || got.Target.Backend != want.id {
+			t.Errorf("item %d: %+v, want %+v", i, got, want)
+		}
+	}
+}
+
 // fieldNamed finds the first text field with that name (a label node
 // carries the same name and comes first).
 func fieldNamed(n *Node, name string) *Node {
