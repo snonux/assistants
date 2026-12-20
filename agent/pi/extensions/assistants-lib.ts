@@ -544,8 +544,12 @@ export class Research {
 		const own = /^(?:#{1,6}[ \t]*)?\**(sources|references|bibliography|works cited|quellen)([ \t]+(cited|used|consulted))?\**:?\**[ \t]*$/gim;
 		let last: RegExpExecArray | null = null;
 		for (let m = own.exec(body); m; m = own.exec(body)) last = m;
-		// Only when nothing but the list follows that heading.
-		if (last && !/^#{1,6}\s/m.test(body.slice(last.index + last[0].length))) body = body.slice(0, last.index).trimEnd();
+		// A heading can introduce source discussion as well as a list.
+		if (last) {
+			const lines = body.slice(last.index + last[0].length).split("\n");
+			const entry = /^ {0,3}(?:[-*+]|\d+[.)]|\[\d+\])[ \t]+\S/;
+			if (lines.every((line) => !line.trim() || entry.test(line))) body = body.slice(0, last.index).trimEnd();
+		}
 		this.stray = strayCitations(body, this.citationCount);
 		return `${body}\n\n## Sources\n\n${this.sourceList()}\n`;
 	}

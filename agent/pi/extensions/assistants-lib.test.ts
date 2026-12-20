@@ -215,6 +215,11 @@ test("a report always ends with the numbered pages that were read", () => {
 	assert.equal(run.withSources(middle), `${middle}\n\n${list}`);
 	const other = "# Report\n\n## Sources of error\n\nMany.";
 	assert.equal(run.withSources(other), `${other}\n\n${list}`);
+
+	const caveat = "# Report\n\n## Sources\n\nThe annual report excludes late-night services.";
+	assert.equal(run.withSources(caveat), `${caveat}\n\n${list}`);
+	const mixed = "# Report\n\n## References\n\n- [Annual report](https://a.example/1)\n\nThe annual report excludes late-night services.";
+	assert.equal(run.withSources(mixed), `${mixed}\n\n${list}`);
 	assert.ok(run.isReport("./research/2026-12-19-x.md"));
 	assert.ok(!run.isReport("research/x-notes.md"));
 	assert.match(run.afterReport(), /summary of 3 to 5 sentences and name the file research\/2026-12-19-x\.md/);
