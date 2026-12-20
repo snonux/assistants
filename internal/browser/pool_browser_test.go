@@ -4,6 +4,7 @@ import (
 	"io"
 	"log"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"syscall"
@@ -150,19 +151,20 @@ func noZombies(t *testing.T) {
 func TestBotsHaveSeparateBrowsers(t *testing.T) {
 	site := ownSite(t)
 	p, _ := startPool(t, site, nil)
-	a, b := botT{t, p, "bot-a", "chat-1"}, botT{t, p, "bot-b", "chat-1"}
+	// Use IDs that cannot be mistaken for the random hex scratch suffix.
+	a, b := botT{t, p, "bot-alice", "chat-1"}, botT{t, p, "bot-bobby", "chat-1"}
 	a.open(site.A + "/setcookie?v=alice")
 	b.open(site.A + "/setcookie?v=bobby")
 	wantText(t, a.open(site.A+"/showcookie"), "who=alice")
 	wantText(t, b.open(site.A+"/showcookie"), "who=bobby")
-	pa, pb := pidOf(p, "bot-a"), pidOf(p, "bot-b")
+	pa, pb := pidOf(p, a.bot), pidOf(p, b.bot)
 	ga, _ := syscall.Getpgid(pa)
 	gb, _ := syscall.Getpgid(pb)
 	if pa == 0 || pb == 0 || pa == pb || ga != pa || gb != pb {
 		t.Fatalf("processes: a pid %d group %d, b pid %d group %d", pa, ga, pb, gb)
 	}
-	ma, _ := p.manager("bot-a", false)
-	mb, _ := p.manager("bot-b", false)
+	ma, _ := p.manager(a.bot, false)
+	mb, _ := p.manager(b.bot, false)
 	if os.Geteuid() == 0 {
 		checkBrowserIdentity(t, pa, ma.cfg.uid)
 		checkBrowserIdentity(t, pb, mb.cfg.uid)
@@ -171,7 +173,8 @@ func TestBotsHaveSeparateBrowsers(t *testing.T) {
 		}
 	}
 	if ma.proc.profile == mb.proc.profile || ma.egress.addr() == mb.egress.addr() || ma.cfg.Scratch == mb.cfg.Scratch ||
-		!strings.HasPrefix(ma.proc.profile, ma.cfg.Scratch) || strings.Contains(ma.cfg.Scratch, "bot-a") {
+		filepath.Dir(ma.proc.profile) != ma.cfg.Scratch || filepath.Dir(mb.proc.profile) != mb.cfg.Scratch ||
+		strings.Contains(filepath.Base(ma.cfg.Scratch), a.bot) || strings.Contains(filepath.Base(mb.cfg.Scratch), b.bot) {
 		t.Errorf("shared between the bots: profiles %s %s, proxies %s %s, scratch %s %s",
 			ma.proc.profile, mb.proc.profile, ma.egress.addr(), mb.egress.addr(), ma.cfg.Scratch, mb.cfg.Scratch)
 	}
@@ -181,7 +184,7 @@ func TestBotsHaveSeparateBrowsers(t *testing.T) {
 		t.Fatalf("download: %+v", res)
 	}
 	handle := res.Downloads[0].Handle
-	if _, f, err := p.Download("bot-a", "chat-1", handle); err != nil {
+	if _, f, err := p.Download(a.bot, a.chat, handle); err != nil {
 		t.Errorf("the bot's own download: %v", err)
 	} else {
 		data, _ := io.ReadAll(f)
@@ -190,11 +193,11 @@ func TestBotsHaveSeparateBrowsers(t *testing.T) {
 			t.Error("the download is empty")
 		}
 	}
-	if _, _, err := p.Download("bot-b", "chat-1", handle); err == nil {
+	if _, _, err := p.Download(b.bot, b.chat, handle); err == nil {
 		t.Error("bot-b could fetch bot-a's download")
 	}
 	st := p.Status()
-	if st.Browsers != 2 || st.Contexts != 2 || len(st.Bots) != 2 || st.Bots[0].Bot != "bot-a" || !st.Bots[0].Running ||
+	if st.Browsers != 2 || st.Contexts != 2 || len(st.Bots) != 2 || st.Bots[0].Bot != a.bot || !st.Bots[0].Running ||
 		st.Bots[0].RSSBytes == 0 || st.Bots[1].RSSBytes == 0 || st.MaxBrowsers != 4 || st.MaxContexts != 3 || st.MaxPages != 8 {
 		t.Errorf("status: %+v", st)
 	}
