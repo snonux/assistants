@@ -230,18 +230,11 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 	if !policy.asks(r.u.Hostname()) || (len(filled) == 0 && !armed) {
 		return false
 	}
-	if r.body == "" && hasBody && r.networkID != "" {
-		var pd struct {
-			PostData string `json:"postData"`
-		}
-		if t.p.conn.Call(r.session, "Network.getRequestPostData", cdp.M{"requestId": r.networkID}, &pd) == nil {
-			r.body = pd.PostData
-		}
-	}
+	readable := t.inspectBody(r, hasBody)
 	r.matched = matchValues(filled, r.u.String(), r.body, maySendBody && strings.HasPrefix(r.ctype, "multipart/"))
 	// Chromium can report post data without providing its bytes. The
 	// login grant cannot approve a request whose body we could not read.
-	if hasBody && r.body == "" {
+	if !readable {
 		r.forceAsk = true
 		return true
 	}
@@ -286,6 +279,26 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 		}
 	}
 	return fresh || armed
+}
+
+// inspectBody uses Chromium's network request when the pause event
+// reports body data without including it.
+func (t *tab) inspectBody(r *heldReq, reported bool) bool {
+	if !reported || r.body != "" {
+		return true
+	}
+	if r.networkID == "" {
+		return false
+	}
+	var data struct {
+		PostData *string `json:"postData"`
+	}
+	err := t.p.conn.Call(r.session, "Network.getRequestPostData", cdp.M{"requestId": r.networkID}, &data)
+	if err != nil || data.PostData == nil {
+		return false
+	}
+	r.body = *data.PostData
+	return true
 }
 
 // blindRequest identifies address-bearing requests that could carry a
