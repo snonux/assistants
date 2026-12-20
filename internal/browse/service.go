@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -126,7 +127,9 @@ func (s *Service) Close(chatID string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		defer cancel()
-		_ = s.Daemon.Close(ctx, sess.botID, chatID)
+		if err := s.Daemon.Close(ctx, sess.botID, chatID); err != nil {
+			log.Printf("assistantsd: closing browser context for chat %q: %v", chatID, err)
+		}
 	}()
 }
 
@@ -136,6 +139,17 @@ func (s *Service) Close(chatID string) {
 // the bot is known here (a server that restarted has forgotten them;
 // the daemon has not).
 func (s *Service) CloseBot(botID string) {
+	s.forgetBot(botID)
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+		defer cancel()
+		if err := s.Daemon.CloseBot(ctx, botID); err != nil {
+			log.Printf("assistantsd: closing browser for bot %q: %v", botID, err)
+		}
+	}()
+}
+
+func (s *Service) forgetBot(botID string) {
 	s.mu.Lock()
 	var ids []string
 	for id, sess := range s.chats {
@@ -148,11 +162,6 @@ func (s *Service) CloseBot(botID string) {
 	for _, id := range ids {
 		s.Confirms.Cancel(id)
 	}
-	go func() {
-		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-		defer cancel()
-		_ = s.Daemon.CloseBot(ctx, botID)
-	}()
 }
 
 // The refusals a model can do something about are results, not HTTP

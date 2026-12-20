@@ -198,6 +198,24 @@ func (s *Store) Get(id string) (*Bot, error) {
 	return &b, nil
 }
 
+// ProfileExists distinguishes a deleted profile from a store that cannot
+// be checked, without needing to decode profiles that could be malformed.
+func (s *Store) ProfileExists(id string) (bool, error) {
+	if !idRE.MatchString(id) {
+		return false, ErrNotFound
+	}
+	root, err := os.OpenRoot(s.dir)
+	if err != nil {
+		return false, err
+	}
+	defer root.Close()
+	_, err = root.Stat(filepath.Join(id, "bot.json"))
+	if os.IsNotExist(err) {
+		return false, nil
+	}
+	return err == nil, err
+}
+
 // save writes the profile world-readable through a temporary file: the
 // extension in the other container reads it before every run and must
 // never see half of it.
