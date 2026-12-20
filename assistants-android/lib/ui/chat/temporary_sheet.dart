@@ -110,10 +110,13 @@ class _TemporaryChatsSheetState extends ConsumerState<TemporaryChatsSheet> {
         open.forget(c.id);
       }
     }
+    // Let the deletion finish even if the sheet was dismissed, but
+    // leave the previous screen alone once the sheet starts closing.
+    if (!mounted || ModalRoute.of(context)?.isActive == false) return;
     // A place may be free again: the "New temporary chat" entry follows.
     ref.invalidate(infoProvider);
     if (freed && widget.retryOnLimit) {
-      if (mounted) Navigator.of(context).pop(const TemporarySheetResult.retryCreate());
+      Navigator.of(context).pop(const TemporarySheetResult.retryCreate());
       return;
     }
     await _load();

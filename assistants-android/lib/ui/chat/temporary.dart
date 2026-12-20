@@ -173,7 +173,6 @@ Future<void> openTemporaryChat(BuildContext context, WidgetRef ref, String botId
   if (api == null) return;
   final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
   final open = ref.read(tempChatsProvider);
-  final container = ProviderScope.containerOf(context, listen: false);
   void show(String bot, String id, DateTime? expires) {
     open.keep(bot, id, expires);
     if (!context.mounted) return;
@@ -188,9 +187,9 @@ Future<void> openTemporaryChat(BuildContext context, WidgetRef ref, String botId
       show(botId, chat.id, chat.expires);
       return;
     } on ApiException catch (e) {
-      // Whether one can be made may have changed: the entry follows.
-      container.invalidate(infoProvider);
       if (!context.mounted) return;
+      // Whether one can be made may have changed: the entry follows.
+      ref.invalidate(infoProvider);
       if (!e.temporaryLimit) {
         messenger.showSnackBar(SnackBar(content: Text(e.message)));
         return;
