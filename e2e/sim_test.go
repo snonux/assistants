@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
 )
 
 // A bot on a simulated Mac model answers twice in a row: the
@@ -21,18 +22,38 @@ func TestSimulatedMacModelAnswers(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	sim := ""
+	// Prefer the provider selected for this run, even when another
+	// provider's simulator comes first in the catalog.
+	host := ""
 	for _, m := range models {
-		if m.Simulated {
-			sim = m.ID
+		if m.ID == model {
+			host = m.Host.ID
 			break
 		}
 	}
-	if sim == "" {
-		t.Skip("this server has no simulated Mac model")
+	var sim client.Model
+	for _, m := range models {
+		if !m.Simulated || !m.Available {
+			continue
+		}
+		if sim.ID == "" {
+			sim = m
+		}
+		if host != "" && m.Host.ID == host {
+			sim = m
+			break
+		}
+	}
+	if sim.ID == "" {
+		t.Skip("this server has no available simulated Mac model")
+	}
+	// Some upstream reasoning models reject requests with thinking off.
+	thinking := "off"
+	if sim.Reasoning {
+		thinking = "low"
 	}
 	b, err := c.CreateBot(bots.Bot{
-		Name: fmt.Sprintf("e2e sim mac %d", time.Now().UnixNano()%100000), Model: sim,
+		Name: fmt.Sprintf("e2e sim mac %d", time.Now().UnixNano()%100000), Model: sim.ID, Thinking: thinking,
 		Persona: "You are a test assistant. Follow instructions exactly and answer in one short line.",
 	})
 	if err != nil {
