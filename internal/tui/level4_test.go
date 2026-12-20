@@ -312,7 +312,7 @@ func TestTempQuitTracksEveryChatOpenedThisSession(t *testing.T) {
 		t.Fatalf("open %q temp %v", d.m.chatID, d.m.temp)
 	}
 	d.command("/quit")
-	d.wantView("End the temporary chat? It is lost when you quit.")
+	d.wantView("End 3 temporary chats? They are lost when you quit.")
 	if d.quitted() || len(d.be.deleted) != 0 {
 		t.Fatal("quit without asking")
 	}
@@ -334,10 +334,13 @@ func TestTempQuitTracksEveryChatOpenedThisSession(t *testing.T) {
 	d.command("/temp list")
 	d.key("down")
 	d.key("d")
-	d.key("y") // ends lost-2; lost-1 was the parked one, temp-1 was dropped
-	d.command("/temp list")
+	d.key("y") // ending lost-2 refreshes the picker
 	d.key("d")
 	d.key("y") // ends lost-1
+	got = deletedTemps(d)
+	if !got["b2/lost-2"] || !got["b1/lost-1"] || len(got) != 2 {
+		t.Fatalf("deleted before quit: %v", d.be.deleted)
+	}
 	d.command("/quit")
 	d.wantView("End the temporary chat? It is lost when you quit.")
 	if d.quitted() {

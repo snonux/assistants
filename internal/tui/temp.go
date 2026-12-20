@@ -384,15 +384,19 @@ func (m *Model) onTempCleared(old *tempChat, info *client.ChatInfo, err error) t
 	return tea.Batch(m.openTemp(newTempChat(old.bot, info)), m.setNotify(textCleared, noticeTime))
 }
 
-// quit is Ctrl-C twice and /quit. With a temporary chat alive it asks
-// first: quitting ends it, and what was said is gone.
+// quit is Ctrl-C twice and /quit. Ask first when quitting would end
+// any live temporary chats opened in this session.
 func (m *Model) quit() tea.Cmd {
 	live := m.liveTemps()
 	if len(live) == 0 || m.quitting {
 		m.shutdown()
 		return tea.Quit
 	}
-	m.openConfirmStrict(textTempQuit, "", func() tea.Cmd {
+	prompt := textTempQuit
+	if len(live) > 1 {
+		prompt = "End " + strconv.Itoa(len(live)) + " temporary chats? They are lost when you quit."
+	}
+	m.openConfirmStrict(prompt, "", func() tea.Cmd {
 		m.quitting = true // a second Ctrl-C Ctrl-C does not wait for the server
 		m.shutdown()
 		be := m.be
