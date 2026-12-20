@@ -1,6 +1,8 @@
 package runner
 
 import (
+	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -133,6 +135,79 @@ func TestMigrateOldHome(t *testing.T) {
 }
 
 func itoa(n int) string { return strconv.Itoa(n) }
+
+func TestMigrateRetriesUnlistedDirectories(t *testing.T) {
+	if !privileged {
+		t.Skip("needs the runner's capabilities: just runner-test")
+	}
+	for _, dir := range []string{"bots", "trash", "trash/chats", "."} {
+		t.Run(dir, func(t *testing.T) {
+			s := newServer(t, false)
+			oldHome(t, s)
+			var err error
+			s.root, err = os.OpenRoot(s.Home)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.root.Close()
+			if err := s.prepare(); err != nil {
+				t.Fatal(err)
+			}
+			s.reg, err = openRegistry(s.root)
+			if err != nil {
+				t.Fatal(err)
+			}
+			before, err := s.root.Stat(dir)
+			if err != nil {
+				t.Fatal(err)
+			}
+			filename := filepath.Join(s.Home, dir)
+			// Search is allowed so a lost listing does not prevent writing
+			// the migration marker.
+			if err := os.Chmod(filename, 0o311); err != nil {
+				t.Fatal(err)
+			}
+			s.migrate()
+			if err := os.Chmod(filename, before.Mode().Perm()); err != nil {
+				t.Fatal(err)
+			}
+			if _, err := s.root.Stat(layoutFile); !errors.Is(err, fs.ErrNotExist) {
+				t.Fatalf("migration marker must be absent while %s cannot be listed: %v", dir, err)
+			}
+			s.migrate()
+			if data, err := s.root.ReadFile(layoutFile); err != nil || string(data) != layoutNow {
+				t.Fatalf("marker after retry: %q, %v", data, err)
+			}
+			tree := "bots/" + bot
+			uid, ok := s.reg.lookup(bot)
+			if got, kind := s.look(tree); !ok || kind != "dir" || got != uid {
+				t.Errorf("bot tree after retry: got %s owned by %d, want directory owned by %d", kind, got, uid)
+			}
+			if got, kind := s.look("trash/chats/" + bot); kind != "dir" || got != uid {
+				t.Errorf("deleted chats after retry: got %s owned by %d, want directory owned by %d", kind, got, uid)
+			}
+			for _, name := range []string{"gif-frames", "trash/" + oldStamp, "trash/chats/" + goneBot} {
+				if fi, err := s.root.Stat(name); err != nil || fi.Mode().Perm()&0o007 != 0 {
+					t.Errorf("%s must be closed to other users after retry: %v, %v", name, fi, err)
+				}
+			}
+		})
+	}
+}
+
+func TestMigrationEntriesAllowsAbsentDirectory(t *testing.T) {
+	dir := t.TempDir()
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer root.Close()
+	s := &Server{root: root}
+	failures := 0
+	if entries := s.migrationEntries("trash/chats", &failures); len(entries) != 0 || failures != 0 {
+		t.Fatalf("absent directory: got %d entries and %d failures", len(entries), failures)
+	}
+}
 
 // A migration that stopped at any step is taken up where it was.
 func TestMigrateAfterACrash(t *testing.T) {

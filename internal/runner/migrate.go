@@ -63,13 +63,13 @@ func (s *Server) migrate() {
 		return
 	}
 	failed := s.closeOld()
-	for _, id := range s.treeIDs("bots") {
+	for _, id := range s.treeIDs("bots", &failed) {
 		if err := s.migrateTree("bots", id); err != nil {
 			log.Printf("runner: MIGRATION of bot %s failed, it cannot be started: %v", id, err)
 			failed++
 		}
 	}
-	for _, id := range s.treeIDs("trash/chats") {
+	for _, id := range s.treeIDs("trash/chats", &failed) {
 		if err := s.migrateTrashChats(id); err != nil {
 			log.Printf("runner: MIGRATION of the deleted chats of bot %s failed: %v", id, err)
 			failed++
@@ -86,8 +86,8 @@ func (s *Server) migrate() {
 
 // treeIDs lists the bot ids that have an entry in dir, in any of the
 // stages above.
-func (s *Server) treeIDs(dir string) []string {
-	entries, _ := fs.ReadDir(s.root.FS(), dir)
+func (s *Server) treeIDs(dir string, failed *int) []string {
+	entries := s.migrationEntries(dir, failed)
 	seen := map[string]bool{}
 	var ids []string
 	for _, e := range entries {
@@ -103,13 +103,24 @@ func (s *Server) treeIDs(dir string) []string {
 	return ids
 }
 
+// migrationEntries treats a missing legacy directory as empty. A failed
+// inspection leaves the home incomplete so the next start can retry.
+func (s *Server) migrationEntries(dir string, failed *int) []fs.DirEntry {
+	entries, err := fs.ReadDir(s.root.FS(), dir)
+	if err != nil && !errors.Is(err, fs.ErrNotExist) {
+		log.Printf("runner: MIGRATION could not list %s: %v", dir, err)
+		(*failed)++
+	}
+	return entries
+}
+
 // closeOld takes the access of "others" from what an older version
 // left open in the home and has no bot to give it to: deleted bots in
 // the trash and whatever lies at the top. Under one uid these modes
 // kept nobody out; now "others" are the bots.
 func (s *Server) closeOld() (failed int) {
 	for _, dir := range []string{".", "trash", "trash/chats"} {
-		entries, _ := fs.ReadDir(s.root.FS(), dir)
+		entries := s.migrationEntries(dir, &failed)
 		for _, e := range entries {
 			name := path.Join(dir, e.Name())
 			if name == "bots" || name == "trash" || name == "uploads" || name == "trash/chats" || name == stateDir {
