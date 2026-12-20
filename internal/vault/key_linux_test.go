@@ -27,9 +27,19 @@ func TestLocalKeyWriteFailure(t *testing.T) {
 	}
 
 	signal.Ignore(syscall.SIGXFSZ)
-	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{}); err != nil {
+	var limit syscall.Rlimit
+	if err := syscall.Getrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
 		t.Fatal(err)
 	}
+	if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &syscall.Rlimit{Max: limit.Max}); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		// The instrumented child flushes its coverage after the test.
+		if err := syscall.Setrlimit(syscall.RLIMIT_FSIZE, &limit); err != nil {
+			t.Error(err)
+		}
+	})
 	keyFile := filepath.Join(dir, "vault.key")
 	store, err := Open(filepath.Join(dir, "vault"), "", keyFile, nil)
 	if store != nil || !errors.Is(err, syscall.EFBIG) {
