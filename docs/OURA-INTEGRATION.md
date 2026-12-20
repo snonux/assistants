@@ -1,5 +1,7 @@
 # Connect Oura to Assistants
 
+Review the [privacy policy](privacy.md) and [terms of service](terms.md) before connecting. Check whether your chat storage and model provider meet Oura's data handling requirements.
+
 Register a personal OAuth app as described below. Keep its credentials
 out of chat, prompts and the agent home. Use an authenticated HTTP
 client over HTTPS with the [owner API](API.md#oura).
@@ -60,7 +62,7 @@ This integration pulls your biometric and sleep data directly from Oura's offici
 2. Click **Create New Application**.
 3. Fill in the application details:
    - **Application Name:** e.g. `oura-personal-sync`
-   - **Website / Privacy Policy / Description:** Any valid URL/text for personal use (unreviewed personal apps support up to 10 users without requiring Oura app review).
+   - **Privacy Policy** and **Terms of Service** require public links. Review the [privacy policy](privacy.md) and [terms of service](terms.md) and use their public URLs if they describe your installation.
    - **Redirect URI:** e.g. `http://localhost:8080/callback`
      - *Note:* You do **not** need a local HTTP server running on port 8080. During the one-time authorization step, Oura redirects your browser to this URL with `?code=...` in the address bar; you simply copy the `code` value from the URL.
      - The Redirect URI in the portal must match `redirect_uri` in `config.json` **byte-for-byte** (scheme, host, port, path, and trailing slash).
