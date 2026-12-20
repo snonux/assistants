@@ -1,0 +1,220 @@
+"""Run against a disposable local dev server with tmux and a built client.
+
+ASSISTANTS_URL and ASSISTANTS_PASSWORD must point at the dev server.
+Run python3 e2e/terminal_e2e.py after go build -o bin/assistants ./cmd/assistants.
+Uses real model calls and briefly shares a synthetic chat on that server.
+"""
+import json
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import time
+import unittest
+from urllib.parse import urlparse
+import uuid
+
+
+CLIENT = str(Path(__file__).resolve().parents[1] / 'bin' / 'assistants')
+MODEL = 'openrouter/google/gemma-4-31b-it'
+
+
+class Terminal(unittest.TestCase):
+    def setUp(self):
+        url = os.environ['ASSISTANTS_URL']
+        self.assertIn(urlparse(url).hostname, ('127.0.0.1', 'localhost', '::1'))
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.home = Path(tmp.name)
+        self.env = dict(PATH=os.environ['PATH'], LANG='C.UTF-8', HOME=tmp.name,
+                        XDG_CONFIG_HOME=tmp.name, XDG_STATE_HOME=tmp.name,
+                        ASSISTANTS_URL=url, ASSISTANTS_PASSWORD=os.environ['ASSISTANTS_PASSWORD'])
+        self.name = 'Terminal' + uuid.uuid4().hex[:8]
+        self.bot = self.cli('bots', 'create', self.name, '--model', MODEL,
+                            '--thinking', 'off', '--tools', 'noshell').split()[0]
+        self.addCleanup(self.cli, 'bots', 'delete', self.bot, '--yes')
+
+    def cli(self, *args, stdin=''):
+        return subprocess.run([CLIENT, *args], input=stdin, env=self.env, cwd=self.home,
+                              text=True, stdout=subprocess.PIPE, check=True, timeout=150).stdout
+
+    def test_login(self):
+        url = self.env.pop('ASSISTANTS_URL')
+        password = self.env.pop('ASSISTANTS_PASSWORD')
+        try:
+            self.cli('login', stdin=f'{url}\n\n{password}\n')
+            self.assertIn(self.name, self.cli('bots', 'list'))
+            self.cli('logout')
+            with self.assertRaises(subprocess.CalledProcessError) as failed:
+                self.cli('bots', 'list')
+            self.assertEqual(failed.exception.returncode, 3)
+        finally:
+            self.env.update(ASSISTANTS_URL=url, ASSISTANTS_PASSWORD=password)
+
+    def test_commands(self):
+        self.assertIn(MODEL, self.cli('models'))
+        self.cli('bots', 'edit', self.bot, '--browser', 'on', '--browser-submit', 'ask')
+        copy = self.cli('bots', 'duplicate', self.bot).split()[0]
+        self.cli('bots', 'delete', copy, '--yes')
+        self.assertIn(self.name, self.cli('bots', 'list'))
+        self.cli('memory', self.bot, '--new', 'topic', '--about', 'ember')
+        self.assertIn('ember', self.cli('memory', self.bot))
+        self.cli('memory', self.bot, '--rm', 'topic')
+        self.assertNotIn('ember', self.cli('memory', self.bot))
+        self.cli('vault', 'list')
+        self.cli('group')
+        self.cli('files')
+        self.cli('prompts', 'list')
+        self.cli('skills', 'list')
+        unread = self.cli('unread').splitlines()
+        self.assertEqual(self.cli('unread', '--count').strip(), str(len(unread)) if unread else '')
+        self.check_schedule()
+        self.check_conversation()
+
+    def check_schedule(self):
+        task = self.cli('schedules', 'add', self.bot, '--rule', 'every 6 hours',
+                        '--disabled', '--keep', '2', 'Say okay').split()[0]
+        self.cli('schedules', 'edit', self.bot, task, '--title', 'test task')
+        for action in ('on', 'off', 'run'):
+            self.cli('schedules', action, self.bot, task)
+        row, = json.loads(self.cli('schedules', self.bot, '--json'))['schedules']
+        self.assertEqual(row['title'], 'test task')
+        self.assertFalse(row['enabled'])
+        self.assertEqual(row['last_run']['status'], 'ok')
+        self.cli('schedules', 'rm', self.bot, task)
+
+    def check_conversation(self):
+        result = json.loads(self.cli('ask', '-b', self.bot, '--json', '--name', 'test chat',
+                                     'Repeat the attached word.', stdin='copper'))
+        chat = result['chat_id']
+        self.assertIn('copper', result['text'].lower())
+        self.assertIn(chat, self.cli('chats', self.bot))
+        self.assertIn('copper', self.cli('bots', 'show', self.bot, chat).lower())
+        self.assertIn('copper', self.cli('export', self.bot, 'last', '--format', 'html').lower())
+        link = self.cli('share', self.bot, chat, '--all').strip()
+        share = link.rsplit('/', 1)[1]
+        self.addCleanup(self.cli, 'shares', 'rm', share)
+        self.assertIn(share, self.cli('shares'))
+        branch = self.cli('fork', self.bot, chat, '--last')
+        self.assertIn('Repeat the attached word.', branch)
+        before = self.cli('chats', self.bot)
+        self.assertTrue(self.cli('ask', '-b', self.bot, '--temp', '--quiet', 'Say hello').strip())
+        self.assertEqual(before, self.cli('chats', self.bot))
+
+    def tmux(self, *args, check=True):
+        return subprocess.run(['tmux', '-S', str(self.home / 'socket'), '-f', '/dev/null', *args],
+                              text=True, env=self.env, cwd=self.home, stdout=subprocess.PIPE,
+                              check=check, timeout=10).stdout
+
+    def wait_screen(self, text, present=True, timeout=10):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            screen = self.tmux('capture-pane', '-p')
+            if (text in screen) == present:
+                return
+            time.sleep(0.08)
+        self.fail(f'Expected presence of {text!r} to be {present} on screen\n{screen}')
+
+    def overlay(self, command, title):
+        self.tmux('send-keys', command, 'Enter')
+        self.wait_screen(title)
+        self.tmux('send-keys', 'Escape')
+        self.wait_screen(title, False)
+
+    def test_screen(self):
+        self.tmux('new-session', '-d', '-x', '120', '-y', '36', CLIENT, 'chat', '-b', self.bot)
+        self.addCleanup(self.tmux, 'kill-server', check=False)
+        self.tmux('set-option', '-w', 'remain-on-exit', 'on')
+        self.wait_screen(self.name + ' ·')
+        attachment = self.home / 'check.txt'
+        attachment.write_text('Arithmetic test')
+        # A pasted path can arrive separately from the command prefix.
+        self.tmux('send-keys', '-l', '/attach ')
+        self.wait_screen('› /attach')
+        self.tmux('send-keys', '-l', str(attachment))
+        self.wait_screen('y attach')
+        self.tmux('send-keys', 'Enter')
+        self.wait_screen('[check.txt ✓]')
+        question = 'Return just the result of 623 plus 51.'
+        self.tmux('send-keys', '-l', question)
+        self.wait_screen(question)
+        self.tmux('send-keys', 'Enter')
+        self.wait_screen('[check.txt]', timeout=5)
+        self.wait_screen('674', timeout=120)
+        self.wait_screen('tok/s')
+        self.tmux('send-keys', '/rename Copper', 'Enter')
+        self.wait_screen('Copper')
+        self.check_menus()
+        self.check_memory()
+        self.check_history()
+        self.check_temporary()
+        self.quit_screen()
+
+    def check_menus(self):
+        for command, title in [
+                ('/help', 'Commands'), ('/shortcuts', 'Ctrl-N new chat'),
+                ('/theme', 'try a theme'), ('/model', 'Model of this chat'),
+                ('/effort', 'Thinking in this chat'), ('/settings', 'Edit ' + self.name),
+                ('/bot', 'Switch bot'), ('/newbot', 'Create bot makes it'),
+                ('/browser', 'Browser sends'),
+                ('/vault', 'Saved logins'), ('/skills', 'Skills'), ('/prompts', 'Prompts'),
+                ('/files', 'Files: /'), ('/tasks', 'Scheduled tasks'),
+                ('/shares', 'Shared links'), ('/rename', 'Name of this chat')]:
+            self.overlay(command, title)
+
+    def check_memory(self):
+        self.tmux('send-keys', '/mem', 'Enter')
+        self.wait_screen('remembers')
+        self.tmux('send-keys', 'Enter')
+        self.wait_screen('Ctrl-S saves')
+        self.tmux('send-keys', 'rememberCopper', 'Enter', 'C-s')
+        self.wait_screen('Saved · MEMORY.md')
+        self.tmux('send-keys', 'Escape')
+        self.wait_screen('remembers')
+        self.tmux('send-keys', 'Escape')
+        self.wait_screen('remembers', False)
+        self.assertIn('rememberCopper', self.cli('memory', self.bot))
+
+    def check_history(self):
+        self.tmux('send-keys', 'C-k')
+        self.wait_screen('Ctrl-T new temporary chat')
+        self.tmux('send-keys', 'Escape')
+        self.wait_screen('Ctrl-T new temporary chat', False)
+        self.tmux('resize-window', '-x', '36', '-y', '9')
+        self.wait_screen('674')
+        self.tmux('resize-window', '-x', '120', '-y', '36')
+        self.wait_screen('Copper')
+        self.tmux('send-keys', 'C-r', '623')
+        self.wait_screen('Copper: Return')
+        self.tmux('send-keys', 'Escape')
+        self.wait_screen('Copper: Return', False)
+        self.tmux('send-keys', '/clear', 'Enter')
+        self.wait_screen('Conversation cleared')
+        self.tmux('send-keys', 'C-z')
+        self.wait_screen('674')
+
+    def check_temporary(self):
+        self.tmux('send-keys', '/temp', 'Enter')
+        self.wait_screen('Temporary chat · not saved')
+        self.overlay('/temps', 'temporary chats (')
+        self.tmux('send-keys', '/share', 'Enter')
+        self.wait_screen('temporary chat cannot be shared')
+        self.tmux('send-keys', '/end', 'Enter')
+        self.wait_screen('End this temporary chat?')
+        self.tmux('send-keys', 'y')
+        self.wait_screen('Temporary chat · not saved', False)
+
+    def quit_screen(self):
+        self.tmux('send-keys', '/quit', 'Enter')
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            status = self.tmux('display-message', '-p', '#{pane_dead_status}').strip()
+            if status:
+                self.assertEqual(status, '0')
+                return
+            time.sleep(0.1)
+        self.fail('Terminal did not exit after /quit')
+
+
+if __name__ == '__main__':
+    unittest.main()
