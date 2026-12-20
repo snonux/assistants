@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- **The server's tool routes fail closed on the caller's Linux user.**
+  They refuse a ticket whose user the runner has not named, a caller
+  the kernel cannot identify, a server that does not know whether bots
+  have users of their own, and a ticket presented by another bot's
+  user. The check reads both IPv4 and IPv6 sockets. With
+  `ASSISTANTS_BOT_USERS=off` the ticket remains the only check.
 - **Android can really be used offline.** A cold start without the
   server opens the cached bot list, chat list and chat history, so a
   message can be written into an existing chat and queued; it is sent

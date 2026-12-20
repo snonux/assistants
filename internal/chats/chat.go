@@ -91,8 +91,12 @@ type Chat struct {
 	// the first start that needs one. Guarded by the manager's lock.
 	ticket string
 	// uid is the Linux user the chat's pi runs as, as the runner said
-	// at its last start; 0 unknown. Guarded by the manager's lock.
-	uid int
+	// at its last start; 0 unknown. uidKnown says that the runner has
+	// said it at all: before that a ticket is not checked against a
+	// caller (and, with one user per bot, is refused). Guarded by the
+	// manager's lock.
+	uid      int
+	uidKnown bool
 	// A chat branched at another chat's first message has nothing to
 	// copy, so no file: it starts as a draft that remembers the name it
 	// gets with its first message and the model its origin was using.

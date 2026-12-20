@@ -604,10 +604,15 @@ environment. It is not a secret of the server, only a name that is hard
 to guess, and it is worth what the chat's bot is allowed. Each bot runs
 under its own account in the agent container, so a bot's bash cannot
 read another bot's ticket from `/proc`; and the server asks the kernel
-which user holds the connection a ticket comes over, and refuses one
-that comes from another bot's user. Two chats of one bot are one user:
-between them the ticket is a name again, worth that same bot's browser
-session and policy, and no token, no password, and never a yes.
+which user holds the connection a ticket comes over (IPv4 or IPv6), and
+refuses one that comes from another bot's user. A caller the kernel
+cannot name, a ticket whose user the runner has not reported yet, and
+a server that does not know whether the bots have users are all refused
+too: the check fails closed. With `ASSISTANTS_BOT_USERS=off` there is
+only one user, so the ticket is all there is to check. Two chats of one
+bot are one user: between them the ticket is a name again, worth that
+same bot's browser session and policy, and no token, no password, and
+never a yes.
 
 The network cannot keep the agent container off the daemon's port: it
 shares the server's pod and address. The token does. A request without

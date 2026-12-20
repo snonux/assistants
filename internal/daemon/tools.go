@@ -32,6 +32,9 @@ import (
 type tools struct {
 	manager *chats.Manager
 	srv     *api.Server
+	// ticketUser is the manager's word on a ticket; a field so the
+	// caller check can be tested without a live chat.
+	ticketUser func(ticket string) (uid int, known, uidKnown bool)
 	// next serves the routes that are not this file's (the browser and
 	// the vault); nil without them.
 	next http.Handler
@@ -43,7 +46,7 @@ type tools struct {
 // newTools puts the checks and the bots route in front of whatever
 // serves the tool routes so far.
 func newTools(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, listen string) {
-	proxy.Tools = &tools{manager: manager, srv: srv, next: proxy.Tools, listen: listen}
+	proxy.Tools = &tools{manager: manager, srv: srv, next: proxy.Tools, listen: listen, ticketUser: manager.TicketUser}
 }
 
 const ticketHeader = "X-Assistants-Ticket"
@@ -54,17 +57,49 @@ func (t *tools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// of its own and cannot read another's ticket; should one get hold
 	// of one all the same (a bot that prints its own into a file it
 	// shares), the kernel's word on who holds the connection settles it.
-	if want := t.manager.TicketUID(ticket); want != 0 {
+	// Every route below needs a ticket, so an unknown one stops here.
+	want, known, uidKnown := 0, false, false
+	if t.ticketUser != nil {
+		want, known, uidKnown = t.ticketUser(ticket)
+	}
+	if !known {
+		toolError(w, http.StatusUnauthorized, "unknown ticket")
+		return
+	}
+	on, botUsersKnown := t.botUsers()
+	switch {
+	case botUsersKnown && !on:
+		// One Linux user for every bot: there is no user to compare.
+		// The ticket is all that names the chat, as before.
+	case !botUsersKnown:
+		// The runner has not said whether bots have users of their own.
+		// Do not guess: refuse until it has.
+		t.warn.Do(func() {
+			log.Printf("assistantsd: the runner has not said whether the bots have users of their own: tool calls are refused")
+		})
+		toolError(w, http.StatusUnauthorized, "cannot verify this ticket's user")
+		return
+	case !uidKnown || want == 0:
+		// The pi is starting and the runner has not named its user yet.
+		t.warn.Do(func() {
+			log.Printf("assistantsd: a tool call arrived before the runner named its bot's user: refused")
+		})
+		toolError(w, http.StatusUnauthorized, "cannot verify this ticket's user")
+		return
+	default:
 		got, err := callerUID(r.RemoteAddr, t.listen)
-		switch {
-		case err != nil:
-			// Not known is not refused: this check is the second lock.
+		if err != nil {
+			// Not known is not allowed: this check is the second lock,
+			// and it only works where the kernel can name the caller.
 			t.warn.Do(func() {
-				log.Printf("assistantsd: who calls the tool routes cannot be told (%v): tickets are not bound to their bot's user", err)
+				log.Printf("assistantsd: who calls the tool routes cannot be told (%v): a tool call was refused", err)
 			})
-		case got != want:
+			toolError(w, http.StatusUnauthorized, "cannot verify this ticket's user")
+			return
+		}
+		if got != want {
 			log.Printf("assistantsd: a tool call with the ticket of uid %d came from uid %d and was refused", want, got)
-			http.Error(w, `{"error":"this ticket is another chat's"}`, http.StatusUnauthorized)
+			toolError(w, http.StatusUnauthorized, "this ticket is another chat's")
 			return
 		}
 	}
@@ -78,53 +113,125 @@ func (t *tools) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// botUsers is the runner's word on whether every bot has a Linux user
+// of its own. Unknown counts as neither: the caller check refuses then.
+func (t *tools) botUsers() (on, known bool) {
+	if t.srv == nil || t.srv.BotUsers == nil {
+		return false, false
+	}
+	return t.srv.BotUsers()
+}
+
 // callerUID finds the user that holds the other end of a loopback
 // connection: the kernel lists every TCP socket of the network
 // namespace with its owner, and the two containers of the pod share
 // that namespace. remote is the caller's address, local the listener's.
+// Both the IPv4 and the IPv6 table are read: a listener may be either.
 func callerUID(remote, local string) (int, error) {
-	want, err := procAddr(remote)
+	candidates, localPort, err := procCandidates(remote, local)
 	if err != nil {
 		return 0, err
 	}
-	f, err := os.Open("/proc/net/tcp")
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-	_, localPort, _ := net.SplitHostPort(local)
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		// sl local_address rem_address st tx_queue rx_queue tr tm->when retrnsmt uid ...
-		fields := strings.Fields(sc.Text())
-		if len(fields) < 8 || fields[1] != want {
+	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		f, err := os.Open(table)
+		if err != nil {
 			continue
 		}
-		var port, uid int
+		uid, ok := scanProcNet(f, candidates, localPort)
+		_ = f.Close()
+		if ok {
+			return uid, nil
+		}
+	}
+	return 0, fmt.Errorf("no socket %s in /proc/net/tcp or tcp6", remote)
+}
+
+// scanProcNet looks for the caller's socket in one of the kernel's
+// tables. The caller made that socket itself, so its local address
+// (fields[1]) is the remote address we see, its remote address
+// (fields[2]) is the listener's port, and fields[7] is the caller's
+// uid. The accepted socket on the server side is the other row.
+func scanProcNet(r io.Reader, candidates map[string]bool, localPort string) (int, bool) {
+	sc := bufio.NewScanner(r)
+	for sc.Scan() {
+		fields := strings.Fields(sc.Text())
+		if len(fields) < 8 || !candidates[fields[1]] {
+			continue
+		}
+		var port int
 		if _, err := fmt.Sscanf(fields[2][strings.LastIndex(fields[2], ":")+1:], "%X", &port); err != nil || fmt.Sprint(port) != localPort {
 			continue
 		}
+		var uid int
 		if _, err := fmt.Sscanf(fields[7], "%d", &uid); err != nil {
-			return 0, err
+			return 0, false
 		}
-		return uid, nil
+		return uid, true
 	}
-	return 0, fmt.Errorf("no socket %s in /proc/net/tcp", remote)
+	return 0, false
 }
 
-// procAddr writes an IPv4 address and port the way /proc/net/tcp does:
-// the address as the kernel holds it in memory, in hex, and the port.
+// procCandidates writes the remote address the way either kernel table
+// does, and the local port. An IPv4 address has one form in tcp; a
+// mapped one can also appear in tcp6.
+func procCandidates(remote, local string) (map[string]bool, string, error) {
+	host, port, err := net.SplitHostPort(remote)
+	if err != nil {
+		return nil, "", err
+	}
+	_, localPort, err := net.SplitHostPort(local)
+	if err != nil {
+		return nil, "", err
+	}
+	ip := net.ParseIP(host)
+	if ip == nil {
+		return nil, "", fmt.Errorf("not an IP address: %s", host)
+	}
+	var p int
+	if _, err := fmt.Sscanf(port, "%d", &p); err != nil || p < 1 || p > 65535 {
+		return nil, "", fmt.Errorf("bad port in %s", remote)
+	}
+	portHex := fmt.Sprintf("%04X", p)
+	out := map[string]bool{}
+	if ip4 := ip.To4(); ip4 != nil {
+		out[fmt.Sprintf("%02X%02X%02X%02X:%s", ip4[3], ip4[2], ip4[1], ip4[0], portHex)] = true
+		out[ipv6ProcHex(ip.To16())+":"+portHex] = true // a mapped socket in tcp6
+		return out, localPort, nil
+	}
+	ip16 := ip.To16()
+	if ip16 == nil {
+		return nil, "", fmt.Errorf("not an IP address: %s", host)
+	}
+	out[ipv6ProcHex(ip16)+":"+portHex] = true
+	return out, localPort, nil
+}
+
+// ipv6ProcHex is an address as /proc/net/tcp6 writes it: four bytes at
+// a time, each 32-bit word in the host's little-endian order.
+func ipv6ProcHex(ip []byte) string {
+	var b strings.Builder
+	for i := 0; i < 16; i += 4 {
+		fmt.Fprintf(&b, "%02X%02X%02X%02X", ip[i+3], ip[i+2], ip[i+1], ip[i])
+	}
+	return b.String()
+}
+
+// procAddr is the one address a test expects for a remote: the IPv4
+// form where there is one, the IPv6 form otherwise.
 func procAddr(addr string) (string, error) {
-	host, port, err := net.SplitHostPort(addr)
+	candidates, _, err := procCandidates(addr, "127.0.0.1:1")
 	if err != nil {
 		return "", err
 	}
-	ip := net.ParseIP(host).To4()
-	var p int
-	if _, err := fmt.Sscanf(port, "%d", &p); err != nil || ip == nil {
-		return "", fmt.Errorf("not an IPv4 address: %s", addr)
+	// The map has the IPv4 form first for an IPv4 address; take the
+	// shortest, which is the v4 one.
+	best := ""
+	for c := range candidates {
+		if best == "" || len(c) < len(best) {
+			best = c
+		}
 	}
-	return fmt.Sprintf("%02X%02X%02X%02X:%04X", ip[3], ip[2], ip[1], ip[0], p), nil
+	return best, nil
 }
 
 // botsSkill is the skill that offers a bot the other bots' notes. The

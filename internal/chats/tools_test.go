@@ -117,3 +117,28 @@ func TestUnattended(t *testing.T) {
 		}
 	}
 }
+
+// The caller check needs the user and the fact that the runner has
+// named it. Before that (pi is starting) the ticket exists but names
+// nobody yet; with one user per bot the route refuses it.
+func TestTicketUser(t *testing.T) {
+	m, sp, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	if _, err := c.Prompt(context.Background(), "hi", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	ticket := sp.last().Ticket
+	uid, known, uidKnown := m.TicketUser(ticket)
+	if uid != 0 || !known || uidKnown {
+		t.Fatalf("before the runner names the user: uid %d known %v uidKnown %v", uid, known, uidKnown)
+	}
+	m.mu.Lock()
+	c.uid, c.uidKnown = 20001, true
+	m.mu.Unlock()
+	if uid, known, uidKnown := m.TicketUser(ticket); uid != 20001 || !known || !uidKnown {
+		t.Fatalf("after: uid %d known %v uidKnown %v", uid, known, uidKnown)
+	}
+	if _, known, _ := m.TicketUser("nope"); known {
+		t.Error("an unknown ticket is known")
+	}
+}

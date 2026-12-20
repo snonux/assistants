@@ -2,9 +2,13 @@ package daemon
 
 import (
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"runtime"
 	"testing"
+
+	"git.buetow.org/assistants/internal/api"
 )
 
 // The kernel's table names the user at the other end of a loopback
@@ -13,8 +17,8 @@ func TestCallerUID(t *testing.T) {
 	if got, err := procAddr("127.0.0.1:8081"); err != nil || got != "0100007F:1F91" {
 		t.Fatalf("procAddr: %q %v", got, err)
 	}
-	if _, err := procAddr("[::1]:8081"); err == nil {
-		t.Error("an IPv6 address was written as IPv4")
+	if got, err := procAddr("[::1]:8081"); err != nil || got != "00000000000000000000000001000000:1F91" {
+		t.Errorf("procAddr IPv6: %q %v", got, err)
 	}
 	if runtime.GOOS != "linux" {
 		t.Skip("needs /proc/net/tcp")
@@ -35,5 +39,92 @@ func TestCallerUID(t *testing.T) {
 	// Another listener's port: this socket is not a call to it.
 	if _, err := callerUID(conn.LocalAddr().String(), "127.0.0.1:1"); err == nil {
 		t.Error("a socket to another port was taken for a caller")
+	}
+	if ln6, err := net.Listen("tcp6", "[::1]:0"); err == nil {
+		defer ln6.Close()
+		conn6, err := net.Dial("tcp6", ln6.Addr().String())
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn6.Close()
+		if uid, err := callerUID(conn6.LocalAddr().String(), ln6.Addr().String()); err != nil || uid != os.Getuid() {
+			t.Errorf("IPv6 caller: uid %d, %v; want %d", uid, err, os.Getuid())
+		}
+	}
+}
+
+func testTools(botUsers, usersKnown bool, uid int, ticketKnown, uidKnown bool, next http.Handler) *tools {
+	return &tools{
+		srv:        &api.Server{BotUsers: func() (bool, bool) { return botUsers, usersKnown }},
+		ticketUser: func(string) (int, bool, bool) { return uid, ticketKnown, uidKnown },
+		next:       next,
+		listen:     "127.0.0.1:1",
+	}
+}
+
+func serveTools(t *tools, remote string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(http.MethodPost, "http://127.0.0.1:8081/tools/test", nil)
+	req.RemoteAddr = remote
+	rec := httptest.NewRecorder()
+	t.ServeHTTP(rec, req)
+	return rec
+}
+
+func loopConn(t *testing.T) (remote, listen string) {
+	t.Helper()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	conn, err := net.Dial("tcp4", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { conn.Close() })
+	return conn.LocalAddr().String(), ln.Addr().String()
+}
+
+func TestToolCallerChecks(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte("next")) })
+	remote, listen := loopConn(t)
+
+	ok := testTools(true, true, os.Getuid(), true, true, next)
+	ok.listen = listen
+	if rec := serveTools(ok, remote); rec.Code != 200 || rec.Body.String() != "next" {
+		t.Errorf("the right user: %d %q", rec.Code, rec.Body)
+	}
+
+	// A ticket in another bot user's hands.
+	wrong := testTools(true, true, os.Getuid()+1, true, true, next)
+	wrong.listen = listen
+	if rec := serveTools(wrong, remote); rec.Code != http.StatusUnauthorized {
+		t.Errorf("another user: %d, want 401", rec.Code)
+	}
+
+	// The kernel cannot name the caller: refuse, never let it through.
+	unknown := testTools(true, true, os.Getuid(), true, true, next)
+	unknown.listen = "127.0.0.1:1"
+	if rec := serveTools(unknown, remote); rec.Code != http.StatusUnauthorized {
+		t.Errorf("unknown caller: %d, want 401", rec.Code)
+	}
+
+	// The runner has not named the user yet, or does not know the
+	// ticket at all.
+	for name, tt := range map[string]*tools{
+		"uid not known":  testTools(true, true, 0, true, false, next),
+		"runner unknown": testTools(false, false, 0, true, true, next),
+		"unknown ticket": testTools(true, true, 0, false, false, next),
+	} {
+		if rec := serveTools(tt, remote); rec.Code != http.StatusUnauthorized {
+			t.Errorf("%s: %d, want 401", name, rec.Code)
+		}
+	}
+
+	// ASSISTANTS_BOT_USERS=off: all bots are one user, so the ticket is
+	// the only possible check, and it still has to be known.
+	off := testTools(false, true, 0, true, false, next)
+	if rec := serveTools(off, remote); rec.Code != 200 {
+		t.Errorf("one user for all bots: %d, want 200", rec.Code)
 	}
 }

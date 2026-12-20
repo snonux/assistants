@@ -74,27 +74,36 @@ func (m *Manager) ByTicket(ticket string) *Chat {
 }
 
 // noteUID remembers the Linux user the runner started the chat's pi
-// as, where the runner says (one user per bot).
+// as, where the runner says (one user per bot). It also remembers that
+// the runner has answered: with one user per bot, a ticket whose user
+// is not known yet is not checked against a caller and is refused.
 func (m *Manager) noteUID(c *Chat, proc Proc) {
 	if p, ok := proc.(interface{ RunsAs() int }); ok {
 		m.mu.Lock()
-		c.uid = p.RunsAs()
+		c.uid, c.uidKnown = p.RunsAs(), true
 		m.mu.Unlock()
 	}
 }
 
-// TicketUID returns the Linux user of the pi a ticket was given to, or
-// 0 when the ticket is unknown or the runner named no user. A ticket
-// is a name, not a secret of the server; with one user per bot the
-// kernel can say who presents it, and a ticket presented by another
-// bot's user was taken, not given.
-func (m *Manager) TicketUID(ticket string) int {
+// TicketUser returns the Linux user of the pi a ticket was given to,
+// whether the ticket exists, and whether the runner has told us the
+// user yet. A ticket is a name, not a secret of the server; with one
+// user per bot the kernel can say who presents it, and a ticket
+// presented by another bot's user was taken, not given.
+func (m *Manager) TicketUser(ticket string) (uid int, known, uidKnown bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if c := m.tickets[ticket]; c != nil && ticket != "" {
-		return c.uid
+		return c.uid, true, c.uidKnown
 	}
-	return 0
+	return 0, false, false
+}
+
+// TicketUID returns the Linux user of the pi a ticket was given to, or
+// 0 when the ticket is unknown or the runner named no user.
+func (m *Manager) TicketUID(ticket string) int {
+	uid, _, _ := m.TicketUser(ticket)
+	return uid
 }
 
 // Note puts an event of the server's own making on the chat's stream.
