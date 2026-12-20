@@ -31,9 +31,12 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"git.buetow.org/assistants/internal/version"
 )
 
 const (
+	userAgent       = "assistants/" + version.Version
 	defaultTokenURL = "https://api.ouraring.com/oauth/token"
 	defaultAPIBase  = "https://api.ouraring.com/v2/usercollection/"
 	// scopes is what the read-only summary asks for: the six scopes
@@ -171,17 +174,17 @@ func (c *Client) Exchange(ctx context.Context, code, state string) error {
 	return c.tokenRequest(ctx, form)
 }
 
-// token returns an access token, refreshing first when the stored one
-// is past its buffered expiry.
-func (c *Client) token(ctx context.Context) (string, error) {
+// A 401 can arrive after another request already rotated the pair.
+// Only refresh if the rejected token is still current or the new one expired.
+func (c *Client) token(ctx context.Context, rejected string) (string, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	tok, err := c.readTokens()
 	if err != nil {
 		return "", ErrNotAuthorized
 	}
-	if c.now().Unix() >= tok.ExpiresAt {
-		if err := c.refreshLocked(ctx); err != nil {
+	if tok.AccessToken == rejected || c.now().Unix() >= tok.ExpiresAt {
+		if err := c.refreshLocked(ctx, tok.RefreshToken); err != nil {
 			return "", err
 		}
 		tok, err = c.readTokens()
@@ -213,17 +216,13 @@ type tokenAnswer struct {
 // refreshLocked rotates the pair. Oura invalidates the old refresh
 // token with the new one, so the write is atomic and holds the client's
 // lock: two refreshes at once would spend one of them twice.
-func (c *Client) refreshLocked(ctx context.Context) error {
+func (c *Client) refreshLocked(ctx context.Context, refreshToken string) error {
 	cfg, err := c.readConfig()
 	if err != nil {
 		return ErrNotConfigured
 	}
-	old, err := c.readTokens()
-	if err != nil {
-		return ErrNotAuthorized
-	}
 	form := url.Values{
-		"grant_type": {"refresh_token"}, "refresh_token": {old.RefreshToken},
+		"grant_type": {"refresh_token"}, "refresh_token": {refreshToken},
 		"client_id": {cfg.ClientID}, "client_secret": {cfg.ClientSecret},
 	}
 	return c.tokenRequest(ctx, form)
@@ -237,6 +236,7 @@ func (c *Client) tokenRequest(ctx context.Context, form url.Values) error {
 		return err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	req.Header.Set("User-Agent", userAgent)
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return fmt.Errorf("oura: the token endpoint does not answer: %w", err)
@@ -259,21 +259,22 @@ func (c *Client) tokenRequest(ctx context.Context, form url.Values) error {
 }
 
 // Get reads one endpoint and answers with what Oura returned, raw.
-// A 401 refreshes the token and retries once: the stored token may
-// have been spent by a refresh that this server did not see.
+// Retry a 401 once using a new token, sharing a concurrent refresh.
 func (c *Client) Get(ctx context.Context, endpoint string, params url.Values) (json.RawMessage, error) {
-	body, status, err := c.get(ctx, endpoint, params)
+	token, err := c.token(ctx, "")
+	if err != nil {
+		return nil, err
+	}
+	body, status, err := c.get(ctx, endpoint, params, token)
 	if err != nil {
 		return nil, err
 	}
 	if status == http.StatusUnauthorized {
-		c.mu.Lock()
-		err = c.refreshLocked(ctx)
-		c.mu.Unlock()
+		token, err = c.token(ctx, token)
 		if err != nil {
 			return nil, err
 		}
-		body, status, err = c.get(ctx, endpoint, params)
+		body, status, err = c.get(ctx, endpoint, params, token)
 		if err != nil {
 			return nil, err
 		}
@@ -284,11 +285,7 @@ func (c *Client) Get(ctx context.Context, endpoint string, params url.Values) (j
 	return json.RawMessage(body), nil
 }
 
-func (c *Client) get(ctx context.Context, endpoint string, params url.Values) ([]byte, int, error) {
-	tok, err := c.token(ctx)
-	if err != nil {
-		return nil, 0, err
-	}
+func (c *Client) get(ctx context.Context, endpoint string, params url.Values, tok string) ([]byte, int, error) {
 	u, err := url.Parse(c.APIBase + endpoint)
 	if err != nil {
 		return nil, 0, fmt.Errorf("oura: bad endpoint %q", endpoint)
@@ -301,6 +298,7 @@ func (c *Client) get(ctx context.Context, endpoint string, params url.Values) ([
 		return nil, 0, err
 	}
 	req.Header.Set("Authorization", "Bearer "+tok)
+	req.Header.Set("User-Agent", userAgent)
 	resp, err := c.hc.Do(req)
 	if err != nil {
 		return nil, 0, fmt.Errorf("oura: the API does not answer: %w", err)
