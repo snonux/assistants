@@ -308,8 +308,10 @@ export class Research {
 	reportFile: string;
 	used = 0; // web_search and web_fetch calls so far
 	searches = 0; // the web_search calls among them
-	sources: Source[] = []; // the pages fetched, in order
+	sources: Source[] = []; // independent pages, in first-read order
 	private sourceByURL = new Map<string, Source>();
+	private sourceAliases = new Map<number, number[]>();
+	private citationCount = 0;
 	private noteBlocked = false;
 	private noteSource: Source | null = null;
 	private alias = false;
@@ -401,17 +403,35 @@ export class Research {
 	// link is only an identity hint, so aliases share a citation number.
 	addSource(requested: string, title: string, resolved = requested, canonical?: string): Source {
 		const url = sourceURL(resolved);
-		const keys = canonical ? [url, sourceURL(canonical)] : [url];
-		const known = keys.map((key) => this.sourceByURL.get(key)).find((source) => source !== undefined);
-		const source = known ?? { n: this.sources.length + 1, url, title: title.trim().replace(/\s+/g, " ").slice(0, 120) || hostOf(url) };
+		const canonicalURL = canonical ? sourceURL(canonical) : url;
+		const fetched = this.sourceByURL.get(url);
+		const other = this.sourceByURL.get(canonicalURL);
+		const known = fetched && other && fetched !== other
+			? this.mergeSources(fetched, other) : fetched ?? other;
+		const source = known ?? { n: ++this.citationCount, url, title: title.trim().replace(/\s+/g, " ").slice(0, 120) || hostOf(url) };
 		this.alias = known !== undefined;
 		this.noteBlocked = false;
 		this.noteSource = source;
 		if (!known) this.sources.push(source);
-		for (const key of keys) {
-			if (!this.sourceByURL.has(key)) this.sourceByURL.set(key, source);
-		}
+		this.sourceByURL.set(url, source);
+		this.sourceByURL.set(canonicalURL, source);
 		return source;
+	}
+
+	// A later fetch can establish that two sources already named in the
+	// transcript are the same page. Their citation numbers stay valid.
+	private mergeSources(first: Source, second: Source): Source {
+		const [keep, drop] = first.n < second.n ? [first, second] : [second, first];
+		this.sources = this.sources.filter((source) => source !== drop);
+		for (const [url, source] of this.sourceByURL) {
+			if (source === drop) this.sourceByURL.set(url, keep);
+		}
+		this.sourceAliases.set(keep.n, [
+			...(this.sourceAliases.get(keep.n) ?? []), drop.n, ...(this.sourceAliases.get(drop.n) ?? []),
+		]);
+		this.sourceAliases.delete(drop.n);
+		if (this.notesBySource.delete(drop.n)) this.notesBySource.add(keep.n);
+		return keep;
 	}
 
 	// status is the line clients show while a web call runs.
@@ -494,7 +514,12 @@ export class Research {
 	// sourceList is the numbered list of the pages that were read, and
 	// below it the admission when they were fewer than a report needs.
 	sourceList(): string {
-		const list = this.sources.map((s) => `${s.n}. [${s.title}](${s.url})`).join("\n");
+		const list = this.sources.map((s) => {
+			if (this.sourceAliases.size === 0) return `${s.n}. [${s.title}](${s.url})`;
+			// A Markdown ordered list would renumber the entries after a merge.
+			const numbers = [s.n, ...(this.sourceAliases.get(s.n) ?? [])].sort((a, b) => a - b);
+			return `- ${numbers.map((n) => `[${n}]`).join(", ")} [${s.title}](${s.url})`;
+		}).join("\n");
 		const few = this.shortfall();
 		return [list, few].filter((part) => part !== "").join("\n\n");
 	}
@@ -521,7 +546,7 @@ export class Research {
 		for (let m = own.exec(body); m; m = own.exec(body)) last = m;
 		// Only when nothing but the list follows that heading.
 		if (last && !/^#{1,6}\s/m.test(body.slice(last.index + last[0].length))) body = body.slice(0, last.index).trimEnd();
-		this.stray = strayCitations(body, this.sources.length);
+		this.stray = strayCitations(body, this.citationCount);
 		return `${body}\n\n## Sources\n\n${this.sourceList()}\n`;
 	}
 
@@ -535,7 +560,7 @@ export class Research {
 		const cited = stray.map((n) => `[${n}]`).join(", ");
 		let fix = "";
 		if (stray.length > 0 && this.sources.length === 0) fix = ` The report cites ${cited}, but no page was read: remove these numbers with the edit tool first.`;
-		else if (stray.length > 0) fix = ` The report cites ${cited}, but its sources are only [1] to [${this.sources.length}]: correct that with the edit tool first.`;
+		else if (stray.length > 0) fix = ` The report cites ${cited}, but its sources are only [1] to [${this.citationCount}]: correct that with the edit tool first.`;
 		const few = this.shortfall() ? ` ${this.shortfall()} That line was added to the report: say so in your summary too.` : "";
 		return `The report is saved as ${this.reportFile} and the user can open it. Its list of sources was written for you from the pages you fetched.${fix}${few} Next: answer the user with a summary of 3 to 5 sentences and name the file ${this.reportFile}. Keep any uncertainty from the report. Do not paste the report into the chat.`;
 	}

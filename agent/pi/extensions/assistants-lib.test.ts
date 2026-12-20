@@ -433,3 +433,31 @@ test("deep research counts redirected and canonical aliases once and keeps prima
 	assert.match(run.briefing(), /primary sources/);
 	assert.match(run.briefing(), /mark.*uncertain/i);
 });
+
+test("deep research merges late aliases without invalidating earlier citations", () => {
+	const root = "https://example.org";
+	const run = new Research("Example question", 12, "2026-12-22");
+	run.addSource(root + "/a", "Page A");
+	run.note("A detail from A.");
+	run.addSource(root + "/b", "Page B");
+	run.note("Another detail from B.");
+	const print = run.addSource(root + "/b/print", "Print version", undefined, root + "/b");
+	assert.equal(print.n, 2);
+	run.addSource(root + "/c", "Unrelated page");
+
+	const merged = run.addSource(root + "/a", "Page A", undefined, root + "/b");
+	assert.deepEqual(run.sources.map((s) => s.n), [1, 3]);
+	assert.equal(merged.n, 1);
+	assert.equal(run.notedPages, 1);
+	assert.equal(run.missing(), 1);
+	assert.equal(run.addSource(root + "/b/print", "Print version").n, 1);
+	assert.equal(run.addSource(root + "/d", "Fourth citation").n, 4);
+
+	const report = run.withSources("Details [1, 2], separate evidence [3, 4], invalid reference [5].");
+	assert.match(report, /Details \[1, 2\]/);
+	assert.match(report, /\[1\].*\[2\].*\[Page A\]/);
+	assert.match(report, /\[3\].*\[Unrelated page\]/);
+	assert.doesNotMatch(report, /\[Page B\]/);
+	assert.deepEqual(run.stray, [5]);
+	assert.match(run.afterReport(), /\[1\] to \[4\]/);
+});
