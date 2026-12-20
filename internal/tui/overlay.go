@@ -320,8 +320,11 @@ type dialogState struct {
 func (m *Model) onExtensionUI(ev Event) tea.Cmd {
 	switch ev.Method {
 	case "select", "confirm", "input", "editor":
-		if m.dlg != nil || m.conn == nil {
-			return m.answerDialog(ev.ID, nil, map[string]any{"cancelled": true})
+		if m.conn == nil || (m.dlg != nil && m.dlg.id == ev.ID) {
+			return nil
+		}
+		if m.dlg != nil {
+			return m.sendDialogAnswer(ev.ID, map[string]any{"cancelled": true})
 		}
 		d := &dialogState{id: ev.ID, method: ev.Method, title: ev.Title, options: ev.Options, prefill: ev.Prefill}
 		if ev.Method == "input" {
@@ -348,6 +351,10 @@ func (m *Model) answerDialog(id string, err error, answer map[string]any) tea.Cm
 	if err != nil {
 		answer = map[string]any{"cancelled": true}
 	}
+	return m.sendDialogAnswer(id, answer)
+}
+
+func (m *Model) sendDialogAnswer(id string, answer map[string]any) tea.Cmd {
 	conn := m.conn
 	if conn == nil {
 		return nil

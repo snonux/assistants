@@ -501,6 +501,31 @@ func TestExtensionDialogConfirmCancelAndClosedByAnotherClient(t *testing.T) {
 	d.wantNotView("Again?")
 }
 
+func TestOverlappingExtensionDialogsKeepTheFirst(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"extension_ui_request","id":"first","method":"confirm","title":"Keep this prompt?"}`)
+	d.event(7, `{"type":"extension_ui_request","id":"first","method":"confirm","title":"Keep this prompt?"}`)
+	if len(d.be.conn.answers) != 0 {
+		t.Fatal("a repeated request should leave the visible prompt pending")
+	}
+	d.event(8, `{"type":"extension_ui_request","id":"second","method":"confirm","title":"Decline this prompt?"}`)
+	d.wantView("Keep this prompt?")
+	d.wantNotView("Decline this prompt?")
+	if got := d.be.conn.answers; len(got) != 1 || got[0]["id"] != "second" ||
+		got[0]["answer"].(map[string]any)["cancelled"] != true {
+		t.Fatalf("decline of the overlapping dialog = %v", got)
+	}
+	d.event(9, `{"type":"dialog_closed","id":"second"}`)
+	d.wantView("Keep this prompt?")
+	d.key("y")
+	if got := d.be.conn.answers; len(got) != 2 || got[1]["id"] != "first" ||
+		got[1]["answer"].(map[string]any)["confirmed"] != true {
+		t.Fatalf("answer to the original dialog = %v", got)
+	}
+	d.wantNotView("Keep this prompt?")
+}
+
 func TestHelpWithEmptyComposer(t *testing.T) {
 	d := newDriver(t, 80)
 	d.open()
