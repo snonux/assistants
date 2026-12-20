@@ -73,7 +73,32 @@ func TestTaskThinkingNeedsLevel7(t *testing.T) {
 	}
 	d.key("enter")
 	d.wantView("The server is too old to choose a thinking level for a task")
+	f := &schedForm{id: "s1", bot: "b1", thinking: "off"}
+	d.run(d.m.schedSet(f, "thinking", "low", func() {}))
 	if len(d.be.schedUpdates) != 0 {
 		t.Errorf("an old server was asked: %v", d.be.schedUpdates)
+	}
+}
+
+func TestTaskThinkingNeedsKnownServerLevel(t *testing.T) {
+	d := tasks7(t)
+	d.m.info = nil
+	d.command("/tasks")
+	d.key("enter")
+	for range 4 {
+		d.key("down")
+	}
+	d.key("enter")
+	d.wantNotView("Thinking of the task")
+	d.wantView("The server's API level must be known")
+	f := &schedForm{bot: "b1", prompt: "p", rule: "daily 07:30", keep: 30, enabled: true, thinking: "off"}
+	d.run(d.m.createSchedule(f))
+	if len(d.be.schedMade) != 0 || len(d.be.schedUpdates) != 0 {
+		t.Fatal("sent a thinking override before the server's API level was known")
+	}
+	f.thinking = ""
+	d.run(d.m.createSchedule(f))
+	if len(d.be.schedMade) != 1 {
+		t.Fatal("a task using its bot's level should still be creatable")
 	}
 }

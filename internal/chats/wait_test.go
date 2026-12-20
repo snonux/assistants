@@ -166,3 +166,32 @@ func TestRunOnceThinking(t *testing.T) {
 		t.Fatalf("spawned with: %+v", sp.spawns)
 	}
 }
+
+func TestRunOncePresetsApplyBeforeMadeCallback(t *testing.T) {
+	m, sp, bot := setup(t)
+	if _, err := m.bots.Update(bot.ID, func(b *bots.Bot) { b.Thinking = "high" }); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	_, _ = m.RunOnce(ctx, bot.ID, "Morning news", "hello", "local/scheduled", "off", func(id string) {
+		c, err := m.Open(bot.ID, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if c.presetName != "Morning news" || !c.Unattended() {
+			t.Error("the published chat did not have its scheduled name and unattended state")
+		}
+		if _, err := c.ensure(ctx); err != nil {
+			t.Fatal(err)
+		}
+	})
+	sp.mu.Lock()
+	defer sp.mu.Unlock()
+	if len(sp.spawns) != 1 {
+		t.Fatalf("started %d processes, want one", len(sp.spawns))
+	}
+	if sp.spawns[0].Model != "local/scheduled" || sp.spawns[0].Thinking != "off" {
+		t.Fatalf("started with model %q and thinking %q", sp.spawns[0].Model, sp.spawns[0].Thinking)
+	}
+}

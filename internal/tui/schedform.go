@@ -105,6 +105,7 @@ func (m *Model) schedModelDesc(f *schedForm) string {
 // textNoTaskThinking is the Thinking row on a server before level 7,
 // which would take a level and drop it without a word.
 const textNoTaskThinking = "the bot's level: this server is too old to choose a thinking level for a task (it needs API level 7 or newer)"
+const textUnknownTaskThinking = "The server's API level must be known before choosing a thinking level for a task."
 
 // schedBotThinking is the thinking level the task's bot has now.
 func (m *Model) schedBotThinking(f *schedForm) string {
@@ -118,7 +119,9 @@ func (m *Model) schedBotThinking(f *schedForm) string {
 // it takes the bot's, named with what the bot has now.
 func (m *Model) schedThinkingDesc(f *schedForm) string {
 	switch {
-	case m.info != nil && !m.info.Supports(7):
+	case m.info == nil:
+		return textUnknownTaskThinking
+	case !m.info.Supports(7):
 		return textNoTaskThinking
 	case f.thinking == "":
 		return client.DefaultThinkingLabel(m.schedBotThinking(f)) + ": whatever the bot has when the task runs"
@@ -126,11 +129,21 @@ func (m *Model) schedThinkingDesc(f *schedForm) string {
 	return thinkingLabel(f.thinking)
 }
 
+func (m *Model) schedThinkingRefusal() string {
+	if m.info.Supports(7) {
+		return ""
+	}
+	if m.info == nil {
+		return textUnknownTaskThinking
+	}
+	return capital(client.ErrNoTaskThinking.Error()) + "."
+}
+
 // pickSchedThinking is Enter on the Thinking row: the levels with the
 // bot's default as the first entry. "off" is a level of its own.
 func (m *Model) pickSchedThinking(f *schedForm) tea.Cmd {
-	if m.info != nil && !m.info.Supports(7) {
-		return m.setNotify(capital(client.ErrNoTaskThinking.Error())+".", 2*noticeTime)
+	if reason := m.schedThinkingRefusal(); reason != "" {
+		return m.setNotify(reason, 2*noticeTime)
 	}
 	items := append([]pickItem{{label: client.DefaultThinkingLabel(m.schedBotThinking(f)), desc: "whatever thinking level the bot has when the task runs", value: ""}}, thinkingChoices()...)
 	sel := 0
@@ -271,6 +284,11 @@ func (m *Model) askSchedRule(f *schedForm, typed, why string) {
 // again first, so a refusal (a once time that is past) leaves it open
 // under the server's sentence.
 func (m *Model) schedSet(f *schedForm, field string, value any, apply func()) tea.Cmd {
+	if field == "thinking" {
+		if reason := m.schedThinkingRefusal(); reason != "" {
+			return m.setNotify(reason, 2*noticeTime)
+		}
+	}
 	if f.id == "" {
 		apply()
 		m.openSchedForm(f)
@@ -295,6 +313,11 @@ func (m *Model) schedSet(f *schedForm, field string, value any, apply func()) te
 
 // createSchedule is the last row of a new task's form.
 func (m *Model) createSchedule(f *schedForm) tea.Cmd {
+	if f.thinking != "" {
+		if reason := m.schedThinkingRefusal(); reason != "" {
+			return m.setNotify(reason, 2*noticeTime)
+		}
+	}
 	switch {
 	case strings.TrimSpace(f.prompt) == "":
 		return m.setNotify("The task needs a prompt: what the bot is asked each time.", noticeTime)

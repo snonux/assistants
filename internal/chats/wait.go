@@ -62,23 +62,20 @@ const abortWait = 15 * time.Second
 // before). thinking is the same for the thinking level: "" is the
 // bot's, and "off" is a level of its own.
 func (m *Manager) RunOnce(ctx context.Context, botID, name, prompt, model, thinking string, made func(chatID string)) (string, error) {
-	c, err := m.Create(botID)
+	c, err := m.create(botID, func(c *Chat) {
+		c.unattended = true // nobody watches: the browser asks no one (see Unattended)
+		c.presetName = name // taken with the first message, as a branch's name is
+		if validModel(model) {
+			c.presetModel = model
+		}
+		c.presetThinking = strings.ToLower(strings.TrimSpace(thinking))
+	})
 	if err != nil {
 		return "", err
 	}
 	if made != nil {
 		made(c.ID)
 	}
-	c.mu.Lock()
-	c.unattended = true // nobody watches: the browser asks no one (see Unattended)
-	c.presetName = name // taken with the first message, as a branch's name is
-	if validModel(model) {
-		c.presetModel = model // the process starts with it, as a branch's does
-	}
-	if thinking = strings.ToLower(strings.TrimSpace(thinking)); thinking != "" {
-		c.presetThinking = thinking
-	}
-	c.mu.Unlock()
 	if _, err := c.Prompt(ctx, prompt, nil, false); err != nil {
 		return c.ID, err
 	}
