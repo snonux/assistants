@@ -139,7 +139,7 @@ func localKey(file string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if _, err := f.WriteString(key + "\n"); err == nil {
+	if _, err = f.WriteString(key + "\n"); err == nil {
 		// On the disk before anybody is told the key exists: a short or
 		// empty key file after a power loss would be read as damaged.
 		err = f.Sync()
