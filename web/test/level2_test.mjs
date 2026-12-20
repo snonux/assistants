@@ -107,6 +107,7 @@ test("the level 2 routes are asked as docs/API.md writes them", async () => {
 	await api.messages("b1", "c1");
 	const file = await api.exportChat("b1", "c1", false);
 	await api.exportChat("b1", "c1", true);
+	await api.exportChat("b1", "c1", true, "html");
 	await api.createShare({ bot: "b1", chat: "c1", expires_days: 7, photos: false });
 	await api.shares();
 	await api.revokeShare("s 1");
@@ -116,6 +117,7 @@ test("the level 2 routes are asked as docs/API.md writes them", async () => {
 		"GET /api/bots/b1/chats/c1/messages",
 		"GET /api/bots/b1/chats/c1/export?format=md",
 		"GET /api/bots/b1/chats/c1/export?format=md&tools=1",
+		"GET /api/bots/b1/chats/c1/export?format=html&tools=1",
 		'POST /api/shares {"bot":"b1","chat":"c1","expires_days":7,"photos":false}',
 		"GET /api/shares",
 		"DELETE /api/shares/s%201",

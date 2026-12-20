@@ -40,7 +40,7 @@ func TestHandlerErrorsAreSentences(t *testing.T) {
 		{"wrong password", "POST", "/api/login", `{"token":"nope"}`, nil, "", false, 401, "auth", "Wrong password, or too many wrong tries: wait a minute."},
 		{"bad JSON", "POST", "/api/bots", `{`, nil, "", true, 400, "bad_request", "The JSON body could not be read."},
 		{"empty chat name", "PATCH", "/api/bots/" + b.ID + "/chats/" + chat.ID, "", map[string]string{"name": "  "}, "", true, 400, "bad_request", "A chat needs a name."},
-		{"export format", "GET", "/api/bots/" + b.ID + "/chats/" + chat.ID + "/export?format=pdf", "", nil, "", true, 400, "bad_request", "The only export format is md."},
+		{"export format", "GET", "/api/bots/" + b.ID + "/chats/" + chat.ID + "/export?format=pdf", "", nil, "", true, 400, "bad_request", "Use md or html as the export format."},
 		{"fork without entry", "POST", "/api/bots/" + b.ID + "/chats/" + chat.ID + "/fork", "", map[string]string{}, "", true, 400, "bad_request", "Entry is the id of the message to branch at."},
 		{"bad until", "POST", "/api/bots/" + b.ID + "/chats/" + chat.ID + "/read", `{`, nil, "", true, 400, "bad_request", "Until is a time like 2026-12-19T10:00:00Z."},
 		{"upload without file", "POST", "/api/uploads", "", nil, "", true, 400, "bad_request", `Send the file as multipart field "file", at most 25 MB.`},

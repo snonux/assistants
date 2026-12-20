@@ -32,7 +32,7 @@ var commandNotes = map[string]string{
 	"save":    "Write a picture of this chat to a file: /save [n] [path]; a file the bot wrote: /save file [n] [path]",
 	"view":    "Read a file an answer wrote (▤), Markdown rendered: /view [n]",
 	"tasks":   "Tasks the bot gets at set times: list, new, edit, run now, past runs; /tasks all for every bot",
-	"export":  "Save this chat as Markdown: /export [--tools] [path]",
+	"export":  "Save this chat: /export [--html] [--tools] [path]",
 	"share":   "A public link to the last answer, or /share chat [--days N] [--photos]",
 	"shares":  "List the public links; revoke one",
 	"keys":    "Editor keys: standard, vi or helix (saved for all clients)",

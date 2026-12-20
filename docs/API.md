@@ -253,7 +253,7 @@ chat" as a draft of their own and create the chat when the user sends.
 | `PUT /api/bots/{bot}/chats/{chat}/thinking` | `{"thinking":"off|minimal|low|medium|high"}`: how much the model reasons in this chat from the next message on (the bot's profile keeps its own level, which new chats start with); 409 while answering, 400 for another word |
 | `POST /api/bots/{bot}/chats/{chat}/fork` | `{"entry":"<id of a user message>"}` → 201 `{"chat":{…info},"text","attachments":[{"id","name","kind"}]}`: a new chat with the history before that message, and the message itself to put into the composer. 409 `busy` while the chat answers, 404 `not_found` for an unknown entry, 400 for one that is not a user message |
 | `POST /api/bots/{bot}/chats/{chat}/read` | `{"until":"<RFC 3339 time>"}`: everything up to then is read (`until` absent: now). Answers the chat info |
-| `GET /api/bots/{bot}/chats/{chat}/export?format=md` | the chat as Markdown, as a download (`Content-Disposition` with a name made from the chat's). `&tools=1` adds what the tools did. Photos appear as `[photo: name]`, other attachments as `[file: name]`. `format` absent is `md`; another format is 400. Thinking is never exported. The answer always has `Content-Disposition: attachment; filename="….md"` |
+| `GET /api/bots/{bot}/chats/{chat}/export` | Downloads the transcript as Markdown (`format=md`, the default) or standalone HTML (`format=html`). HTML displays escaped message text and contains no scripts or external resources. `&tools=1` includes tool calls and results. Photos appear as `[photo: name]` and other attachments as `[file: name]`. Thinking is omitted. The response has `Content-Disposition: attachment` with a filename ending in `.md` or `.html`. An unsupported format returns 400. |
 | `GET /api/unread` | `{"chats":[{"bot","bot_name","bot_role","chat","name","last_answer","last_preview"}]}`: the unread chats of all bots, newest first, for a client that checks in the background |
 | `GET /api/bots/{bot}/chats/{chat}/commands` | the commands as the chat's pi reports them (starts it); use the bot's list for autocomplete |
 
@@ -358,8 +358,8 @@ notification).
 `temporary` and `expires`), the stream (its opening's `chat` has both
 as well, and a reload or a second device gets the whole history as for
 any chat), `PATCH` (rename), `PUT …/model`, `PUT …/thinking`,
-`GET …/commands`, and `GET …/export?format=md`: the Markdown copy goes
-to the person, who may keep by hand what the server does not.
+`GET …/commands`, and `GET …/export`. The user can download the transcript
+as Markdown or HTML while the temporary chat is open.
 
 **What is refused**, each with 409 `temporary` and a sentence:
 `POST /api/shares` for it ("A temporary chat cannot be shared: a share

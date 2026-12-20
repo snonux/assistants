@@ -805,6 +805,10 @@ class FakeServer implements Transport {
       case 'GET export':
         exports.add(url.queryParameters);
         final tools = url.queryParameters['tools'] == '1';
+        if (url.queryParameters['format'] == 'html') {
+          return HttpReply(200, utf8.encode('<!doctype html><p>${c.name}</p>'),
+              {'content-disposition': 'attachment; filename="${c.name.isEmpty ? c.id : c.name}.html"'});
+        }
         return HttpReply(200, utf8.encode('# ${c.name}\n\n${c.entries.length} messages${tools ? ' with tools' : ''}\n'),
             {'content-disposition': 'attachment; filename="${c.name.isEmpty ? c.id : c.name}.md"'});
       case 'PUT model':

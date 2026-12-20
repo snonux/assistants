@@ -197,21 +197,25 @@ func busyError(err error) error {
 	return err
 }
 
-// runExport is `assistants export <bot> <chat|last> [--tools] [-o file]`.
+// runExport is `assistants export <bot> <chat|last> [--format md|html] [--tools] [-o file]`.
 func runExport(c *client.Client, args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("export", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	tools := fs.Bool("tools", false, "add what the tools did")
-	out := fs.String("o", "", "write the Markdown here (default: stdout)")
+	format := fs.String("format", "md", "export format: md or html")
+	out := fs.String("o", "", "write the export here (default: stdout)")
 	words, err := parseInterleaved(fs, args)
 	if err != nil {
 		return err
 	}
-	bot, chat, err := botAndChat(c, words, "usage: assistants export <bot> <chat|last> [--tools] [-o file]")
+	if *format != "md" && *format != "html" {
+		return usagef("export format must be md or html")
+	}
+	bot, chat, err := botAndChat(c, words, "usage: assistants export <bot> <chat|last> [--format md|html] [--tools] [-o file]")
 	if err != nil {
 		return err
 	}
-	_, data, err := c.Export(bot, chat, *tools)
+	_, data, err := c.ExportFormat(bot, chat, *format, *tools)
 	if err != nil {
 		return err
 	}

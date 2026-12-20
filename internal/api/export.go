@@ -12,12 +12,16 @@ import (
 	"git.buetow.org/assistants/internal/sessions"
 )
 
-// exportChat sends a chat as a Markdown file: something to keep, print
+// exportChat sends a chat as an HTML or Markdown file to keep, print
 // or paste elsewhere. What the tools did is left out unless asked for
 // (tools=1); thinking is never in it.
 func (s *Server) exportChat(w http.ResponseWriter, r *http.Request) {
-	if f := r.URL.Query().Get("format"); f != "" && f != "md" {
-		fail(w, http.StatusBadRequest, errors.New("The only export format is md."))
+	format := r.URL.Query().Get("format")
+	if format == "" {
+		format = "md"
+	}
+	if format != "md" && format != "html" {
+		fail(w, http.StatusBadRequest, errors.New("Use md or html as the export format."))
 		return
 	}
 	bot, err := s.Bots.Get(r.PathValue("bot"))
@@ -32,10 +36,22 @@ func (s *Server) exportChat(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusInternalServerError, err)
 		return
 	}
-	text := s.markdown(sess, bot, r.URL.Query().Get("tools") == "1")
-	w.Header().Set("Content-Type", "text/markdown; charset=utf-8")
-	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", exportName(sess.Name)+".md"))
-	_, _ = w.Write([]byte(text))
+	chat := s.exportTranscript(sess, bot, r.URL.Query().Get("tools") == "1")
+	contentType := "text/markdown; charset=utf-8"
+	var body string
+	if format == "html" {
+		body, err = chat.html()
+		if err != nil {
+			fail(w, http.StatusInternalServerError, err)
+			return
+		}
+		contentType = "text/html; charset=utf-8"
+	} else {
+		body = chat.markdown()
+	}
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%q", exportName(sess.Name)+"."+format))
+	_, _ = w.Write([]byte(body))
 }
 
 // exportName makes a file name of a chat's name: letters, digits, dash
@@ -59,45 +75,61 @@ func exportName(name string) string {
 	return "chat"
 }
 
-// markdown writes the chat: a title, the date, then every message
-// under a heading that says who wrote it.
-func (s *Server) markdown(sess *sessions.Session, bot *bots.Bot, tools bool) string {
-	botName := bot.Name
-	names := s.modelNames()
-	var b strings.Builder
+type exportChat struct {
+	Title, Date, Bot string
+	Sections         []exportSection
+}
+
+type exportSection struct {
+	Heading, Body string
+}
+
+func (s *Server) exportTranscript(sess *sessions.Session, bot *bots.Bot, tools bool) exportChat {
 	title := sess.Name
 	if title == "" {
-		title = "Chat with " + botName
+		title = "Chat with " + bot.Name
 	}
-	fmt.Fprintf(&b, "# %s\n\n%s · %s\n", oneLine(title), sess.Created.UTC().Format("2 January 2006"), oneLine(bots.Label(bot.Name, bot.Role)))
+	chat := exportChat{Title: oneLine(title), Date: sess.Created.UTC().Format("2 January 2006"), Bot: oneLine(bots.Label(bot.Name, bot.Role))}
+	names := s.modelNames()
 	for _, e := range sess.Entries {
 		switch {
 		case e.Type == "compaction":
-			b.WriteString("\n*Earlier messages were summarised here to free context.*\n")
+			chat.Sections = append(chat.Sections, exportSection{Body: "*Earlier messages were summarised here to free context.*"})
 		case e.Type != "message":
 		case sessions.Role(e.Message) == "user":
-			writeSection(&b, "You", e.Timestamp, userText(e.Message))
+			chat.addMessage("You", e.Timestamp, userText(e.Message))
 		case sessions.Role(e.Message) == "assistant":
-			writeSection(&b, names.of(e.Message, botName), e.Timestamp, assistantText(e.Message, tools))
+			chat.addMessage(names.of(e.Message, bot.Name), e.Timestamp, assistantText(e.Message, tools))
 		case sessions.Role(e.Message) == "toolResult" && tools:
-			b.WriteString("\n" + toolResultLine(e.Message) + "\n")
+			chat.Sections = append(chat.Sections, exportSection{Body: toolResultLine(e.Message)})
 		}
 	}
-	return b.String()
+	return chat
 }
 
-// writeSection writes one message. One that has nothing to show (an
-// answer that was only tool calls, in an export without them) is left
-// out, heading and all.
-func writeSection(b *strings.Builder, who, timestamp, body string) {
-	if strings.TrimSpace(body) == "" {
+// A message with no visible content has no heading in the transcript.
+func (chat *exportChat) addMessage(who, timestamp, body string) {
+	body = strings.TrimSpace(body)
+	if body == "" {
 		return
 	}
-	when := ""
+	heading := oneLine(who)
 	if t, err := time.Parse(time.RFC3339Nano, timestamp); err == nil {
-		when = " · " + t.UTC().Format("2006-01-02 15:04") + " UTC"
+		heading += " · " + t.UTC().Format("2006-01-02 15:04") + " UTC"
 	}
-	fmt.Fprintf(b, "\n## %s%s\n\n%s\n", oneLine(who), when, strings.TrimSpace(body))
+	chat.Sections = append(chat.Sections, exportSection{Heading: heading, Body: body})
+}
+
+func (chat exportChat) markdown() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "# %s\n\n%s · %s\n", chat.Title, chat.Date, chat.Bot)
+	for _, section := range chat.Sections {
+		if section.Heading != "" {
+			fmt.Fprintf(&b, "\n## %s\n", section.Heading)
+		}
+		fmt.Fprintf(&b, "\n%s\n", section.Body)
+	}
+	return b.String()
 }
 
 // userText is a user message's text, then its files by name. The

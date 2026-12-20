@@ -711,9 +711,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ? 'A temporary chat is not kept: there is nothing to $what.'
       : 'This chat has no messages yet: there is nothing to $what.';
 
-  void _exportChat() {
+  void _exportChat({bool html = false}) {
     if (session.chatId == null) return _snack(_nothingYet('export'));
-    unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!, onError: _tempGone));
+    unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!, html: html, onError: _tempGone));
   }
 
   /// `/search [words]` and `/sidebar`: the drawer of this bot's chats,
@@ -1170,8 +1170,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           'memory' => openMemory(context, bot),
           'clear' => unawaited(_clear()),
           'thinking' => unawaited(_pickThinking()),
-          'export' =>
-            unawaited(showExportSheet(context, ref, bot: widget.botId, chat: session.chatId!, onError: _tempGone)),
+          'export' => _exportChat(),
+          'export-html' => _exportChat(html: true),
           'share' => _shareChat(),
           'schedules' => openSchedules(context, bot: bot),
           'vault' => openVault(context, ref),
@@ -1186,8 +1186,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           if (narrow) PopupMenuItem(value: 'model', child: Text('Model: $model')),
           PopupMenuItem(value: 'clear', enabled: session.chatId != null, child: const Text('Clear conversation')),
           const PopupMenuItem(value: 'thinking', child: Text('Thinking level')),
-          if (session.chatId != null && ref.read(level2Provider))
+          if (session.chatId != null && ref.read(level2Provider)) ...[
             const PopupMenuItem(value: 'export', child: Text('Export as Markdown')),
+            const PopupMenuItem(value: 'export-html', child: Text('Export as HTML')),
+          ],
           if (_canShare)
             const PopupMenuItem(value: 'share', child: Text('Share chat as link…')),
           const PopupMenuItem(value: 'memory', child: Text('Memory')),

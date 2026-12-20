@@ -446,7 +446,7 @@ var helpLines = []string{
 	"▤ files an answer wrote (a /deepresearch report): /view [n] reads one here, Markdown rendered (there: s saves, e $EDITOR, Esc closes) · /save file [n] [path] writes it",
 	"/tasks [all] (or /schedules, /cron): tasks a bot gets at set times (Enter edit, n new, Space on/off, r run now, h past runs, d delete, o last result, a all bots); each run is a new chat, ◷ in the lists",
 	"  when: daily 07:30 · weekdays mon,wed 07:30 · every 6 hours · once 2026-12-24 18:00, in the server's time zone",
-	"/export [--tools] [path]: the chat as Markdown · /share [chat] [--days N] [--photos]: a public link to the last answer and its question, or the whole chat · /shares lists and revokes",
+	"/export [--html] [--tools] [path]: save the chat · /share [chat] [--days N] [--photos]: a public link to the last answer and its question, or the whole chat · /shares lists and revokes",
 	"• in the lists: an answer you have not seen",
 	"/temp (in Ctrl-K: Ctrl-T): a temporary chat, not saved on this server (still sent to the model provider), in no list here or anywhere, not in this client's saved state; it ends with /end, after an hour in which nothing is said, or when you quit",
 	"  /temp list: the temporary chats that are open on the server, also those of another device or of a client that died (Enter opens, d ends one, D all) · /temp end-all ends them all",

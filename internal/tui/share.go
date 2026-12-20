@@ -12,7 +12,7 @@ import (
 
 // /share makes a public, read-only link to an answer with its question
 // or to the whole chat; /shares lists the links and revokes them
-// (docs/API.md, "Shares"). /export writes the chat as Markdown.
+// (docs/API.md, "Shares"). /export downloads a file.
 
 const textShareWarning = "Anyone with this link can read it."
 
@@ -193,7 +193,7 @@ func (m *Model) revokeShare(id string) tea.Cmd {
 	})
 }
 
-// exportCommand is /export [--tools] [path]: the chat as Markdown,
+// exportCommand is /export [--html] [--tools] [path]: the chat as a file,
 // under the name the server proposes, where downloads go.
 func (m *Model) exportCommand(arg string) tea.Cmd {
 	if cmd := m.needLevel2(); cmd != nil {
@@ -202,19 +202,22 @@ func (m *Model) exportCommand(arg string) tea.Cmd {
 	if m.chatID == "" {
 		return m.setNotify("There is nothing to export yet.", noticeTime/2)
 	}
-	tools := false
+	tools, format := false, "md"
 	var rest []string
 	for _, w := range strings.Fields(arg) {
-		if w == "--tools" {
+		switch w {
+		case "--tools":
 			tools = true
-			continue
+		case "--html":
+			format = "html"
+		default:
+			rest = append(rest, w)
 		}
-		rest = append(rest, w)
 	}
 	dest := expandHome(strings.Join(rest, " "))
 	be, bot, chat := m.be, m.botID, m.chatID
 	return m.do("export", func() (func() tea.Cmd, error) {
-		name, data, err := be.Export(bot, chat, tools)
+		name, data, err := be.ExportFormat(bot, chat, format, tools)
 		if err != nil {
 			return nil, err
 		}

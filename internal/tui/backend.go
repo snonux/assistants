@@ -50,7 +50,7 @@ type Backend interface {
 	Messages(botID, chatID string) (*sessions.Session, error)
 	Fork(botID, chatID, entry string) (*client.Fork, error)
 	MarkRead(botID, chatID string, until time.Time) (*client.ChatInfo, error)
-	Export(botID, chatID string, tools bool) (name string, data []byte, err error)
+	ExportFormat(botID, chatID, format string, tools bool) (name string, data []byte, err error)
 	// InlineImage loads a picture a tool made; ext is the extension of
 	// the type the server declared.
 	InlineImage(path string) (data []byte, ext string, err error)

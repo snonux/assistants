@@ -187,6 +187,15 @@ void main() {
       expect(app.share.files.keys, ['Trip.md']);
     });
 
+    testWidgets('Export as HTML saves the standalone transcript', (tester) async {
+      final (app, _) = await openTrip(tester);
+      await tapAndWait(tester, find.byTooltip('More'));
+      await tapAndWait(tester, find.text('Export as HTML'));
+      await tapAndWait(tester, find.text('Save to…'));
+      expect(app.fake.exports.single, {'format': 'html'});
+      expect(utf8.decode(app.saver.saved['Trip.html']!), startsWith('<!doctype html>'));
+    });
+
     test('the file name comes from Content-Disposition, without directories', () {
       expect(dispositionName('attachment; filename="Trip to Sofia.md"'), 'Trip to Sofia.md');
       expect(dispositionName("attachment; filename=x.md; filename*=UTF-8''Gr%C3%BC%C3%9Fe.md"), 'Grüße.md');

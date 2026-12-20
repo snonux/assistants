@@ -348,11 +348,12 @@ class ApiClient {
   Future<ChatInfo> markRead(String bot, String chat) async =>
       ChatInfo.fromJson(_object(await send('POST', '${_chat(bot, chat)}/read', json: const <String, Object>{})));
 
-  /// The chat as Markdown, [tools] with what the tools did; the name is
+  /// A Markdown or HTML transcript, [tools] with what the tools did; the name is
   /// the server's (Content-Disposition), made from the chat's. Level 2.
-  Future<Download> export(String bot, String chat, {bool tools = false}) async {
-    final reply = await send('GET', '${_chat(bot, chat)}/export', query: {'format': 'md', if (tools) 'tools': '1'});
-    return Download(dispositionName(reply.headers['content-disposition'] ?? '') ?? 'chat.md', reply.body);
+  Future<Download> export(String bot, String chat, {bool tools = false, bool html = false}) async {
+    final format = html ? 'html' : 'md';
+    final reply = await send('GET', '${_chat(bot, chat)}/export', query: {'format': format, if (tools) 'tools': '1'});
+    return Download(dispositionName(reply.headers['content-disposition'] ?? '') ?? 'chat.$format', reply.body);
   }
 
   /// The unread chats of all bots, newest first (GET /api/unread). Level 2.

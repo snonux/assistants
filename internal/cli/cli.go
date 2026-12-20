@@ -68,7 +68,7 @@ const usage = `assistants: talk to your bots from the terminal
   assistants fork <bot> <chat|last> [--entry ID | --last]
                                      branch before one of your messages (default: the last);
                                      prints the new chat's id, then the message's text
-  assistants export <bot> <chat|last> [--tools] [-o file]   the chat as Markdown
+  assistants export <bot> <chat|last> [--format md|html] [--tools] [-o file]
   assistants share <bot> <chat|last> [--entry ID | --last-answer | --all]
                                      [--days N] [--photos] [--title T]
                                      make a public link and print it (default: the last answer)

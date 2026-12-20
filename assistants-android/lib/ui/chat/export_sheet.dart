@@ -1,4 +1,4 @@
-/// "Export as Markdown" of the chat's menu: the server writes the file
+/// Export from the chat menu. The server writes the file
 /// (GET …/export), the app shares it or saves it.
 library;
 
@@ -17,13 +17,14 @@ import '../file_viewer.dart';
 /// [onError] hears what the server refused, after it was shown (a 404
 /// on a temporary chat is its end).
 Future<void> showExportSheet(BuildContext context, WidgetRef ref,
-        {required String bot, required String chat, void Function(ApiException)? onError}) =>
-    showModalBottomSheet<void>(context: context, builder: (_) => _ExportSheet(bot: bot, chat: chat, onError: onError));
+        {required String bot, required String chat, bool html = false, void Function(ApiException)? onError}) =>
+    showModalBottomSheet<void>(context: context, builder: (_) => _ExportSheet(bot: bot, chat: chat, html: html, onError: onError));
 
 class _ExportSheet extends ConsumerStatefulWidget {
-  const _ExportSheet({required this.bot, required this.chat, this.onError});
+  const _ExportSheet({required this.bot, required this.chat, required this.html, this.onError});
   final String bot;
   final String chat;
+  final bool html;
   final void Function(ApiException)? onError;
 
   @override
@@ -44,7 +45,7 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
     setState(() => _working = true);
     final Download file;
     try {
-      file = await api.export(widget.bot, widget.chat, tools: _tools);
+      file = await api.export(widget.bot, widget.chat, tools: _tools, html: widget.html);
     } on ApiException catch (e) {
       nav.pop();
       messenger.showSnackBar(SnackBar(content: Text(e.message)));
@@ -53,14 +54,15 @@ class _ExportSheetState extends ConsumerState<_ExportSheet> {
     }
     nav.pop();
     final bytes = Uint8List.fromList(file.bytes);
-    if (share) return shareBytes(channel, messenger, file.name, bytes, 'text/markdown', subject: file.name);
-    await saveFile(saver, messenger, file.name, bytes, 'text/markdown');
+    final mime = widget.html ? 'text/html' : 'text/markdown';
+    if (share) return shareBytes(channel, messenger, file.name, bytes, mime, subject: file.name);
+    await saveFile(saver, messenger, file.name, bytes, mime);
   }
 
   @override
   Widget build(BuildContext context) => SafeArea(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
-          const ListTile(title: Text('Export as Markdown')),
+          ListTile(title: Text(widget.html ? 'Export as HTML' : 'Export as Markdown')),
           SwitchListTile(
             title: const Text('With tool details'),
             subtitle: const Text('What the bot searched, read and ran.'),

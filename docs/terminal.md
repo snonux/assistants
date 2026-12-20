@@ -33,7 +33,8 @@ assistants files bots                 # what the bots wrote; -o saves a file
 assistants chats Ada                  # • marks a chat with an answer you have not seen
 assistants unread                     # the unread chats of all bots; prints nothing when none (status bars)
 assistants fork Ada last              # branch before your last message: prints the new chat and the text
-assistants export Ada last -o chat.md # the chat as Markdown; --tools adds what the tools did
+assistants export Ada last -o chat.md
+assistants export Ada last --format html --tools -o chat.html
 assistants share Ada last             # a public link to the last answer (--all, --entry ID, --days 7, --photos)
 assistants shares                     # list the links; shares rm <id> revokes one
 assistants ask --speak "the weather?" # read the answer aloud when it is complete
@@ -105,9 +106,9 @@ argument list that no shell ever sees:
 `speak_command = ["espeak-ng", "--stdin", "-v", "en"]`. Code is read as
 "code block", a table as "Table, 3 rows", links by their text.
 
-`/export [--tools] [path]` saves the chat as Markdown (into the
-directory the client runs in, like `/files`' Ctrl-S; never over an
-existing file). `/share` makes a public, read-only link to the last
+`/export [--html] [--tools] [path]` saves the chat as Markdown by default.
+Use `--html` for a standalone HTML file. The terminal client saves to
+the current directory by default and keeps existing files. `/share` makes a public, read-only link to the last
 answer with its question (`/share chat`: the whole chat; `--days N`
 lets it end; `--photos` copies the pictures into it), shows it and
 copies it; anyone with the link can read it. `/shares` lists the links

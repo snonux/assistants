@@ -46,10 +46,10 @@ func (b *fakeBackend) MarkRead(bot, chat string, _ time.Time) (*client.ChatInfo,
 	return &client.ChatInfo{}, nil
 }
 
-func (b *fakeBackend) Export(bot, chat string, tools bool) (string, []byte, error) {
-	name := "Espresso talk.md"
+func (b *fakeBackend) ExportFormat(bot, chat, format string, tools bool) (string, []byte, error) {
+	name := "Espresso talk." + format
 	if tools {
-		name = "Espresso talk (tools).md"
+		name = "Espresso talk (tools)." + format
 	}
 	return name, []byte("# Espresso talk\n"), b.call("export " + chat)
 }
@@ -316,6 +316,10 @@ func TestExportSavesUnderTheServersName(t *testing.T) {
 		t.Fatal(err)
 	}
 	d.wantView("Saved ./Espresso talk (tools).md")
+	d.command("/export --html")
+	if _, err := os.Stat(filepath.Join(dir, "Espresso talk.html")); err != nil {
+		t.Fatal(err)
+	}
 }
 
 func TestUnreadMarksAndReadOnOpen(t *testing.T) {

@@ -493,7 +493,7 @@ export const api = {
 	fork: (bot: string, chat: string, entry: string) => request<Fork>("POST", `/api/bots/${bot}/chats/${chat}/fork`, { entry }),
 	// Everything up to now is read.
 	markRead: (bot: string, chat: string) => request<ChatInfo>("POST", `/api/bots/${bot}/chats/${chat}/read`, {}),
-	exportChat: (bot: string, chat: string, tools: boolean) => fetchFile(`/api/bots/${bot}/chats/${chat}/export?format=md${tools ? "&tools=1" : ""}`),
+	exportChat: (bot: string, chat: string, tools: boolean, format: "md" | "html" = "md") => fetchFile(`/api/bots/${bot}/chats/${chat}/export?format=${format}${tools ? "&tools=1" : ""}`),
 	createShare: (req: ShareRequest) => request<Share>("POST", "/api/shares", req),
 	shares: async () => (await request<{ shares: Share[] }>("GET", "/api/shares")).shares ?? [],
 	revokeShare: (id: string) => request<void>("DELETE", `/api/shares/${enc(id)}`),

@@ -58,6 +58,10 @@ func newLevel2Server(t *testing.T) *level2Server {
 		io.WriteString(w, `{"chat":{"id":"chat-9","forked_from":"chat-2"},"text":"second","attachments":[{"id":"up1","name":"a.png","kind":"image"}]}`)
 	})
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/export", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("format") == "html" {
+			io.WriteString(w, "<!doctype html><p>Newest</p>\n")
+			return
+		}
 		w.Header().Set("Content-Disposition", `attachment; filename="../New est.md"`)
 		io.WriteString(w, "# Newest\ntools="+r.URL.Query().Get("tools")+"\n")
 	})
@@ -139,6 +143,12 @@ func TestExportToStdoutAndFile(t *testing.T) {
 	newLevel2Server(t)
 	if out, _, code := run("export", "Ada", "last", "--tools"); code != 0 || out != "# Newest\ntools=1\n" {
 		t.Errorf("out %q (%d)", out, code)
+	}
+	if out, _, code := run("export", "Ada", "last", "--format", "html"); code != 0 || !strings.HasPrefix(out, "<!doctype html>") {
+		t.Errorf("HTML export %q (%d)", out, code)
+	}
+	if _, _, code := run("export", "Ada", "last", "--format", "pdf"); code != exitUsage {
+		t.Errorf("invalid format returned %d", code)
 	}
 	file := filepath.Join(t.TempDir(), "chat.md")
 	if out, _, code := run("export", "Ada", "chat-1", "-o", file); code != 0 || out != "" {

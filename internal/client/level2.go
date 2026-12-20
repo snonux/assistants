@@ -78,7 +78,12 @@ func (c *Client) Unread() ([]UnreadChat, error) {
 // Export returns a chat as Markdown and the file name the server
 // proposes for it. tools adds what the tools did.
 func (c *Client) Export(botID, chatID string, tools bool) (name string, data []byte, err error) {
-	path := chatPath(botID, chatID) + "/export?format=md"
+	return c.ExportFormat(botID, chatID, "md", tools)
+}
+
+// ExportFormat downloads a standalone chat transcript in the requested format.
+func (c *Client) ExportFormat(botID, chatID, format string, tools bool) (name string, data []byte, err error) {
+	path := chatPath(botID, chatID) + "/export?format=" + url.QueryEscape(format)
 	if tools {
 		path += "&tools=1"
 	}
@@ -86,7 +91,7 @@ func (c *Client) Export(botID, chatID string, tools bool) (name string, data []b
 	if err != nil {
 		return "", nil, err
 	}
-	return SafeFileName(dispositionName(hdr.Get("Content-Disposition")), "chat.md"), data, nil
+	return SafeFileName(dispositionName(hdr.Get("Content-Disposition")), "chat."+format), data, nil
 }
 
 // imageExts are the picture types the server serves inline, with the
