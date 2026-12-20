@@ -74,7 +74,12 @@ class ScheduleRule {
   int get minute => int.tryParse(time.split(':').elementAtOrNull(1) ?? '') ?? 0;
 
   /// The date and clock time of [at] as written; null when unset.
-  DateTime? get atClock => at.length < 16 ? null : DateTime.tryParse('${at.substring(0, 16)}:00');
+  DateTime? get atClock => _parseClock(utc: false);
+
+  // Match the clock's representation. ScheduleList.clockNow uses UTC
+  // fields so the phone's offset and daylight saving gaps cannot shift them.
+  DateTime? _parseClock({required bool utc}) =>
+      at.length < 16 ? null : DateTime.tryParse('${at.substring(0, 16)}:00${utc ? 'Z' : ''}');
 
   static String clock(int hour, int minute) => '${_two(hour)}:${_two(minute)}';
 
@@ -109,10 +114,16 @@ class ScheduleRule {
   String? problem({DateTime? now}) => switch (kind) {
         RuleKind.weekdays when days.isEmpty => 'Pick at least one day.',
         RuleKind.hours when hours < 1 || hours > scheduleHoursMax => 'Every 1 to $scheduleHoursMax hours.',
-        RuleKind.once when atClock == null => 'Pick a date and a time.',
-        RuleKind.once when now != null && !atClock!.isAfter(now) => 'That time is already past.',
+        RuleKind.once => _onceProblem(now),
         _ => null,
       };
+
+  String? _onceProblem(DateTime? now) {
+    final chosen = _parseClock(utc: now?.isUtc ?? true);
+    if (chosen == null) return 'Pick a date and a time.';
+    if (now != null && !chosen.isAfter(now)) return 'That time is already past.';
+    return null;
+  }
 
   ScheduleRule copyWith({RuleKind? kind, String? time, List<String>? days, int? hours, String? at}) => ScheduleRule(
         kind: kind ?? this.kind,

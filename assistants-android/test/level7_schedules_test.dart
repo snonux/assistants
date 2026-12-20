@@ -14,6 +14,15 @@ import 'level5_schedules_test.dart' show openEdit;
 import 'schedules_test.dart' show openTasks, start;
 
 void main() {
+  test('one-time tasks must be ahead of the server clock in any phone zone', () {
+    final list = ScheduleList.fromJson({'now': '2026-01-01T10:00:00+02:00'});
+    String? problem(String time) => ScheduleRule(kind: RuleKind.once, at: '2026-01-01T$time').problem(now: list.clockNow);
+
+    expect(problem('11:00'), isNull);
+    expect(problem('10:00'), 'That time is already past.');
+    expect(problem('09:59'), 'That time is already past.');
+  });
+
   testWidgets('deep research toggles the command without changing thinking', (tester) async {
     final app = await start(tester, api: 7, setup: (f) {
       f.addSchedule('ada', 's1', title: 'News', prompt: 'Headlines?')['thinking'] = 'high';
