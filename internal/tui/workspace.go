@@ -37,6 +37,9 @@ func (m *Model) revokeWorkspace() {
 func (m *Model) workspaceCommand(arg string) tea.Cmd {
 	switch arg {
 	case "", "status":
+		if m.laptop.files == nil {
+			return m.setNotify("Laptop workspace off · /workspace . to enable the current directory", noticeTime)
+		}
 		return m.setNotify("Laptop workspace · "+m.laptop.files.Name(), noticeTime)
 	case "off":
 		m.revokeWorkspace()
@@ -48,14 +51,18 @@ func (m *Model) workspaceCommand(arg string) tea.Cmd {
 	if m.temp != nil || m.reconnecting || m.running || m.shell.id != "" || len(m.outbox) > 0 {
 		return m.setNotify("Choose a workspace in an idle, regular chat", noticeTime)
 	}
-	dir, err := workspace.Resolve(m.localDir.Path(arg))
+	return m.confirmWorkspace(m.localDir.Path(arg), "Enable laptop tools?")
+}
+
+func (m *Model) confirmWorkspace(path, question string) tea.Cmd {
+	dir, err := workspace.Resolve(path)
 	if err != nil {
 		return m.setNotify(err.Error(), noticeTime)
 	}
 	gen := m.gen
-	m.openConfirmStrict("Enable laptop tools?", client.Printable(dir)+"\n"+workspace.Warning, func() tea.Cmd {
-		if gen != m.gen || m.reconnecting || m.temp != nil {
-			return nil
+	m.openConfirmStrict(question, client.Printable(dir)+"\n"+workspace.Warning, func() tea.Cmd {
+		if gen != m.gen || m.reconnecting || m.temp != nil || m.running {
+			return m.setNotify("Laptop access was not enabled. Use /workspace when the chat is idle.", noticeTime)
 		}
 		files, err := workspace.Open(dir)
 		if err != nil {
@@ -63,7 +70,10 @@ func (m *Model) workspaceCommand(arg string) tea.Cmd {
 		}
 		m.revokeWorkspace()
 		m.laptop.files = files
-		return nil
+		// Replace the /lcd hint even when it wrapped into the transcript.
+		m.tr.RemoveNotice(longNoticeKey)
+		m.refreshView(false)
+		return m.setNotify("Laptop workspace enabled", noticeTime)
 	})
 	return nil
 }

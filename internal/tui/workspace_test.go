@@ -52,3 +52,39 @@ func TestUserShellOutput(t *testing.T) {
 		t.Fatal("command after cancellation")
 	}
 }
+
+func TestBranchOffersWorkspaceWithoutSending(t *testing.T) {
+	for _, approve := range []bool{false, true} {
+		d := newDriver(t, 240)
+		d.open()
+		d.level2()
+		dir := t.TempDir()
+		d.command("/lcd " + dir)
+		d.wantView("Bot access off")
+		d.command("/workspace .")
+		d.key("y")
+		d.wantNotView("Bot access off")
+		old := d.m.laptop.files
+		if old == nil {
+			t.Fatal("missing initial grant")
+		}
+		d.be.fork = branchOf("c9")
+		d.run(d.m.branchAt(lastQuestion(d.m.tr.Items), true))
+		d.wantView("Enable laptop tools in this branch?")
+		if d.m.laptop.files != nil || len(d.m.outbox) != 0 || len(d.be.conn.prompts) != 0 {
+			t.Fatal("grant or prompt crossed branches")
+		}
+		if approve {
+			d.key("y")
+		} else {
+			d.key("n")
+		}
+		if approve != (d.m.laptop.files != nil) || d.m.laptop.files == old {
+			t.Fatal("unexpected branch approval")
+		}
+		if d.m.ta.Value() != "hello there" || len(d.m.atts) != 1 || len(d.be.conn.prompts) != 0 {
+			t.Fatal("lost or sent draft")
+		}
+		d.m.revokeWorkspace()
+	}
+}

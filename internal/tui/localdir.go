@@ -71,5 +71,9 @@ func (d *LocalDir) Change(arg string, files *workspace.Workspace) string {
 		return fmt.Sprintf("Not a directory · %s", client.Printable(target))
 	}
 	d.current, d.previous = target, base
-	return "Local directory · " + client.Printable(target)
+	msg := "Local directory · " + client.Printable(target)
+	if files == nil {
+		return msg + " · Bot access off. Use /workspace . to enable it."
+	}
+	return msg + " · Bot workspace unchanged."
 }

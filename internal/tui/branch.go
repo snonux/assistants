@@ -162,10 +162,16 @@ func (m *Model) openBranch(ref questionRef, fork *client.Fork, sendNow bool) tea
 	for i := range atts {
 		atts[i].Name = client.Printable(atts[i].Name)
 	}
+	// A branch is a new chat. Revoke the old grant and let the user
+	// approve the folder again before the question leaves the composer.
+	var folder string
+	if m.laptop.files != nil {
+		folder = m.laptop.files.Name()
+	}
 	cmd := m.openChat(ref.bot, fork.Chat.ID)
 	m.forkedFrom = first(fork.Chat.ForkedFrom, ref.chat)
 	m.setBranchNote()
-	if sendNow {
+	if sendNow && folder == "" {
 		return tea.Batch(cmd, m.sendWith(text, atts, false))
 	}
 	m.setComposer(text)
@@ -178,6 +184,9 @@ func (m *Model) openBranch(ref questionRef, fork *client.Fork, sendNow bool) tea
 	}
 	m.layout()
 	m.refreshView(true)
+	if folder != "" {
+		return tea.Batch(cmd, m.confirmWorkspace(folder, "Enable laptop tools in this branch?"))
+	}
 	return cmd
 }
 

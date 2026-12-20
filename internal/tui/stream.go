@@ -180,6 +180,11 @@ func (m *Model) sendPrompt(clientID string, out outgoing) tea.Cmd {
 		return nil
 	}
 	if c, ok := conn.(*client.Stream); ok && out.files != nil {
+		// A fast branch approval can beat the opening record. Its history
+		// handler flushes this prompt once we know the server capability.
+		if m.epoch == "" {
+			return nil
+		}
 		return m.sendLaptop(c, clientID, out)
 	}
 	return func() tea.Msg {
