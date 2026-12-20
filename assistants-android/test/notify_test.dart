@@ -3,7 +3,11 @@
 /// does it together with the offline queue, and what a tap opens.
 library;
 
+import 'dart:async';
+
+import 'package:assistants/chat/confirmations.dart';
 import 'package:assistants/chat/unread.dart';
+import 'package:assistants/models/bot.dart';
 import 'package:assistants/net/api.dart';
 import 'package:assistants/net/endpoint.dart';
 import 'package:assistants/notify/answers.dart';
@@ -22,6 +26,19 @@ import 'fakes.dart';
 import 'harness.dart';
 import 'level2_test.dart' show assistant, entry, user;
 import 'offline_queue_test.dart' show CountingJobs;
+
+class _ConfirmationPolls extends ApiClient {
+  _ConfirmationPolls() : super(Endpoint(Uri.parse('https://bots.example.org/'), token: 'tok'), FakeServer());
+
+  final pending = <Completer<List<Json>>>[];
+
+  @override
+  Future<List<Json>> confirmationsAll() {
+    final poll = Completer<List<Json>>();
+    pending.add(poll);
+    return poll.future;
+  }
+}
 
 UnreadChat unread(String bot, String chat, {int minute = 0, String preview = 'An answer.', String? name}) => UnreadChat(
     bot: bot,
@@ -125,6 +142,55 @@ void main() {
   });
 
   group('waiting browser questions', () {
+    const waiting = <Json>[{'bot_id': 'coach', 'chat_id': 'c1'}];
+
+    test('an old empty poll does not clear a question or its notification', () async {
+      final api = _ConfirmationPolls();
+      final platform = FakeNotes(permitted: true);
+      final notes = ConfirmNotes(platform);
+      addTearDown(notes.dispose);
+
+      final poll = notes.checkAll(api);
+      notes.follow('coach', 'c1', waiting: true);
+      await notes.announce(const Bot(id: 'coach', name: 'Coach'), 'c1',
+          const Confirmation(id: 'q1', kind: 'submit'), showText: false);
+      api.pending.single.complete([]);
+
+      expect(await poll, isTrue);
+      expect(notes.chatWaits('coach', 'c1'), isTrue);
+      expect(platform.shown.keys, [confirmTag('coach')]);
+      expect(platform.cancels, isEmpty);
+    });
+
+    test('an old poll does not restore a question that the stream ended', () async {
+      final api = _ConfirmationPolls();
+      final notes = ConfirmNotes(FakeNotes());
+      addTearDown(notes.dispose);
+
+      notes.follow('coach', 'c1', waiting: true);
+      final poll = notes.checkAll(api);
+      notes.follow('coach', 'c1', waiting: false);
+      api.pending.single.complete(waiting);
+
+      expect(await poll, isTrue);
+      expect(notes.chatWaits('coach', 'c1'), isFalse);
+    });
+
+    test('the newer of two overlapping polls wins', () async {
+      final api = _ConfirmationPolls();
+      final notes = ConfirmNotes(FakeNotes());
+      addTearDown(notes.dispose);
+
+      final old = notes.checkAll(api);
+      final recent = notes.checkAll(api);
+      api.pending.last.complete(waiting);
+      expect(await recent, isTrue);
+      api.pending.first.complete([]);
+
+      expect(await old, isTrue);
+      expect(notes.chatWaits('coach', 'c1'), isTrue);
+    });
+
     test('every chat is one request, and an ended one clears its mark', () async {
       final fake = FakeServer()..info['api'] = 6;
       fake.addBot('coach', 'Coach');
