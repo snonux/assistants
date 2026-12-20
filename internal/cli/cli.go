@@ -59,7 +59,7 @@ const usage = `assistants: talk to your bots from the terminal
   assistants schedules run|on|off|rm <bot> <id>   run it now (and wait), switch it, delete it
   assistants vault [list] | add <label> --site URL [--user U] | edit <label> … | rm <label>
                                      the saved logins; a password is asked for, never an argument
-  assistants confirm <bot> <chat|last> [yes|no]
+  assistants confirm <bot> <chat|last> [yes|no] [--id ID] (ID required for email approval)
                                      what the bot's browser asks before it sends something, and the answer
   assistants skills  list | show <name> | edit <name> | rm <name>
   assistants prompts list | show <name> | edit <name> | rm <name>

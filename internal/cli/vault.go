@@ -298,8 +298,9 @@ func vaultRemove(c *client.Client, v *vaultFlags, which string, stdin io.Reader,
 // ---- assistants confirm ----
 
 const confirmUsage = `usage:
-  assistants confirm <bot> <chat|last>            what the bot's browser asks in that chat right now
-  assistants confirm <bot> <chat|last> yes|no     answer it (the oldest question; --id names another)`
+  assistants confirm <bot> <chat|last>            list pending approvals, including email drafts
+  assistants confirm <bot> <chat|last> yes|no [--id ID]    answer the oldest or the named request
+  Email approval requires yes --id ID for the exact draft you reviewed.`
 
 // runConfirm is `assistants confirm`: the answer to what a bot's
 // browser asks before it sends something, for a run that nobody sits
@@ -308,7 +309,7 @@ func runConfirm(args []string, stdout, stderr io.Writer) error {
 	fs := flag.NewFlagSet("confirm", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprintln(stderr, confirmUsage) }
-	id := fs.String("id", "", "the question to answer, when several wait")
+	id := fs.String("id", "", "the question to answer (required to approve an email)")
 	words, err := parseInterleaved(fs, args)
 	if err != nil {
 		return err
@@ -349,7 +350,7 @@ func printConfirmations(list []client.Confirmation, stdout io.Writer) error {
 			fmt.Fprintln(stdout, "  "+row)
 		}
 	}
-	fmt.Fprintln(stdout, "Answer with yes or no as the third word.")
+	fmt.Fprintln(stdout, "Append yes or no and --id ID to answer a specific request. Email approval requires the ID.")
 	return nil
 }
 

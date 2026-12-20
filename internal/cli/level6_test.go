@@ -339,6 +339,10 @@ func TestBotsListShowsBrowserAndVault(t *testing.T) {
 
 func TestMailApprovalNeedsSpecificID(t *testing.T) {
 	list := []client.Confirmation{{ID: "first", Kind: "mail"}}
+	var out bytes.Buffer
+	if err := printConfirmations(list, &out); err != nil || !strings.Contains(out.String(), "--id ID") {
+		t.Fatalf("missing approval instructions: %q, %v", out.String(), err)
+	}
 	err := answerConfirmation(nil, "bot", "chat", list, "", true, io.Discard)
 	if err == nil || !strings.Contains(err.Error(), "--id") {
 		t.Fatal(err)

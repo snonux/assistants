@@ -38,6 +38,39 @@ class Terminal(unittest.TestCase):
         return subprocess.run([CLIENT, *args], input=stdin, env=self.env, cwd=self.home,
                               text=True, stdout=subprocess.PIPE, check=True, timeout=150).stdout
 
+    @unittest.skipUnless(os.getenv('ASSISTANTS_MAIL_FIXTURE') == '1', 'requires a local SMTP capture server')
+    def test_mail_send(self):
+        self.cli('bots', 'edit', self.bot, '--skills', 'mail-send')
+        self.tmux('new-session', '-d', '-x', '120', '-y', '36', CLIENT, 'chat', '-b', self.bot)
+        self.addCleanup(self.tmux, 'kill-server', check=False)
+        self.wait_screen(self.name + ' ·')
+        for subject, answer, outcome in [
+            ('Copper', 'n', 'Not sent: you declined.'),
+            ('Silver', 'y', 'You allowed sending to terminal@example.invalid.'),
+        ]:
+            self.tmux('send-keys', '-l', 'Use mail_send once to send a new email to terminal@example.invalid '
+                      f'with subject "{subject}" and body "Hello". Do not retry. Report the result briefly.')
+            self.tmux('send-keys', 'Enter')
+            self.wait_screen('Send this email?', timeout=75)
+            self.wait_screen('terminal@example.invalid')
+            self.wait_screen('Subject: ' + subject)
+            self.wait_screen('Hello')
+            time.sleep(1.2)  # Let the accidental-key guard expire.
+            self.tmux('send-keys', 'Enter')
+            time.sleep(0.3)
+            self.wait_screen('Send this email?')
+            self.tmux('send-keys', answer)
+            self.wait_screen(outcome)
+            result = ('Email not sent. Approval was declined' if answer == 'n' else
+                      'Proton Mail Bridge accepted the approved email')
+            chat = self.cli('chats', self.bot).lstrip('• ').split()[0]
+            deadline = time.monotonic() + 30
+            while 'toolResult: ' + result not in self.cli('bots', 'show', self.bot, chat):
+                if time.monotonic() >= deadline:
+                    self.fail(f'Missing mail result: {result}')
+                time.sleep(0.3)
+            self.wait_screen('tok/s', timeout=60)
+
     def test_login(self):
         url = self.env.pop('ASSISTANTS_URL')
         password = self.env.pop('ASSISTANTS_PASSWORD')
