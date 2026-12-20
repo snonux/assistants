@@ -171,15 +171,19 @@ func (m *Model) tempEndAllCommand() tea.Cmd {
 
 func (m *Model) tempEndAll() tea.Cmd {
 	be := m.be
+	tracked := m.liveTemps()
 	return m.do(endAction, func() (func() tea.Cmd, error) {
 		n, err := be.EndTemporaryChats()
 		if err != nil {
 			return nil, err
 		}
 		return func() tea.Cmd {
-			// The open one hears of its end on its stream (closed,
-			// deleted) and shows it; the parked ones have no stream.
-			m.temps, m.tempAway = nil, nil
+			// The open chat hears its own close on the stream. Forget
+			// the chats tracked at dispatch, since a chat opened while
+			// waiting for the reply may still be live on the server.
+			for _, t := range tracked {
+				m.forgetTemp(t.chat)
+			}
 			return m.setNotify(tempEndedCount(n), noticeTime)
 		}, nil
 	})
