@@ -26,7 +26,7 @@ func TestConfirmationAndVaultRoutes(t *testing.T) {
 			w.WriteHeader(404)
 			io.WriteString(w, `{"error":"This question is not waiting any more.","code":"confirmation_gone"}`)
 		case r.URL.Path == "/api/vault" && r.Method == "GET":
-			io.WriteString(w, `{"entries":[{"id":"v1","label":"Gazette","origins":["https://gazette.example"],"username":"ada","updated":"2026-12-19T10:00:00Z"}]}`)
+			io.WriteString(w, `{"entries":[{"id":"v1","label":"Gazette","origins":["https://gazette.example"],"username":"ada","totp":true,"updated":"2026-12-19T10:00:00Z"}]}`)
 		case r.URL.Path == "/api/vault" && r.Method == "POST" && strings.Contains(string(body), "ftp"):
 			w.WriteHeader(400)
 			io.WriteString(w, `{"error":"A site is an address like https://example.org.","code":"bad_request"}`)
@@ -51,7 +51,7 @@ func TestConfirmationAndVaultRoutes(t *testing.T) {
 		t.Errorf("a question that is gone: %v", err)
 	}
 	entries, err := c.Vault()
-	if err != nil || len(entries) != 1 || entries[0].Label != "Gazette" || entries[0].Updated.IsZero() {
+	if err != nil || len(entries) != 1 || entries[0].Label != "Gazette" || !entries[0].TOTP || entries[0].Updated.IsZero() {
 		t.Fatalf("vault: %+v %v", entries, err)
 	}
 	label, sites, pw, bad := "Bank", []string{"https://bank.example"}, "s3cret", []string{"ftp://x"}
@@ -67,6 +67,13 @@ func TestConfirmationAndVaultRoutes(t *testing.T) {
 	if _, err := c.UpdateVaultEntry("v1", VaultChange{Label: &label}); err != nil {
 		t.Error(err)
 	}
+	if _, err := c.UpdateVaultEntry("v1", VaultChange{TOTP: &totp}); err != nil {
+		t.Error(err)
+	}
+	clear := ""
+	if _, err := c.UpdateVaultEntry("v1", VaultChange{TOTP: &clear}); err != nil {
+		t.Error(err)
+	}
 	if err := c.DeleteVaultEntry("v1"); err != nil {
 		t.Error(err)
 	}
@@ -74,7 +81,9 @@ func TestConfirmationAndVaultRoutes(t *testing.T) {
 		`POST /api/bots/b1/chats/c1/confirmations/gone {"answer":"no"}`, "GET /api/vault ",
 		`POST /api/vault {"label":"Bank","origins":["https://bank.example"],"password":"s3cret","totp_secret":"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"}`,
 		`POST /api/vault {"label":"Bank","origins":["ftp://x"],"password":"s3cret"}`,
-		`PUT /api/vault/v1 {"label":"Bank"}`, "DELETE /api/vault/v1 "}
+		`PUT /api/vault/v1 {"label":"Bank"}`,
+		`PUT /api/vault/v1 {"totp_secret":"GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ"}`,
+		`PUT /api/vault/v1 {"totp_secret":""}`, "DELETE /api/vault/v1 "}
 	for i, w := range want {
 		if i >= len(seen) || seen[i] != w {
 			t.Errorf("request %d: got %q, want %q", i, seen, w)

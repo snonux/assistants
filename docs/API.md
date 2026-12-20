@@ -932,7 +932,9 @@ reaches the bot, the model, the chat or a file of the home, and
 
 An entry: `{"id","label","origins":["https://example.org"],"username","notes","totp":false,"created","updated"}`.
 `totp` says whether a one-time-code seed is configured; the seed itself
-is never listed.
+is never listed. Web, terminal and Android show the configured state
+and offer a write-only setup key. Leaving that field empty keeps the
+stored seed. A separate remove action clears it.
 
 | Route | |
 |---|---|

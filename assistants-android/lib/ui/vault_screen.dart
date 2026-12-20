@@ -147,9 +147,13 @@ class _VaultScreenState extends ConsumerState<VaultScreen> with _Hidden {
         title: Text(e.label, maxLines: 1, overflow: TextOverflow.ellipsis),
         subtitle: Text([
           e.origins.join(', '),
-          [if (e.username.isNotEmpty) e.username, if (e.updated != null) 'changed ${relativeTime(e.updated)}'].join(' · '),
+          [
+            if (e.username.isNotEmpty) e.username,
+            if (e.updated != null) 'changed ${relativeTime(e.updated)}',
+            if (e.totp) 'One-time code configured',
+          ].join(' · '),
         ].where((s) => s.isNotEmpty).join('\n')),
-        isThreeLine: e.username.isNotEmpty || e.updated != null,
+        isThreeLine: e.username.isNotEmpty || e.updated != null || e.totp,
         onTap: () => unawaited(_edit(e)),
         trailing: PopupMenuButton<String>(
           tooltip: 'Login actions',
@@ -178,10 +182,12 @@ class _VaultEditorScreenState extends ConsumerState<VaultEditorScreen> with _Hid
   late final _username = TextEditingController(text: widget.entry?.username ?? '');
   late final _notes = TextEditingController(text: widget.entry?.notes ?? '');
   final _password = TextEditingController();
+  final _totp = TextEditingController();
 
   /// The password box is open: always for a new login; for a stored
   /// one only after "Replace password" (an empty box keeps what is stored).
   late bool _replacing = widget.entry == null;
+  bool _removeTotp = false;
   bool _busy = false;
   String _error = '';
 
@@ -189,9 +195,10 @@ class _VaultEditorScreenState extends ConsumerState<VaultEditorScreen> with _Hid
 
   @override
   void dispose() {
-    // Nothing of the password outlives the form.
+    // Neither secret outlives the form.
     _password.clear();
-    for (final c in [_label, _origins, _username, _notes, _password]) {
+    _totp.clear();
+    for (final c in [_label, _origins, _username, _notes, _password, _totp]) {
       c.dispose();
     }
     super.dispose();
@@ -227,6 +234,7 @@ class _VaultEditorScreenState extends ConsumerState<VaultEditorScreen> with _Hid
       'notes': _notes.text.trim(),
       // Absent keeps the stored one; the box's text goes nowhere else.
       if (_replacing && _password.text.isNotEmpty) 'password': _password.text,
+      if (_removeTotp || _totp.text.trim().isNotEmpty) 'totp_secret': _removeTotp ? '' : _totp.text.trim(),
     };
     try {
       _isNew ? await api.createVaultEntry(fields) : await api.updateVaultEntry(widget.entry!.id, fields);
@@ -240,10 +248,13 @@ class _VaultEditorScreenState extends ConsumerState<VaultEditorScreen> with _Hid
       }
       return;
     } finally {
-      // Sent or refused: the typed password is not kept, also not for
-      // another try (a refused form asks for it again).
+      // Sent or refused: a retry asks for the secrets again.
       fields.remove('password');
-      if (mounted) _password.clear();
+      fields.remove('totp_secret');
+      if (mounted) {
+        _password.clear();
+        _totp.clear();
+      }
     }
     if (mounted) Navigator.of(context).pop(true);
   }
@@ -281,6 +292,7 @@ class _VaultEditorScreenState extends ConsumerState<VaultEditorScreen> with _Hid
           decoration: const InputDecoration(labelText: 'User name'),
         ),
         _passwordField(theme),
+        ..._totpFields(),
         TextField(
           controller: _notes,
           minLines: 1,
@@ -297,6 +309,36 @@ class _VaultEditorScreenState extends ConsumerState<VaultEditorScreen> with _Hid
           ),
       ]),
     );
+  }
+
+  List<Widget> _totpFields() {
+    final configured = widget.entry?.totp == true;
+    return [
+      TextField(
+        key: const ValueKey('vault-totp-secret'),
+        controller: _totp,
+        enabled: !_removeTotp,
+        obscureText: true,
+        autocorrect: false,
+        enableSuggestions: false,
+        enableIMEPersonalizedLearning: false,
+        keyboardType: TextInputType.visiblePassword,
+        decoration: InputDecoration(
+          labelText: configured ? 'New one-time-code setup key' : 'One-time-code setup key (optional)',
+          helperText: configured ? 'One-time code configured. Leave empty to keep it.' : 'Use the base32 setup key from the site.',
+        ),
+      ),
+      if (configured)
+        CheckboxListTile(
+          contentPadding: EdgeInsets.zero,
+          title: const Text('Remove one-time code'),
+          value: _removeTotp,
+          onChanged: (value) => setState(() {
+            _removeTotp = value == true;
+            if (_removeTotp) _totp.clear();
+          }),
+        ),
+    ];
   }
 
   /// A stored password is never shown and never loaded: there is only

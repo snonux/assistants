@@ -70,6 +70,7 @@ export interface VaultForm {
 	username: string;
 	password: string;
 	notes: string;
+	totpSecret?: string;
 }
 
 // checkForm is the first thing wrong with the form, "" when it can be
@@ -88,6 +89,7 @@ export function checkForm(f: VaultForm, editing: boolean): string {
 export function vaultFields(f: VaultForm): VaultFields {
 	const fields: VaultFields = { label: f.label.trim(), origins: readOrigins(f.origins).origins, username: f.username.trim(), notes: f.notes.trim() };
 	if (f.password) fields.password = f.password;
+	if (f.totpSecret !== undefined) fields.totp_secret = f.totpSecret;
 	return fields;
 }
 

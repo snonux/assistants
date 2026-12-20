@@ -53,6 +53,7 @@ function entryCard(e: VaultEntry, host: PageHost, edit: () => void, reload: () =
 		h("b", { class: "vault-card-label" }, e.label),
 		h("div", { class: "vault-card-origins" }, ...e.origins.map((o) => h("div", { class: "vault-origin" }, o))),
 		h("div", { class: "small muted" }, e.username ? `User name ${e.username} · ` : "", `Updated ${updated} · `, bots.length ? `Used by ${bots.join(", ")}` : "No bot uses it"),
+		e.totp ? h("div", { class: "small muted" }, "One-time code configured") : null,
 		e.notes ? h("div", { class: "small vault-card-notes" }, e.notes) : null,
 		h("div", { class: "row end" },
 			h("button", { type: "button", class: "vault-edit", onclick: edit }, "Edit"),
@@ -72,6 +73,18 @@ function passwordBox(editing: boolean): { el: HTMLElement; input: HTMLInputEleme
 	return { el: h("div", {}, h("div", { class: "field" }, h("div", { class: "label" }, "Password"), h("div", { class: "row" }, h("span", { class: "muted" }, "Stored. It cannot be shown."), replace)), wrap), input };
 }
 
+function totpBox(configured: boolean) {
+	const input = h("input", { type: "password", class: "vault-totp-secret", autocomplete: "off", spellcheck: false, autocapitalize: "off" });
+	const remove = h("input", { type: "checkbox", onchange: () => { input.disabled = remove.checked; if (remove.checked) input.value = ""; } });
+	return {
+		el: h("div", {}, field(configured ? "New one-time-code setup key" : "One-time-code setup key (optional)", input,
+			configured ? "One-time code configured. Leave empty to keep it." : "Use the base32 setup key from the site."),
+			configured ? h("label", {}, remove, " Remove one-time code") : null),
+		value: () => remove.checked ? "" : input.value.trim() || undefined,
+		clear: () => { input.value = ""; },
+	};
+}
+
 // vaultForm is the form of a new login or of one that exists.
 function vaultForm(entry: VaultEntry | null, close: () => void, saved: () => void): HTMLElement {
 	const label = h("input", { type: "text", class: "vault-label", maxlength: 60, placeholder: "Gazette", autocomplete: "off" });
@@ -83,28 +96,30 @@ function vaultForm(entry: VaultEntry | null, close: () => void, saved: () => voi
 	const notes = h("textarea", { class: "vault-notes", rows: 2, maxlength: 2000 });
 	notes.value = entry?.notes ?? "";
 	const password = passwordBox(entry !== null);
+	const totp = totpBox(entry?.totp === true);
 	const error = h("div", { class: "error vault-error", role: "alert" });
 	const warning = h("div", { class: "help vault-warning" });
 	origins.addEventListener("input", () => (warning.textContent = readOrigins(origins.value).warning));
-	const read = (): VaultForm => ({ label: label.value, origins: origins.value, username: username.value, password: password.input.value, notes: notes.value });
+	const read = (): VaultForm => ({ label: label.value, origins: origins.value, username: username.value, password: password.input.value, notes: notes.value, totpSecret: totp.value() });
 	const save = h("button", { type: "button", class: "primary vault-save", onclick: async () => {
 		error.textContent = checkForm(read(), entry !== null);
 		if (error.textContent) return;
 		save.disabled = true;
 		const fields = vaultFields(read());
 		password.input.value = ""; // sent once, kept nowhere: whatever the answer
+		totp.clear();
 		try {
 			await (entry ? api.putVaultEntry(entry.id, fields) : api.createVaultEntry(fields));
 			toast(entry ? "Saved." : `The saved login ${fields.label} is ready. Allow it for a bot in the bot's settings.`);
 			saved();
 		} catch (err) {
-			error.textContent = `${sentence((err as Error).message)}${fields.password ? " Type the password again." : ""}`;
+			error.textContent = `${sentence((err as Error).message)}${fields.password ? " Type the password again." : ""}${fields.totp_secret ? " Type the setup key again." : ""}`;
 			save.disabled = false;
 		}
 	} }, entry ? "Save" : "Add login");
 	return h("div", { class: "card vault-form" }, h("h2", {}, entry ? `Edit ${entry.label}` : "New login"),
 		field("Label", label, "What you and the bot call it."),
 		field("Sites", origins, "One per line, up to five. Only the site itself: an address with a path is cut down to it. The login is typed into exactly these sites and no look-alike. If the site redirects to another host, add that host too."), warning,
-		field("User name", username), password.el, field("Notes", notes, "For you: what it is for, when it was last changed at the site."), error,
-		h("div", { class: "row end" }, h("button", { type: "button", class: "vault-cancel", onclick: () => { password.input.value = ""; close(); } }, "Cancel"), save));
+		field("User name", username), password.el, totp.el, field("Notes", notes, "For you: what it is for, when it was last changed at the site."), error,
+		h("div", { class: "row end" }, h("button", { type: "button", class: "vault-cancel", onclick: () => { password.input.value = ""; totp.clear(); close(); } }, "Cancel"), save));
 }

@@ -491,6 +491,9 @@ void main() {
       expect(box.keyboardType, TextInputType.visiblePassword);
       expect(box.autofillHints, [AutofillHints.password]);
       final typed = box.controller!;
+      final seed = find.byKey(const ValueKey('vault-totp-secret'));
+      await tester.ensureVisible(seed);
+      await tester.enterText(seed, 'ABCDEFGHIJKLMNOP');
       await tapAndWait(tester, find.widgetWithText(TextButton, 'Save'));
       expect(app.fake.vaultWrites.single, {
         'label': 'Gazette',
@@ -498,6 +501,7 @@ void main() {
         'username': 'ada',
         'notes': '',
         'password': secret,
+        'totp_secret': 'ABCDEFGHIJKLMNOP',
       });
       await frames(tester);
       expect(find.widgetWithText(ListTile, 'Gazette'), findsOneWidget, reason: 'back on the list, which was read again');
@@ -505,6 +509,7 @@ void main() {
       // Not in the preferences (drafts, the offline queue, the bots'
       // cache live there), not with the server's password.
       expect(await stored(), isNot(contains(secret)));
+      expect(await stored(), isNot(contains('ABCDEFGHIJKLMNOP')));
       expect(app.secrets.values.values.join(), isNot(contains(secret)));
       expect(app.container.read(queueProvider).isEmpty, isTrue);
       expect(typed.text, '', reason: 'the box was wiped before the form closed');
@@ -546,6 +551,37 @@ void main() {
       await tapAndWait(tester, find.widgetWithText(TextButton, 'Save'));
       expect(fake.vaultWrites.last['password'], secret);
       expect(await stored(), isNot(contains(secret)));
+    });
+
+    testWidgets('one-time-code setup is write-only and removal is explicit', (tester) async {
+      final fake = server();
+      fake.vault.add({'id': 'v1aaaaaaa', 'label': 'Gazette', 'origins': ['https://gazette.example'], 'totp': true});
+      await openVault(tester, fake);
+      expect(find.textContaining('One-time code configured'), findsOneWidget);
+      final loginTile = find.widgetWithText(ListTile, 'Gazette');
+      await tapAndWait(tester, loginTile);
+      final seed = find.byKey(const ValueKey('vault-totp-secret'));
+      await tester.ensureVisible(seed);
+      expect(tester.widget<TextField>(seed).controller!.text, '');
+      expect(tester.widget<TextField>(seed).obscureText, isTrue);
+      await tapAndWait(tester, find.widgetWithText(TextButton, 'Save'));
+      expect(fake.vaultWrites.single.containsKey('totp_secret'), isFalse);
+      await frames(tester);
+      await tapAndWait(tester, loginTile);
+      await tester.ensureVisible(seed);
+      await tester.enterText(seed, 'ABCDEFGHIJKLMNOP');
+      await tapAndWait(tester, find.widgetWithText(TextButton, 'Save'));
+      expect(fake.vaultWrites.last['totp_secret'], 'ABCDEFGHIJKLMNOP');
+      expect(fake.vault.single.containsKey('totp_secret'), isFalse);
+      expect(await stored(), isNot(contains('ABCDEFGHIJKLMNOP')));
+      await frames(tester);
+      await tapAndWait(tester, loginTile);
+      final remove = find.text('Remove one-time code');
+      await tester.ensureVisible(remove);
+      await tapAndWait(tester, remove);
+      await tapAndWait(tester, find.widgetWithText(TextButton, 'Save'));
+      expect(fake.vaultWrites.last['totp_secret'], '');
+      expect(fake.vault.single['totp'], false);
     });
 
     testWidgets('deleting asks first and names the bots that lose it', (tester) async {

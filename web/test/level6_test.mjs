@@ -112,16 +112,18 @@ test("the routes of the confirmations and of the vault", async () => {
 		const gone = path.endsWith("/gone");
 		const body = gone ? '{"error":"This question is not waiting any more: it was answered or has expired.","code":"confirmation_gone"}'
 			: path === "/api/confirmations" ? JSON.stringify({ confirmations: [{ ...LOGIN, bot_id: "b1", chat_id: "c1" }] })
-			: path.endsWith("/confirmations") ? JSON.stringify({ confirmations: [LOGIN] }) : path === "/api/vault" && !init.method?.match(/POST/) ? '{"entries":[]}' : '{"ok":true}';
+			: path.endsWith("/confirmations") ? JSON.stringify({ confirmations: [LOGIN] }) : path === "/api/vault" && init.method === "GET" ? '{"entries":[{"id":"e1","totp":true}]}' : '{"ok":true}';
 		return { status: gone ? 404 : 200, ok: !gone, text: async () => body, headers: { get: () => null } };
 	};
 	assert.equal((await api.allConfirmations())[0].chat_id, "c1");
 	assert.equal((await api.confirmations("b1", "c1"))[0].id, "aa01");
 	await api.answerConfirmation("b1", "c1", "9c 1f", "yes");
 	await assert.rejects(api.answerConfirmation("b1", "c1", "gone", "no"), (e) => e.status === 404 && e.code === "confirmation_gone");
-	await api.vault();
-	await api.createVaultEntry({ label: "Gazette", origins: ["https://example.org"], username: "ada", password: "s3cret" });
+	assert.equal((await api.vault())[0].totp, true);
+	await api.createVaultEntry({ label: "Gazette", origins: ["https://example.org"], username: "ada", password: "s3cret", totp_secret: "ABCDEFGHIJKLMNOP" });
 	await api.putVaultEntry("e 1", { label: "Paper" });
+	await api.putVaultEntry("e 1", { totp_secret: "PONMLKJIHGFEDCBA" });
+	await api.putVaultEntry("e 1", { totp_secret: "" });
 	await api.deleteVaultEntry("e1");
 	assert.deepEqual(calls, [
 		"GET /api/confirmations",
@@ -129,8 +131,10 @@ test("the routes of the confirmations and of the vault", async () => {
 		'POST /api/bots/b1/chats/c1/confirmations/9c%201f {"answer":"yes"}',
 		'POST /api/bots/b1/chats/c1/confirmations/gone {"answer":"no"}',
 		"GET /api/vault",
-		'POST /api/vault {"label":"Gazette","origins":["https://example.org"],"username":"ada","password":"s3cret"}',
+		'POST /api/vault {"label":"Gazette","origins":["https://example.org"],"username":"ada","password":"s3cret","totp_secret":"ABCDEFGHIJKLMNOP"}',
 		'PUT /api/vault/e%201 {"label":"Paper"}',
+		'PUT /api/vault/e%201 {"totp_secret":"PONMLKJIHGFEDCBA"}',
+		'PUT /api/vault/e%201 {"totp_secret":""}',
 		"DELETE /api/vault/e1",
 	]);
 });
@@ -161,6 +165,13 @@ test("the form of a login: a new one needs a password, a change keeps the stored
 	assert.equal(vaultFields({ ...form, password: " s3cret " }).password, " s3cret ", "a password is sent as typed");
 	assert.equal(sentence("a login needs a password"), "A login needs a password.");
 	assert.equal(sentence("Not found. It may have been deleted."), "Not found. It may have been deleted.");
+});
+
+test("the vault form sends a one-time-code seed only to set or remove it", () => {
+	const form = { label: "Gazette", origins: "example.org", username: "", password: "", notes: "" };
+	assert.equal(Object.hasOwn(vaultFields(form), "totp_secret"), false);
+	assert.equal(vaultFields({ ...form, totpSecret: "ABCDEFGHIJKLMNOP" }).totp_secret, "ABCDEFGHIJKLMNOP");
+	assert.equal(vaultFields({ ...form, totpSecret: "" }).totp_secret, "");
 });
 
 test("deleting a login says which bots lose it", () => {

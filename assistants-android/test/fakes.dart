@@ -317,7 +317,10 @@ class FakeServer implements Transport {
     final fields = _decode(body);
     vaultWrites.add(fields);
     if (vaultRefuses != null) return _json({'error': vaultRefuses, 'code': 'bad_request'}, 400);
-    final entry = {...fields, 'updated': '2026-12-19T09:00:00Z'}..remove('password');
+    final entry = {...fields, 'updated': '2026-12-19T09:00:00Z'}
+      ..remove('password')
+      ..remove('totp_secret');
+    if (fields.containsKey('totp_secret')) entry['totp'] = fields['totp_secret'] != '';
     if (id == null) {
       vault.add({'id': 'v${vault.length + 1}aaaaaaa', 'created': '2026-12-19T09:00:00Z', ...entry});
       return _json(vault.last, 201);
