@@ -23,6 +23,7 @@ class ServerInfo {
     this.browser = false,
     this.browserReason = '',
     this.vault = false,
+    this.groupChat = false,
   });
 
   final String name;
@@ -75,6 +76,7 @@ class ServerInfo {
 
   /// The server keeps saved logins (level 6, `vault`).
   final bool vault;
+  final bool groupChat;
 
   /// The server has what API level 6 added: the browser, its
   /// confirmations and the saved logins.
@@ -149,6 +151,7 @@ class ServerInfo {
       browser: flag(j, 'browser'),
       browserReason: str(j, 'browser_reason'),
       vault: flag(j, 'vault'),
+      groupChat: flag(j, 'group_chat'),
     );
   }
 }

@@ -6,6 +6,7 @@ import 'dart:convert';
 import '../models/bot.dart';
 import '../models/catalog.dart';
 import '../models/chat.dart';
+import '../models/group_chat.dart';
 import '../models/json.dart';
 import '../models/schedule.dart';
 import '../models/server_info.dart';
@@ -168,6 +169,12 @@ class ApiClient {
   // Server.
 
   Future<ServerInfo> info() async => ServerInfo.fromJson(await getJson('/api/info'));
+
+  Future<GroupChat> groupChat() async => GroupChat.fromJson(await getJson('/api/group-chat'));
+
+  Future<void> postGroupMessage(String id, String text) async {
+    await send('POST', '/api/group-chat', json: {'id': id, 'text': text});
+  }
 
   /// The person's preferences, which the server keeps so that they
   /// follow to every client ({"editor_keys": …}). A server from before
