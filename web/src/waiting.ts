@@ -11,23 +11,16 @@ import { GRACE, parseConfirmation } from "./confirm.js";
 interface Mark { bot: string; until: number }
 
 const marks = new Map<string, Mark>(); // by chat id
-const noted = new Map<string, number>(); // stream generation of the last noteWaiting
-let notes = 0;
+let notedDuringPoll: Set<string> | undefined;
 
 // noteWaiting sets or clears a chat's mark; true when that changed
 // what the sidebar shows.
 export function noteWaiting(bot: string, chat: string, until: number): boolean {
-	noted.set(chat, ++notes);
+	notedDuringPoll?.add(chat);
 	const had = marks.has(chat);
 	if (until > 0) marks.set(chat, { bot, until });
 	else marks.delete(chat);
 	return had !== marks.has(chat);
-}
-
-// fromStream: the chat's view noted a mark after this poll asked, so
-// that note is newer than the answer still on its way.
-function fromStream(chat: string, askedAt: number): boolean {
-	return (noted.get(chat) ?? 0) > askedAt;
 }
 
 // isWaiting: does the chat wait right now? A mark whose time is up has
@@ -50,7 +43,6 @@ export function askable(bots: Bot[]): Bot[] {
 	return bots.filter((b) => b.browser === true && (b.running ?? 0) > 0);
 }
 
-let asking = false;
 let asked = 0;
 const EVERY = 4000; // the lists are refreshed more often than this needs asking
 
@@ -58,10 +50,10 @@ const EVERY = 4000; // the lists are refreshed more often than this needs asking
 // bots (not the open one: its view knows better) and drops the marks
 // that are over. True when a mark came or went.
 export async function pollWaiting(bots: Bot[], chatsInView: ChatInfo[], botInView: string, open: string, now = Date.now()): Promise<boolean> {
-	if (asking || now - asked < EVERY) return false;
-	asking = true;
+	if (notedDuringPoll || now - asked < EVERY) return false;
+	const noted = new Set<string>();
+	notedDuringPoll = noted;
 	asked = now;
-	const askedAt = notes;
 	const before = [...marks.keys()].filter((c) => isWaiting(c, now)).sort().join();
 	try {
 		const all = await api.allConfirmations().catch(() => null);
@@ -74,12 +66,12 @@ export async function pollWaiting(bots: Bot[], chatsInView: ChatInfo[], botInVie
 				const c = parseConfirmation(raw, now);
 				if (!bot || !chat || !c) continue;
 				seen.add(chat);
-				if (!fromStream(chat, askedAt)) marks.set(chat, { bot, until: c.expiresAt || now + 120000 });
+				if (!noted.has(chat)) marks.set(chat, { bot, until: c.expiresAt || now + 120000 });
 			}
 			// The all-chats answer is authoritative for a mark the
 			// stream did not touch while this request was in flight:
 			// a question that ended while no stream was open goes.
-			for (const chat of [...marks.keys()]) if (!seen.has(chat) && !fromStream(chat, askedAt)) marks.delete(chat);
+			for (const chat of [...marks.keys()]) if (!seen.has(chat) && !noted.has(chat)) marks.delete(chat);
 			return before !== [...marks.keys()].filter((c) => isWaiting(c, now)).sort().join();
 		}
 		const live = new Set(askable(bots).map((b) => b.id));
@@ -90,7 +82,7 @@ export async function pollWaiting(bots: Bot[], chatsInView: ChatInfo[], botInVie
 			for (const chat of chats.filter((c) => c.running && c.id !== open)) await askChat(bot.id, chat.id, now);
 		}
 	} finally {
-		asking = false;
+		notedDuringPoll = undefined;
 	}
 	return before !== [...marks.keys()].filter((c) => isWaiting(c, now)).sort().join();
 }
