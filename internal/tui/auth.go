@@ -48,7 +48,7 @@ func (m *Model) askPassword(title string) {
 func (m *Model) onSignedIn(msg signedInMsg) tea.Cmd {
 	m.signingIn = false
 	if msg.err != nil {
-		m.askPassword(errText(msg.err) + ". Try again:")
+		m.askPassword(strings.TrimSuffix(errText(msg.err), ".") + ". Try again:")
 		return nil
 	}
 	m.err = ""
