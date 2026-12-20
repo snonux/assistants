@@ -128,11 +128,25 @@ func moment(s string, loc *time.Location) (time.Time, error) {
 		return t.In(loc), nil
 	}
 	for _, layout := range localTimes {
-		if t, err := time.ParseInLocation(layout, s, loc); err == nil {
-			return t, nil
+		if wall, err := time.Parse(layout, s); err == nil {
+			return localClock(wall, loc), nil
 		}
 	}
 	return time.Time{}, errors.New(`At is a time like "2026-12-24T18:00:00+01:00", or "2026-12-24T18:00" in the server's time zone.`)
+}
+
+// localClock interprets wall's UTC fields in loc. In a spring gap
+// time.Date can move the clock either way. If it moved back, advance
+// by the size of the gap so the run uses the pre-change offset.
+func localClock(wall time.Time, loc *time.Location) time.Time {
+	y, m, d := wall.Date()
+	h, min, sec := wall.Clock()
+	at := time.Date(y, m, d, h, min, sec, wall.Nanosecond(), loc)
+	_, offset := at.Zone()
+	if gap := wall.Sub(at.Add(time.Duration(offset) * time.Second)); gap > 0 {
+		return at.Add(gap)
+	}
+	return at
 }
 
 // next returns the rule's first time after `after`, or the zero time
@@ -177,7 +191,8 @@ func (r Rule) nextClock(after time.Time, loc *time.Location) time.Time {
 	local := after.In(loc)
 	// Eight days cover a rule with one week day, whatever today is.
 	for i := 0; i <= 8; i++ {
-		at := time.Date(local.Year(), local.Month(), local.Day()+i, h, min, 0, 0, loc)
+		wall := time.Date(local.Year(), local.Month(), local.Day()+i, h, min, 0, 0, time.UTC)
+		at := localClock(wall, loc)
 		if !at.After(after) {
 			continue
 		}
