@@ -86,7 +86,7 @@ export function ruleOf(form: RuleForm): Rule {
 		case "weekdays":
 			return { kind: "weekdays", time: form.time, days: DAYS.map(([d]) => d).filter((d) => form.days.includes(d)) };
 		case "hours":
-			return { kind: "hours", hours: Math.round(form.hours) };
+			return { kind: "hours", hours: form.hours };
 		case "once":
 			return { kind: "once", at: form.at };
 	}
@@ -98,7 +98,9 @@ export function ruleOf(form: RuleForm): Rule {
 export function ruleProblem(form: RuleForm): string {
 	if ((form.kind === "daily" || form.kind === "weekdays") && !form.time) return "Choose a time.";
 	if (form.kind === "weekdays" && !form.days.length) return "Choose at least one day.";
-	if (form.kind === "hours" && !(form.hours >= 1)) return "Choose a number of hours, 1 or more.";
+	if (form.kind === "hours" && (!Number.isInteger(form.hours) || form.hours < 1 || form.hours > 744)) {
+		return "Choose a whole number of hours from 1 to 744.";
+	}
 	if (form.kind === "once" && !form.at) return "Choose a date and a time.";
 	return "";
 }

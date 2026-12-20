@@ -47,12 +47,23 @@ test("clock times are the server's zone's, not the browser's", () => {
 	assert.equal(sched.nextRunText("2026-12-20T07:30:00+02:00", ZONE, "en-GB"), "Next run Sun 20 Dec, 07:30 (Europe/Sofia)");
 });
 
+test("hour intervals must be whole hours from 1 to 744", () => {
+	const form = { ...sched.formOf(undefined, ZONE), kind: "hours" };
+	for (const hours of [1.6, 0, -1, 745, NaN, Infinity]) {
+		assert.ok(sched.ruleProblem({ ...form, hours }), "accepted " + hours);
+	}
+	for (const hours of [1, 744]) {
+		assert.equal(sched.ruleProblem({ ...form, hours }), "");
+		assert.deepEqual(sched.ruleOf({ ...form, hours }), { kind: "hours", hours });
+	}
+});
+
 test("what the builder can see is missing, it says", () => {
 	const form = { kind: "weekdays", time: "07:30", days: [], hours: 0, at: "" };
 	assert.equal(sched.ruleProblem(form), "Choose at least one day.");
 	assert.equal(sched.ruleProblem({ ...form, days: ["mon"] }), "");
 	assert.equal(sched.ruleProblem({ ...form, kind: "daily", time: "" }), "Choose a time.");
-	assert.equal(sched.ruleProblem({ ...form, kind: "hours" }), "Choose a number of hours, 1 or more.");
+	assert.equal(sched.ruleProblem({ ...form, kind: "hours" }), "Choose a whole number of hours from 1 to 744.");
 	assert.equal(sched.ruleProblem({ ...form, kind: "once" }), "Choose a date and a time.");
 	assert.equal(sched.ruleProblem({ ...form, kind: "once", at: "2026-12-24T18:00" }), "");
 });
