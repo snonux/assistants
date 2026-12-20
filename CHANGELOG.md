@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0
 
 - **A saved login can hold a one-time-code (TOTP) seed.** The write-only
   `totp_secret` is encrypted with the vault; entries report only
@@ -849,3 +849,4 @@ First release.
 - Skills and prompts: `/remember`, `/memory`, `/bots`, `/nutrition`,
   `/research`.
 - Simulated Mac Studio models (`mac-studio-sim/…`).
+
