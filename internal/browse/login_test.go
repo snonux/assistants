@@ -74,6 +74,12 @@ func TestSignInIsOneQuestion(t *testing.T) {
 	}
 }
 
+func listOfOne(raw json.RawMessage) heldRequest {
+	var list []heldRequest
+	_ = json.Unmarshal(raw, &list)
+	return list[0]
+}
+
 // The grant is for the login's own site and for a request that carries
 // the hidden value: neither another site nor a request without it.
 func TestGrantIsNarrow(t *testing.T) {
@@ -87,6 +93,12 @@ func TestGrantIsNarrow(t *testing.T) {
 	two, _ := json.Marshal([]heldRequest{{Origin: site}, {Origin: "https://evil.test"}})
 	if sess.takeGrant(two) {
 		t.Error("a grant covered a second site")
+	}
+	// One yes covers one sign-in request, never two masked requests to
+	// the same origin (the daemon may hold a grouped pair).
+	twoMasked, _ := json.Marshal([]heldRequest{listOfOne(reqs(site, true)), listOfOne(reqs(site, true))})
+	if sess.takeGrant(twoMasked) || sess.grants[site] != 1 {
+		t.Errorf("two masked requests shared one grant; balance %d", sess.grants[site])
 	}
 	// The sign-in request and one more that carries nothing recognised
 	// must not both ride on the one yes.

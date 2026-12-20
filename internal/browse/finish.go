@@ -93,6 +93,9 @@ func (sess *session) takeGrant(raw json.RawMessage) bool {
 	}
 	sess.mu.Lock()
 	defer sess.mu.Unlock()
+	if len(reqs) != 1 {
+		return false // the one yes is for one request, not a grouped pair
+	}
 	for _, r := range reqs {
 		if sess.grants[r.Origin] <= 0 {
 			return false
