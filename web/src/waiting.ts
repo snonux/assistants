@@ -1,11 +1,9 @@
 // Which chats wait for the person: the bot's browser asked before it
 // sends something (API level 6) and nothing goes on until the answer.
 // The chat that is open says so itself (its card, confirmcard.ts); the
-// others are asked for with the lists, and only where a question can
-// be: a chat that is answering, of a bot that has the browser.
-//
-// There is no route that lists the waiting questions of all chats, so
-// this asks chat by chat. It is bounded by what is running right now.
+// others come from the one all-chats route. A server from before that
+// route is asked chat by chat, and only where a question can be: a
+// chat that is answering, of a bot that has the browser.
 
 import { api, type Bot, type ChatInfo } from "./api.js";
 import { GRACE, parseConfirmation } from "./confirm.js";
@@ -56,6 +54,23 @@ export async function pollWaiting(bots: Bot[], chatsInView: ChatInfo[], botInVie
 	asked = now;
 	const before = [...marks.keys()].filter((c) => isWaiting(c, now)).sort().join();
 	try {
+		const all = await api.allConfirmations().catch(() => null);
+		if (all !== null) {
+			const seen = new Set<string>();
+			for (const raw of all) {
+				if (!raw || typeof raw !== "object") continue;
+				const bot = typeof (raw as { bot_id?: unknown }).bot_id === "string" ? (raw as { bot_id: string }).bot_id : "";
+				const chat = typeof (raw as { chat_id?: unknown }).chat_id === "string" ? (raw as { chat_id: string }).chat_id : "";
+				const c = parseConfirmation(raw, now);
+				if (!bot || !chat || !c) continue;
+				seen.add(chat);
+				marks.set(chat, { bot, until: c.expiresAt || now + 120000 });
+			}
+			// The all-chats answer is authoritative: a mark whose
+			// question ended while no stream was open goes.
+			for (const chat of [...marks.keys()]) if (!seen.has(chat)) marks.delete(chat);
+			return before !== [...marks.keys()].filter((c) => isWaiting(c, now)).sort().join();
+		}
 		const live = new Set(askable(bots).map((b) => b.id));
 		// A mark of a bot that answers nowhere any more is over.
 		for (const [chat, m] of marks) if (chat !== open && (!live.has(m.bot) || !isWaiting(chat, now))) marks.delete(chat);

@@ -16,6 +16,7 @@ import (
 // stored password, to anybody.
 
 func (s *Server) browserRoutes(mux *http.ServeMux) {
+	mux.HandleFunc("GET /api/confirmations", s.listAllConfirmations)
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/confirmations", s.listConfirmations)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/confirmations/{id}", s.answerConfirmation)
 	mux.HandleFunc("GET /api/vault", s.listVault)
@@ -40,6 +41,17 @@ func (s *Server) listConfirmations(w http.ResponseWriter, r *http.Request) {
 	list := []browse.Pending{}
 	if s.Browser != nil {
 		list = s.Browser.Confirms.List(r.PathValue("bot"), r.PathValue("chat"))
+	}
+	writeJSON(w, map[string]any{"confirmations": list})
+}
+
+// listAllConfirmations is the one-request form for the clients that
+// watch every chat: the same questions as the per-chat route, each
+// with its bot and chat. The per-chat shape is unchanged.
+func (s *Server) listAllConfirmations(w http.ResponseWriter, _ *http.Request) {
+	list := []browse.PendingAt{}
+	if s.Browser != nil {
+		list = s.Browser.Confirms.ListAll()
 	}
 	writeJSON(w, map[string]any{"confirmations": list})
 }

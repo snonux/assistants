@@ -514,6 +514,9 @@ export const api = {
 	// and the answer: "yes" or "no". 404 confirmation_gone: answered
 	// elsewhere, or expired.
 	confirmations: async (bot: string, chat: string) => (await request<{ confirmations: unknown[] }>("GET", `/api/bots/${bot}/chats/${chat}/confirmations`)).confirmations ?? [],
+	// Every chat's waiting questions in one request, each with bot_id
+	// and chat_id. An older server answers 404: the caller asks per chat.
+	allConfirmations: async () => (await request<{ confirmations: unknown[] }>("GET", "/api/confirmations")).confirmations ?? [],
 	answerConfirmation: (bot: string, chat: string, id: string, answer: "yes" | "no") => request<void>("POST", `/api/bots/${bot}/chats/${chat}/confirmations/${enc(id)}`, { answer }),
 	// The saved logins. A password goes in with create and change and
 	// never comes back.

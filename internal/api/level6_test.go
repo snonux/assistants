@@ -116,6 +116,16 @@ func (b *browserEnv) running() (bots.Bot, sessions.Info, *stream, string) {
 	}
 }
 
+func TestAllConfirmationsRouteExists(t *testing.T) {
+	e := newEnv(t)
+	var out struct {
+		Confirmations []json.RawMessage `json:"confirmations"`
+	}
+	if code := e.do("GET", "/api/confirmations", nil, &out); code != http.StatusOK || out.Confirmations == nil {
+		t.Fatalf("all confirmations: %d %+v", code, out)
+	}
+}
+
 func TestInfoSaysWhetherThereIsABrowser(t *testing.T) {
 	e := newEnv(t)
 	e.server.BrowserOff = "This server has no browser: ASSISTANTS_BROWSER_URL is not set."
@@ -168,8 +178,43 @@ func TestConfirmationOverStreamAndREST(t *testing.T) {
 	if b.do("GET", base, nil, &list); len(list.Confirmations) != 1 || list.Confirmations[0].ID != ask.ID {
 		t.Errorf("the list: %+v", list)
 	}
+	var raw struct {
+		Confirmations []map[string]json.RawMessage `json:"confirmations"`
+	}
+	if b.do("GET", base, nil, &raw); len(raw.Confirmations) != 1 {
+		t.Fatalf("the raw list: %+v", raw)
+	}
+	if _, changed := raw.Confirmations[0]["bot_id"]; changed {
+		t.Error("the per-chat list now carries the bot")
+	}
+	if _, changed := raw.Confirmations[0]["chat_id"]; changed {
+		t.Error("the per-chat list now carries the chat")
+	}
+	var all struct {
+		Confirmations []struct {
+			ID       string `json:"id"`
+			BotID    string `json:"bot_id"`
+			ChatID   string `json:"chat_id"`
+			Text     string `json:"text"`
+			Requests []struct {
+				Origin string `json:"origin"`
+			} `json:"requests"`
+		} `json:"confirmations"`
+	}
+	if code := b.do("GET", "/api/confirmations", nil, &all); code != http.StatusOK || len(all.Confirmations) != 1 {
+		t.Fatalf("the all-chats list: %d %+v", code, all)
+	}
+	one := all.Confirmations[0]
+	if one.ID != ask.ID || one.BotID != bot.ID || one.ChatID != chat.ID || !strings.Contains(one.Text, "https://example.org/form") ||
+		len(one.Requests) != 1 || one.Requests[0].Origin != "https://example.org" {
+		t.Errorf("the all-chats question: %+v", one)
+	}
+	req, _ := http.NewRequest("GET", b.srv.URL+"/api/confirmations", nil)
+	if resp, _ := http.DefaultClient.Do(req); resp.StatusCode != http.StatusUnauthorized {
+		t.Errorf("the all-chats list without the password: %d", resp.StatusCode)
+	}
 	// Nothing but a signed-in client's plain yes or no is an answer.
-	req, _ := http.NewRequest("POST", b.srv.URL+base+"/"+ask.ID, strings.NewReader(`{"answer":"yes"}`))
+	req, _ = http.NewRequest("POST", b.srv.URL+base+"/"+ask.ID, strings.NewReader(`{"answer":"yes"}`))
 	if resp, _ := http.DefaultClient.Do(req); resp.StatusCode != http.StatusUnauthorized {
 		t.Errorf("an answer without the password: %d", resp.StatusCode)
 	}

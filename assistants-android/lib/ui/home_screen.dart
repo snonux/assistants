@@ -61,13 +61,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     await _checkWaiting();
   }
 
-  /// "Waiting for you" on a bot whose browser asks something: the bots
-  /// that are answering are asked (level 6), the others cannot be.
+  /// "Waiting for you" on a bot whose browser asks something: one
+  /// all-chats question; a server from before that route is asked the
+  /// old way (level 6).
   Future<void> _checkWaiting() async {
     final api = ref.read(apiProvider);
     final bots = ref.read(botsProvider).value;
     if (api == null || bots == null || !ref.read(level6Provider)) return;
-    await ref.read(confirmNotesProvider).checkBots(api, bots);
+    final notes = ref.read(confirmNotesProvider);
+    if (!await notes.checkAll(api)) await notes.checkBots(api, bots);
   }
 
   @override

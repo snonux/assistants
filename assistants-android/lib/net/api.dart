@@ -360,6 +360,10 @@ class ApiClient {
   Future<List<Json>> confirmations(String bot, String chat) async =>
       objects(await getJson('${_chat(bot, chat)}/confirmations'), 'confirmations');
 
+  /// Every chat's waiting questions in one request, each with its
+  /// `bot_id` and `chat_id` (a server before the route answers 404).
+  Future<List<Json>> confirmationsAll() async => objects(await getJson('/api/confirmations'), 'confirmations');
+
   /// The person's yes or no. 404 `confirmation_gone`
   /// ([ApiException.confirmationGone]) when it no longer waits.
   Future<void> answerConfirmation(String bot, String chat, String id, {required bool yes}) => send(

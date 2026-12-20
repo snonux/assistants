@@ -11,7 +11,7 @@ const { api } = await import("../dist/api.js");
 const { browserAction, ConfirmQueue, countdown, GONE, GRACE, MASK, originsOf, outcome, outcomeOf, parseConfirmation, plain, titleOf, yesLabel, noLabel } = await import("../dist/confirm.js");
 const { addDomain, browserFields, checkForm, deleteText, readDomain, readOrigins, sentence, usedBy, vaultFields } = await import("../dist/vault.js");
 const { find, menuGroups, unavailable } = await import("../dist/commands.js");
-const { askable, botWaiting, isWaiting, noteWaiting } = await import("../dist/waiting.js");
+const { askable, botWaiting, isWaiting, noteWaiting, pollWaiting } = await import("../dist/waiting.js");
 const { summarise, toolLabel } = await import("../dist/transcript.js");
 
 const NOW = Date.parse("2026-12-19T10:00:00Z");
@@ -111,9 +111,11 @@ test("the routes of the confirmations and of the vault", async () => {
 		calls.push(`${init.method ?? "GET"} ${path}${typeof init.body === "string" ? ` ${init.body}` : ""}`);
 		const gone = path.endsWith("/gone");
 		const body = gone ? '{"error":"This question is not waiting any more: it was answered or has expired.","code":"confirmation_gone"}'
+			: path === "/api/confirmations" ? JSON.stringify({ confirmations: [{ ...LOGIN, bot_id: "b1", chat_id: "c1" }] })
 			: path.endsWith("/confirmations") ? JSON.stringify({ confirmations: [LOGIN] }) : path === "/api/vault" && !init.method?.match(/POST/) ? '{"entries":[]}' : '{"ok":true}';
 		return { status: gone ? 404 : 200, ok: !gone, text: async () => body, headers: { get: () => null } };
 	};
+	assert.equal((await api.allConfirmations())[0].chat_id, "c1");
 	assert.equal((await api.confirmations("b1", "c1"))[0].id, "aa01");
 	await api.answerConfirmation("b1", "c1", "9c 1f", "yes");
 	await assert.rejects(api.answerConfirmation("b1", "c1", "gone", "no"), (e) => e.status === 404 && e.code === "confirmation_gone");
@@ -122,6 +124,7 @@ test("the routes of the confirmations and of the vault", async () => {
 	await api.putVaultEntry("e 1", { label: "Paper" });
 	await api.deleteVaultEntry("e1");
 	assert.deepEqual(calls, [
+		"GET /api/confirmations",
 		"GET /api/bots/b1/chats/c1/confirmations",
 		'POST /api/bots/b1/chats/c1/confirmations/9c%201f {"answer":"yes"}',
 		'POST /api/bots/b1/chats/c1/confirmations/gone {"answer":"no"}',
@@ -224,6 +227,41 @@ test("the sidebar's mark: a chat waits until its question's time is up", () => {
 	assert.equal(noteWaiting("b1", "c1", 0), true);
 	assert.equal(isWaiting("c1", NOW), false);
 	assert.deepEqual(askable([{ id: "a", browser: true, running: 1 }, { id: "b", browser: true, running: 0 }, { id: "c", running: 2 }]).map((b) => b.id), ["a"]);
+});
+
+test("the sidebar asks every chat's questions with one request", async () => {
+	const oldFetch = globalThis.fetch;
+	globalThis.fetch = async (path) => ({
+		status: 200, ok: true, headers: { get: () => null },
+		text: async () => JSON.stringify({ confirmations: path === "/api/confirmations" ? [{ ...LOGIN, bot_id: "b1", chat_id: "c1" }] : [] }),
+	});
+	try {
+		assert.equal(await pollWaiting([], [], "", "", NOW), true);
+		assert.equal(isWaiting("c1", NOW), true);
+		assert.equal(botWaiting("b1", NOW), 1);
+	} finally {
+		globalThis.fetch = oldFetch;
+		noteWaiting("b1", "c1", 0);
+	}
+});
+
+test("an old server is asked chat by chat", async () => {
+	const oldFetch = globalThis.fetch;
+	globalThis.fetch = async (path) => {
+		const p = String(path);
+		const all = p === "/api/confirmations";
+		const body = all ? '{"error":"not found"}'
+			: p === "/api/bots/b1/chats" ? JSON.stringify({ chats: [{ id: "c1", running: true }] })
+			: p.endsWith("/chats/c1/confirmations") ? JSON.stringify({ confirmations: [LOGIN] }) : "{}";
+		return { status: all ? 404 : 200, ok: !all, headers: { get: () => null }, text: async () => body };
+	};
+	try {
+		assert.equal(await pollWaiting([{ id: "b1", browser: true, running: 1 }], [], "", "", NOW + 5000), true);
+		assert.equal(isWaiting("c1", NOW + 5000), true);
+	} finally {
+		globalThis.fetch = oldFetch;
+		noteWaiting("b1", "c1", 0);
+	}
 });
 
 test("the web UI's commands of level 6 are the shared list's", () => {

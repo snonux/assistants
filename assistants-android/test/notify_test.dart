@@ -7,6 +7,7 @@ import 'package:assistants/chat/unread.dart';
 import 'package:assistants/net/api.dart';
 import 'package:assistants/net/endpoint.dart';
 import 'package:assistants/notify/answers.dart';
+import 'package:assistants/notify/confirm.dart';
 import 'package:assistants/offline/background.dart';
 import 'package:assistants/offline/queue.dart';
 import 'package:assistants/offline/runner.dart';
@@ -120,6 +121,51 @@ void main() {
       await n.reset();
       expect(notes.shown, isEmpty);
       expect(await n.notify([unread('coach', 'c1')]), hasLength(1));
+    });
+  });
+
+  group('waiting browser questions', () {
+    test('every chat is one request, and an ended one clears its mark', () async {
+      final fake = FakeServer()..info['api'] = 6;
+      fake.addBot('coach', 'Coach');
+      fake.addBot('news', 'News');
+      final c1 = fake.addChat('coach', 'c1');
+      final c2 = fake.addChat('news', 'n1');
+      fake.ask(c1, {'id': 'q1', 'kind': 'submit', 'text': 'Send?', 'expires_at': '2026-12-20T10:02:00Z'});
+      fake.ask(c2, {
+        'id': 'q2',
+        'kind': 'login',
+        'text': 'Sign in?',
+        'login': {'label': 'Gazette', 'origin': 'https://gazette.example', 'username': 'ada'},
+        'expires_at': '2026-12-20T10:02:00Z',
+      });
+      final api = ApiClient(Endpoint(Uri.parse('https://bots.example.org/'), token: 'tok'), fake);
+      final notes = ConfirmNotes(FakeNotes(permitted: true));
+      expect(await notes.checkAll(api), isTrue);
+      expect(notes.chatWaits('coach', 'c1'), isTrue);
+      expect(notes.chatWaits('news', 'n1'), isTrue);
+      expect(fake.requests.where((r) => r.$2.path == '/api/confirmations'), hasLength(1));
+      fake.closeConfirm(c1, 'q1', 'no');
+      expect(await notes.checkAll(api), isTrue);
+      expect(notes.chatWaits('coach', 'c1'), isFalse);
+      expect(notes.chatWaits('news', 'n1'), isTrue);
+      notes.dispose();
+    });
+
+    test('an older level-6 server falls back to the per-chat route', () async {
+      final fake = FakeServer()
+        ..info['api'] = 6
+        ..allConfirmationsRoute = false;
+      fake.addBot('coach', 'Coach', running: 1);
+      final c = fake.addChat('coach', 'c1')..running = true;
+      fake.ask(c, {'id': 'q1', 'kind': 'submit', 'text': 'Send?', 'expires_at': '2026-12-20T10:02:00Z'});
+      final api = ApiClient(Endpoint(Uri.parse('https://bots.example.org/'), token: 'tok'), fake);
+      final notes = ConfirmNotes(FakeNotes(permitted: true));
+      expect(await notes.checkAll(api), isFalse);
+      await notes.checkBots(api, await api.bots());
+      expect(notes.chatWaits('coach', 'c1'), isTrue);
+      expect(fake.requests.map((r) => r.$2.path), contains('/api/bots/coach/chats/c1/confirmations'));
+      notes.dispose();
     });
   });
 

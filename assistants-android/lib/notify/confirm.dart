@@ -3,11 +3,10 @@
 /// and the notification for one that arrives while the app is behind
 /// another. No widgets here.
 ///
-/// The server has no route that lists the waiting questions of all
-/// chats, so this knows what the app has seen: the chat that is open
-/// tells it from its stream, and the lists ask the per-chat route for
-/// the chats that are answering right now (a question only waits while
-/// a run is in flight). Kept in memory only.
+/// The chat that is open tells this from its stream; the lists ask the
+/// one all-chats route, or, on a server from before it, the per-chat
+/// route for the chats that are answering right now. Kept in memory
+/// only: a notification after the process died is a separate question.
 library;
 
 import 'dart:async';
@@ -87,6 +86,31 @@ class ConfirmNotes extends ChangeNotifier {
     if (!await platform.allowed()) return;
     _noted.add(bot.id);
     await platform.show(confirmNoteFor(bot, chat, c, showText: showText));
+  }
+
+  /// Asks every chat's questions in one request. False when the
+  /// server has no such route (an older one), so the caller can fall
+  /// back to [check] and [checkBots].
+  Future<bool> checkAll(ApiClient api) async {
+    try {
+      final now = <String>{};
+      for (final q in await api.confirmationsAll()) {
+        final bot = q['bot_id'];
+        final chat = q['chat_id'];
+        if (bot is String && chat is String) now.add('$bot/$chat');
+      }
+      if (setEquals(_waiting, now)) return true;
+      _waiting
+        ..clear()
+        ..addAll(now);
+      for (final bot in _noted.toList()) {
+        if (!now.any((k) => k.startsWith('$bot/'))) _cancel(bot);
+      }
+      _tell();
+      return true;
+    } on ApiException {
+      return false;
+    }
   }
 
   /// Asks the server about the chats of [bot] that are answering: a

@@ -112,6 +112,15 @@ type Confirmation struct {
 	ExpiresAt time.Time        `json:"expires_at"`
 }
 
+// ConfirmationAt is a question from the all-chats route, with the
+// chat it waits in. A per-chat answer has no such fields; they belong
+// to the all-chats listing.
+type ConfirmationAt struct {
+	Confirmation
+	BotID  string `json:"bot_id"`
+	ChatID string `json:"chat_id"`
+}
+
 // The words of a confirmation, the same in every client.
 const (
 	ConfirmGone    = "This question was already answered or has expired."
@@ -308,6 +317,22 @@ func (c *Client) Confirmations(botID, chatID string) ([]Confirmation, error) {
 	}
 	for i := range out.Confirmations {
 		out.Confirmations[i] = out.Confirmations[i].Clean()
+	}
+	return out.Confirmations, nil
+}
+
+// AllConfirmations lists what waits in every chat, for a client that
+// watches all of them. A server from before this route answers 404;
+// the caller can fall back to Confirmations per chat.
+func (c *Client) AllConfirmations() ([]ConfirmationAt, error) {
+	var out struct {
+		Confirmations []ConfirmationAt `json:"confirmations"`
+	}
+	if err := c.json("GET", "/api/confirmations", nil, &out); err != nil {
+		return nil, err
+	}
+	for i := range out.Confirmations {
+		out.Confirmations[i].Confirmation = out.Confirmations[i].Confirmation.Clean()
 	}
 	return out.Confirmations, nil
 }

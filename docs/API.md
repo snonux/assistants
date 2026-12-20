@@ -83,7 +83,7 @@ Level 6 added the headless browser and the saved logins
 and `vault` in this answer; `browser`, `browser_submit`,
 `browser_domains` and `vault` on a [bot](#bots); the stream events
 `browser_confirm` and `browser_confirm_closed`; the routes
-`GET …/chats/{chat}/confirmations`, `POST …/confirmations/{id}`,
+`GET …/chats/{chat}/confirmations`, `GET /api/confirmations`, `POST …/confirmations/{id}`,
 `GET` and `POST /api/vault`, `PUT` and `DELETE /api/vault/{id}`; and
 `details.images` and `details.files` on the results of the `browser`
 tool. `browser` says whether the server has a browser; while it is
@@ -885,6 +885,14 @@ row (a form that sends twice): each is its own `browser_confirm`.
 `{"confirmations":[…]}` lists what waits right now, in the shape of the
 event without `type` and `expires_in_seconds`: for a client that opens
 a chat outside its stream (a notification).
+
+`GET /api/confirmations` → `{"confirmations":[…]}` lists what waits in
+**every** chat at once. Each entry has the same shape, plus `bot_id`
+and `chat_id` naming where it waits. The per-chat route's shape is
+unchanged. A client watching all its chats uses this one request
+instead of asking each chat; a server from before the route answers
+404, and the client falls back to the per-chat route. Like answering,
+it is only for a signed-in client.
 
 While the browser works, the status line (key `assistants`) says
 `Browser: opening example.org…`, `Browser: waiting for your

@@ -167,8 +167,12 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
       unawaited(ref.read(storeProvider).setChatListCache(widget.botId, jsonEncode(raw)));
       if (!mounted) return;
       setState(() => _chats = chats);
-      // Which of the answering chats wait for the person (level 6).
-      if (ref.read(level6Provider)) await ref.read(confirmNotesProvider).check(_api, widget.botId, chats);
+      // Which of the answering chats wait for the person (level 6):
+      // one all-chats request, or the per-chat route on an older server.
+      if (ref.read(level6Provider)) {
+        final notes = ref.read(confirmNotesProvider);
+        if (!await notes.checkAll(_api)) await notes.check(_api, widget.botId, chats);
+      }
     } on ApiException catch (e) {
       if (!mounted) return;
       final cached = classify(e) == Failure.unreachable ? _cachedChats() : null;

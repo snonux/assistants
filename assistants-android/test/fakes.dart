@@ -262,6 +262,17 @@ class FakeServer implements Transport {
     if (key == 'GET api/info') return _json(info);
     if (key == 'GET api/bots') return _json({'bots': [for (final b in bots) {...b, 'unread': _unreadOf(b['id'] as String).length}]});
     if (key == 'GET api/unread') return _json({'chats': _unreadList()});
+    if (key == 'GET api/confirmations') {
+      if ((info['api'] as int) < 6 || !allConfirmationsRoute) return _notFound;
+      return _json({
+        'confirmations': [
+          for (final entry in chats.entries)
+            for (final c in entry.value)
+              for (final q in confirms[c.id] ?? const <Json>[])
+                {...q, 'bot_id': entry.key, 'chat_id': c.id},
+        ],
+      });
+    }
     if (key == 'GET api/temporary') return _tempList();
     if (key == 'DELETE api/temporary') return _endTemps();
     if (p.length >= 2 && p[1] == 'shares') return _shares(method, p.length > 2 ? p[2] : null, body);
@@ -319,6 +330,9 @@ class FakeServer implements Transport {
   /// as (id, answer).
   final confirms = <String, List<Json>>{};
   final confirmAnswers = <(String, String)>[];
+
+  /// False for an API-level-6 server from before the all-chats route.
+  bool allConfirmationsRoute = true;
 
   /// The browser of [c] asks: the event on its stream, and the entry
   /// of the list route.

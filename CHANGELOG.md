@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **One request for the browser questions of every chat.** A signed-in
+  client can ask `GET /api/confirmations` instead of polling every
+  chat; each waiting question names its `bot_id` and `chat_id`, and the
+  web UI and Android use it, falling back to the per-chat route on an
+  older server.
 - **A daily-budget refusal is one plain sentence, not raw JSON.**
   When the server's daily request/token/spending cap is reached, the
   chat shows "The daily LLM budget of this server is used up." (or the

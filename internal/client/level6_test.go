@@ -16,6 +16,9 @@ func TestConfirmationAndVaultRoutes(t *testing.T) {
 		body, _ := io.ReadAll(r.Body)
 		seen = append(seen, r.Method+" "+r.URL.Path+" "+string(body))
 		switch {
+		case r.URL.Path == "/api/confirmations":
+			io.WriteString(w, `{"confirmations":[{"id":"q2","kind":"submit","text":"all","bot_id":"b2","chat_id":"c2",
+				"requests":[{"origin":"https://example.org","path":"/f","method":"POST","fields":[]}],"expires_at":"2026-12-19T10:02:00Z"}]}`)
 		case strings.HasSuffix(r.URL.Path, "/confirmations"):
 			io.WriteString(w, `{"confirmations":[{"id":"q1","kind":"submit","text":"t","requests":[{"origin":"https://ex\u001b[2Jample.org","path":"/f","method":"POST",
 				"fields":[{"label":"Password","value":"••••••","masked":true}],"other_fields":["csrf"]}],"expires_at":"2026-12-19T10:02:00Z"}]}`)
@@ -33,6 +36,10 @@ func TestConfirmationAndVaultRoutes(t *testing.T) {
 	}))
 	defer srv.Close()
 	c := New(srv.URL, "t")
+	all, err := c.AllConfirmations()
+	if err != nil || len(all) != 1 || all[0].ID != "q2" || all[0].BotID != "b2" || all[0].ChatID != "c2" || all[0].Origin() != "https://example.org" {
+		t.Fatalf("all confirmations: %+v %v", all, err)
+	}
 	list, err := c.Confirmations("b1", "c1")
 	if err != nil || len(list) != 1 || list[0].Origin() != "https://ex[2Jample.org" || !list[0].Requests[0].Fields[0].Masked {
 		t.Fatalf("confirmations: %+v %v", list, err)
@@ -62,7 +69,7 @@ func TestConfirmationAndVaultRoutes(t *testing.T) {
 	if err := c.DeleteVaultEntry("v1"); err != nil {
 		t.Error(err)
 	}
-	want := []string{"GET /api/bots/b1/chats/c1/confirmations ", `POST /api/bots/b1/chats/c1/confirmations/q1 {"answer":"yes"}`,
+	want := []string{"GET /api/confirmations ", "GET /api/bots/b1/chats/c1/confirmations ", `POST /api/bots/b1/chats/c1/confirmations/q1 {"answer":"yes"}`,
 		`POST /api/bots/b1/chats/c1/confirmations/gone {"answer":"no"}`, "GET /api/vault ",
 		`POST /api/vault {"label":"Bank","origins":["https://bank.example"],"password":"s3cret"}`,
 		`POST /api/vault {"label":"Bank","origins":["ftp://x"],"password":"s3cret"}`,

@@ -66,6 +66,15 @@ type Pending struct {
 	answered      bool // an answer was given; guarded by the registry's lock
 }
 
+// PendingAt is a waiting confirmation together with the chat it
+// waits in: what the all-chats route adds to the question. The
+// per-chat route keeps the shape of Pending, without these fields.
+type PendingAt struct {
+	Pending
+	BotID  string `json:"bot_id"`
+	ChatID string `json:"chat_id"`
+}
+
 // Confirms keeps the confirmations that wait.
 type Confirms struct {
 	now func() time.Time
@@ -183,8 +192,9 @@ func (c *Confirms) List(botID, chatID string) []Pending {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	list := []Pending{}
+	now := c.now()
 	for _, p := range c.pending {
-		if p.botID == botID && p.chatID == chatID && !p.answered {
+		if p.botID == botID && p.chatID == chatID && !p.answered && p.Expires.After(now) {
 			list = append(list, *p)
 		}
 	}
@@ -194,6 +204,31 @@ func (c *Confirms) List(botID, chatID string) []Pending {
 		}
 	}
 	return list
+}
+
+// ListAll returns the confirmations that wait in every chat, oldest
+// expiry first: one request for a client that watches all its chats.
+func (c *Confirms) ListAll() []PendingAt {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	list := []PendingAt{}
+	now := c.now()
+	for _, p := range c.pending {
+		if p.answered || !p.Expires.After(now) {
+			continue
+		}
+		list = append(list, PendingAt{Pending: *p, BotID: p.botID, ChatID: p.chatID})
+	}
+	sortPendingAt(list)
+	return list
+}
+
+func sortPendingAt(list []PendingAt) {
+	for i := 1; i < len(list); i++ {
+		for j := i; j > 0 && list[j].Expires.Before(list[j-1].Expires); j-- {
+			list[j], list[j-1] = list[j-1], list[j]
+		}
+	}
 }
 
 // Cancel ends every waiting confirmation of a chat as aborted: the chat
