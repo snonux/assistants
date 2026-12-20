@@ -27,6 +27,7 @@ const (
 	maxWebBody          = 2 << 20 // bytes of one page or search answer
 	maxWebText          = 48000   // characters returned to the model
 	maxSearchResults    = 10
+	maxActiveWebCalls   = 8
 )
 
 type webResult struct {
@@ -46,6 +47,7 @@ type webHandler struct {
 	lookup    func(ctx context.Context, host string) ([]netip.Addr, error)
 	dialIP    func(ctx context.Context, network, addr string) (net.Conn, error)
 	client    *http.Client
+	active    chan struct{}
 }
 
 func newWebHandler() *webHandler {
@@ -53,6 +55,7 @@ func newWebHandler() *webHandler {
 	h := &webHandler{
 		searchURL: defaultWebSearchURL,
 		allow:     map[string]bool{},
+		active:    make(chan struct{}, maxActiveWebCalls),
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
@@ -110,6 +113,10 @@ func (h *webHandler) serveSearch(w http.ResponseWriter, r *http.Request) {
 		max = 5
 	}
 	max = min(max, maxSearchResults)
+	if !h.admit(w, r) {
+		return
+	}
+	defer func() { <-h.active }()
 	ctx, cancel := context.WithTimeout(r.Context(), 25*time.Second)
 	defer cancel()
 	results, err := h.search(ctx, query, max)
@@ -137,6 +144,10 @@ func (h *webHandler) serveFetch(w http.ResponseWriter, r *http.Request) {
 		writeWebError(w, http.StatusBadRequest, "this address cannot be fetched: "+why)
 		return
 	}
+	if !h.admit(w, r) {
+		return
+	}
+	defer func() { <-h.active }()
 	ctx, cancel := context.WithTimeout(r.Context(), 35*time.Second)
 	defer cancel()
 	page, err := h.fetch(ctx, u)
@@ -145,6 +156,21 @@ func (h *webHandler) serveFetch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeWebJSON(w, page)
+}
+
+// Search and fetch share capacity for upstream connections and response
+// parsing. Refusing excess calls keeps waiting requests out of memory.
+func (h *webHandler) admit(w http.ResponseWriter, r *http.Request) bool {
+	if r.Context().Err() != nil {
+		return false
+	}
+	select {
+	case h.active <- struct{}{}:
+		return true
+	default:
+		writeWebError(w, http.StatusServiceUnavailable, "web tools are busy. Try again shortly.")
+		return false
+	}
 }
 
 func readWebJSON(w http.ResponseWriter, r *http.Request, into any) bool {

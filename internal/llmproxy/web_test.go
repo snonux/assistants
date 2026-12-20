@@ -12,7 +12,89 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 )
+
+type webRoundTripFunc func(*http.Request) (*http.Response, error)
+
+func (f webRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
+	return f(r)
+}
+
+func TestWebToolsShareAdmissionAndReleaseOnCancellation(t *testing.T) {
+	p := New(Config{})
+	p.web.searchURL = "https://example.org/search"
+	p.web.active = make(chan struct{}, 1)
+	started := make(chan struct{})
+	var upstreamCalls atomic.Int32
+	p.web.client.Transport = webRoundTripFunc(func(r *http.Request) (*http.Response, error) {
+		upstreamCalls.Add(1)
+		if r.URL.Path == "/held" {
+			select {
+			case started <- struct{}{}:
+			case <-r.Context().Done():
+			}
+			<-r.Context().Done()
+			return nil, r.Context().Err()
+		}
+		return &http.Response{
+			StatusCode: http.StatusOK,
+			Header:     http.Header{"Content-Type": {"text/html"}},
+			Body:       io.NopCloser(strings.NewReader("<p>Example</p>")),
+		}, nil
+	})
+	cancelFetch := startHeldWebFetch(t, p, started)
+	for path, body := range map[string]string{
+		"/web/search": `{"query":"example"}`,
+		"/web/fetch":  `{"url":"https://example.org/page"}`,
+	} {
+		if got := post(p, path, body).Code; got != http.StatusServiceUnavailable {
+			t.Errorf("%s while busy: HTTP %d, want 503", path, got)
+		}
+	}
+	cancelFetch()
+	if got := post(p, "/web/search", `{"query":"example"}`).Code; got != http.StatusOK {
+		t.Errorf("search after cancellation: HTTP %d, want 200", got)
+	}
+	if got := upstreamCalls.Load(); got != 2 {
+		t.Errorf("upstream calls: got %d, want 2", got)
+	}
+}
+
+func TestWebAdmissionRejectsCanceledContext(t *testing.T) {
+	h := newWebHandler()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/web/search", nil)
+	if h.admit(httptest.NewRecorder(), req) || len(h.active) != 0 {
+		t.Fatal("canceled request acquired a slot")
+	}
+}
+
+func startHeldWebFetch(t *testing.T, p *Proxy, started <-chan struct{}) func() {
+	t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	stop := func() {
+		cancel()
+		<-done
+	}
+	t.Cleanup(stop)
+	go func() {
+		defer close(done)
+		req := httptest.NewRequestWithContext(ctx, http.MethodPost, "/web/fetch",
+			strings.NewReader(`{"url":"https://example.org/held"}`))
+		p.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+	select {
+	case <-started:
+	case <-done:
+		t.Fatal("request failed to reach the fake upstream")
+	case <-time.After(5 * time.Second):
+		t.Fatal("timed out waiting for the fake upstream")
+	}
+	return stop
+}
 
 // allowWebHost gives the test handler the development exception of the
 // browser's address rules: an exact host:port that may be reached. In a
