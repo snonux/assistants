@@ -12,6 +12,17 @@ const { answerText, imagesOf, sameItem, Transcript } = await import("../dist/tra
 const { api, dispositionName } = await import("../dist/api.js");
 const { renderItem, carryNodes } = await import("../dist/render.js");
 const { branchedFrom } = await import("../dist/texts.js");
+globalThis.matchMedia ??= () => ({ matches: false });
+const { ChatView } = await import("../dist/chatview.js");
+
+test("the chat menu offers HTML only when the server advertises it", () => {
+	const button = { getClientRects: () => [{}] };
+	const menu = (info) => ChatView.prototype.menu.call({
+		chatID: "chat", host: { api: 7, ...info }, memBtn: button, editBtn: button,
+	}).map(({ cls }) => cls).filter((cls) => cls.startsWith("export-"));
+	assert.deepEqual(menu({}), ["export-md", "export-md-tools"]);
+	assert.deepEqual(menu({ htmlExport: true }), ["export-md", "export-md-tools", "export-html", "export-html-tools"]);
+});
 
 test("the usage line shows the money when the server reports it", () => {
 	const b = (cost, cap) => ({ usage: { requests: 212, tokens: 4_100_000, cost_usd: cost }, limits: { requests: 3000, tokens: 30_000_000, cost_usd: cap } });

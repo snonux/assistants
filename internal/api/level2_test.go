@@ -80,14 +80,18 @@ const (
 func TestInfoLevel2(t *testing.T) {
 	e := newEnv(t)
 	var info struct {
-		API    int
-		Shares *bool
-		Usage  map[string]any
-		Limits map[string]float64
+		API        int
+		Shares     *bool
+		HTMLExport bool `json:"html_export"`
+		Usage      map[string]any
+		Limits     map[string]float64
 	}
 	e.do("GET", "/api/info", nil, &info)
 	if info.API != 7 || info.Shares == nil || *info.Shares {
 		t.Errorf("info: %+v", info)
+	}
+	if !info.HTMLExport {
+		t.Error("info does not advertise html_export")
 	}
 	if _, ok := info.Usage["cost_usd"]; !ok {
 		t.Errorf("usage has no cost_usd: %v", info.Usage)

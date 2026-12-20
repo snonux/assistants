@@ -1188,7 +1188,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           const PopupMenuItem(value: 'thinking', child: Text('Thinking level')),
           if (session.chatId != null && ref.read(level2Provider)) ...[
             const PopupMenuItem(value: 'export', child: Text('Export as Markdown')),
-            const PopupMenuItem(value: 'export-html', child: Text('Export as HTML')),
+            if (ref.read(infoProvider).value?.htmlExport == true)
+              const PopupMenuItem(value: 'export-html', child: Text('Export as HTML')),
           ],
           if (_canShare)
             const PopupMenuItem(value: 'share', child: Text('Share chat as link…')),

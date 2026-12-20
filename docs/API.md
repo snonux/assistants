@@ -13,6 +13,7 @@ everywhere.
  "limits":{"requests":3000,"tokens":30000000,"cost_usd":5,"images":20},
  "resets_at":"2026-12-19T00:00:00Z",
  "shares":true,
+ "html_export":true,
  "temporary":true,
  "images":{"enabled":true,"model":"google/gemini-3.1-flash-lite-image","used":3,"limit":20},
  "browser":true,"vault":true,
@@ -25,6 +26,10 @@ the agent container (`docs/design.md`, "One user per bot"). `false`
 means the server was started with `ASSISTANTS_BOT_USERS=off`: the bots
 can then read each other's files and processes. No client needs it to
 work; a diagnostics view may show it.
+
+`html_export: true` advertises standalone HTML chat export. Web and
+Android show the HTML choice when the flag is true. Markdown export
+continues to require only API level 2.
 
 `GET /healthz` answers `ok` without credentials: the server is up
 (behind a reverse proxy with its own login it is the proxy that answers

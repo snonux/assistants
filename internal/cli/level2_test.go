@@ -15,12 +15,13 @@ import (
 // commands of level2.go call, answering as docs/API.md says.
 type level2Server struct {
 	*fakeServer
-	api      int
-	sharesOn bool
-	bodies   map[string]map[string]any // route → the last JSON body
-	unread   string                    // the "chats" array of GET /api/unread
-	revoked  []string
-	busy     bool
+	api          int
+	sharesOn     bool
+	bodies       map[string]map[string]any // route → the last JSON body
+	unread       string                    // the "chats" array of GET /api/unread
+	revoked      []string
+	busy         bool
+	markdownOnly bool
 }
 
 func newLevel2Server(t *testing.T) *level2Server {
@@ -59,6 +60,11 @@ func newLevel2Server(t *testing.T) *level2Server {
 	})
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/export", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Query().Get("format") == "html" {
+			if s.markdownOnly {
+				w.WriteHeader(http.StatusBadRequest)
+				io.WriteString(w, `{"error":"The only export format is md.","code":"bad_request"}`)
+				return
+			}
 			io.WriteString(w, "<!doctype html><p>Newest</p>\n")
 			return
 		}
@@ -156,6 +162,15 @@ func TestExportToStdoutAndFile(t *testing.T) {
 	}
 	if data, _ := os.ReadFile(file); string(data) != "# Newest\ntools=\n" {
 		t.Errorf("file %q", data)
+	}
+}
+
+func TestExportReportsOldServersMarkdownOnlyError(t *testing.T) {
+	s := newLevel2Server(t)
+	s.markdownOnly = true
+	if out, errOut, code := run("export", "Ada", "last", "--format", "html"); code != exitError ||
+		out != "" || !strings.Contains(errOut, "The only export format is md.") {
+		t.Errorf("out %q, err %q, code %d", out, errOut, code)
 	}
 }
 

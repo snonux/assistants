@@ -202,8 +202,17 @@ void main() {
       expect(app.share.files.keys, ['Trip.md']);
     });
 
+    testWidgets('API 7 without HTML capability offers Markdown only', (tester) async {
+      await openTrip(tester, api: 7);
+      await tapAndWait(tester, find.byTooltip('More'));
+      expect(find.text('Export as Markdown'), findsOneWidget);
+      expect(find.text('Export as HTML'), findsNothing);
+    });
+
     testWidgets('Export as HTML saves the standalone transcript', (tester) async {
-      final (app, _) = await openTrip(tester);
+      final fake = FakeServer();
+      fake.info['html_export'] = true;
+      final (app, _) = await openTrip(tester, api: 7, fake: fake);
       await tapAndWait(tester, find.byTooltip('More'));
       await tapAndWait(tester, find.text('Export as HTML'));
       await tapAndWait(tester, find.text('Save to…'));

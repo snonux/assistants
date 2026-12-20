@@ -16,6 +16,7 @@ class ServerInfo {
     this.costUsd,
     this.costLimit = 0,
     this.shares = false,
+    this.htmlExport = false,
     this.images = const ImageBudget(),
     this.timezone = '',
     this.temporary = false,
@@ -49,6 +50,7 @@ class ServerInfo {
 
   /// Share links are switched on (`"shares": true`).
   final bool shares;
+  final bool htmlExport;
 
   /// Whether the server makes pictures, and how many of the day's it
   /// has made (level 3; all off and zero from an older server).
@@ -144,6 +146,7 @@ class ServerInfo {
       costUsd: usage['cost_usd'] is num ? (usage['cost_usd'] as num).toDouble() : null,
       costLimit: limits['cost_usd'] is num ? (limits['cost_usd'] as num).toDouble() : 0,
       shares: flag(j, 'shares'),
+      htmlExport: flag(j, 'html_export'),
       images: ImageBudget.fromJson(obj(j, 'images')),
       timezone: str(j, 'timezone'),
       temporary: flag(j, 'temporary'),

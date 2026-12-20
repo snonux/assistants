@@ -30,6 +30,7 @@ export interface ChatHost {
 	// and whether it makes public links.
 	api: number;
 	shares: boolean;
+	htmlExport: boolean;
 	chats: ChatInfo[]; // the chats of the bot in view, as the sidebar lists them
 	// openBranch opens a chat that was just forked off and hands it the
 	// message it was forked at.
@@ -263,8 +264,10 @@ export class ChatView implements StreamEvents, ItemActions {
 		if (this.chatID && this.host.api >= 2 && !this.over) {
 			items.push({ label: EXPORT_MD, cls: "export-md", run: () => void this.downloadExport(false) });
 			items.push({ label: EXPORT_MD_TOOLS, cls: "export-md-tools", run: () => void this.downloadExport(true) });
-			items.push({ label: "Export as HTML", cls: "export-html", run: () => void this.downloadExport(false, "html") });
-			items.push({ label: "Export as HTML with tool details", cls: "export-html-tools", run: () => void this.downloadExport(true, "html") });
+			if (this.host.htmlExport) {
+				items.push({ label: "Export as HTML", cls: "export-html", run: () => void this.downloadExport(false, "html") });
+				items.push({ label: "Export as HTML with tool details", cls: "export-html-tools", run: () => void this.downloadExport(true, "html") });
+			}
 		}
 		items.push({ label: PRINT_CHAT, cls: "print-chat", run: () => this.print() });
 		if (this.chatID && this.host.shares && !this.temporary) items.push({ label: SHARE_CHAT, cls: "share-chat", run: () => this.shareChat() });

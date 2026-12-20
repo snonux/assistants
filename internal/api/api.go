@@ -202,6 +202,8 @@ func (s *Server) info(w http.ResponseWriter, _ *http.Request) {
 	s.browserInfo(answer)
 	s.ouraInfo(answer)
 	answer["group_chat"] = s.GroupChat != nil
+	// HTML export was added after the API level that introduced Markdown.
+	answer["html_export"] = true
 	if s.BotUsers != nil {
 		// Whether every bot runs under a Linux user of its own, as the
 		// runner says; left out while the runner has not answered.
