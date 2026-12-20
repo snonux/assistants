@@ -118,7 +118,11 @@ func directChat(bot, model, dir string) error {
 }
 
 func (s *directSession) command(line string) {
-	if cmd, arg, _ := strings.Cut(line, " "); cmd == "/workspace" {
+	switch cmd, arg, _ := strings.Cut(line, " "); cmd {
+	case "/lcd":
+		fmt.Println(s.localDir.Change(arg, s.files))
+		return
+	case "/workspace":
 		s.workspace(strings.TrimSpace(arg))
 		return
 	}
@@ -137,7 +141,7 @@ func (s *directSession) command(line string) {
 			fmt.Println("Saved to server chat", client.Printable(s.chat))
 		}
 	default:
-		fmt.Println("Direct mode commands: !command (server with -b), !!command (local shell), /workspace [path|status|off], /new, /sync, /quit")
+		fmt.Println("Direct mode commands: !command (server with -b), !!command (local shell), /lcd [path|-], /workspace [path|status|off], /new, /sync, /quit")
 	}
 }
 
@@ -200,7 +204,7 @@ func (s *directSession) workspace(arg string) {
 		fmt.Println("Laptop workspace off")
 		return
 	}
-	dir, err := workspace.Resolve(arg)
+	dir, err := workspace.Resolve(s.localDir.Path(arg))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, client.Printable(err.Error()))
 		return
@@ -232,10 +236,7 @@ func (s *directSession) shell(line string) {
 	defer stop()
 	ctx, cancel := context.WithTimeout(ctx, 95*time.Second)
 	defer cancel()
-	dir := ""
-	if s.files != nil {
-		dir = s.files.Name()
-	}
+	dir := s.localDir.ShellDir(s.files)
 	a := terminalActivity(os.Stdout, false)
 	var result client.ShellResult
 	var err error

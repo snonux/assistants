@@ -214,7 +214,7 @@ func (m *Model) exportCommand(arg string) tea.Cmd {
 			rest = append(rest, w)
 		}
 	}
-	dest := expandHome(strings.Join(rest, " "))
+	dest := m.localDir.destination(strings.Join(rest, " "))
 	be, bot, chat := m.be, m.botID, m.chatID
 	return m.do("export", func() (func() tea.Cmd, error) {
 		name, data, err := be.ExportFormat(bot, chat, format, tools)

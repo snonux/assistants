@@ -498,6 +498,18 @@
    ]
   },
   {
+   "name": "lcd",
+   "aliases": [],
+   "args": "[path|-]",
+   "group": "terminal",
+   "does": "Show or change the local working directory",
+   "level": 1,
+   "feature": "",
+   "clients": [
+    "tui"
+   ]
+  },
+  {
    "name": "workspace",
    "aliases": [],
    "args": "[path|status|off]",

@@ -48,7 +48,7 @@ func (m *Model) workspaceCommand(arg string) tea.Cmd {
 	if m.temp != nil || m.reconnecting || m.running || m.shell.id != "" || len(m.outbox) > 0 {
 		return m.setNotify("Choose a workspace in an idle, regular chat", noticeTime)
 	}
-	dir, err := workspace.Resolve(arg)
+	dir, err := workspace.Resolve(m.localDir.Path(arg))
 	if err != nil {
 		return m.setNotify(err.Error(), noticeTime)
 	}

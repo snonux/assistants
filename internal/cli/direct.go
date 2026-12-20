@@ -18,6 +18,7 @@ import (
 	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/client"
 	"git.buetow.org/assistants/internal/direct"
+	"git.buetow.org/assistants/internal/tui"
 	"git.buetow.org/assistants/internal/workspace"
 )
 
@@ -26,6 +27,7 @@ const defaultDirectModel = "google/gemma-4-31b-it"
 var directModelID = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.:/-]+$`)
 
 type directSession struct {
+	localDir           tui.LocalDir
 	shellChat          string
 	files              *workspace.Workspace
 	key, model, server string

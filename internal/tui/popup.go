@@ -101,9 +101,13 @@ func (m *Model) updatePopup() {
 		m.popup = wordItems(name, arg, []string{"on", "off"}, func(string) string { return "" })
 	case name == "/bot":
 		m.popup = m.botItems(arg)
-	case name == "/attach":
-		for _, p := range completePath(strings.TrimSpace(arg)) {
-			m.popup = append(m.popup, popupItem{label: p, insert: "/attach " + p})
+	case name == "/attach" || name == "/lcd":
+		root := m.localDir.current
+		if name == "/lcd" {
+			root = m.localDir.ShellDir(m.laptop.files)
+		}
+		for _, p := range completePath(strings.TrimSpace(arg), root, name == "/lcd") {
+			m.popup = append(m.popup, popupItem{label: p, insert: name + " " + p})
 		}
 	}
 	if len(m.popup) > 50 {

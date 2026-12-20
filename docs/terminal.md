@@ -134,9 +134,17 @@ creates a separate server chat for the commands. Direct messages and
 laptop files are never sent with them. A server failure does not run
 the command locally.
 
+Use `/lcd ~/project` to change the local working directory for this terminal
+session. Relative paths, `..`, and spaces work. Use `/lcd` to show the
+directory, `/lcd ~` for home and `/lcd -` to return to the previous one.
+This sets the directory for `!!` and relative local paths in commands
+such as `/attach`, `/save`, `/export` and `/workspace`. It leaves the bot's
+approved folder and the server directory unchanged.
+
 Type `!!ls` to run a local shell command in either interactive mode. It
-runs as your user, starting in the terminal's working directory or the
-selected workspace. This is a regular shell with your laptop permissions.
+runs as your user in the directory chosen with `/lcd`. Before the first
+`/lcd` change, it starts in the selected workspace or the terminal's
+starting directory. This is a regular shell with your laptop permissions.
 Workspace file restrictions apply only to model tools. Laptop commands
 and output stay in the terminal. Use only commands you trust.
 

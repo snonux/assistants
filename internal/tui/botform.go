@@ -75,7 +75,7 @@ func (m *Model) botCommand(arg string) tea.Cmd {
 	case "delete":
 		return m.confirmDeleteBot(*b)
 	case "avatar":
-		return m.setAvatar(*b, expandHome(rest), nil)
+		return m.setAvatar(*b, m.localDir.Path(rest), nil)
 	}
 	return m.switchBot(arg) // not a subcommand: a bot's name or role
 }
@@ -227,7 +227,7 @@ const textDraftPicture = "The new bot gets this picture when it is created."
 func (m *Model) askPictureFile(id string) {
 	back := func() { m.openBotForm(id, slices.Index(formRows, "picture")) }
 	m.openAsk("Picture file for "+m.formName(id)+" (PNG, JPEG, GIF or WebP, up to 8 MB)", "Enter uses it · Esc cancels", "", false, func(path string) tea.Cmd {
-		path = expandHome(strings.TrimSpace(path))
+		path = m.localDir.Path(strings.TrimSpace(path))
 		switch b, ok := m.botByID(id); {
 		case path == "":
 			back()

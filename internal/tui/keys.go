@@ -370,6 +370,8 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 	// the tasks keep the word that was typed, for their usage line.
 	name := "/" + spec.name
 	switch name {
+	case "/lcd":
+		return m.setNotify(m.localDir.Change(arg, m.laptop.files), noticeTime), true
 	case "/workspace":
 		return m.workspaceCommand(arg), true
 	case "/new":
@@ -409,7 +411,7 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 		if arg == "" {
 			return m.setNotify("usage: /attach <path>", 4*time.Second), true
 		}
-		return m.attach(expandHome(arg)), true
+		return m.attach(m.localDir.Path(arg)), true
 	}
 	return m.appCommand(spec.name, arg)
 }

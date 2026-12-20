@@ -139,12 +139,13 @@ func (m *Model) savePicture(arg string) tea.Cmd {
 		}
 	}
 	be := m.be
+	dest = m.localDir.destination(dest)
 	return m.do("save", func() (func() tea.Cmd, error) {
 		name, data, err := pic.load(be, n)
 		if err != nil {
 			return nil, err
 		}
-		file, err := saveNew(expandHome(dest), name, data)
+		file, err := saveNew(dest, name, data)
 		return func() tea.Cmd { return m.setNotify("Saved "+file, noticeTime) }, err
 	})
 }

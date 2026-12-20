@@ -162,12 +162,13 @@ func (m *Model) saveChatFile(arg string) tea.Cmd {
 		return m.setNotify(capital(err.Error())+".", noticeTime)
 	}
 	be := m.be
+	dest = m.localDir.destination(dest)
 	return m.do("save", func() (func() tea.Cmd, error) {
 		_, data, err := be.Browse(f.Path)
 		if err != nil {
 			return nil, err
 		}
-		file, err := saveNew(expandHome(dest), client.SafeFileName(f.Name, "file"), data)
+		file, err := saveNew(dest, client.SafeFileName(f.Name, "file"), data)
 		return func() tea.Cmd { return m.setNotify("Saved "+file, noticeTime) }, err
 	})
 }

@@ -607,7 +607,7 @@ func TestAttachCommandAndPathCompletion(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(dir, "alpha.txt"), []byte("a"), 0o600)
 	_ = os.WriteFile(filepath.Join(dir, "beta.txt"), []byte("b"), 0o600)
 	_ = os.Mkdir(filepath.Join(dir, "adir"), 0o700)
-	got := completePath(filepath.Join(dir, "a"))
+	got := completePath(filepath.Join(dir, "a"), "", false)
 	if len(got) != 2 || !strings.HasSuffix(got[0], "adir/") && !strings.HasSuffix(got[1], "adir/") {
 		t.Errorf("completions = %v", got)
 	}

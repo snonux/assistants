@@ -163,9 +163,9 @@ func (m *Model) chipsLine() string {
 }
 
 // completePath lists the files that continue a partly typed path.
-func completePath(prefix string) []string {
-	p := expandHome(prefix)
-	dir, base := filepath.Split(p)
+func completePath(prefix, root string, dirsOnly bool) []string {
+	dir, base := filepath.Split(prefix)
+	dir = relativeTo(root, dir)
 	if dir == "" {
 		dir = "."
 	}
@@ -176,6 +176,9 @@ func completePath(prefix string) []string {
 	var out []string
 	for _, e := range entries {
 		name := e.Name()
+		if dirsOnly && !e.IsDir() {
+			continue
+		}
 		if !strings.HasPrefix(name, base) || (strings.HasPrefix(name, ".") && !strings.HasPrefix(base, ".")) {
 			continue
 		}

@@ -71,12 +71,13 @@ const noticeTime = 6 * time.Second
 
 // Model is the Bubble Tea model of the chat screen.
 type Model struct {
-	shell  shellState
-	laptop laptopState
-	be     Backend
-	opts   Options
-	st     styles
-	now    func() time.Time
+	localDir LocalDir
+	shell    shellState
+	laptop   laptopState
+	be       Backend
+	opts     Options
+	st       styles
+	now      func() time.Time
 
 	width, height int
 

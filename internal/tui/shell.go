@@ -103,9 +103,7 @@ func (m *Model) runShell(text, command string, local bool) tea.Cmd {
 	label, dir := "Server ", ""
 	if local {
 		label = "Laptop "
-		if m.laptop.files != nil {
-			dir = m.laptop.files.Name()
-		}
+		dir = m.localDir.ShellDir(m.laptop.files)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Second)
 	id, bot, chat := newClientID(), m.botID, m.chatID

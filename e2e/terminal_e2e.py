@@ -90,6 +90,30 @@ class Terminal(unittest.TestCase):
         self.wait_screen(self.name + ' ·')
         self.assertIn('221', self.cli('bots', 'show', self.bot, chat))
 
+    def test_local_directory(self):
+        folder = self.home / 'my folder'
+        folder.mkdir()
+        (folder / 'inside-marker').touch()
+        (self.home / 'outside-marker').touch()
+        for mode in ('chat', 'direct'):
+            if mode == 'direct':
+                # Local commands need no provider request.
+                self.env['OPENROUTER_API_KEY'] = 'unused'
+            args = ['-b', self.bot] if mode == 'chat' else []
+            self.tmux('new-session', '-d', '-x', '120', '-y', '36', CLIENT, mode, *args)
+            try:
+                self.wait_screen(self.name + ' ·' if mode == 'chat' else '›')
+                for command, expected in [('/lcd my folder', 'Local directory'),
+                                          ('/lcd missing', 'no such file'),
+                                          ('!!ls', 'inside-marker'),
+                                          ('/lcd -', 'Local directory'),
+                                          ('!!ls', 'outside-marker')]:
+                    self.tmux('send-keys', command, 'Enter')
+                    self.wait_screen(expected)
+            finally:
+                self.tmux('kill-session', check=False)
+                time.sleep(0.2)
+
     def test_shell_shortcuts(self):
         # The server and tmux run in different directories.
         (self.home / 'laptop-marker').touch()
