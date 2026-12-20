@@ -231,8 +231,16 @@ func (m *Model) openChat(botID, chatID string) tea.Cmd { return m.open(botID, ch
 // chat: nothing of it goes into the saved state.
 func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	m.saveDraftNow() // the composer's text stays with the chat that is left
+	if temp != nil {
+		if known := m.tempByID(temp.chat); known != nil {
+			temp = known // the parked chat keeps its draft and files
+		}
+	}
 	parked := m.parkTemp(temp)
 	m.temp = temp
+	if temp != nil {
+		m.rememberTemp(temp)
+	}
 	m.ta.Placeholder = textComposer // a temporary chat that ended had its own
 	m.swapDraft(botID, chatID)
 	m.swapBranchFiles(chatID) // an edited message's files stay with its branch too
