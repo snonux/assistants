@@ -25,6 +25,10 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
   final _navigator = GlobalKey<NavigatorState>();
   StreamSubscription<SharedContent>? _shares;
   StreamSubscription<ChatTarget>? _taps;
+  SharedContent? _pendingShare;
+  ChatTarget? _pendingTarget;
+  bool _unlocked = false;
+  bool _deliveryScheduled = false;
   bool _resetting = false;
 
   /// Signing out, also from the lock's recovery: hide the navigator at
@@ -33,10 +37,16 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
   /// would flash back during the pop.
   Future<void> _resetForSignOut() async {
     if (_resetting) return;
+    _unlocked = false;
+    _pendingShare = null;
+    _pendingTarget = null;
     setState(() => _resetting = true);
     _navigator.currentState?.popUntil((route) => route.isFirst);
     await Future<void>.delayed(const Duration(milliseconds: 350));
-    if (mounted) setState(() => _resetting = false);
+    if (mounted) {
+      setState(() => _resetting = false);
+      _scheduleDelivery();
+    }
   }
 
   @override
@@ -44,28 +54,60 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     final channel = ref.read(shareProvider);
-    _shares = channel.incoming.listen(_shared);
+    var receivedWarmShare = false;
+    _shares = channel.incoming.listen((content) {
+      receivedWarmShare = true;
+      _shared(content);
+    });
     unawaited(channel.initial().then((c) {
-      if (c != null) _shared(c);
+      if (c != null && !receivedWarmShare) _shared(c);
     }));
     final gate = ref.read(notificationGateProvider);
-    _taps = gate.taps.listen(_openTarget);
+    var receivedWarmTap = false;
+    _taps = gate.taps.listen((target) {
+      receivedWarmTap = true;
+      _openTarget(target);
+    });
     unawaited(gate.initial().then((t) {
-      if (t != null) _openTarget(t);
+      if (t != null && !receivedWarmTap) _openTarget(t);
     }));
   }
 
-  /// A tapped notification: its chat, or (several chats have news) the
-  /// bot's chat list, over whatever is open. The first frame may not be
-  /// there yet when the app was started by the tap.
   void _openTarget(ChatTarget target) {
-    if (ref.read(serverProvider) == null) return;
+    if (!mounted || ref.read(serverProvider) == null) return;
+    _pendingTarget = target;
+    _scheduleDelivery();
+  }
+
+  void _onUnlocked() {
+    _unlocked = true;
+    _scheduleDelivery();
+  }
+
+  void _scheduleDelivery() {
+    if (!_unlocked || _resetting || _deliveryScheduled || (_pendingTarget == null && _pendingShare == null)) return;
+    _deliveryScheduled = true;
+    // The gate can unlock before the navigator is mounted in that frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      unawaited(_navigator.currentState?.push(MaterialPageRoute<void>(
-          builder: (_) => ChatScreen(
-              botId: target.bot, chatId: target.chat.isEmpty ? null : target.chat, showChats: target.chat.isEmpty))));
+      _deliveryScheduled = false;
+      if (mounted && _unlocked && !_resetting) _deliverIntents();
     });
     WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _deliverIntents() {
+    final navigator = _navigator.currentState;
+    if (navigator == null) return;
+    final target = _pendingTarget;
+    final share = _pendingShare;
+    _pendingTarget = null;
+    _pendingShare = null;
+    if (target != null) {
+      unawaited(navigator.push(MaterialPageRoute<void>(
+          builder: (_) => ChatScreen(
+              botId: target.bot, chatId: target.chat.isEmpty ? null : target.chat, showChats: target.chat.isEmpty))));
+    }
+    if (share != null) unawaited(showShareSheet(navigator.context, share));
   }
 
   @override
@@ -86,9 +128,9 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
   /// Something shared from another app: pick a bot and a chat for it,
   /// once a server is set up. It lands in the composer, never sent.
   void _shared(SharedContent content) {
-    final context = _navigator.currentContext;
-    if (context == null || ref.read(serverProvider) == null) return;
-    unawaited(showShareSheet(context, content));
+    if (!mounted || ref.read(serverProvider) == null) return;
+    _pendingShare = content;
+    _scheduleDelivery();
   }
 
   @override
@@ -124,7 +166,7 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
         final content = _resetting ? const Scaffold(body: Center(child: CircularProgressIndicator())) : (child ?? const SizedBox.shrink());
         return AnnotatedRegion<SystemUiOverlayStyle>(
             value: systemBars(Theme.of(context)),
-            child: configured ? BiometricGate(child: content) : content);
+            child: configured ? BiometricGate(onUnlocked: _onUnlocked, child: content) : content);
       },
       home: configured ? const HomeScreen() : const SetupScreen(firstRun: true),
     );

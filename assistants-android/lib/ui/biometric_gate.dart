@@ -9,7 +9,8 @@ import '../state/providers.dart';
 /// only when the owner switched it on; the server still checks its own
 /// password for every request once the app is open.
 class BiometricGate extends ConsumerStatefulWidget {
-  const BiometricGate({super.key, required this.child});
+  const BiometricGate({super.key, required this.onUnlocked, required this.child});
+  final VoidCallback onUnlocked;
   final Widget child;
 
   @override
@@ -44,6 +45,7 @@ class _BiometricGateState extends ConsumerState<BiometricGate> {
         _ready = true;
         _unlocked = ok;
       });
+      if (ok) widget.onUnlocked();
     }
   }
 
@@ -55,9 +57,7 @@ class _BiometricGateState extends ConsumerState<BiometricGate> {
     }
     if (_unlocked) return widget.child;
     return Stack(children: [
-      // Kept alive but offscreen: a notification or share route pushed
-      // while locked stays below the lock, not above it, and the app's
-      // navigator survives the lock.
+      // Keep the navigator offscreen so the lock covers every route.
       Offstage(offstage: true, child: widget.child),
       Positioned.fill(child: Overlay.wrap(child: _lockScreen(canPassword))),
     ]);
@@ -138,6 +138,7 @@ class _BiometricGateState extends ConsumerState<BiometricGate> {
     final token = ref.read(serverProvider)?.token ?? '';
     if (_password.text == token && token.isNotEmpty) {
       setState(() => _unlocked = true);
+      widget.onUnlocked();
       return;
     }
     ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Wrong password.')));

@@ -39,6 +39,7 @@ Future<App> pumpApp(WidgetTester tester,
     bool configured = true,
     Map<String, Object> prefs = const {},
     FakeTts? tts,
+    FakeShare? share,
     FakeNotes? notes,
     FakeGate? gate,
     Biometric? biometric,
@@ -60,7 +61,7 @@ Future<App> pumpApp(WidgetTester tester,
   // No engine unless the test brings one: most tests are about a phone
   // as it is without Google's apps.
   final voice = tts ?? FakeTts(engine: false);
-  final share = FakeShare();
+  final shareChannel = share ?? FakeShare();
   // A phone that has not been asked for the notification permission.
   final noteShelf = notes ?? gate?.notes ?? FakeNotes();
   final noteGate = gate ?? FakeGate(noteShelf);
@@ -75,7 +76,7 @@ Future<App> pumpApp(WidgetTester tester,
       saverProvider.overrideWithValue(saver),
       prepareProvider.overrideWithValue((f) async => f),
       speechProvider.overrideWithValue(const NoSpeech()),
-      shareProvider.overrideWithValue(share),
+      shareProvider.overrideWithValue(shareChannel),
       ttsProvider.overrideWithValue(voice),
       notePlatformProvider.overrideWithValue(noteShelf),
       notificationGateProvider.overrideWithValue(noteGate),
@@ -86,7 +87,7 @@ Future<App> pumpApp(WidgetTester tester,
   addTearDown(container.dispose);
   await tester.pumpWidget(UncontrolledProviderScope(container: container, child: const AssistantsApp()));
   await frames(tester);
-  return App(server, container, picker, secrets, saver, voice, share, noteShelf, noteGate);
+  return App(server, container, picker, secrets, saver, voice, shareChannel, noteShelf, noteGate);
 }
 
 /// Pumps a few frames, letting the fake server's answers arrive. Not

@@ -3,7 +3,10 @@ import 'dart:async';
 import 'dart:convert';
 
 import 'package:assistants/platform/biometric.dart';
+import 'package:assistants/platform/notification_gate.dart';
+import 'package:assistants/platform/share_intake.dart';
 import 'package:assistants/storage/store.dart';
+import 'package:assistants/ui/chat/chat_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -25,7 +28,59 @@ class FakeBiometric implements Biometric {
   }
 }
 
+class PendingBiometric extends FakeBiometric {
+  PendingBiometric(this.result);
+  final Future<bool> result;
+
+  @override
+  Future<bool> authenticate(String reason) => result;
+}
+
 void main() {
+  testWidgets('a cold notification waits for authentication and warm taps still open chats', (tester) async {
+    final auth = Completer<bool>();
+    final gate = FakeGate(FakeNotes())..start = const ChatTarget('ada', 'cold');
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    fake.addChat('ada', 'cold', name: 'Cold chat');
+    fake.addChat('ada', 'warm', name: 'Warm chat');
+    await pumpApp(tester, fake: fake, gate: gate, biometric: PendingBiometric(auth.future),
+        prefs: {'biometric_lock': true});
+    expect(find.byType(ChatScreen, skipOffstage: false), findsNothing);
+
+    auth.complete(true);
+    await frames(tester);
+    final chats = find.byType(ChatScreen);
+    expect(chats, findsOneWidget);
+    expect(tester.widget<ChatScreen>(chats).chatId, 'cold');
+
+    gate.controller.add(const ChatTarget('ada', 'warm'));
+    await frames(tester);
+    final openChat = tester.widgetList<ChatScreen>(chats).singleWhere(
+        (chat) => ModalRoute.of(tester.element(find.byWidget(chat)))!.isCurrent);
+    expect(openChat.chatId, 'warm');
+  });
+
+  testWidgets('a cold share waits for authentication and warm shares still open the picker', (tester) async {
+    final auth = Completer<bool>();
+    final share = FakeShare()..start = const SharedContent(text: 'cold share');
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    await pumpApp(tester, fake: fake, share: share, biometric: PendingBiometric(auth.future),
+        prefs: {'biometric_lock': true});
+    final sheet = find.text('Send text to…');
+    expect(sheet, findsNothing);
+
+    auth.complete(true);
+    await frames(tester);
+    expect(sheet, findsOneWidget);
+
+    await tester.tapAt(const Offset(20, 20));
+    await frames(tester);
+    expect(sheet, findsNothing);
+    share.controller.add(const SharedContent(text: 'warm share'));
+    await frames(tester);
+    expect(sheet, findsOneWidget);
+  });
+
   testWidgets('the lock asks first and opens the cached bots after a yes', (tester) async {
     final fake = FakeServer()..addBot('ada', 'Ada');
     fake.offline = true;
