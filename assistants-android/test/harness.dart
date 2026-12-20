@@ -42,6 +42,7 @@ Future<App> pumpApp(WidgetTester tester,
     FakeNotes? notes,
     FakeGate? gate,
     Biometric? biometric,
+    ServerSettings? settings,
     Size size = const Size(1080, 2400)}) async {
   // A phone's portrait screen, not the test's default landscape window.
   tester.view.physicalSize = size;
@@ -64,7 +65,7 @@ Future<App> pumpApp(WidgetTester tester,
     retry: (_, _) => null,
     overrides: [
       storeProvider.overrideWithValue(store),
-      initialServerProvider.overrideWithValue(configured ? testServer : null),
+      initialServerProvider.overrideWithValue(configured ? (settings ?? testServer) : null),
       transportProvider.overrideWithValue(server),
       biometricProvider.overrideWithValue(biometric ?? const NoBiometric()),
       pickerProvider.overrideWithValue(picker),

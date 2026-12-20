@@ -16,14 +16,24 @@ class BiometricGate extends ConsumerStatefulWidget {
   ConsumerState<BiometricGate> createState() => _BiometricGateState();
 }
 
+enum _LockPage { ask, password, recover }
+
 class _BiometricGateState extends ConsumerState<BiometricGate> {
+  final _password = TextEditingController();
   bool _ready = false;
   bool _unlocked = false;
+  _LockPage _page = _LockPage.ask;
 
   @override
   void initState() {
     super.initState();
     unawaited(_open());
+  }
+
+  @override
+  void dispose() {
+    _password.dispose();
+    super.dispose();
   }
 
   Future<void> _open() async {
@@ -44,25 +54,76 @@ class _BiometricGateState extends ConsumerState<BiometricGate> {
       return const Scaffold(body: Center(child: CircularProgressIndicator()));
     }
     if (_unlocked) return widget.child;
+    return Stack(children: [
+      // Kept alive but offscreen: a notification or share route pushed
+      // while locked stays below the lock, not above it, and the app's
+      // navigator survives the lock.
+      Offstage(offstage: true, child: widget.child),
+      Positioned.fill(child: Overlay.wrap(child: _lockScreen(canPassword))),
+    ]);
+  }
+
+  Widget _lockScreen(bool canPassword) {
+    final theme = Theme.of(context);
+    final title = switch (_page) {
+      _LockPage.ask => 'Unlock with your fingerprint',
+      _LockPage.password => 'Server password',
+      _LockPage.recover => 'Forget this server?',
+    };
     return Scaffold(
       appBar: AppBar(title: const Text('Assistants')),
       body: Center(
         child: Padding(
           padding: const EdgeInsets.all(32),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Icon(Icons.fingerprint, size: 64, color: Theme.of(context).colorScheme.primary),
-            const SizedBox(height: 16),
-            Text('Unlock with your fingerprint', style: Theme.of(context).textTheme.titleLarge),
+            if (_page == _LockPage.ask) ...[              Icon(Icons.fingerprint, size: 64, color: theme.colorScheme.primary),
+              const SizedBox(height: 16),
+            ],
+            Text(title, style: theme.textTheme.titleLarge, textAlign: TextAlign.center),
             const SizedBox(height: 8),
-            const Text(
-              'Your chats are kept on this phone so you can read and write them without a server. '
-              'Confirm it is you to open them.',
-              textAlign: TextAlign.center,
-            ),
+            if (_page == _LockPage.ask)
+              const Text(
+                'Your chats are kept on this phone so you can read and write them without a server. '
+                'Confirm it is you to open them.',
+                textAlign: TextAlign.center,
+              ),
+            if (_page == _LockPage.password) ...[                const Text('The password of the server, as a fallback for the phone\'s lock.'),
+                const SizedBox(height: 12),
+                TextField(
+                  controller: _password,
+                  obscureText: true,
+                  autofocus: true,
+                  decoration: const InputDecoration(labelText: 'Password'),
+                  onSubmitted: (_) => unawaited(_unlockWithPassword()),
+                ),
+              ],
+            if (_page == _LockPage.recover)
+              const Text(
+                'This removes the server address and password, the cached chats and the queued messages '
+                'from this phone. You can set the server up again. Nothing on the server is deleted.',
+                textAlign: TextAlign.center,
+              ),
             const SizedBox(height: 24),
-            FilledButton(onPressed: () => unawaited(_retry()), child: const Text('Try again')),
-            if (canPassword)
-              TextButton(onPressed: () => unawaited(_password()), child: const Text('Use the server password')),
+            if (_page == _LockPage.ask) ...[
+              FilledButton(onPressed: () => unawaited(_retry()), child: const Text('Try again')),
+              if (canPassword)
+                TextButton(
+                    onPressed: () => setState(() => _page = _LockPage.password),
+                    child: const Text('Use the server password')),
+              // A phone whose keystore cannot be read, or whose lock was
+              // removed, must not become a brick with chats on it.
+              TextButton(
+                  onPressed: () => setState(() => _page = _LockPage.recover),
+                  child: const Text('Forget this server')),
+            ],
+            if (_page == _LockPage.password) ...[
+              FilledButton(onPressed: () => unawaited(_unlockWithPassword()), child: const Text('Unlock')),
+              TextButton(onPressed: () => setState(() => _page = _LockPage.ask), child: const Text('Back')),
+            ],
+            if (_page == _LockPage.recover) ...[
+              FilledButton(onPressed: () => unawaited(_recover()), child: const Text('Forget')),
+              TextButton(onPressed: () => setState(() => _page = _LockPage.ask), child: const Text('Cancel')),
+            ],
           ]),
         ),
       ),
@@ -73,38 +134,28 @@ class _BiometricGateState extends ConsumerState<BiometricGate> {
   /// password of the server is already on this phone (its keystore),
   /// so typing it is a local check. It never replaces the server's own
   /// authentication when the app is online.
-  Future<void> _password() async {
+  Future<void> _unlockWithPassword() async {
     final token = ref.read(serverProvider)?.token ?? '';
-    if (token.isEmpty) return;
-    final controller = TextEditingController();
-    final entered = await showDialog<String>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('Server password'),
-        content: TextField(
-          controller: controller,
-          obscureText: true,
-          autofocus: true,
-          decoration: const InputDecoration(labelText: 'Password'),
-          onSubmitted: (v) => Navigator.pop(context, v),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-          FilledButton(onPressed: () => Navigator.pop(context, controller.text), child: const Text('Unlock')),
-        ],
-      ),
-    );
-    if (entered == token) {
-      if (mounted) setState(() => _unlocked = true);
+    if (_password.text == token && token.isNotEmpty) {
+      setState(() => _unlocked = true);
       return;
     }
-    if (entered != null && mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Wrong password.')));
-    }
+    ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Wrong password.')));
+  }
+
+  /// The last way out: forget the server and its password, the cached
+  /// chats and the queue, and set the app up again. It erases what is
+  /// on this phone only; the server is untouched.
+  Future<void> _recover() async {
+    await ref.read(serverProvider.notifier).forget();
+    if (mounted) setState(() => _unlocked = true);
   }
 
   Future<void> _retry() async {
-    setState(() => _ready = false);
+    setState(() {
+      _ready = false;
+      _page = _LockPage.ask;
+    });
     await _open();
   }
 }

@@ -83,6 +83,9 @@ abstract class HistoryCache {
   String readHistory(String bot, String chat);
   Future<void> writeHistory(String bot, String chat, String json);
   Future<void> dropHistory(String bot, String chat);
+
+  /// A chat the server no longer has: its history and its list row.
+  Future<void> forgetChat(String bot, String chat);
 }
 
 class ChatSession extends ChangeNotifier {
@@ -500,7 +503,7 @@ class ChatSession extends ChangeNotifier {
     _drop();
     _retry?.cancel();
     final id = chatId;
-    if (id != null && cache != null) unawaited(cache!.dropHistory(botId, id));
+    if (id != null && cache != null) unawaited(cache!.forgetChat(botId, id));
     link = LinkState.gone;
     error = message;
     _signals.add(ChatGone(message));

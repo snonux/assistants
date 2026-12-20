@@ -781,6 +781,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       if (mounted) _snack(errorText(e));
       return;
     }
+    // The cleared chat must not come back from the offline cache.
+    unawaited(ref.read(storeProvider).dropCachedChat(bot, chat));
     if (!mounted) return;
     unawaited(ref.read(botsProvider.notifier).refresh());
     _newChat();

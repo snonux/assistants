@@ -322,13 +322,20 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   /// Sign out: forgets the server and its password; the app is back at
   /// the setup screen.
   Future<void> forget() async {
-    // The queued messages were for that server's chats.
-    await ref.read(queueProvider).clear();
-    // The temporary chats too: they are out of reach from here on.
+    // Every step is best effort: a broken keystore or notification
+    // store must not keep the server (and the setup screen) hostage.
+    try {
+      await ref.read(queueProvider).clear();
+    } on Object {
+      // The queue is gone with the preferences below all the same.
+    }
     ref.read(tempChatsProvider).clear();
     ref.read(confirmNotesProvider).clear();
-    // And so were the notifications and what was remembered of them.
-    await ref.read(answerNotifierProvider).reset();
+    try {
+      await ref.read(answerNotifierProvider).reset();
+    } on Object {
+      // Notifications of that server do not matter any more.
+    }
     await ref.read(storeProvider).forget();
     state = null;
   }

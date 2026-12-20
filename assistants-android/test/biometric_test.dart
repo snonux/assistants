@@ -1,7 +1,9 @@
 // The optional local lock in front of the chats cached on the phone.
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:assistants/platform/biometric.dart';
+import 'package:assistants/storage/store.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -34,6 +36,36 @@ void main() {
         biometric: bio);
     expect(bio.calls, greaterThanOrEqualTo(1));
     expect(find.text('Ada'), findsOneWidget);
+  });
+
+  testWidgets('the lock covers routes pushed above the home screen', (tester) async {
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    fake.offline = true;
+    final bio = FakeBiometric(ok: false);
+    await pumpApp(tester,
+        fake: fake,
+        prefs: {'bots_cache': jsonEncode(fake.bots), 'biometric_lock': true},
+        biometric: bio);
+    final nav = tester.state<NavigatorState>(find.byType(Navigator, skipOffstage: false).first);
+    unawaited(nav.push(MaterialPageRoute<void>(builder: (_) => const Scaffold(body: Text('secret chat')))));
+    await frames(tester);
+    expect(find.text('secret chat'), findsNothing);
+    expect(find.text('Unlock with your fingerprint'), findsOneWidget);
+  });
+
+  testWidgets('a keystore that cannot give the token has a way out', (tester) async {
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    fake.offline = true;
+    final bio = FakeBiometric(ok: false);
+    await pumpApp(tester,
+        fake: fake,
+        settings: const ServerSettings(url: 'https://bots.example.org/', token: ''),
+        prefs: {'bots_cache': jsonEncode(fake.bots), 'biometric_lock': true},
+        biometric: bio);
+    expect(find.text('Use the server password'), findsNothing);
+    await tapAndWait(tester, find.text('Forget this server'));
+    await tapAndWait(tester, find.widgetWithText(FilledButton, 'Forget'));
+    expect(find.text('Connect the app to your assistants server.'), findsOneWidget);
   });
 
   testWidgets('the server password is the way back in when the lock refuses', (tester) async {

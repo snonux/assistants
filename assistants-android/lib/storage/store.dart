@@ -125,6 +125,9 @@ class SettingsStore implements HistoryCache {
   @override
   Future<void> dropHistory(String bot, String chat) => _prefs.remove('cache:history:$bot:$chat');
 
+  @override
+  Future<void> forgetChat(String bot, String chat) => dropCachedChat(bot, chat);
+
   /// A deleted chat: its history and its row in the cached list.
   Future<void> dropCachedChat(String bot, String chat) async {
     await dropHistory(bot, chat);
@@ -227,8 +230,14 @@ class SettingsStore implements HistoryCache {
   /// Sign out: the address, the password and the proxy login are gone;
   /// the next start asks for a server again. "Editor keys" stay.
   Future<void> forget() async {
-    await _secrets.write(_tokenKey, '');
-    await _secrets.write(_passwordKey, '');
+    // A keystore that cannot be written must not hold the person's
+    // server (and the setup screen) hostage.
+    try {
+      await _secrets.write(_tokenKey, '');
+      await _secrets.write(_passwordKey, '');
+    } on Exception {
+      // The preferences and the caches below are still removed.
+    }
     await _prefs.remove(_serverKey);
     await _prefs.remove('bots_cache');
     // The cached chats belong to that server too.

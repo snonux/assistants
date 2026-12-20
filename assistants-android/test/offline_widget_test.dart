@@ -180,6 +180,24 @@ void main() {
     await finish(app);
   });
 
+  testWidgets('clearing a chat drops its offline list row and history', (tester) async {
+    final fake = FakeServer();
+    fake.addBot('ada', 'Ada', lastActive: DateTime.now(), lastChat: 'c1');
+    fake.addChat('ada', 'c1', name: 'Haiku');
+    final app = await pumpApp(tester, fake: fake);
+    await tapAndWait(tester, find.text('Ada'));
+    await sendMessage(tester, 'before the tunnel');
+    await tapAndWait(tester, find.byTooltip('Chats'));
+    await tester.tapAt(const Offset(80, 400));
+    await frames(tester);
+    await tapAndWait(tester, find.byTooltip('More'));
+    await tapAndWait(tester, find.text('Clear conversation'));
+    final store = app.container.read(storeProvider);
+    expect(store.chatListCache('ada'), isNot(contains('c1')));
+    expect(store.readHistory('ada', 'c1'), isEmpty);
+    await finish(app);
+  });
+
   testWidgets('Delete all asks first', (tester) async {
     final fake = FakeServer()..addBot('ada', 'Ada');
     fake.offline = true;

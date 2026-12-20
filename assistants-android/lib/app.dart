@@ -98,9 +98,16 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
       darkTheme: themeData(named ?? choice.resolve(Brightness.dark)),
       themeMode: named == null ? ThemeMode.system : (named.dark ? ThemeMode.dark : ThemeMode.light),
       // The status bar and the navigation bar wear the theme too.
-      builder: (context, child) => AnnotatedRegion<SystemUiOverlayStyle>(
-          value: systemBars(Theme.of(context)), child: child ?? const SizedBox.shrink()),
-      home: configured ? const BiometricGate(child: HomeScreen()) : const SetupScreen(firstRun: true),
+      // The gate wraps the whole navigator, not only the home: a
+      // notification or share opened while locked must not put a chat
+      // on screen above the lock.
+      builder: (context, child) {
+        final content = child ?? const SizedBox.shrink();
+        return AnnotatedRegion<SystemUiOverlayStyle>(
+            value: systemBars(Theme.of(context)),
+            child: configured ? BiometricGate(child: content) : content);
+      },
+      home: configured ? const HomeScreen() : const SetupScreen(firstRun: true),
     );
   }
 }
