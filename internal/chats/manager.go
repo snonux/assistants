@@ -131,7 +131,7 @@ func (m *Manager) Open(botID, chatID string) (*Chat, error) {
 	}
 	m.mu.Unlock()
 	if c != nil {
-		if c.BotID != botID {
+		if c.BotID != botID || c.group {
 			return nil, sessions.ErrNotFound
 		}
 		return c, nil
@@ -172,6 +172,9 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 		return nil, err
 	}
 	m.evict(c)
+	if c.group {
+		return &runner.Spawn{Bot: bot.ID, Model: bot.Model, Thinking: bot.Thinking, Temp: true, Group: true, SessionID: c.ID}, nil
+	}
 	sp := m.profileSpawn(bot)
 	// Every chat's pi gets a ticket: the browser's calls carry it, and
 	// so do the calls of the bots skill, through which a bot reads

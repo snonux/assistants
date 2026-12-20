@@ -82,7 +82,11 @@ func (c *Client) Spawn(sp *Spawn) (*Proc, error) {
 	if err := sp.Validate(); err != nil {
 		return nil, err
 	}
-	conn, br, err := c.dial(&Request{Op: "spawn", Spawn: sp})
+	op := "spawn"
+	if sp.Group {
+		op = "spawn_group"
+	}
+	conn, br, err := c.dial(&Request{Op: op, Spawn: sp})
 	if err != nil {
 		return nil, err
 	}

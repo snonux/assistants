@@ -439,6 +439,30 @@ func TestTemporarySpawnRequiresShellGuard(t *testing.T) {
 	}
 }
 
+func TestGroupSpawnAllowsOnlyModels(t *testing.T) {
+	c, s := startTemp(t)
+	sp := &Spawn{Bot: bot, Model: "m", SessionID: tempChat, Temp: true, Group: true}
+	args := first(t, c, sp)
+	for _, want := range []string{"--no-tools", "--no-mcp", "-e " + filepath.Join(s.Config, "pi", "extensions", tempShellExtension), "mac-studio-sim/index.ts"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("missing %q: %s", want, args)
+		}
+	}
+	for _, unwanted := range []string{"assistants.ts", "mcp.ts", "--skill", "--prompt-template"} {
+		if strings.Contains(args, unwanted) {
+			t.Errorf("unwanted %q: %s", unwanted, args)
+		}
+	}
+	sp.Ticket = strings.Repeat("a", 32)
+	if _, err := c.Spawn(sp); err == nil {
+		t.Fatal("group spawn accepted a tool ticket")
+	}
+	sp.Ticket, sp.Temp = "", false
+	if _, err := c.Spawn(sp); err == nil {
+		t.Fatal("group spawn accepted persistent storage")
+	}
+}
+
 // The server writes a temporary chat's uploads into that chat's
 // directory and nowhere else, only once the chat was begun for a bot,
 // and removes the directory when the chat ends.

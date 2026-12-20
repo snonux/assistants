@@ -173,6 +173,11 @@ func (s *Server) handle(conn *net.UnixConn) {
 	switch req.Op {
 	case "spawn":
 		s.spawn(conn, br, req.Spawn)
+	case "spawn_group":
+		if req.Spawn != nil {
+			req.Spawn.Group = true
+		}
+		s.spawn(conn, br, req.Spawn)
 	case "info":
 		send(conn, Reply{OK: true, BotUsers: s.sw.on})
 	default:

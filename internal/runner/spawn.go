@@ -218,10 +218,13 @@ func (s *Server) args(sp *Spawn, agentDir, sessions string) []string {
 		"--mode", "rpc", "--agent-dir", agentDir, "--session-dir", sessions,
 		"--model", sp.Model, "--no-approve", "--offline",
 		"-ne", "-ns", "-np", "-nc", "--no-mcp", "--no-themes",
-		"-e", filepath.Join(ext, "assistants.ts"),
-		"-e", filepath.Join(ext, "mcp.ts"),
-		"-e", filepath.Join(ext, "mac-studio-sim", "index.ts"),
-		"--prompt-template", filepath.Join(s.Config, "prompts"),
+	}
+	if !sp.Group {
+		args = append(args, "-e", filepath.Join(ext, "assistants.ts"), "-e", filepath.Join(ext, "mcp.ts"))
+	}
+	args = append(args, "-e", filepath.Join(ext, "mac-studio-sim", "index.ts"))
+	if !sp.Group {
+		args = append(args, "--prompt-template", filepath.Join(s.Config, "prompts"))
 	}
 	if sp.SessionFile != "" {
 		args = append(args, "--session", filepath.Join(sessions, sp.SessionFile))
@@ -230,6 +233,12 @@ func (s *Server) args(sp *Spawn, agentDir, sessions string) []string {
 	}
 	if sp.Thinking != "" {
 		args = append(args, "--thinking", sp.Thinking)
+	}
+	if sp.Temp {
+		args = append(args, "-e", filepath.Join(ext, tempShellExtension))
+	}
+	if sp.Group {
+		return append(args, "--no-tools")
 	}
 	for _, skill := range sp.Skills {
 		dir := filepath.Join(s.Config, "skills", skill)
@@ -242,11 +251,8 @@ func (s *Server) args(sp *Spawn, agentDir, sessions string) []string {
 		args = append(args, "--skill", dir)
 	}
 	excluded := sp.ExcludeTools
-	if sp.Temp {
-		args = append(args, "-e", filepath.Join(ext, tempShellExtension))
-		if !slices.Contains(excluded, "bash") {
-			excluded = append(slices.Clone(excluded), "bash")
-		}
+	if sp.Temp && !slices.Contains(excluded, "bash") {
+		excluded = append(slices.Clone(excluded), "bash")
 	}
 	if len(excluded) != 0 {
 		// Pi reads a comma-separated list. A repeated flag replaces it.

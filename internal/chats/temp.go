@@ -79,6 +79,10 @@ func (m *Manager) TempOff() string {
 
 // CreateTemp makes a temporary chat of a bot.
 func (m *Manager) CreateTemp(botID string) (*Chat, error) {
+	return m.createTemp(botID, false)
+}
+
+func (m *Manager) createTemp(botID string, group bool) (*Chat, error) {
 	if _, err := m.bots.Get(botID); err != nil {
 		return nil, err
 	}
@@ -98,6 +102,7 @@ func (m *Manager) CreateTemp(botID string) (*Chat, error) {
 	}
 	c := m.newChatLocked(botID, bots.NewID(), true)
 	c.Temp, c.active = true, time.Now()
+	c.group, c.unattended = group, group
 	// Not titled after its first message, as other chats are: its name
 	// is shown where the conversation is not (the list of the open
 	// temporary chats, an app bar), and a title made from what was said
@@ -128,7 +133,7 @@ type TempInfo struct {
 func (m *Manager) Temps() []TempInfo {
 	list := []TempInfo{}
 	for _, c := range m.snapshot() {
-		if !c.Temp {
+		if !c.Temp || c.group {
 			continue
 		}
 		if _, err := m.bots.Get(c.BotID); err != nil {
@@ -154,7 +159,7 @@ func (m *Manager) Temps() []TempInfo {
 func (m *Manager) EndTemps() int {
 	n := 0
 	for _, c := range m.snapshot() {
-		if c.Temp {
+		if c.Temp && !c.group {
 			m.end(c.ID, "deleted")
 			n++
 		}
@@ -167,7 +172,7 @@ func (m *Manager) EndTemps() int {
 func (m *Manager) Temporary(botID, chatID string) *Chat {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if c := m.chats[chatID]; c != nil && c.Temp && c.BotID == botID {
+	if c := m.chats[chatID]; c != nil && c.Temp && !c.group && c.BotID == botID {
 		return c
 	}
 	return nil
@@ -181,7 +186,7 @@ func (m *Manager) TemporaryByID(chatID string) *Chat {
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if c := m.chats[chatID]; c != nil && c.Temp {
+	if c := m.chats[chatID]; c != nil && c.Temp && !c.group {
 		return c
 	}
 	return nil

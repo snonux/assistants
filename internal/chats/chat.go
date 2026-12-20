@@ -46,8 +46,9 @@ type Chat struct {
 	BotID, ID string
 	// Temp marks a temporary chat (see temp.go). Set when the chat is
 	// made, before anybody else holds it, and never changed.
-	Temp bool
-	m    *Manager
+	Temp  bool
+	group bool // hidden temporary child used for one text-only reply
+	m     *Manager
 
 	mu   sync.Mutex
 	proc Proc

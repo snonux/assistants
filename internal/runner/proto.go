@@ -83,6 +83,9 @@ type Spawn struct {
 	// bot's sessions directory. SessionID is then always the chat's id,
 	// and SessionFile is added when the chat already has a file there.
 	Temp bool `json:"temp,omitempty"`
+	// Group adds the text-only restrictions on a private temporary reply.
+	// The separate operation makes older runners refuse the request.
+	Group bool `json:"-"`
 	// Browser: the bot gets the `browser` tool. Vault: it may also ask
 	// for a saved login to be filled. Both are what the bot is offered;
 	// what it may do is decided by the server at every call.
@@ -119,6 +122,8 @@ func (s *Spawn) Validate() error {
 		return errors.New("bad session id")
 	case s.Temp && s.SessionID == "":
 		return errors.New("a temporary chat needs its session id")
+	case s.Group && (!s.Temp || s.SessionFile != "" || s.Ticket != ""):
+		return errors.New("a group reply needs a fresh temporary chat without a ticket")
 	case !s.Temp && (s.SessionFile == "") == (s.SessionID == ""):
 		return errors.New("exactly one of session file and session id is needed")
 	case !modelRE.MatchString(s.Model):
