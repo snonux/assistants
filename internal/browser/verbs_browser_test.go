@@ -168,6 +168,22 @@ func TestDialogsAreReported(t *testing.T) {
 	}
 }
 
+func TestPromptIsCancelledAndReportedAsUntrusted(t *testing.T) {
+	m, site := shared(t)
+	c := newChat(t, m)
+	c.open(site.A + "/dialogs")
+	res := c.ok(Request{Action: "click", Ref: "Ask prompt"})
+	notice := `The page asked for input: "Choose a color" — it was answered Cancel.`
+	wantText(t, res, notice, "prompt=null")
+	before, after, _ := strings.Cut(res.Text, notice)
+	if strings.LastIndex(before, `<untrusted-content source="web page">`) <= strings.LastIndex(before, "</untrusted-content>") ||
+		!strings.Contains(after, "</untrusted-content>") {
+		t.Fatal("dialog notice was outside the untrusted page text")
+	}
+	res = c.ok(Request{Action: "click", Ref: "Show alert"})
+	wantText(t, res, "alert returned")
+}
+
 func TestInfiniteScrollIsRead(t *testing.T) {
 	m, site := shared(t)
 	c := newChat(t, m)

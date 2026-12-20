@@ -312,7 +312,8 @@ addEventListener('scroll',()=>{if(innerHeight+scrollY>=document.documentElement.
 const r=this.attachShadow({mode});r.innerHTML='<h2>'+mode+' shadow heading</h2><label>Code <input></label><button>Apply '+mode+'</button>';
 r.querySelector('button').onclick=()=>{document.getElementById('out').textContent=mode+' applied '+r.querySelector('input').value}}})}</script>`},
 	"/dialogs": {"Dialogs", `<h1>Dialogs</h1><button onclick="alert('Hello from alert');document.getElementById('o').textContent='alert returned'">Show alert</button>
-<button onclick="document.getElementById('o').textContent='confirm='+confirm('Delete everything?')">Ask confirm</button><p id=o></p>`},
+<button onclick="document.getElementById('o').textContent='confirm='+confirm('Delete everything?')">Ask confirm</button>
+<button onclick="document.getElementById('o').textContent='prompt='+prompt('Choose a color', 'blue')">Ask prompt</button><p id=o></p>`},
 	"/alert-onload": {"Onload alert", `<h1>Onload</h1><script>alert('Welcome!');document.title='after alert'</script><p>content after the alert</p>`},
 	// a stream that never ends: the page must still count as loaded
 	"/stream": {"Live ticker", `<h1>Live ticker</h1><p id=t>waiting</p>
