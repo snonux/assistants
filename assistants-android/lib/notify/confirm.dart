@@ -53,6 +53,7 @@ class ConfirmNotes extends ChangeNotifier {
   }
 
   bool _disposed = false;
+  int _revision = 0;
 
   /// The lists hear of a change after the frame at hand: a chat tells
   /// what its stream said while it is being built, and a list may not
@@ -70,6 +71,7 @@ class ConfirmNotes extends ChangeNotifier {
   /// The open chat says whether its browser asks something. Once
   /// nothing waits for the bot any more, its notification goes.
   void follow(String bot, String chat, {required bool waiting}) {
+    _revision++;
     _set(bot, chat, waiting);
     if (!waiting && !botWaits(bot)) _cancel(bot);
   }
@@ -92,9 +94,12 @@ class ConfirmNotes extends ChangeNotifier {
   /// server has no such route (an older one), so the caller can fall
   /// back to [check] and [checkBots].
   Future<bool> checkAll(ApiClient api) async {
+    final revision = ++_revision;
     try {
+      final questions = await api.confirmationsAll();
+      if (_disposed || revision != _revision) return true;
       final now = <String>{};
-      for (final q in await api.confirmationsAll()) {
+      for (final q in questions) {
         final bot = q['bot_id'];
         final chat = q['chat_id'];
         if (bot is String && chat is String) now.add('$bot/$chat');
@@ -109,7 +114,9 @@ class ConfirmNotes extends ChangeNotifier {
       _tell();
       return true;
     } on ApiException {
-      return false;
+      // Fallback belongs to the current poll. An old failure must
+      // not launch a new check after sign-out or a newer update.
+      return _disposed || revision != _revision;
     }
   }
 
@@ -150,6 +157,7 @@ class ConfirmNotes extends ChangeNotifier {
 
   /// Signed out: nothing of that server stays.
   void clear() {
+    _revision++;
     for (final bot in _noted.toList()) {
       _cancel(bot);
     }
