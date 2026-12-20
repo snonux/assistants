@@ -148,6 +148,9 @@ func background(ctx context.Context, srv *api.Server, manager *chats.Manager, rc
 		srv.Schedules.Start(ctx, scheduleInterval)
 	}()
 	go sweep(manager, srv.Shares)
+	if srv.Browser != nil {
+		go reconcileBrowsers(ctx, srv.Browser, srv.Bots)
+	}
 	if manager.Temp != nil {
 		go wipeTemp(rc)
 		go sweepTemp(manager)

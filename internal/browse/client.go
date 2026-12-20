@@ -225,3 +225,20 @@ func (c *Client) CloseBot(ctx context.Context, botID string) error {
 func (c *Client) Healthy(ctx context.Context) error {
 	return c.call(ctx, http.MethodGet, "/v1/status", nil, nil, 0)
 }
+
+// botIDs reads only the part of daemon status needed to find orphans.
+func (c *Client) botIDs(ctx context.Context) ([]string, error) {
+	var status struct {
+		Bots []struct {
+			Bot string `json:"bot"`
+		} `json:"bots"`
+	}
+	if err := c.call(ctx, http.MethodGet, "/v1/status", nil, &status, maxResult); err != nil {
+		return nil, err
+	}
+	ids := make([]string, 0, len(status.Bots))
+	for _, bot := range status.Bots {
+		ids = append(ids, bot.Bot)
+	}
+	return ids, nil
+}

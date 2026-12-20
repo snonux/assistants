@@ -24,12 +24,14 @@ the server, so a web page could reach the model proxy.
   before. "One browser per bot" below says what this gives and what
   not.
 - **Lifetime.** A bot's Chromium is stopped when the bot has had no
-  chat context for `ASSISTANTS_BROWSER_RECYCLE_MINUTES`, at once when
-  the bot is deleted (`DELETE /v1/bots/{bot}`), and when the limits
-  need its place (see "Lifetimes and caps"). A Chromium that dies (a
-  crash, the OOM killer) is noticed: its bot's chats are told on their
-  next call, the next `open` starts a new one, and no other bot's
-  browser is touched.
+  chat context for `ASSISTANTS_BROWSER_RECYCLE_MINUTES`, when the
+  server closes it after deleting the bot (`DELETE /v1/bots/{bot}`),
+  and when the limits need its place (see "Lifetimes and caps"). At
+  startup and every 30 seconds the server checks the daemon's bot list
+  and retries closing browsers whose profiles are gone. A Chromium that
+  dies (a crash, the OOM killer) is noticed: its bot's chats are told
+  on their next call, the next `open` starts a new one, and no other
+  bot's browser is touched.
 - **Init.** The image runs the daemon under `tini`. Each Chromium is its
   own process group; stopping one kills the group. Helper processes
   that outlive their browser are re-parented to PID 1, and tini reaps

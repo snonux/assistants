@@ -29,6 +29,32 @@ func store(t *testing.T) (*Store, *fakeHome, string) {
 	return s, home, dir
 }
 
+func TestProfileExistsDistinguishesAbsenceFromAnUnavailableStore(t *testing.T) {
+	s, _, _ := store(t)
+	b, err := s.Create(Bot{Name: "Ada"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(s.file(b.ID), []byte("{"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if present, err := s.ProfileExists(b.ID); err != nil || !present {
+		t.Fatalf("malformed profile: exists=%t, err=%v", present, err)
+	}
+	if err := os.Remove(s.file(b.ID)); err != nil {
+		t.Fatal(err)
+	}
+	if present, err := s.ProfileExists(b.ID); err != nil || present {
+		t.Fatalf("missing profile: exists=%t, err=%v", present, err)
+	}
+	if err := os.Rename(s.dir, s.dir+"-offline"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ProfileExists(b.ID); err == nil {
+		t.Fatal("an unavailable store looked like a deleted profile")
+	}
+}
+
 func TestCreateUpdateDelete(t *testing.T) {
 	s, home, dir := store(t)
 	b, err := s.Create(Bot{Name: " Ada ", Persona: "terse"})

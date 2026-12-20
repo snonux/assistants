@@ -189,10 +189,6 @@ func (s *Server) patchBot(w http.ResponseWriter, r *http.Request) {
 func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
 	id := r.PathValue("bot")
 	s.Chats.CloseBot(id)
-	if s.Browser != nil {
-		// Also the browser contexts of chats that are not live any more.
-		s.Browser.CloseBot(id)
-	}
 	// Listed before the delete: afterwards nothing says which chats the
 	// bot had, and their read marks would stay for good.
 	chats, _ := s.Sessions.List(id)
@@ -204,6 +200,10 @@ func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
 	// chat created between the first close and the delete would live on
 	// in memory, held by nobody and counted against the limit.
 	s.Chats.CloseBot(id)
+	if s.Browser != nil {
+		// Also the browser contexts of chats that are not live any more.
+		s.Browser.CloseBot(id)
+	}
 	ids := make([]string, 0, len(chats))
 	for _, c := range chats {
 		ids = append(ids, c.ID)

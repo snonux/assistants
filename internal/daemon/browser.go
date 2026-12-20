@@ -102,6 +102,26 @@ func reportBrowser(daemon *browse.Client) {
 	log.Print("assistantsd: the browser daemon answers")
 }
 
+// The daemon can outlive the server or come up after it. Reconcile
+// immediately at startup and on the next tick after a failed close.
+func reconcileBrowsers(ctx context.Context, svc *browse.Service, store *bots.Store) {
+	tick := time.NewTicker(30 * time.Second)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		check, cancel := context.WithTimeout(ctx, 20*time.Second)
+		err := svc.ReconcileBots(check, store.ProfileExists)
+		cancel()
+		if err != nil && ctx.Err() == nil {
+			log.Printf("assistantsd: reconciling deleted bots' browsers: %v", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
 // places says where a chat's downloads and screenshots go: into the
 // bot's own directory in the home, or, for a temporary chat, into that
 // chat's memory-only scratch, bounded like its uploads and gone with
