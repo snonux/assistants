@@ -222,9 +222,9 @@ func (t *tab) wantsHold(r *heldReq, hasBody bool) bool {
 	policy, filled := t.policy, append([]filledValue(nil), t.filled...)
 	agreed := t.confirmed[originOf(r.u)]
 	armed := time.Now().Before(t.armedUntil) && (r.resType == "Document" || sendsBody(r.method))
-	if armed {
-		t.armedUntil = time.Time{} // one click, one request
-	}
+	// The arm is left on while the logical submit's requests are being
+	// asked about: a decoy must not disarm the real form that follows.
+	// answerHold clears it after the person has answered.
 	t.mu.Unlock()
 	if !policy.asks(r.u.Hostname()) || (len(filled) == 0 && !armed) {
 		return false
@@ -584,6 +584,9 @@ func (t *tab) unqueueLocked(r *heldReq) bool {
 func (t *tab) expire(r *heldReq) {
 	t.mu.Lock()
 	ok := t.unqueueLocked(r)
+	// An unanswered submit is a no, like an explicit answer: its arm
+	// must not catch the person's later, ordinary navigation.
+	t.armedUntil = time.Time{}
 	t.mu.Unlock()
 	if !ok {
 		return
@@ -674,6 +677,8 @@ func (t *tab) answerHold(token string, yes bool) bool {
 		return false
 	}
 	t.pending = nil
+	// The logical submit is answered; its arm does not outlive it.
+	t.armedUntil = time.Time{}
 	var live []*heldReq
 	for _, r := range h.reqs {
 		if t.unqueueLocked(r) {
