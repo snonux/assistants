@@ -404,17 +404,15 @@ killed pi then work unchanged, through a second `os.Root` and a
 - **Memory.** In a temporary chat the extension refuses `write` and
   `edit` on `MEMORY.md` and `memory/` (of every bot), and a section of
   the system prompt says that nothing is to be remembered. The bot
-  still reads its memory: it is the same bot.
+  still reads its memory. The runner excludes the Bash tool and
+  loads an extension that refuses Pi shell commands in temporary
+  chats.
 
 What it does not promise, and the clients' line does not claim:
 
 - The conversation goes to the model provider with every message, and
   queries go to the web search. Usage is counted as always (numbers,
   no text).
-- **bash is not fenced.** A bot can write anywhere in its home with a
-  shell command, its memory included. The file tools are held by
-  code; the shell is asked by the prompt. A fence around bash would be
-  a promise that a `printf >>` breaks.
 - A temporary chat is hidden from the owner's lists, and from the
   other bots: its directory in the scratch belongs to its bot's uid
   and no other bot can enter it. Another chat of the same bot can read

@@ -64,7 +64,7 @@ func newServer(t *testing.T, temp bool) *Server {
 	dirs := []string{s.Home, filepath.Join(s.Config, "pi"), filepath.Join(s.Config, "skills", "bots")}
 	if temp {
 		s.Temp = filepath.Join(dir, "temp")
-		dirs = append(dirs, s.Temp)
+		dirs = append(dirs, s.Temp, filepath.Join(s.Config, "pi", "extensions"))
 	}
 	for _, d := range dirs {
 		if err := os.MkdirAll(d, 0o755); err != nil {
@@ -73,6 +73,11 @@ func newServer(t *testing.T, temp bool) *Server {
 	}
 	for _, f := range []string{"models.json", "settings.json"} {
 		if err := os.WriteFile(filepath.Join(s.Config, "pi", f), []byte("{}"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if temp {
+		if err := os.WriteFile(filepath.Join(s.Config, "pi", "extensions", tempShellExtension), nil, 0o644); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -375,8 +380,9 @@ func TestTemporarySpawnUsesTheScratch(t *testing.T) {
 	setPi(t, s, strings.Replace(defaultPi, "#!/bin/sh\n", "#!/bin/sh\nprintf 'requested file' > report.txt\n", 1))
 	dir := filepath.Join(s.Temp, tempChat, "session")
 	work := filepath.Join(s.Temp, tempChat, "workspace")
-	line := first(t, c, &Spawn{Bot: bot, SessionID: tempChat, Model: "m", Temp: true})
+	line := first(t, c, &Spawn{Bot: bot, SessionID: tempChat, Model: "m", Temp: true, ExcludeTools: []string{"grep", "find"}})
 	for _, want := range []string{"--session-dir " + dir + " ", "--session-id " + tempChat, `"temporary":"1"`,
+		"--exclude-tools grep,find,bash", "-e " + filepath.Join(s.Config, "pi", "extensions", "temporary-shell.ts"),
 		`"cwd":"` + work + `"`, `"home":"` + work + `"`, `"tmp":"` + filepath.Join(s.Temp, tempChat, "tmp") + `"`} {
 		if !strings.Contains(line, want) {
 			t.Errorf("no %q in: %s", want, line)
@@ -397,7 +403,9 @@ func TestTemporarySpawnUsesTheScratch(t *testing.T) {
 		t.Errorf("continued: %s", again)
 	}
 	// An ordinary spawn is told nothing of the kind.
-	if plain := first(t, c, &Spawn{Bot: bot, SessionID: bot, Model: "m"}); !strings.Contains(plain, `"temporary":""`) || strings.Contains(plain, s.Temp) {
+	if plain := first(t, c, &Spawn{Bot: bot, SessionID: bot, Model: "m", ExcludeTools: []string{"grep", "find"}}); !strings.Contains(plain, `"temporary":""`) ||
+		strings.Contains(plain, s.Temp) || strings.Contains(plain, "--exclude-tools grep,find,bash") ||
+		strings.Contains(plain, "temporary-shell.ts") || !strings.Contains(plain, "--exclude-tools grep,find") {
 		t.Errorf("an ordinary spawn: %s", plain)
 	}
 	if err := c.Temp(tempChat).Remove(); err != nil {
@@ -417,6 +425,17 @@ func TestTemporarySpawnUsesTheScratch(t *testing.T) {
 		if _, err := c.Spawn(bad); err == nil {
 			t.Errorf("accepted %+v", bad)
 		}
+	}
+}
+
+func TestTemporarySpawnRequiresShellGuard(t *testing.T) {
+	s := newServer(t, true)
+	if err := os.Remove(filepath.Join(s.Config, "pi", "extensions", tempShellExtension)); err != nil {
+		t.Fatal(err)
+	}
+	cmd, err := s.command(&Spawn{Temp: true}, RunnerUID, s.Scratch, s.Config)
+	if cmd != nil || err == nil || !strings.Contains(err.Error(), "temporary shell guard") {
+		t.Fatalf("command without the temporary shell guard: %v, %v", cmd, err)
 	}
 }
 
