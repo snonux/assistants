@@ -5,7 +5,7 @@
 
 {{- define "assistants.labels" -}}
 app.kubernetes.io/name: assistants
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end -}}
 
 {{/* Image reference: a digest wins over the tag. */}}
@@ -40,7 +40,7 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 
 {{- define "assistants.browser.labels" -}}
 app.kubernetes.io/name: assistants-browser
-app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/instance: {{ .Release.Name | quote }}
 {{- end -}}
 
 {{- define "assistants.browser.image" -}}
