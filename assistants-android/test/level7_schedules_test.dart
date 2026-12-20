@@ -14,6 +14,31 @@ import 'level5_schedules_test.dart' show openEdit;
 import 'schedules_test.dart' show openTasks, start;
 
 void main() {
+  test('next runs and UTC history use the server offset on the run date', () {
+    final winter = ScheduleList.fromJson({
+      'timezone': 'Europe/Sofia',
+      'now': '2026-01-01T10:00:00+02:00',
+      'schedules': [
+        {'next_run': '2026-07-01T11:00:00+03:00'},
+      ],
+    });
+    expect(winter.when(winter.schedules.single.nextRun), 'Wed 1 Jul 11:00');
+
+    final summer = ScheduleList.fromJson({'timezone': 'Europe/Sofia', 'now': '2026-07-01T10:00:00+03:00'});
+    final history = ScheduleRuns.fromJson({
+      'runs': [
+        {'at': '2026-01-01T22:30:00Z'},
+      ],
+    });
+    expect(summer.when(history.runs.single.at), 'Fri 2 Jan 00:30');
+    expect(summer.when(DateTime.utc(2026, 12, 31, 9)), 'Thu 31 Dec 11:00');
+  });
+
+  test('an unknown server zone falls back to the offset in now', () {
+    final list = ScheduleList.fromJson({'timezone': 'Unknown', 'now': '2026-01-01T10:00:00+05:30'});
+    expect(list.when(DateTime.utc(2026, 7, 1, 8)), 'Wed 1 Jul 13:30');
+  });
+
   test('one-time tasks must be ahead of the server clock in any phone zone', () {
     final list = ScheduleList.fromJson({'now': '2026-01-01T10:00:00+02:00'});
     String? problem(String time) => ScheduleRule(kind: RuleKind.once, at: '2026-01-01T$time').problem(now: list.clockNow);

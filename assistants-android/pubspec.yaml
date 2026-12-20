@@ -44,6 +44,8 @@ dependencies:
   crop_your_image: ^2.0.1
   # clock: "now" that widget tests can move (the status line's timer).
   clock: ^1.1.2
+  # timezone: bundled IANA rules for scheduled runs in the server's zone (BSD-2).
+  timezone: ^0.11.2
   # characters: grapheme clusters for the Vi/Helix editing core, which
   # must never split an emoji or a combining sequence (BSD-3, Dart team).
   characters: ^1.4.0

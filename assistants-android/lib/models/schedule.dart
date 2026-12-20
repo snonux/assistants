@@ -3,6 +3,9 @@
 /// the words the list shows. No Flutter here.
 library;
 
+import 'package:timezone/data/latest.dart' as tzdata;
+import 'package:timezone/timezone.dart' as tz;
+
 import 'json.dart';
 import 'label.dart';
 
@@ -358,7 +361,14 @@ class ScheduleList {
 
   /// [t] on the server's clock: a DateTime whose fields are the date
   /// and time a clock there shows (its own zone means nothing).
-  DateTime clock(DateTime t) => t.toUtc().add(offset);
+  DateTime clock(DateTime t) {
+    // The offset in now is only a fallback. A run can be on the other
+    // side of a daylight saving change, including in the run history.
+    if (timezone.isEmpty) return t.toUtc().add(offset);
+    if (!tz.timeZoneDatabase.isInitialized) tzdata.initializeTimeZones();
+    final location = tz.timeZoneDatabase.locations[timezone];
+    return t.toUtc().add(location?.timeZone(t.millisecondsSinceEpoch).offset ?? offset);
+  }
 
   /// The server's clock now; the phone's (moved to that zone) when the
   /// answer named none.
