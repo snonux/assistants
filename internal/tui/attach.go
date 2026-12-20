@@ -120,6 +120,12 @@ func (m *Model) offerKey(msg tea.KeyMsg) tea.Cmd {
 	m.mode, m.offer = modeChat, ""
 	switch strings.ToLower(msg.String()) {
 	case "y", "enter":
+		// A terminal can deliver "/attach " and the path separately.
+		// Leaving that prefix would consume the next prompt as a path.
+		if strings.TrimSpace(m.ta.Value()) == "/attach" {
+			m.setComposer("")
+			m.updatePopup()
+		}
 		m.layout()
 		return m.attach(path)
 	case "esc":

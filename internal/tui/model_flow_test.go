@@ -585,6 +585,23 @@ func TestPastedFilePathOffersAttachAndUploads(t *testing.T) {
 	d.wantNotView("[notes.txt ✓]") // the chip above the composer is gone after sending
 }
 
+func TestPastePathAfterAttach(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "notes.txt")
+	if err := os.WriteFile(file, []byte("hello"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, prefix := range []string{"/attach ", "review "} {
+		d := newDriver(t, 100)
+		d.open()
+		d.typeText(prefix)
+		d.send(pasteMsg(file))
+		d.key("enter")
+		if len(d.be.uploads) != 1 || d.m.ta.Value() != strings.TrimPrefix(prefix, "/attach ") {
+			t.Errorf("prefix %q: uploads %v composer %q", prefix, d.be.uploads, d.m.ta.Value())
+		}
+	}
+}
+
 func TestAttachCommandAndPathCompletion(t *testing.T) {
 	dir := t.TempDir()
 	_ = os.WriteFile(filepath.Join(dir, "alpha.txt"), []byte("a"), 0o600)
