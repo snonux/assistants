@@ -150,7 +150,8 @@ func (w *ruleWords) take(word string) (ok bool, err error) {
 
 // takeOther is a week day by its name, or the number of "6 hours".
 func (w *ruleWords) takeOther(word string) bool {
-	if n, err := strconv.Atoi(word); err == nil {
+	// A negative number would be mistaken for the omitted count in "every hour".
+	if n, err := strconv.Atoi(word); err == nil && n >= 0 {
 		w.number = n
 		return true
 	}
