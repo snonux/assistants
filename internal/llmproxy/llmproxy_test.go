@@ -120,6 +120,28 @@ func TestProviderWithoutKeyIsOff(t *testing.T) {
 	}
 }
 
+func TestKeylessUpstream(t *testing.T) {
+	up := newProvider(t)
+	p := New(Config{Limits: Limits{Requests: 1}})
+	p.upstreams["fixture"] = &upstream{
+		base:   mustURL(up.URL, ""),
+		routes: []route{{http.MethodPost, chatPath}},
+	}
+	path := "/fixture" + chatPath
+	if rec := do(t, p, http.MethodGet, path); rec.Code != http.StatusForbidden {
+		t.Fatalf("unlisted method: %d", rec.Code)
+	}
+	if rec := do(t, p, http.MethodPost, path); rec.Code != http.StatusOK {
+		t.Fatalf("allowed request: %d", rec.Code)
+	}
+	if len(up.auth) != 1 || up.auth[0] != "" {
+		t.Fatalf("expected one request without Authorization, got %q", up.auth)
+	}
+	if rec := do(t, p, http.MethodPost, path); rec.Code != http.StatusTooManyRequests {
+		t.Fatalf("request cap: %d", rec.Code)
+	}
+}
+
 // The token cap must hold against a caller that leaves the usage out of
 // its answers, and against requests made at the same time: the bots'
 // container writes the requests, so both are in its hands.

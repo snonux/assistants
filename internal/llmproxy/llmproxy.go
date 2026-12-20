@@ -66,7 +66,7 @@ type Usage struct {
 
 // Proxy is the handler. Mount it at "/".
 type Proxy struct {
-	upstreams map[string]*upstream // by path prefix: "openrouter", "ollama"
+	upstreams map[string]*upstream // by path prefix; nil marks a cloud provider missing a key
 	limits    Limits
 	stateFile string // usage survives a restart, or a crash loop would reset the cap
 	now       func() time.Time
@@ -110,24 +110,19 @@ type Config struct {
 	OllamaURL     string
 }
 
-// New builds the proxy. A provider without a key is left out: its paths
-// answer 404.
+// New builds the proxy. Cloud providers require a server-owned key.
 func New(cfg Config) *Proxy {
-	p := &Proxy{upstreams: map[string]*upstream{}, limits: cfg.Limits, stateFile: cfg.StateFile, now: time.Now, hosts: cfg.Hosts}
+	upstreams := map[string]*upstream{
+		"openrouter": cloudUpstream(cfg.OpenRouterURL, "https://openrouter.ai/api", cfg.OpenRouterKey, true,
+			route{"POST", chatPath}, route{"GET", "/v1/models"}, route{"GET", "/v1/models/user"}),
+		"ollama": cloudUpstream(cfg.OllamaURL, "https://ollama.com", cfg.OllamaKey, false,
+			route{"POST", chatPath}, route{"GET", "/v1/models"},
+			route{"POST", "/api/web_search"}, route{"POST", "/api/web_fetch"}),
+	}
+	p := &Proxy{upstreams: upstreams, limits: cfg.Limits, stateFile: cfg.StateFile, now: time.Now, hosts: cfg.Hosts}
 	p.web = newWebHandler()
 	if cfg.ModelsFile != "" {
 		p.catalog = &catalog{file: cfg.ModelsFile}
-	}
-	if cfg.OpenRouterKey != "" {
-		p.upstreams["openrouter"] = &upstream{base: mustURL(cfg.OpenRouterURL, "https://openrouter.ai/api"), key: cfg.OpenRouterKey, metered: true, routes: []route{
-			{"POST", "/v1/chat/completions"}, {"GET", "/v1/models"}, {"GET", "/v1/models/user"},
-		}}
-	}
-	if cfg.OllamaKey != "" {
-		p.upstreams["ollama"] = &upstream{base: mustURL(cfg.OllamaURL, "https://ollama.com"), key: cfg.OllamaKey, routes: []route{
-			{"POST", "/v1/chat/completions"}, {"GET", "/v1/models"},
-			{"POST", "/api/web_search"}, {"POST", "/api/web_fetch"},
-		}}
 	}
 	if cfg.OpenRouterKey != "" {
 		p.imageModel = cfg.ImageModel
@@ -137,6 +132,13 @@ func New(cfg Config) *Proxy {
 		_ = json.Unmarshal(data, &p.usage)
 	}
 	return p
+}
+
+func cloudUpstream(base, defaultBase, key string, metered bool, routes ...route) *upstream {
+	if key == "" {
+		return nil
+	}
+	return &upstream{base: mustURL(base, defaultBase), key: key, metered: metered, routes: routes}
 }
 
 func mustURL(s, fallback string) *url.URL {
@@ -276,8 +278,8 @@ func (p *Proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	name, rest, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, "/"), "/")
-	up := p.upstreams[name]
-	if up == nil && (name == "openrouter" || name == "ollama") {
+	up, known := p.upstreams[name]
+	if known && up == nil {
 		// A provider without a key has no upstream. Said plainly: the
 		// text ends up in front of the user, as the reason their bot
 		// did not answer.
@@ -406,7 +408,9 @@ func (p *Proxy) forward(up *upstream, path string, q request) *httputil.ReverseP
 					pr.Out.Header.Set(h, v)
 				}
 			}
-			pr.Out.Header.Set("Authorization", "Bearer "+up.key)
+			if up.key != "" {
+				pr.Out.Header.Set("Authorization", "Bearer "+up.key)
+			}
 			pr.Out.Header.Set("User-Agent", "assistants")
 		},
 		FlushInterval: -1, // answers stream token by token

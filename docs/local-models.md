@@ -117,6 +117,12 @@ requests toward the daily caps. Cloud fallback counts against
 
 ## Phases
 
+The LLM proxy dispatches by registered provider prefix. Each upstream
+supplies its base URL, allowed routes, optional server-owned key, and
+billing policy. A future local provider can use the existing chat
+forwarder and request limits with a keyless upstream. Mac Studio
+deployment and model residency are deferred.
+
 1. The `mac-studio` provider, Ollama's own eviction, picker states and
    the loading/waiting UX. No new policy code: the router is "use the
    model, show its state".
