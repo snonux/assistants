@@ -283,6 +283,76 @@ func TestTempQuitAsksOnceAndEndsIt(t *testing.T) {
 	}
 }
 
+// deletedTemps is the set of temporary chats the fake server was asked
+// to end, as "bot/chat".
+func deletedTemps(d *driver) map[string]bool {
+	got := map[string]bool{}
+	for _, id := range d.be.deleted {
+		got[id] = true
+	}
+	return got
+}
+
+// The screen used to keep at most the open temporary chat and one left
+// behind it. A third one opened from the list then dropped out of the
+// quit warning and of the cleanup that follows a yes.
+func TestTempQuitTracksEveryChatOpenedThisSession(t *testing.T) {
+	d, _ := openTemp(t)
+	d.key("ctrl+n") // temp-1 stays open on the server
+	d.listed()      // lost-1 and lost-2, as /temp list would show them
+	d.command("/temp list")
+	d.key("enter") // lost-1
+	d.feed(`{"type":"history","seq":0,"epoch":"t2","running":false,"chat":{"id":"lost-1","temporary":true},"entries":[]}`)
+	d.key("ctrl+n")
+	d.command("/temp list")
+	d.key("down")
+	d.key("enter") // lost-2
+	d.feed(`{"type":"history","seq":0,"epoch":"t3","running":false,"chat":{"id":"lost-2","temporary":true},"entries":[]}`)
+	if d.m.chatID != "lost-2" || !d.m.tempLive() {
+		t.Fatalf("open %q temp %v", d.m.chatID, d.m.temp)
+	}
+	d.command("/quit")
+	d.wantView("End 3 temporary chats? They are lost when you quit.")
+	if d.quitted() || len(d.be.deleted) != 0 {
+		t.Fatal("quit without asking")
+	}
+	d.key("y")
+	got := deletedTemps(d)
+	if !d.quitted() || !got["b1/temp-1"] || !got["b1/lost-1"] || !got["b2/lost-2"] || len(got) != 3 {
+		t.Errorf("quit %v, deleted %v", d.quitted(), d.be.deleted)
+	}
+
+	// Ending the last chat the old pair still remembered must not hide
+	// an earlier one that this session opened and left.
+	d, _ = openTemp(t)
+	d.key("ctrl+n")
+	d.listed()
+	d.command("/temp list")
+	d.key("enter")
+	d.feed(`{"type":"history","seq":0,"epoch":"t2","running":false,"chat":{"id":"lost-1","temporary":true},"entries":[]}`)
+	d.key("ctrl+n")
+	d.command("/temp list")
+	d.key("down")
+	d.key("d")
+	d.key("y") // ending lost-2 refreshes the picker
+	d.key("d")
+	d.key("y") // ends lost-1
+	got = deletedTemps(d)
+	if !got["b2/lost-2"] || !got["b1/lost-1"] || len(got) != 2 {
+		t.Fatalf("deleted before quit: %v", d.be.deleted)
+	}
+	d.command("/quit")
+	d.wantView("End the temporary chat? It is lost when you quit.")
+	if d.quitted() {
+		t.Fatal("quit without asking about the remaining temporary chat")
+	}
+	d.key("y")
+	got = deletedTemps(d)
+	if !d.quitted() || !got["b1/temp-1"] {
+		t.Errorf("quit %v, deleted %v", d.quitted(), d.be.deleted)
+	}
+}
+
 func TestTempRefusalsAreTheServersSentences(t *testing.T) {
 	d := newDriver(t, 130)
 	d.open()

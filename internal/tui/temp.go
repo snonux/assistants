@@ -14,10 +14,10 @@ import (
 // the server at once and is not kept there. This screen keeps it in
 // memory only: it is in no list, not in the saved state (last chat,
 // drafts) and the text in its message box is never written to a file.
-// One is known at a time: the open one, or one that was left for
-// another chat and still lives (/temp goes back to it). The others
-// (of another device, of a client that died) are on the server's list:
-// templist.go.
+// Every one opened in this session stays known while it lives, so quit
+// can warn about all of them; /temp still goes back to the last one
+// left for another chat. The others (of another device, of a client
+// that died) are on the server's list: templist.go.
 
 const (
 	textTempBanner  = "Temporary chat · not saved on this server, still sent to the model provider"
@@ -45,6 +45,78 @@ type tempChat struct {
 	// the tray then: uploaded for this chat, they go nowhere else.
 	draft string
 	atts  []*attachment
+}
+
+// tempByID is the live temporary chat this session opened with that
+// id, or nil.
+func (m *Model) tempByID(id string) *tempChat {
+	for _, t := range m.temps {
+		if t.chat == id && t.ended == "" {
+			return t
+		}
+	}
+	return nil
+}
+
+// rememberTemp keeps a temporary chat this session opened, so quit
+// still knows it after another one has been left in its place.
+func (m *Model) rememberTemp(t *tempChat) {
+	if t == nil || t.chat == "" || t.ended != "" {
+		return
+	}
+	if m.tempByID(t.chat) != nil {
+		return
+	}
+	m.temps = append(m.temps, t)
+}
+
+// lastParked is the most recently remembered live temporary chat that
+// is not the open one: the one /temp goes back to.
+func (m *Model) lastParked() *tempChat {
+	for i := len(m.temps) - 1; i >= 0; i-- {
+		t := m.temps[i]
+		if t.ended == "" && t != m.temp {
+			return t
+		}
+	}
+	return nil
+}
+
+// forgetTemp drops a temporary chat that has ended, and points /temp
+// at another parked one if that was the chat it would have opened.
+func (m *Model) forgetTemp(id string) {
+	kept := m.temps[:0]
+	for _, t := range m.temps {
+		if t.chat != id {
+			kept = append(kept, t)
+		}
+	}
+	m.temps = kept
+	if m.tempAway != nil && m.tempAway.chat == id {
+		m.tempAway = m.lastParked()
+	}
+}
+
+// liveTemps is every live temporary chat this session opened: the
+// open one, the parked ones, and tempAway if a path left it out.
+func (m *Model) liveTemps() []*tempChat {
+	var live []*tempChat
+	seen := map[string]bool{}
+	add := func(t *tempChat) {
+		if t == nil || t.ended != "" || t.chat == "" || seen[t.chat] {
+			return
+		}
+		seen[t.chat] = true
+		live = append(live, t)
+	}
+	if m.tempLive() {
+		add(m.temp)
+	}
+	for _, t := range m.temps {
+		add(t)
+	}
+	add(m.tempAway)
+	return live
 }
 
 // tempLive reports that the open chat is a temporary one that lives.
@@ -83,8 +155,8 @@ func (m *Model) needLevel5() tea.Cmd {
 
 // tempCommand is /temp (and Ctrl-T in the switcher): a new temporary
 // chat with the bot, made on the server at once. With one still open
-// behind another chat it goes back to that one instead: this screen
-// keeps track of one, and a second would only use up the server's few.
+// behind another chat it goes back to that one instead: a second new
+// one would only use up the server's few.
 func (m *Model) tempCommand(botID string) tea.Cmd {
 	if cmd := m.needLevel4(); cmd != nil {
 		return cmd
@@ -93,6 +165,9 @@ func (m *Model) tempCommand(botID string) tea.Cmd {
 		return m.setNotify("This is a temporary chat already · /clear starts it afresh, /end ends it", noticeTime)
 	}
 	if away := m.tempAway; away != nil {
+		return tea.Batch(m.openTemp(away), m.setNotify("Back in the temporary chat · /end ends it", noticeTime))
+	}
+	if away := m.lastParked(); away != nil {
 		return tea.Batch(m.openTemp(away), m.setNotify("Back in the temporary chat · /end ends it", noticeTime))
 	}
 	if off := m.info.TemporaryOff(); off != "" {
@@ -127,9 +202,9 @@ func (m *Model) openTemp(t *tempChat) tea.Cmd { return m.open(t.bot, t.chat, t) 
 
 // parkTemp runs when another chat opens over a temporary one. A live
 // one is kept for /temp, with the text of its message box; one that
-// ended is forgotten.
+// ended is forgotten. Earlier parked chats stay in temps.
 func (m *Model) parkTemp(next *tempChat) (parked bool) {
-	if next != nil && next == m.tempAway {
+	if next != nil && (next == m.tempAway || (m.tempAway != nil && next.chat == m.tempAway.chat)) {
 		m.tempAway = nil // going back to it
 	}
 	if !m.tempLive() || m.temp == next {
@@ -145,6 +220,7 @@ func (m *Model) parkTemp(next *tempChat) (parked bool) {
 		}
 	}
 	m.atts = rest
+	m.rememberTemp(m.temp)
 	m.tempAway = m.temp
 	return true
 }
@@ -171,6 +247,7 @@ func (m *Model) takeAsTemp() {
 		return
 	}
 	m.temp = &tempChat{bot: m.botID, chat: m.chatID}
+	m.rememberTemp(m.temp)
 	if m.opts.SaveLast != nil {
 		m.opts.SaveLast(m.botID, "")
 	}
@@ -209,6 +286,7 @@ func (m *Model) tempEnded(why string) tea.Cmd {
 	m.closeConn()
 	m.gen++ // what is still on its way from the old connection is dropped
 	m.temp.ended = client.Printable(first(why, client.TemporaryEnded))
+	m.forgetTemp(m.temp.chat)
 	m.starting, m.reconnecting, m.abortWanted, m.fatal = false, false, false, ""
 	m.setRunning(false, "")
 	for id := range m.outbox {
@@ -260,6 +338,7 @@ func (m *Model) endTemp() tea.Cmd {
 		return func() tea.Cmd {
 			m.deleting = ""
 			t.ended = textTempOver // not parked by the open that follows
+			m.forgetTemp(t.chat)
 			if m.temp != t {
 				return m.setNotify(textTempOver, noticeTime)
 			}
@@ -291,7 +370,8 @@ func (m *Model) clearTemp() tea.Cmd {
 func (m *Model) onTempCleared(old *tempChat, info *client.ChatInfo, err error) tea.Cmd {
 	m.deleting = ""
 	if m.temp != old {
-		return nil // the user moved on while the server was working
+		m.forgetTemp(old.chat) // the user moved on; the old one was ended
+		return nil
 	}
 	if client.IsTemporaryLimit(err) {
 		return tea.Batch(m.tempEnded(client.TemporaryEnded), m.tempLimited(err))
@@ -300,24 +380,23 @@ func (m *Model) onTempCleared(old *tempChat, info *client.ChatInfo, err error) t
 		return tea.Batch(m.tempEnded(client.TemporaryEnded), m.setNotify(tempAction+": "+errText(err), 2*noticeTime))
 	}
 	old.ended = textTempOver
+	m.forgetTemp(old.chat)
 	return tea.Batch(m.openTemp(newTempChat(old.bot, info)), m.setNotify(textCleared, noticeTime))
 }
 
-// quit is Ctrl-C twice and /quit. With a temporary chat alive it asks
-// first: quitting ends it, and what was said is gone.
+// quit is Ctrl-C twice and /quit. Ask first when quitting would end
+// any live temporary chats opened in this session.
 func (m *Model) quit() tea.Cmd {
-	var live []*tempChat
-	if m.tempLive() {
-		live = append(live, m.temp)
-	}
-	if m.tempAway != nil {
-		live = append(live, m.tempAway)
-	}
+	live := m.liveTemps()
 	if len(live) == 0 || m.quitting {
 		m.shutdown()
 		return tea.Quit
 	}
-	m.openConfirmStrict(textTempQuit, "", func() tea.Cmd {
+	prompt := textTempQuit
+	if len(live) > 1 {
+		prompt = "End " + strconv.Itoa(len(live)) + " temporary chats? They are lost when you quit."
+	}
+	m.openConfirmStrict(prompt, "", func() tea.Cmd {
 		m.quitting = true // a second Ctrl-C Ctrl-C does not wait for the server
 		m.shutdown()
 		be := m.be

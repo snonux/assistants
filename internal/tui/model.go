@@ -202,9 +202,12 @@ type Model struct {
 	scheduledTitle string
 
 	// Level 4 of the API: temporary chats (temp.go). temp is set while
-	// the open chat is one; tempAway is one that was left for another
-	// chat and still lives. Both are in memory only.
+	// the open chat is one; tempAway is the last one left for another
+	// chat (/temp goes back to it); temps is every live one this
+	// session opened, so quit can warn about and end all of them.
+	// All three are in memory only.
 	temp, tempAway *tempChat
+	temps          []*tempChat
 	bannerRows     int    // the banner's height at the last layout (see Update)
 	quitting       bool   // the temporary chat is being ended on the way out
 	quitErr        error  // that failed: Run says so after the screen is gone

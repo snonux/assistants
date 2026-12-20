@@ -11,11 +11,11 @@ import (
 )
 
 // The open temporary chats (docs/API.md, "The open ones"): /temp list
-// and /temp end-all. A temporary chat is in no list of chats and this
-// screen keeps track of one or two; a client that died has lost its
-// ids, while the chats live on and count against the server's limit.
-// The server's list is the way back. It is asked for each time it is
-// shown and never written down.
+// and /temp end-all. A temporary chat is in no list of chats; this
+// screen remembers the ones it opened this session, and a client that
+// died has lost its ids, while the chats live on and count against the
+// server's limit. The server's list is the way back. It is asked for
+// each time it is shown and never written down.
 
 const (
 	tempListAction = "temporary chats"
@@ -123,7 +123,11 @@ func (m *Model) openListed(c client.TemporaryChat) tea.Cmd {
 		return nil
 	case m.tempLive() && m.temp.chat == c.ID:
 		return m.setNotify("This temporary chat is open already.", noticeTime)
-	case m.tempAway != nil && m.tempAway.chat == c.ID:
+	}
+	if t := m.tempByID(c.ID); t != nil {
+		return m.openTemp(t)
+	}
+	if m.tempAway != nil && m.tempAway.chat == c.ID {
 		return m.openTemp(m.tempAway)
 	}
 	return m.openTemp(&tempChat{bot: c.Bot, chat: c.ID, expires: c.Expires})
@@ -146,9 +150,7 @@ func (m *Model) endListed(c client.TemporaryChat) tea.Cmd {
 				return nil, err
 			}
 			return func() tea.Cmd {
-				if m.tempAway != nil && m.tempAway.chat == c.ID {
-					m.tempAway = nil
-				}
+				m.forgetTemp(c.ID)
 				return m.tempList(textTempOver)
 			}, nil
 		})
@@ -176,8 +178,8 @@ func (m *Model) tempEndAll() tea.Cmd {
 		}
 		return func() tea.Cmd {
 			// The open one hears of its end on its stream (closed,
-			// deleted) and shows it; the parked one has no stream.
-			m.tempAway = nil
+			// deleted) and shows it; the parked ones have no stream.
+			m.temps, m.tempAway = nil, nil
 			return m.setNotify(tempEndedCount(n), noticeTime)
 		}, nil
 	})
