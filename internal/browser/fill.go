@@ -455,9 +455,9 @@ func normOrigin(s string) string {
 //   - only if the field's frame has exactly the origin the caller
 //     names, judged by the browser's own record of the frame, so that a
 //     look-alike page or an embedded frame of another site gets nothing;
-//   - the value appears in no result and no log: the field is masked in
-//     every outline from now on, and every result text of this chat is
-//     searched for the value and scrubbed;
+//   - the field is masked in every outline from now on, and every
+//     result text of this chat is scrubbed for recognized copies of
+//     the value. The daemon keeps call arguments out of its logs;
 //   - it counts as a filled value: the request that carries it is held
 //     for confirmation, where it is shown masked.
 //

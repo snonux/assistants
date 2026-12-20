@@ -7,11 +7,13 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"regexp"
 	"strings"
 	"sync"
 	"time"
 
 	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/secrettext"
 	"git.buetow.org/assistants/internal/vault"
 )
 
@@ -267,34 +269,32 @@ func (s *Service) learnSecrets(bot *bots.Bot, sess *session) {
 	}
 }
 
-// scrub takes the chat's passwords out of a text, as the daemon does.
-func (sess *session) scrub(text string) string {
+func (sess *session) redactor() secrettext.Redactor {
 	sess.mu.Lock()
-	defer sess.mu.Unlock()
-	for _, secret := range sess.secrets {
-		if len(secret) >= 4 {
-			text = strings.ReplaceAll(text, secret, "••••••")
-		}
-	}
-	return text
+	secrets := append([]string(nil), sess.secrets...)
+	sess.mu.Unlock()
+	return secrettext.New(secrets)
 }
 
-// scrubJSON is scrub for JSON text, where a password with a quote or a
-// backslash in it stands in its escaped form.
+var untrustedTag = regexp.MustCompile(`(?m)^<untrusted-content source="(?:web page|downloaded file)">$|^</untrusted-content>$`)
+
+// scrub masks recognized copies of a password while retaining the
+// delimiters already added by the browser or download text reader.
+func (sess *session) scrub(text string) string {
+	redactor := sess.redactor()
+	var out strings.Builder
+	start := 0
+	for _, span := range untrustedTag.FindAllStringIndex(text, -1) {
+		out.WriteString(redactor.Text(text[start:span[0]]))
+		out.WriteString(text[span[0]:span[1]])
+		start = span[1]
+	}
+	out.WriteString(redactor.Text(text[start:]))
+	return out.String()
+}
+
 func (sess *session) scrubJSON(raw json.RawMessage) json.RawMessage {
-	if raw == nil {
-		return nil
-	}
-	text := sess.scrub(string(raw))
-	sess.mu.Lock()
-	defer sess.mu.Unlock()
-	for _, secret := range sess.secrets {
-		quoted, _ := json.Marshal(secret)
-		if inner := string(quoted[1 : len(quoted)-1]); len(secret) >= 4 && inner != secret {
-			text = strings.ReplaceAll(text, inner, "••••••")
-		}
-	}
-	return json.RawMessage(text)
+	return sess.redactor().JSON(raw)
 }
 
 // ticketHeader carries the ticket of the calling chat's pi.
