@@ -29,17 +29,30 @@ func TestSessionScrubsResponseText(t *testing.T) {
 }
 
 func TestSessionScrubsConfirmationJSON(t *testing.T) {
-	sess := &session{secrets: []string{`Blue "Sky"`, "true"}}
-	got := sess.scrubJSON(json.RawMessage(`[{"label":"Report: blue \"sky\"","masked":true}]`))
-	var fields []struct {
-		Label  string
-		Masked bool
+	sess := &session{secrets: []string{`Blue "Sky"`, "true", "MASKED", "fields", "origin", "POST"}}
+	got := sess.scrubRequests(json.RawMessage(`[{"origin":"https://example.test","path":"/true","method":"POST","fields":[{"label":"Report: blue \"sky\"","value":"hello","masked":true}],"files":["TRUE.txt"],"other_fields":["true","count"]}]`))
+	var requests []struct {
+		Origin, Method, Path string
+		Fields               []struct {
+			Label, Value string
+			Masked       bool
+		}
+		Files       []string
+		OtherFields []string `json:"other_fields"`
 	}
-	if err := json.Unmarshal(got, &fields); err != nil {
+	if err := json.Unmarshal(got, &requests); err != nil {
 		t.Fatal("redaction broke the confirmation JSON")
 	}
-	if len(fields) != 1 || fields[0].Label != "Report: ••••••" || !fields[0].Masked {
+	if len(requests) != 1 || requests[0].Origin != "https://example.test" ||
+		requests[0].Method != "POST" || requests[0].Path != "/••••••" ||
+		len(requests[0].Fields) != 1 || requests[0].Fields[0].Label != "Report: ••••••" ||
+		requests[0].Fields[0].Value != "hello" || !requests[0].Fields[0].Masked {
 		t.Error("redaction failed to preserve the confirmation structure and ordinary text")
+		return
+	}
+	if len(requests[0].Files) != 1 || requests[0].Files[0] != "••••••.txt" ||
+		len(requests[0].OtherFields) != 2 || requests[0].OtherFields[0] != "••••••" || requests[0].OtherFields[1] != "count" {
+		t.Error("redaction failed for the other display fields")
 	}
 }
 

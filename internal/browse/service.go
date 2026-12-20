@@ -293,8 +293,29 @@ func (sess *session) scrub(text string) string {
 	return out.String()
 }
 
-func (sess *session) scrubJSON(raw json.RawMessage) json.RawMessage {
-	return sess.redactor().JSON(raw)
+func (sess *session) scrubRequests(raw json.RawMessage) json.RawMessage {
+	var requests []heldRequest
+	if json.Unmarshal(raw, &requests) != nil || requests == nil {
+		return nil
+	}
+	redactor := sess.redactor()
+	for i := range requests {
+		r := &requests[i]
+		r.Origin = redactor.Text(r.Origin)
+		r.Path = redactor.Text(r.Path)
+		for j := range r.Fields {
+			r.Fields[j].Label = redactor.Text(r.Fields[j].Label)
+			r.Fields[j].Value = redactor.Text(r.Fields[j].Value)
+		}
+		for j := range r.Files {
+			r.Files[j] = redactor.Text(r.Files[j])
+		}
+		for j := range r.OtherFields {
+			r.OtherFields[j] = redactor.Text(r.OtherFields[j])
+		}
+	}
+	encoded, _ := json.Marshal(requests)
+	return encoded
 }
 
 // ticketHeader carries the ticket of the calling chat's pi.

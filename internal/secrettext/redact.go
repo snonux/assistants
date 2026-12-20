@@ -61,25 +61,3 @@ func (r Redactor) Text(text string) string {
 	}
 	return text
 }
-
-var jsonString = regexp.MustCompile("\"(?:[^\"\\\\]|\\\\.)*\"")
-
-// JSON masks each string separately so punctuation, boolean fields and
-// other protocol tokens remain valid.
-func (r Redactor) JSON(raw json.RawMessage) json.RawMessage {
-	if !json.Valid(raw) {
-		return nil
-	}
-	return jsonString.ReplaceAllFunc(raw, func(token []byte) []byte {
-		var before string
-		if json.Unmarshal(token, &before) != nil {
-			return token
-		}
-		after := r.Text(before)
-		if before == after {
-			return token
-		}
-		encoded, _ := json.Marshal(after)
-		return encoded
-	})
-}
