@@ -3,6 +3,7 @@ library;
 
 import 'package:assistants/state/providers.dart';
 import 'package:assistants/ui/chat/share_link.dart';
+import 'package:assistants/ui/setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -218,8 +219,13 @@ void main() {
       fake.shares.add({'id': 'abc', 'path': '/s/abc', 'title': 'Trip', 'created': '2026-12-18T08:00:00Z', 'expires': '2026-12-25T08:00:00Z', 'messages': 2, 'photos': false});
       final app = await pumpApp(tester, fake: fake);
       await tapAndWait(tester, find.byTooltip('Settings'));
-      await tester.scrollUntilVisible(find.text('Shared links'), 200, scrollable: find.byType(Scrollable).first);
-      await tapAndWait(tester, find.text('Shared links'));
+      final settingsScroll = find.descendant(
+        of: find.byType(SetupScreen),
+        matching: find.byWidgetPredicate((widget) => widget is Scrollable && widget.axisDirection == AxisDirection.down),
+      );
+      final sharedLinks = find.text('Shared links').hitTestable();
+      await tester.scrollUntilVisible(sharedLinks, 200, scrollable: settingsScroll);
+      await tapAndWait(tester, sharedLinks);
       await frames(tester);
       expect(find.text('Trip'), findsOneWidget);
       expect(find.textContaining('expires 25 Dec 2026'), findsOneWidget);
