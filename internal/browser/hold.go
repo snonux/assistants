@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/url"
 	"sort"
 	"strings"
@@ -393,7 +394,11 @@ func unknownValues(values url.Values, sent map[string]bool) bool {
 func unknownJSONText(body []byte, sent map[string]bool, sensitive func(string) bool) bool {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.UseNumber()
-	return unknownJSONValue(dec, sent, sensitive)
+	if unknownJSONValue(dec, sent, sensitive) {
+		return true
+	}
+	_, err := dec.Token()
+	return err != io.EOF
 }
 
 func unknownJSONValue(dec *json.Decoder, sent map[string]bool, sensitive func(string) bool) bool {
