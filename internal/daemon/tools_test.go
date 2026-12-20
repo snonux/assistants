@@ -1,15 +1,72 @@
 package daemon
 
 import (
+	"encoding/json"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"runtime"
 	"testing"
 
 	"git.buetow.org/assistants/internal/api"
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/vault"
 )
+
+func TestSavedFetchGatewayRequiresWebAndVaultAssignment(t *testing.T) {
+	const botID = "7fcfc571-ed7e-44ba-9de9-4bb15cd06171"
+	const origin = "https://example.org"
+	config := t.TempDir()
+	store, err := bots.NewStore(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	book, err := vault.Open(filepath.Join(config, "vault"), "fixture-key", "", bots.NewID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	label, username, password := "Gazette", "reader", "fixture-password"
+	origins := []string{origin}
+	login, err := book.Create(vault.Change{Label: &label, Username: &username, Password: &password, Origins: &origins})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(config, "bots", botID)
+	if err := os.Mkdir(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	gateway := &tools{srv: &api.Server{Bots: store, Vault: book}}
+	for _, tt := range []struct {
+		name        string
+		web         bool
+		assignments []string
+		want        bool
+	}{
+		{name: "assigned with web enabled", web: true, assignments: []string{login.ID}, want: true},
+		{name: "assigned with web disabled", assignments: []string{login.ID}},
+		{name: "web enabled without assignment", web: true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			data, err := json.Marshal(bots.Bot{Web: tt.web, Vault: tt.assignments})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "bot.json"), data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			user, secret, err := gateway.savedFetchLogin(botID, label, origin)
+			if tt.want {
+				if err != nil || user != username || secret != password {
+					t.Fatal("configured bot did not receive its assigned login")
+				}
+			} else if err == nil || user != "" || secret != "" {
+				t.Fatal("gateway returned a login without the required bot configuration")
+			}
+		})
+	}
+}
 
 // The kernel's table names the user at the other end of a loopback
 // connection: here both ends are this test.

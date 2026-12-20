@@ -124,18 +124,22 @@ func (t *tools) savedWebFetch(w http.ResponseWriter, r *http.Request, ticket str
 		return
 	}
 	t.proxy.ServeSavedFetch(w, r, func(name, origin string) (string, string, error) {
-		if t.srv.Vault == nil {
-			return "", "", vault.ErrNotFound
-		}
-		bot, err := t.srv.Bots.Get(chat.BotID)
-		if err != nil {
-			return "", "", err
-		}
-		if !bot.Web {
-			return "", "", vault.ErrNotFound
-		}
-		return t.srv.Vault.BasicAuth(bot.Vault, name, origin)
+		return t.savedFetchLogin(chat.BotID, name, origin)
 	})
+}
+
+func (t *tools) savedFetchLogin(botID, name, origin string) (string, string, error) {
+	if t.srv.Vault == nil {
+		return "", "", vault.ErrNotFound
+	}
+	bot, err := t.srv.Bots.Get(botID)
+	if err != nil {
+		return "", "", err
+	}
+	if !bot.Web {
+		return "", "", vault.ErrNotFound
+	}
+	return t.srv.Vault.BasicAuth(bot.Vault, name, origin)
 }
 
 // botUsers is the runner's word on whether every bot has a Linux user
