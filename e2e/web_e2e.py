@@ -1600,6 +1600,13 @@ def main():
         bot = api(cdp, 'POST', '/api/bots', {'name': 'Webcheck %d' % (time.time() % 100000),
                                              'persona': 'You follow instructions exactly and answer in one short line.'})
         try:
+            # A bot made after the page's last refresh is first drawn as
+            # the not-yet-known bot while the shell fetches its profile.
+            # Let that settle before the empty chat's greeting is read.
+            cdp.call('Page.navigate', url=base + '/#/b/%s/new' % bot['id'])
+            cdp.wait('document.querySelector(".messages .welcome h1")'
+                     ' && document.querySelector(".messages .welcome h1").textContent.includes(%s)' % json.dumps(bot['name']),
+                     'the new bot in the empty chat', 20)
             chat(cdp, bot)
             message_actions(cdp, bot)
             clear_command(cdp, bot)
