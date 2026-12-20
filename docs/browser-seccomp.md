@@ -15,18 +15,20 @@ The chart has three answers, `browser.seccomp`:
 | `unconfined` | no seccomp filter | on | nothing; fine for a single-node or lab cluster |
 | `runtimeDefault-nosandbox` | the runtime's default filter | **off** | nothing; the last resort |
 
-In all three the container runs as uid 1002 without capabilities, with
-`allowPrivilegeEscalation: false` and a read-only root filesystem, and
-the pod's NetworkPolicy lets it reach the internet and DNS only.
+In all three the daemon starts as uid 0 with the capabilities to set
+browser IDs, manage scratch ownership, and stop Chromium processes.
+Each bot's Chromium runs as its own unprivileged user without
+capabilities. The container keeps `allowPrivilegeEscalation: false`
+and a read-only root filesystem, and the pod's NetworkPolicy lets it
+reach the internet and DNS only.
 
 Which to choose: `localhost` wherever you can put a file on the nodes.
 `unconfined` gives up the syscall filter of this one pod but keeps the
 sandbox between a web page and the container, which is the wall that
 matters most here. `runtimeDefault-nosandbox` keeps the filter and gives
 up that wall: a page that exploits the renderer is then in the
-container at once (still without capabilities, a home, or any secret
-but the daemon's token). The daemon logs a warning at every start in
-this mode.
+container under that bot's unprivileged UID. The daemon logs a warning
+at every start in this mode.
 
 ## Installing the profile (`localhost`)
 

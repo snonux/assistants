@@ -213,6 +213,9 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+	if cfg.uid == 0 {
+		return errors.New("browserd needs the browser pod's process and ownership capabilities")
+	}
 	p, err := NewPool(cfg, logger)
 	if err != nil {
 		return err

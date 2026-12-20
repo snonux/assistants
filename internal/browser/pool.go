@@ -1,6 +1,7 @@
 package browser
 
 import (
+	"fmt"
 	"io"
 	"log"
 	"os"
@@ -25,6 +26,7 @@ type Pool struct {
 	version string // Chromium's product string, for /v1/status
 	closed  bool
 	stopped chan struct{}
+	nextUID uint32 // never recycled within the lifetime of the daemon
 }
 
 // botIDRe is the shape of a bot's id, as for a chat's.
@@ -48,8 +50,13 @@ func NewPool(cfg Config, logger *log.Logger) (*Pool, error) {
 	if err := os.MkdirAll(cfg.Scratch, 0o700); err != nil {
 		return nil, err
 	}
+	if cfg.uid != 0 {
+		if err := os.Chmod(cfg.Scratch, 0o711); err != nil {
+			return nil, err
+		}
+	}
 	warnConfig(cfg, logger)
-	p := &Pool{cfg: cfg, log: logger, bots: map[string]*Manager{}, stopped: make(chan struct{})}
+	p := &Pool{cfg: cfg, log: logger, bots: map[string]*Manager{}, stopped: make(chan struct{}), nextUID: firstBotUID}
 	p.sched = &sched{maxBrowsers: cfg.MaxBrowsers, maxPages: cfg.MaxPages, evictIdle: cfg.EvictIdle,
 		shedAt: float64(cfg.ShedPercent) / 100, members: p.members, mem: workingMemory, now: time.Now}
 	if cfg.memory != nil {
@@ -102,6 +109,13 @@ func (p *Pool) manager(bot string, create bool) (*Manager, error) {
 		}
 	}
 	cfg := p.cfg
+	if cfg.uid != 0 {
+		if p.nextUID > lastBotUID {
+			return nil, fmt.Errorf("all Chromium user IDs have been allocated")
+		}
+		cfg.uid = p.nextUID
+		p.nextUID++
+	}
 	// The browser's own name, found once, is given to every bot's
 	// browser as if it were configured: none asks again.
 	if cfg.UserAgent == "" {

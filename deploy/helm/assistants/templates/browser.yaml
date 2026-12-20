@@ -46,13 +46,14 @@ spec:
           image: {{ include "assistants.browser.image" . }}
           imagePullPolicy: {{ .Values.browser.image.pullPolicy }}
           securityContext:
-            runAsUser: 1002
-            runAsGroup: 1002
-            runAsNonRoot: true
+            # The daemon assigns a distinct unprivileged user to each Chromium.
+            runAsUser: 0
+            runAsGroup: 0
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+              add: ["SETUID", "SETGID", "CHOWN", "DAC_OVERRIDE", "KILL"]
           ports:
             - name: api
               containerPort: 8090

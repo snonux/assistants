@@ -12,7 +12,8 @@ BROWSER_IMAGE := "localhost/assistants-browser:dev"
 BROWSER_PORT := "18490"
 BROWSER_DEV_TOKEN := "dev-browser-token-0123456789abcdef0123456789"
 # What a container of the browser image may do: what the chart's pod
-# may do. No capabilities, no new privileges, a read-only root, and the
+# may do. Only the daemon's process and ownership capabilities, no
+# privilege escalation, a read-only root, and the
 # seccomp profile Chromium's sandbox needs (docs/browserd.md).
 # The network the two local pods share, so that the server finds the
 # browser pod by its name, as it finds the chart's Service. The agent
@@ -23,7 +24,7 @@ DEV_NET := "assistants-dev"
 # 0 with the two capabilities that let the runner start each bot under
 # a Linux user of its own, and nothing else.
 AGENT_LIMITS := "--user 0:0 --cap-drop=ALL --cap-add=SETUID --cap-add=SETGID --security-opt no-new-privileges"
-BROWSER_LIMITS := "--user 1002:1002 --cap-drop=ALL --security-opt no-new-privileges --security-opt seccomp=deploy/seccomp/assistants-browser.json --read-only --tmpfs /tmp --shm-size=256m --memory=2048m"
+BROWSER_LIMITS := "--user 0:0 --cap-drop=ALL --cap-add=SETUID,SETGID,CHOWN,DAC_OVERRIDE,KILL --security-opt no-new-privileges --security-opt seccomp=deploy/seccomp/assistants-browser.json --read-only --tmpfs /tmp --shm-size=256m --memory=2048m"
 
 default:
     @just --list

@@ -241,11 +241,12 @@ class Chart(unittest.TestCase):
                          {'type': 'Localhost', 'localhostProfile': 'profiles/assistants-browser.json'})
         (c,) = pod['containers']
         ctx = c['securityContext']
-        self.assertEqual(ctx['runAsUser'], 1002)
-        self.assertIs(ctx['runAsNonRoot'], True)
+        self.assertEqual(ctx['runAsUser'], 0)
+        self.assertEqual(ctx['runAsGroup'], 0)
         self.assertIs(ctx['allowPrivilegeEscalation'], False)
         self.assertIs(ctx['readOnlyRootFilesystem'], True)
-        self.assertEqual(ctx['capabilities'], {'drop': ['ALL']})
+        self.assertEqual(ctx['capabilities'],
+                         {'drop': ['ALL'], 'add': ['SETUID', 'SETGID', 'CHOWN', 'DAC_OVERRIDE', 'KILL']})
         # One Chromium per bot: the daemon's caps (docs/browserd.md) are
         # measured against this limit.
         self.assertEqual(c['resources']['limits']['memory'], '2Gi')

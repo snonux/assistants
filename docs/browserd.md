@@ -339,23 +339,27 @@ for an hour after its last call, for the notes owed to its chats.
 bot's browser *process* (not only a renderer) meets no other bot's
 pages, cookies, cache, downloads or uploads there: they are in another
 process with another profile directory. A crash or an OOM kill of one
-Chromium ends that bot's pages only. Traffic is attributable: each
+Chromium ends that bot's pages only. Each browser runs under a distinct
+Linux UID and GID, with group traversal into just its own scratch.
+The daemon keeps the directory layout and uploads under its ownership
+and lets Chromium write its profile and downloads there. Chromium
+starts without capabilities or the daemon's bearer token.
+
+The daemon uses SETUID and SETGID to launch Chromium, CHOWN to assign
+scratch ownership, DAC_OVERRIDE to clean up browser-owned files, and
+KILL to stop Chromium and its helpers. The pod grants only these
+capabilities to the daemon and keeps privilege escalation disabled.
+Browser IDs start at 20000 and are assigned for the lifetime of the
+daemon. When the range is exhausted, a restart makes the range
+available again.
+
+Traffic is attributable: each
 browser has its own proxy listener, and every log line of a call names
 the bot. Stopping a bot's browser frees all its memory at once, which
 is what the caps and the shedding work with.
 
 **What it does not give.**
 
-- All Chromiums run as the **same uid (1002)** in the same container.
-  A page that breaks out of Chromium's sandbox altogether can read the
-  other bots' profile directories and signal their processes. Running
-  each bot's Chromium under a distinct uid would close that, but it
-  needs `CAP_SETUID`/`CAP_SETGID` (or a setuid helper) in a pod that
-  runs as non-root with no capabilities and `allowPrivilegeEscalation:
-  false`. Those privileges are not widened for this: they are worth
-  more than the separation they would buy. The sandbox (renderers in
-  their own namespaces, seccomp) stays the barrier between a page and
-  the browser process.
 - One pod, one **NetworkPolicy** and one **memory limit** for all
   bots: a bot whose pages are heavy takes memory the others then lack
   (bounded by the caps below).
