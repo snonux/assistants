@@ -19,6 +19,14 @@ func (c *Chat) runOverLocked() {
 	}
 }
 
+// RunDone identifies the active run and closes when it ends. An idle
+// chat has no run channel.
+func (c *Chat) RunDone() <-chan struct{} {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.over
+}
+
 // Wait returns when the chat has no run in flight: at once when there is
 // none, otherwise when the run settled, its process died (an error), or
 // ctx is over (ctx's error; the run goes on).
@@ -28,9 +36,7 @@ func (c *Chat) runOverLocked() {
 // dialog: with one present dialogs wait instead of being cancelled, and
 // a run nobody watches would hang on the first question.
 func (c *Chat) Wait(ctx context.Context) error {
-	c.mu.Lock()
-	over := c.over
-	c.mu.Unlock()
+	over := c.RunDone()
 	if over != nil {
 		select {
 		case <-over:

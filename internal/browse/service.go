@@ -25,6 +25,8 @@ type Caller struct {
 	// Unattended reports whether the run in flight has nobody watching
 	// (a scheduled task).
 	Unattended func() bool
+	// RunDone identifies the active owner or scheduled run.
+	RunDone func() <-chan struct{}
 	// Note puts an event on the chat's stream.
 	Note func(typ string, fields map[string]any)
 }
@@ -77,9 +79,13 @@ type session struct {
 	botID string
 	// run serialises the chat's calls: a login is several steps on the
 	// page, and nothing else may act on it in between.
-	run sync.Mutex
+	run chan struct{}
 
 	mu sync.Mutex
+	// Browser calls wait for run, but only a few can wait at once.
+	budgetRun <-chan struct{}
+	calls     int
+	pending   int
 	// allowed are the vault entries the user agreed to in this chat.
 	allowed map[string]bool
 	// grants counts, per origin, the sign-in requests that need no
@@ -107,7 +113,8 @@ func (s *Service) session(botID, chatID string) *session {
 	}
 	sess := s.chats[chatID]
 	if sess == nil {
-		sess = &session{botID: botID, allowed: map[string]bool{}, grants: map[string]int{}, shared: map[string]string{}}
+		sess = &session{botID: botID, run: make(chan struct{}, 1),
+			allowed: map[string]bool{}, grants: map[string]int{}, shared: map[string]string{}}
 		s.chats[chatID] = sess
 	}
 	return sess
@@ -211,8 +218,15 @@ func (s *Service) Act(ctx context.Context, caller *Caller, args map[string]any) 
 		return Reply{Text: offText}
 	}
 	sess := s.session(caller.BotID, caller.ChatID)
-	sess.run.Lock()
-	defer sess.run.Unlock()
+	done, why := sess.admit(caller)
+	if why != "" {
+		return Reply{Text: why}
+	}
+	defer sess.release()
+	if !sess.acquire(ctx, done) {
+		return Reply{Text: browserRunEnded}
+	}
+	defer func() { <-sess.run }()
 	c := &call{ctx: ctx, caller: caller, bot: bot, sess: sess, place: s.Place(caller)}
 	s.learnSecrets(bot, sess)
 	for _, key := range []string{"policy", "value", "origin"} {

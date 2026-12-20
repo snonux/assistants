@@ -862,6 +862,12 @@ chat, deleting the bot) or after 20 minutes without use. Offer the
 switch only where `/api/info` says `browser: true`, and show
 `browser_reason` otherwise.
 
+An active answer can make up to 64 browser tool calls. The server
+serializes calls for a chat and admits up to four at once, including
+the current call. A call refused at either limit returns an explanation
+to the bot. The next answer gets a fresh allowance. A confirmation
+already waiting for the person can still be resolved.
+
 **Sending needs a yes.** When a click or a form would send data (a
 POST, a form, a request a script makes with a body), the browser holds
 it and the server asks the person in the chat. What happens without
