@@ -47,7 +47,7 @@ func TestTOTPSecretIsStoredEncryptedAndNeverListed(t *testing.T) {
 
 func TestTOTPValidation(t *testing.T) {
 	s := open(t, t.TempDir(), "k")
-	for _, bad := range []string{"not base32!", "short"} {
+	for _, bad := range []string{"not base32!", "short", "ABCDEFGHIJKLMNO"} {
 		c := gazette()
 		c.TOTP = ptr(bad)
 		if _, err := s.Create(c); err == nil {

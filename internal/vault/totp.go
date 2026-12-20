@@ -37,6 +37,11 @@ func normalizeTOTP(secret string) (string, error) {
 	if err != nil || len(key) < 10 {
 		return "", errors.New("the one-time-code secret is the base32 key an authenticator shows, at least 10 bytes of key")
 	}
+	// Go's no-padding decoder accepts truncated final quanta. Canonical
+	// round-tripping rejects those, which would silently drop seed bits.
+	if b32.EncodeToString(key) != secret {
+		return "", errors.New("the one-time-code secret is not a complete base32 key")
+	}
 	return b32.EncodeToString(key), nil
 }
 
