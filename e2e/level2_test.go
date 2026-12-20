@@ -345,7 +345,22 @@ func TestUnread(t *testing.T) {
 	}
 }
 
-// The chat as a Markdown file, and a picture of the home for display.
+func exportModelName(t *testing.T, c *client.Client, id string) string {
+	t.Helper()
+	models, err := c.Models()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range models {
+		if m.ID == id && m.Name != "" {
+			return m.Name
+		}
+	}
+	t.Fatalf("no display name for %s", id)
+	return ""
+}
+
+// The chat as Markdown and HTML, and a picture of the home for display.
 func TestExportAndInlineImage(t *testing.T) {
 	c := connect(t)
 	bot := newBot(t, c, "export", false)
@@ -360,7 +375,7 @@ func TestExportAndInlineImage(t *testing.T) {
 	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Disposition"), ".md") {
 		t.Fatalf("export: %d %v", resp.StatusCode, resp.Header)
 	}
-	for _, want := range []string{"# ", "## You", "What colour is this image? One word.", "[photo: red.png]", "gemma"} {
+	for _, want := range []string{"# ", "## You", "What colour is this image? One word.", "[photo: red.png]", "## " + exportModelName(t, c, bot.Model)} {
 		if !strings.Contains(string(md), want) {
 			t.Errorf("the export lacks %q:\n%s", want, md)
 		}
@@ -368,7 +383,11 @@ func TestExportAndInlineImage(t *testing.T) {
 	if strings.Contains(string(md), "Attached files") || strings.Contains(string(md), photo) {
 		t.Errorf("the export holds the attachment note:\n%s", md)
 	}
-	if code, _ := call(t, "GET", "/api/bots/"+bot.ID+"/chats/"+chat+"/export?format=html", nil, nil); code != 400 {
+	base := "/api/bots/" + bot.ID + "/chats/" + chat + "/export?format="
+	if code, html := call(t, "GET", base+"html", nil, nil); code != 200 || !strings.Contains(string(html), "What colour is this image?") {
+		t.Errorf("HTML export missing the question or failed with status %d", code)
+	}
+	if code, _ := call(t, "GET", base+"unknown", nil, nil); code != 400 {
 		t.Errorf("another format: %d", code)
 	}
 
