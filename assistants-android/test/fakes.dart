@@ -968,6 +968,9 @@ class FakeServer implements Transport {
   Future<WireSocket> connect(Uri url, Map<String, String> headers) async {
     requests.add(('WS', url, headers));
     if (offline) throw const TransportException('Cannot reach the server');
+    if (proxyUser != null && headers['Authorization'] != basicAuth(proxyUser!, proxyPassword)) {
+      throw const TransportException('The chat stream was refused by the proxy');
+    }
     if (headers['X-Assistants-Token'] != token) throw const TransportException('The chat stream was refused');
     final p = url.pathSegments;
     final c = chat(p[2], p[4]) ?? _temp(p[2], p[4]);

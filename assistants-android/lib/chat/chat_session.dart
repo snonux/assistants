@@ -483,7 +483,8 @@ class ChatSession extends ChangeNotifier {
     if (why != null && why.temporaryEnded) temporary = true;
     if (kind == ApiFailure.notFound && temporary) return end(why!.message);
     if (kind == ApiFailure.notFound) return _gone('This chat no longer exists.');
-    if (kind == ApiFailure.tokenAuth || kind == ApiFailure.proxyAuth) return _gone(why!.message);
+    // Keep history readable offline while the credentials are being fixed.
+    if (kind == ApiFailure.tokenAuth || kind == ApiFailure.proxyAuth) return _endUnavailable(why!.message);
     _lost(e.message);
   }
 
@@ -506,10 +507,14 @@ class ChatSession extends ChangeNotifier {
   }
 
   void _gone(String message) {
-    _drop();
-    _retry?.cancel();
     final id = chatId;
     if (id != null && cache != null) unawaited(cache!.forgetChat(botId, id));
+    _endUnavailable(message);
+  }
+
+  void _endUnavailable(String message) {
+    _drop();
+    _retry?.cancel();
     link = LinkState.gone;
     error = message;
     _signals.add(ChatGone(message));

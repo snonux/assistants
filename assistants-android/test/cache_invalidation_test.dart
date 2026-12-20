@@ -26,6 +26,36 @@ class _SlowMessages extends FakeServer {
 }
 
 void main() {
+  for (final (label, token, proxy, missing) in [
+    ('token refusal', 'invalid', null, false),
+    ('proxy refusal', 'tok', 'proxy-user', false),
+    ('missing chat', 'tok', null, true),
+  ]) {
+    test('$label ends the link and evicts history only for a missing chat', () async {
+      SharedPreferences.setMockInitialValues({});
+      final store = SettingsStore(await SharedPreferences.getInstance(), MemorySecrets());
+      const history = '{"entries":[{"id":"e","type":"message","message":{"role":"assistant","content":"Kept"}}]}';
+      const chats = '[{"id":"c","name":"Trip","model":"m"}]';
+      await store.writeHistory('b', 'c', history);
+      await store.setChatListCache('b', chats);
+      final fake = FakeServer()..addBot('b', 'Ada');
+      if (!missing) fake.addChat('b', 'c');
+      fake.proxyUser = proxy;
+      final session = ChatSession(
+        api: ApiClient(Endpoint(Uri.parse('https://h.example/'), token: token), fake),
+        botId: 'b', chatId: 'c', cache: store,
+      );
+      addTearDown(session.dispose);
+      session.start();
+      await Future<void>.delayed(Duration.zero);
+      expect(session.link, LinkState.gone);
+      expect(session.error, isNotEmpty);
+      expect(fake.sockets, isEmpty);
+      expect(store.readHistory('b', 'c'), missing ? isEmpty : history);
+      expect(store.chatListCache('b'), missing ? '[]' : chats);
+    });
+  }
+
   test('a disposed session cannot write a delayed history', () async {
     SharedPreferences.setMockInitialValues({});
     final store = SettingsStore(await SharedPreferences.getInstance(), MemorySecrets());
