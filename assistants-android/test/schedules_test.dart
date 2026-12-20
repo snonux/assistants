@@ -231,6 +231,46 @@ void main() {
       expect(find.text('09:12'), findsOneWidget);
     });
 
+    testWidgets('renaming a completed one-time task leaves its rule and switch alone', (tester) async {
+      final app = await start(tester, setup: (f) {
+        f.addSchedule('ada', 's1', title: 'News', rule: {'kind': 'once', 'at': '2026-12-18T10:00:00+02:00'})
+          ..['enabled'] = false
+          ..['disabled_by'] = 'done'
+          ..remove('next_run')
+          ..['last_run'] = {'at': '2026-12-18T08:00:02Z', 'status': 'ok'};
+      });
+      await openTasks(tester);
+      await tapAndWait(tester, find.byTooltip('Task actions'));
+      await tapAndWait(tester, find.text('Edit'));
+      await tester.enterText(find.widgetWithText(TextField, 'Title (optional)'), 'Yesterday');
+      await tapAndWait(tester, find.text('Save'));
+      expect(find.text('That time is already past.'), findsNothing);
+      expect(app.fake.scheduleWrites.single, {'title': 'Yesterday', 'prompt': 'p', 'keep': 30});
+    });
+
+    for (final editing in [false, true]) {
+      testWidgets('a ${editing ? 'changed' : 'new'} one-time task cannot be scheduled in the past', (tester) async {
+        final app = await start(tester, setup: (f) {
+          if (editing) f.addSchedule('ada', 's1', rule: {'kind': 'once', 'at': '2026-12-20T10:00:00+02:00'});
+        });
+        await openTasks(tester);
+        if (editing) {
+          await tapAndWait(tester, find.byTooltip('Task actions'));
+          await tapAndWait(tester, find.text('Edit'));
+        } else {
+          await tapAndWait(tester, find.byTooltip('New scheduled task'));
+          await tester.enterText(find.widgetWithText(TextField, 'Prompt'), 'Ping');
+        }
+        tester.widget<RuleBuilder>(find.byType(RuleBuilder)).onChanged(
+              const ScheduleRule(kind: RuleKind.once, at: '2026-12-19T08:00'),
+            );
+        await tester.pump();
+        await tapAndWait(tester, find.text('Save'));
+        expect(find.text('That time is already past.'), findsOneWidget);
+        expect(app.fake.scheduleWrites, isEmpty);
+      });
+    }
+
     testWidgets('an edit sends the rule only when it changed', (tester) async {
       final app = await start(tester, setup: (f) => f.addSchedule('ada', 's1', title: 'News', prompt: 'Headlines?'));
       await openTasks(tester);
