@@ -500,6 +500,41 @@ func TestTempListEndsOneAndAll(t *testing.T) {
 	d.wantView("The server is too old for this")
 }
 
+func TestTempEndAllKeepsAChatParkedBeforeTheReply(t *testing.T) {
+	d, _ := openTemp(t)
+	d.key("ctrl+n")
+	d.be.tempList = []client.TemporaryChat{{Bot: "b1", ID: "temp-1"}}
+	d.command("/temp end-all")
+	if d.be.tempEndAlls != 0 {
+		t.Fatal("End All ran without confirmation")
+	}
+	cmd := d.m.confirmKey(keyMsg("y"))
+	if cmd == nil {
+		t.Fatal("confirming End All did not start a request")
+	}
+	// Deliver the reply only after a newer server chat is open and parked.
+	reply := cmd()
+	if d.be.tempEndAlls != 1 || len(d.be.tempList) != 0 {
+		t.Fatal("the fake server did not end its original chat")
+	}
+	d.be.tempList = []client.TemporaryChat{{Bot: "b2", ID: "new-temp"}}
+	d.command("/temp list")
+	d.key("enter")
+	d.feed(`{"type":"history","seq":0,"epoch":"t2","running":false,"chat":{"id":"new-temp","temporary":true},"entries":[]}`)
+	d.key("ctrl+n")
+	d.send(reply)
+
+	d.command("/quit")
+	if d.quitted() {
+		t.Fatal("quit skipped the warning for the newer temporary chat")
+	}
+	d.wantView("End the temporary chat? It is lost when you quit.")
+	d.key("y")
+	if !d.quitted() || len(d.be.deleted) != 1 || d.be.deleted[0] != "b2/new-temp" {
+		t.Fatalf("quit %v, deleted %v", d.quitted(), d.be.deleted)
+	}
+}
+
 // A chat opened by its id alone (the saved last chat, `chat -c`) whose
 // stream is refused with temporary_ended is shown as an ended temporary
 // chat, not replaced by "This chat no longer exists": the server's
