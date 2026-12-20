@@ -30,7 +30,7 @@ Keep it as long as the question deserves, and no longer.
 
 ## Deep research
 
-`/deepresearch <question>` is the long form of this skill: many sources, notes kept in a file, and a written report. The user starts it; you cannot start it yourself. If a question needs it and the user did not use the command, answer as well as you can with the procedure above and mention that `/deepresearch` gives a full report.
+`/deepresearch <question>` is the long form of this skill: many sources, notes kept in a file, and a written report. The user starts it; you cannot start it yourself. `/deepresearch --depth N <question>` asks for N pages; without `--depth` the run keeps the default. If a question needs it and the user did not use the command, answer as well as you can with the procedure above and mention that `/deepresearch` gives a full report.
 
 While it runs, your instructions hold the exact steps and file names. In short:
 
@@ -39,7 +39,7 @@ While it runs, your instructions hold the exact steps and file names. In short:
 3. **Read** the best result with `web_fetch`. Pages are cut to about 12,000 characters; ask for more with `max_chars` only when the part you need was cut off.
 4. **Note.** After every page, call `research_note` with the facts, figures and dates you learned, in your own words. The note is filed under that page's number in `research/<topic>-notes.md` for you.
 5. **Repeat** 2 to 4 for each sub-question. There is a limit on web calls (every search and every page counts); each tool result says how many are left. When a tool says "Source limit reached", stop searching.
-6. **Report.** Only after you have read at least three pages with `web_fetch`: before that the report is refused, and a search result is not a source. Write `research/<date>-<topic>.md` with the `write` tool, under the exact name your instructions give: the question, a short answer, and the findings by sub-question. Cite each fact with the number of its source, like [2]: `web_fetch` tells you each page's number. Do not write the list of sources: the numbered list of the pages you fetched is added to the end of the report for you.
+6. **Report.** Read the number of pages given in the run's instructions with `web_fetch` before writing the report. Before you reach that target, the report is refused. Search results do not count as pages. Write `research/<date>-<topic>.md` with the `write` tool, under the exact name your instructions give: the question, a short answer, and the findings by sub-question. Cite each fact with the number of its source, like [2]: `web_fetch` tells you each page's number. Do not write the list of sources: the numbered list of the pages you fetched is added to the end of the report for you.
 7. **Summary.** Answer in the chat with 3 to 5 sentences and the name of the report file. Do not paste the report.
 
 A worked example, for "Is a heat pump worth it in a 1970s house?":

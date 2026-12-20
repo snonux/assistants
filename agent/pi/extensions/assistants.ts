@@ -48,7 +48,7 @@ import {
 	browserSchema,
 	browserStatus,
 	dateStamp,
-	deepQuestion,
+	deepRequest,
 	fetchCap,
 	homeFile,
 	imageDone,
@@ -167,10 +167,10 @@ function formatSearch(results: Array<{ title?: string; url?: string; content?: s
 }
 
 // research is the deep research run in flight in this chat, if any.
-// deepPending holds the question between the user's /deepresearch and
-// the start of the run it causes.
+// deepPending holds the question and optional page depth between the
+// user's /deepresearch and the start of the run it causes.
 let research: Research | null = null;
-let deepPending: string | null = null;
+let deepPending: { question: string; depth: number | null } | null = null;
 
 function registerWebSearch(pi: ExtensionAPI): void {
 	pi.registerTool({
@@ -290,7 +290,7 @@ function setTool(pi: ExtensionAPI, name: string, on: boolean): void {
 function registerDeepResearch(pi: ExtensionAPI): void {
 	registerResearchNote(pi);
 	pi.on("input", async (event) => {
-		deepPending = deepQuestion(event.text);
+		deepPending = deepRequest(event.text);
 		return { action: "continue" };
 	});
 	pi.on("tool_call", async (event, ctx) => {
@@ -324,7 +324,7 @@ function registerDeepResearch(pi: ExtensionAPI): void {
 // prompt (null: no deep research).
 function startResearch(pi: ExtensionAPI): string | null {
 	if (deepPending === null) return research ? research.briefing() : null;
-	research = new Research(deepPending, SOURCES, dateStamp(new Date()));
+	research = new Research(deepPending.question, SOURCES, dateStamp(new Date()), deepPending.depth);
 	deepPending = null;
 	setTool(pi, "research_note", true);
 	return research.briefing();
