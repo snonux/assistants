@@ -3,8 +3,17 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { shared, latest, chatThinking, fileRoutes } = await import("../dist/util.js");
+const { shared, latest, chatThinking, fileRoutes, recentBotFirst } = await import("../dist/util.js");
 const memory = await import("../dist/memory.js");
+
+test("home and sidebar sort by the instant of activity across a repeated hour", () => {
+	const created = "2026-01-01T00:00:00Z";
+	const old = { created, last_active: "2026-10-25T03:50:00+03:00" };
+	const recent = { created, last_active: "2026-10-25T03:10:00+02:00" };
+	const unused = { created: "2026-10-25T01:00:00Z" };
+	assert.deepEqual([old, unused, recent].sort(recentBotFirst), [recent, unused, old]);
+	assert.equal(recentBotFirst(recent, { created: "2026-10-25T01:10:00Z" }), 0);
+});
 
 test("two quick calls share one action", async () => {
 	let calls = 0, release;

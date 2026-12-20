@@ -1,5 +1,12 @@
 // Small pieces of logic without a DOM, so that node can test them.
 
+type BotTimes = { created: string; last_active?: string };
+
+export function recentBotFirst(a: BotTimes, b: BotTimes): number {
+	// Session times may carry different offsets, even on the same day.
+	return Date.parse(b.last_active ?? b.created) - Date.parse(a.last_active ?? a.created);
+}
+
 // shared wraps an asynchronous action so that calls made while one is
 // under way get that one's result instead of starting another: two
 // quick sends on a draft must create one chat, not two.

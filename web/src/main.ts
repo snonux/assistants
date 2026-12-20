@@ -25,7 +25,7 @@ import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, sy
 import { isTextBox, shortcutOf, toggleShortcuts, type Action } from "./shortcuts.js";
 import { canSpeak, initSpeech, speaker, speechDialog, speechPrefs } from "./speak.js";
 import { setUnread, unreadCount } from "./unread.js";
-import { fileRoutes, latest } from "./util.js";
+import { fileRoutes, latest, recentBotFirst } from "./util.js";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const sidebar = h("aside", { class: "sidebar", id: "sidebar" });
@@ -135,7 +135,7 @@ function drawSidebar(): void {
 	if (state.info?.group_chat) scroll.append(h("button", { class: "bot-row", type: "button",
 		onclick: () => host.navigate("#/group-chat") }, h("span", { class: "name" }, "Group chat")));
 	if (!state.bots.length) scroll.appendChild(h("div", { class: "muted", style: "padding:.5rem" }, state.info?.ready === false ? "Setting up your first assistant…" : "No bots yet. The menu above has \"Create new bot\"."));
-	const sorted = [...state.bots].sort((a, b) => (b.last_active ?? b.created).localeCompare(a.last_active ?? a.created));
+	const sorted = [...state.bots].sort(recentBotFirst);
 	for (const bot of sorted) scroll.appendChild(botRow(bot));
 	const bot = state.bots.find((b) => b.id === state.bot);
 	if (bot) drawChats(scroll, bot);
@@ -565,7 +565,7 @@ function home(unknown: boolean): void {
 	app.classList.remove("show-main");
 	state.bot = "";
 	state.chat = "";
-	const first = [...state.bots].sort((a, b) => (b.last_active ?? b.created).localeCompare(a.last_active ?? a.created))[0];
+	const first = [...state.bots].sort(recentBotFirst)[0];
 	if (first && (matchMedia("(min-width: 761px)").matches || state.bots.length === 1 && !first.chats)) {
 		host.navigate(`#/b/${first.id}`, true);
 		route();
