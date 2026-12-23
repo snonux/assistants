@@ -10,17 +10,21 @@ import sys
 
 
 class Text(html.parser.HTMLParser):
+    # Not head: HTML allows leaving out its closing tag, and then the
+    # whole message would be hidden. These are what a head can show.
+    HIDDEN = ('title', 'script', 'style')
+
     def __init__(self):
         super().__init__()
         self.parts = []
         self.hidden = False
 
     def handle_starttag(self, tag, attrs):
-        if tag in ('style', 'script', 'head'):
+        if tag in self.HIDDEN:
             self.hidden = True
 
     def handle_endtag(self, tag):
-        if tag in ('style', 'script', 'head'):
+        if tag in self.HIDDEN:
             self.hidden = False
 
     def handle_data(self, data):
@@ -50,16 +54,28 @@ def content(part):
         return part.get_payload(decode=True).decode('utf-8', 'replace')
 
 
+def html_text(source):
+    parser = Text()
+    parser.feed(source)
+    # Without close the parser keeps back text it is unsure about, such as
+    # the end of a page after an ampersand.
+    parser.close()
+    return ' '.join(parser.parts)
+
+
 def body(message):
-    part = message.get_body(preferencelist=('plain', 'html'))
-    if part is None:
-        return ''
-    text = content(part)
-    if part.get_content_subtype() == 'html':
-        parser = Text()
-        parser.feed(text)
-        text = ' '.join(parser.parts)
-    return text
+    # Some senders fill the plain part with white space only and put the
+    # message into the HTML part.
+    for kind in ('plain', 'html'):
+        part = message.get_body(preferencelist=(kind,))
+        if part is None:
+            continue
+        text = content(part)
+        if kind == 'html':
+            text = html_text(text)
+        if text.strip():
+            return text
+    return ''
 
 
 def fetch(conn, uid, validity, full):

@@ -87,4 +87,22 @@ for label in (b'utf8mb4', b'cp-850', b'x-unknown', b'base64', b'undefined', b'')
     assert got == 'caf\u00e9 \ufffd', (label, got)
 assert read(b'Content-Type: text/html; charset=x-unknown\r\n\r\n<b>caf\xc3\xa9</b>') == 'caf\u00e9'
 assert read(b'Content-Type: text/plain; charset=iso-8859-1\r\n\r\ncaf\xe9') == 'caf\u00e9'
+# Browsers accept a page that never closes its head. Only what is never
+# shown (title, script, style) stays hidden, wherever it stands.
+HTML = b'Content-Type: text/html\r\n\r\n'
+for page, want in [
+        (b'<html><head><meta charset=utf-8><body>The invoice is due.', 'The invoice is due.'),
+        (b'<html><head><title>x</title><body><p>The invoice is due.</p>', 'The invoice is due.'),
+        (b'<head><title>x</title><style>p{}</style></head><p>one<script>two</script></p><style>q{}</style>', 'one'),
+        (b'<p>Fish & chips', 'Fish & chips'),
+        (b'<p>shown</p><script>never closed & hidden', 'shown')]:
+    got = read(HTML+page).strip()
+    assert got == want, (page, got)
+def alternative(plain, html):
+    return read(b'Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n'
+                +plain+b'\r\n--b\r\nContent-Type: text/html\r\n\r\n'+html+b'\r\n--b--\r\n').strip()
+got = alternative(b' \r\n\t', b'<p>from html</p>')
+assert got == 'from html', ('blank plain part', got)
+assert alternative(b'from plain', b'<p>from html</p>') == 'from plain'
+assert read(b'Content-Type: text/plain\r\n\r\n \r\n').strip() == ''
 `
