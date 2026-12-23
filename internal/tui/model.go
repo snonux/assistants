@@ -73,8 +73,9 @@ const noticeTime = 6 * time.Second
 type Model struct {
 	localDir LocalDir
 	shell    shellState
-	// shellNote is the line of a command that was stopped. It is kept
-	// until the chat's opening has drawn the transcript it belongs in.
+	// shellNote is the line of the newest command that is over. The
+	// server's history does not know it, so a reconnect draws it again,
+	// until the next message or command follows it.
 	shellNote shellDone
 	laptop    laptopState
 	be        Backend

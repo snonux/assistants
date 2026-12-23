@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/gorilla/websocket"
@@ -65,7 +66,7 @@ func TestUserShellOutput(t *testing.T) {
 func TestUserShellBackgroundProcess(t *testing.T) {
 	marker := filepath.Join(t.TempDir(), "made")
 	for command, want := range map[string]string{
-		"(sleep 1.5; touch " + marker + ") & echo started": "started\n[a background process keeps running]",
+		"(sleep 1.5; echo late; echo late; touch " + marker + ") & echo started": "started\n[a background process keeps running]",
 		"sleep 1.5 & exit 3":         "[exit 3]",
 		"sleep 0 & echo quick; wait": "quick",
 	} {
@@ -77,8 +78,15 @@ func TestUserShellBackgroundProcess(t *testing.T) {
 			if !strings.Contains(command, marker) {
 				return
 			}
-			if !waitFor(func() bool { _, err := os.Stat(marker); return err == nil }) &&
-				!waitFor(func() bool { _, err := os.Stat(marker); return err == nil }) {
+			made := false
+			for range 100 { // it needs half a second more
+				if _, err := os.Stat(marker); err == nil {
+					made = true
+					break
+				}
+				time.Sleep(50 * time.Millisecond)
+			}
+			if !made {
 				t.Error("the background process was killed")
 			}
 		})
@@ -149,12 +157,14 @@ func TestReconnectOffersWorkspaceAgain(t *testing.T) {
 			d.enableWorkspace(dir)
 			d.run(d.m.connLost(errClosed))
 			d.run(d.m.connLost(errClosed)) // the first attempt failed too
-			d.wantNotView(askAgain)
 			d.send(reconnectMsg{gen: d.m.gen})
 			d.feed(opening)
-			d.wantView(lostNotice, askAgain, dir)
-			if d.m.laptop.files != nil {
-				t.Fatal("restored without approval")
+			d.wantView(lostNotice, dir)
+			d.typeText("read it")
+			d.key("enter")
+			d.wantView(askAgain, dir)
+			if d.m.laptop.files != nil || d.be.conn.promptCount() != 0 {
+				t.Fatal("restored or sent without an answer")
 			}
 			if approve {
 				d.key("y")
@@ -164,53 +174,78 @@ func TestReconnectOffersWorkspaceAgain(t *testing.T) {
 			if approve != (d.m.laptop.files != nil) {
 				t.Fatal("answer ignored")
 			}
-			d.wantNotView(askAgain)
-			d.feed(reopenedOK)
-			d.wantNotView(askAgain) // asked once
+			if d.m.ta.Value() != "read it" {
+				t.Fatalf("composer = %q", d.m.ta.Value())
+			}
+			if approve {
+				continue // the fake connection carries no laptop run
+			}
+			d.key("enter") // asked once
+			if !waitFor(func() bool { return d.be.conn.promptCount() == 1 }) {
+				t.Fatal("not sent after the answer")
+			}
 		}
 	}
 }
 
-// The question takes any key for an answer, so it must not open under
-// somebody who is typing. It comes with Enter, before the message goes.
-func TestWorkspaceOfferWaitsForTyping(t *testing.T) {
+// The question takes any key for an answer. If it opened by itself, a y
+// that was meant for a message would open the laptop to the bot.
+func TestWorkspaceOfferNeverOpensByItself(t *testing.T) {
 	d := newDriver(t, 240)
 	d.open()
 	d.enableWorkspace(t.TempDir())
-	d.typeText("read")
+	d.typeText("ab")
 	d.run(d.m.connLost(errClosed))
 	d.key("enter")
-	if d.m.ta.Value() != "read" || len(d.m.outbox) != 0 {
+	if d.m.ta.Value() != "ab" || len(d.m.outbox) != 0 {
 		t.Fatal("queued a message without its laptop tools")
 	}
 	d.feed(reopenedOK)
-	d.wantView(lostNotice)
-	d.wantNotView(askAgain)
-	d.key("enter")
-	d.wantView(askAgain)
-	if d.be.conn.promptCount() != 0 {
-		t.Fatal("sent before the answer")
+	d.key("backspace")
+	d.key("backspace")
+	d.event(6, `{"type":"agent_start"}`)
+	d.event(7, `{"type":"agent_settled"}`)
+	d.typeText("you there?")
+	if d.m.laptop.files != nil || d.m.ta.Value() != "you there?" {
+		t.Fatalf("access %v, composer %q", d.m.laptop.files != nil, d.m.ta.Value())
 	}
-	d.key("n")
-	d.key("enter")
-	if !waitFor(func() bool { return d.be.conn.promptCount() == 1 }) {
-		t.Fatal("not sent after the answer")
+	d.wantNotView(askAgain)
+}
+
+// Whatever is a message is held, however it was typed.
+func TestWorkspaceOfferComesBeforeEveryMessage(t *testing.T) {
+	for _, text := range []string{"/later x", "/retry", "/remember x"} {
+		d := newDriver(t, 240)
+		d.open()
+		d.enableWorkspace(t.TempDir())
+		d.run(d.m.connLost(errClosed))
+		d.feed(`{"type":"history","running":false,"seq":0,"epoch":"e2","entries":[]}`)
+		d.m.tr.AddLocalUser("failed", "earlier", nil)
+		d.m.tr.FailSend("failed", "refused")
+		d.m.ta.SetValue(text)
+		d.run(d.m.submit(false))
+		d.wantView(askAgain)
+		if d.be.conn.promptCount() != 0 || d.m.ta.Value() != text || d.m.tr.LastFailed() == nil {
+			t.Errorf("%s: sent %d, composer %q", text, d.be.conn.promptCount(), d.m.ta.Value())
+		}
 	}
 }
 
-// A run that went on while the connection was away finishes first: a
-// workspace is only chosen in an idle chat.
-func TestWorkspaceOfferWaitsForRun(t *testing.T) {
+// The connection can go between "starting" and the run's first event. A
+// server that knows no run then has none, whatever was announced.
+func TestReconnectEndsStarting(t *testing.T) {
 	d := newDriver(t, 240)
 	d.open()
 	d.enableWorkspace(t.TempDir())
-	d.event(6, `{"type":"agent_start"}`)
+	d.event(6, `{"type":"starting"}`)
+	if !d.m.starting {
+		t.Fatal("not starting")
+	}
 	d.run(d.m.connLost(errClosed))
-	d.feed(`{"type":"resumed","running":true,"seq":6,"epoch":"e1"}`)
-	d.wantView(lostNotice)
-	d.wantNotView(askAgain)
-	d.event(7, `{"type":"agent_settled"}`)
-	d.wantView(askAgain)
+	d.feed(`{"type":"history","running":false,"seq":0,"epoch":"e2","entries":[]}`)
+	if d.m.starting {
+		t.Fatal("still starting")
+	}
 }
 
 func TestWorkspaceOfferEndsWithItsChat(t *testing.T) {

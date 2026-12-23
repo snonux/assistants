@@ -50,32 +50,28 @@ func (m *Model) loseWorkspace() {
 	m.laptop.offer = offer
 }
 
-// noteLostWorkspace says it in the transcript: the question may have to
-// wait, and the label missing from the status line is easily overlooked.
+// noteLostWorkspace says it in the transcript: the question comes only
+// with the next message, and a label that is missing from the status line
+// is easily overlooked.
 func (m *Model) noteLostWorkspace() {
 	if m.laptop.offer != "" {
-		m.tr.Notice(laptopLostKey, "Laptop access ended with the lost connection: "+m.laptop.offer)
+		m.tr.Notice(laptopLostKey, "Laptop access ended with the lost connection: "+m.laptop.offer+"\nYour next message asks for it again.")
 	}
 }
 
-// offerWorkspace asks for the lost folder once the chat is idle and
-// nothing else is open. Every key answers the question, so it does not
-// open while something is being typed: askWorkspaceFirst has that case.
-func (m *Model) offerWorkspace() tea.Cmd {
-	if m.laptop.offer == "" || m.conn == nil || m.reconnecting || m.running || m.starting ||
-		m.shell.id != "" || len(m.outbox) > 0 || m.mode != modeChat || m.mem != nil || m.viewer != nil || m.ta.Value() != "" {
-		return nil
+// laptopHold keeps a message in the composer that must not go out now:
+// it would disturb the laptop run, or start one without the laptop.
+func (m *Model) laptopHold() (cmd tea.Cmd, held bool) {
+	if m.laptopBusy() {
+		return m.waitForLaptop(), true
 	}
-	return m.askWorkspaceAgain()
+	return m.askWorkspaceFirst()
 }
 
-func (m *Model) askWorkspaceAgain() tea.Cmd {
-	return m.confirmWorkspace(m.laptop.offer, "Enable laptop tools again?")
-}
-
-// askWorkspaceFirst holds a message back while the lost folder has not
-// been asked for: without the laptop's tools the bot would look for the
-// files on the server. The text stays in the composer meanwhile.
+// askWorkspaceFirst asks for the lost folder before the next message:
+// without the laptop's tools the bot would look for the files on the
+// server. Only then, never by itself: every key answers the question, and
+// a y that was typed for something else must not open the laptop.
 func (m *Model) askWorkspaceFirst() (cmd tea.Cmd, held bool) {
 	switch {
 	case m.laptop.offer == "":
@@ -85,7 +81,7 @@ func (m *Model) askWorkspaceFirst() (cmd tea.Cmd, held bool) {
 	case m.running || m.starting:
 		return nil, false // it steers a run that has no laptop tools anyway
 	}
-	return m.askWorkspaceAgain(), true
+	return m.confirmWorkspace(m.laptop.offer, "Enable laptop tools again?"), true
 }
 
 func (m *Model) workspaceCommand(arg string) tea.Cmd {

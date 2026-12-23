@@ -4,8 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
+	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -13,46 +16,75 @@ import (
 	"git.buetow.org/assistants/internal/client"
 )
 
+// shellOutput keeps the beginning of a command's output. The lock is for a
+// background process, which can write while the result is taken.
 type shellOutput struct {
-	client.ShellResult
-	buf strings.Builder
+	mu        sync.Mutex
+	buf       strings.Builder
+	truncated bool
 }
 
 func (o *shellOutput) Write(b []byte) (int, error) {
+	o.mu.Lock()
+	defer o.mu.Unlock()
 	n := min(len(b), (64<<10)-o.buf.Len())
 	o.buf.Write(b[:n])
 	if n < len(b) {
-		o.Truncated = true
+		o.truncated = true
 	}
 	return len(b), nil
+}
+
+func (o *shellOutput) result() client.ShellResult {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	return client.ShellResult{Output: o.buf.String(), Truncated: o.truncated}
 }
 
 // LocalShell belongs exclusively to the user's !! shortcut. The tool
 // dispatcher and server stream have no route to this function.
 func LocalShell(ctx context.Context, dir, command string) (client.ShellResult, error) {
-	var out shellOutput
 	cmd := exec.CommandContext(ctx, "sh", "-c", command)
-	cmd.Dir, cmd.Stdout, cmd.Stderr = dir, &out, &out
-	cmd.WaitDelay = time.Second
+	cmd.Dir, cmd.WaitDelay = dir, time.Second
 	cancelShellGroup(cmd)
-	err := cmd.Run()
-	out.Output = out.buf.String()
+	r, w, err := os.Pipe()
+	if err != nil {
+		return client.ShellResult{}, err
+	}
+	cmd.Stdout, cmd.Stderr = w, w
+	err = cmd.Start()
+	w.Close()
+	if err != nil {
+		r.Close()
+		return client.ShellResult{}, err
+	}
+	var out shellOutput
+	ended := make(chan struct{})
+	go func() {
+		// To the end, also when nobody waits for it any more: a process
+		// left in the background dies of its next line if we stop reading.
+		_, _ = io.Copy(&out, r)
+		r.Close()
+		close(ended)
+	}()
+	err = cmd.Wait()
+	background := false
+	select {
+	case <-ended:
+	case <-time.After(cmd.WaitDelay):
+		background = true // a viewer opened with &, say
+	}
+	res := out.result()
 	var exit *exec.ExitError
 	if errors.As(err, &exit) {
-		out.ExitCode = exit.ExitCode()
-		err = nil
-	}
-	if errors.Is(err, exec.ErrWaitDelay) {
-		// The shell exited with 0, and something it started still holds
-		// the output open: a viewer opened with &, say. We stop reading
-		// after WaitDelay, and the command has succeeded.
-		out.Output = strings.TrimRight(out.Output, "\n") + "\n[a background process keeps running]"
-		err = nil
+		res.ExitCode, err = exit.ExitCode(), nil
+	} else if background {
+		res.Output = strings.TrimRight(res.Output, "\n") + "\n[a background process keeps running]"
 	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}
-	return out.ShellResult, err
+	return res, err
 }
 
 func ShellText(result client.ShellResult, err error) string {
@@ -123,6 +155,7 @@ func (m *Model) runShell(text, command string, local bool) tea.Cmd {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 95*time.Second)
 	id, bot, chat := newClientID(), m.botID, m.chatID
+	m.shellNote = shellDone{}
 	m.shell = shellState{id: id, server: !local, cancel: cancel, label: label + text}
 	m.runStarted = m.now()
 	m.drawShell()
@@ -146,8 +179,9 @@ func (m *Model) finishShell(done shellDone) {
 	if done.id != m.shell.id {
 		return
 	}
-	m.tr.Notice(done.id, m.shell.label+"\n"+done.text)
+	m.shellNote = shellDone{done.id, m.shell.label + "\n" + done.text}
 	m.shell = shellState{}
+	m.drawShell()
 	if !m.running {
 		m.starting = false
 		m.phase = ""
@@ -184,8 +218,8 @@ func (m *Model) cutServerShell() {
 	m.refreshView(true)
 }
 
-// drawShell writes the lines of the command in flight and of the one
-// that was stopped. The server's history does not know them, so they
+// drawShell writes the lines of the command in flight and of the newest
+// one that is over. The server's history does not know them, so they
 // are drawn again when it replaces the transcript.
 func (m *Model) drawShell() {
 	if m.shellNote.id != "" {

@@ -93,6 +93,9 @@ func (m *Model) opened(rec *client.Record) {
 	m.laptop.supported = rec.LocalTools
 	m.epoch = rec.Epoch
 	m.setRunning(rec.Running, rec.RunStarted)
+	if !rec.Running {
+		m.starting = false // announced before the outage, and never begun
+	}
 	if rec.Model != "" {
 		m.chatModel = rec.Model
 	}
@@ -108,7 +111,6 @@ func (m *Model) opened(rec *client.Record) {
 // what the transcript is.
 func (m *Model) reopened() {
 	m.drawShell()
-	m.shellNote = shellDone{}
 	m.noteLostWorkspace()
 }
 

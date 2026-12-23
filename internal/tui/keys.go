@@ -336,11 +336,8 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 	// The composer is emptied first: a command that opens another chat
 	// files what the composer holds as this chat's draft, and that must
 	// not be the command itself.
-	if m.laptopBusy() && !strings.HasPrefix(text, "/") {
-		return m.waitForLaptop()
-	}
 	if !strings.HasPrefix(text, "/") {
-		if cmd, held := m.askWorkspaceFirst(); held {
+		if cmd, held := m.laptopHold(); held {
 			return cmd
 		}
 	}
@@ -355,17 +352,27 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 		m.layout()
 		return m.tempRefused()
 	}
-	if !local && m.laptopBusy() {
-		// A command the client does not run itself is a message as well.
-		m.setComposer(raw)
-		m.layout()
-		return m.waitForLaptop()
-	}
 	if !local {
+		// A command the client does not run itself is a message as well.
+		if hold, held := m.holdMessage(); held {
+			m.setComposer(raw)
+			m.layout()
+			return hold
+		}
 		cmd = m.sendWith(text, m.takeAttachments(), followUp)
 	}
 	m.layout()
 	return cmd
+}
+
+// holdMessage is laptopHold for a bot command. It also waits for a shell
+// command, as plain messages do: one that is still waiting for its chat
+// would be refused behind the message, and be gone.
+func (m *Model) holdMessage() (cmd tea.Cmd, held bool) {
+	if m.shell.id != "" || m.shell.waiting != "" {
+		return m.setNotify("Wait for the command to finish", noticeTime), true
+	}
+	return m.laptopHold()
 }
 
 // localCommand handles the slash commands that never reach the server.
@@ -465,9 +472,11 @@ func (m *Model) outputCommand(name, arg string) tea.Cmd {
 // messageCommand is the commands about one message: send it later,
 // send it again, drop it, copy it.
 func (m *Model) messageCommand(name, arg string) tea.Cmd {
-	if (name == "/later" || name == "/retry") && m.laptopBusy() {
-		m.setComposer(strings.TrimSpace(name + " " + arg)) // to be sent after the run
-		return m.waitForLaptop()
+	if name == "/later" && arg != "" || name == "/retry" {
+		if cmd, held := m.laptopHold(); held {
+			m.setComposer(strings.TrimSpace(name + " " + arg)) // to be sent afterwards
+			return cmd
+		}
 	}
 	switch name {
 	case "/later":
@@ -519,6 +528,7 @@ func (m *Model) sendWith(text string, shown []Attachment, followUp bool) tea.Cmd
 	m.fatal, m.lastPrompt = "", text
 	m.tr.RemoveNotice("fatal")
 	m.tr.AddLocalUser(clientID, text, shown)
+	m.shellNote = shellDone{} // this message follows it
 	if followUp {
 		m.tr.MarkFollowUp(clientID)
 	}
@@ -597,8 +607,11 @@ func (m *Model) retryKey() (cmd tea.Cmd, ok bool) {
 	switch {
 	case !failed && m.tr.LastFailed() == nil && m.unanswered() == nil:
 		return nil, false
-	case m.laptopBusy():
-		return m.waitForLaptop(), true // before the failed message is taken off the screen
+	}
+	if cmd, held := m.laptopHold(); held {
+		return cmd, true // before the failed message is taken off the screen
+	}
+	switch {
 	case failed:
 		return m.retry(), true
 	case m.tr.LastFailed() != nil:

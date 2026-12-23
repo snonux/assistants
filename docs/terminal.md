@@ -121,7 +121,8 @@ in this chat can then list, search, read, create and edit text files there
 automatically. Use `/workspace status` to see the folder and
 `/workspace off` to revoke access. Switching chats, disconnecting or
 leaving the session also ends access. After a lost connection the chat
-says so and asks you to approve the same folder again. Editing a message with Up creates
+says so, and asks you to approve the same folder again before your next
+message goes out. Editing a message with Up creates
 a branch. If you had a workspace open, the new branch asks you to
 approve it again. Press `y` to enable it, then Enter to send the draft.
 Run one prompt at a time: messages and commands for the bot wait until
@@ -178,7 +179,7 @@ interactive input and has a time and output limit. Ctrl-C cancels.
 Switching chats stops a running command. A lost connection stops only a
 server command. The command's line says when either happens.
 A `!!` command ends when its shell exits. What it started with `&` keeps
-running, but its later output is not shown.
+running as long as the client does, but its later output is not shown.
 Neither shortcut is a model tool. `assistants ask` has no shell shortcuts.
 
 ### Server chat

@@ -3,6 +3,7 @@ package tui
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -101,4 +102,43 @@ func TestQueuedServerCommandSurvivesReconnect(t *testing.T) {
 	d.startShell("!pwd")
 	d.run(d.m.openChat("b1", "c1"))
 	d.wantView("Server !pwd", "Not run")
+}
+
+// The result of a !! command can come while the connection is away. The
+// history of the reconnect replaces the transcript and does not know it.
+func TestLocalResultDuringOutageStays(t *testing.T) {
+	for name, early := range map[string]bool{"before the outage": true, "during the outage": false} {
+		t.Run(name, func(t *testing.T) {
+			d := newDriver(t, 100)
+			d.open()
+			cmd := d.startShell("!!echo result-text")
+			if early {
+				d.send(cmd())
+			}
+			d.run(d.m.connLost(errClosed))
+			if !early {
+				d.send(cmd())
+			}
+			for range 2 { // a second outage does not take it either
+				d.feed(`{"type":"history","running":false,"seq":0,"epoch":"e2","entries":[]}`)
+				d.wantView("Laptop !!echo result-text", "\n")
+				if n := strings.Count(d.view(), "result-text"); n != 2 { // the command and its output
+					t.Fatalf("shown %d times:\n%s", n, d.view())
+				}
+				d.run(d.m.connLost(errClosed))
+			}
+		})
+	}
+}
+
+// A command that waits for its chat is not pushed out by a message.
+func TestWaitingServerCommandHoldsBotCommands(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.m.shell.waiting = "!ls"
+	d.m.ta.SetValue("/remember x")
+	d.run(d.m.submit(false))
+	if d.m.shell.waiting != "!ls" || d.m.ta.Value() != "/remember x" || len(d.m.outbox) != 0 {
+		t.Fatalf("waiting %q, composer %q, outbox %d", d.m.shell.waiting, d.m.ta.Value(), len(d.m.outbox))
+	}
 }

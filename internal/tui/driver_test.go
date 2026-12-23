@@ -2,6 +2,7 @@ package tui
 
 import (
 	"runtime"
+	"sync/atomic"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
@@ -11,16 +12,11 @@ import (
 // never pause. The command is quick, but both it and the clock are late.
 func TestSoonWaitsOnABusyMachine(t *testing.T) {
 	defer runtime.GOMAXPROCS(runtime.GOMAXPROCS(1))
-	stop := make(chan struct{})
-	defer close(stop)
+	var stop atomic.Bool
+	defer stop.Store(true)
 	for range 6 {
 		go func() {
-			for {
-				select {
-				case <-stop:
-					return
-				default:
-				}
+			for !stop.Load() { // busy on purpose
 			}
 		}()
 	}

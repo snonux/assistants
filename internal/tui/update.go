@@ -30,7 +30,6 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.startAnimation()
 	}
 	model, cmd := m.update(msg)
-	cmd = tea.Batch(cmd, m.offerWorkspace())
 	// The banner of a temporary chat wraps differently as its countdown
 	// gets shorter.
 	if len(m.overlayLines()) != m.overlayRows || len(m.bannerLines()) != m.bannerRows || len(m.confirmCardLines()) != m.cardRows {
