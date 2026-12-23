@@ -164,7 +164,7 @@ func (m *Model) openBranch(ref questionRef, fork *client.Fork, sendNow bool) tea
 	}
 	// A branch is a new chat. Revoke the old grant and let the user
 	// approve the folder again before the question leaves the composer.
-	var folder string
+	folder := m.laptop.offer // lost with the connection, and not asked for yet
 	if m.laptop.files != nil {
 		folder = m.laptop.files.Name()
 	}

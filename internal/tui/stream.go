@@ -111,6 +111,9 @@ func (m *Model) opened(rec *client.Record) {
 // what the transcript is.
 func (m *Model) reopened() {
 	m.drawShell()
+	if strings.HasSuffix(m.shellNote.text, textShellLeft) || strings.HasSuffix(m.shellNote.text, textShellNotRun) {
+		m.shellNote = shellDone{} // about the chat before this one: once is enough
+	}
 	m.noteLostWorkspace()
 }
 

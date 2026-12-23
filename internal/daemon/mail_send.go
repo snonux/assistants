@@ -45,7 +45,7 @@ func readDraft(r io.Reader) (d emailDraft, refusal string, ok bool) {
 	if err := dec.Decode(&d); err != nil {
 		var tooLong *http.MaxBytesError
 		if errors.As(err, &tooLong) {
-			return d, fmt.Sprintf("The email is too long: the body may have at most %d bytes.", maxBody), true
+			return d, fmt.Sprintf("The email is too long: the subject may have at most %d characters and the body %d bytes.", maxSubject, maxBody), true
 		}
 		return d, "", false
 	}

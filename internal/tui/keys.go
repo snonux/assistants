@@ -521,8 +521,8 @@ func (m *Model) sendWith(text string, shown []Attachment, followUp bool) tea.Cmd
 	if m.tempOver() {
 		return m.tempRefused() // r on a message that was not sent, say
 	}
-	if m.laptopBusy() {
-		return m.waitForLaptop() // a choice from a list, say: the model, the effort
+	if cmd, held := m.laptopHold(); held {
+		return cmd // a choice from a list, say: the model, a message to ask again
 	}
 	clientID := newClientID()
 	m.fatal, m.lastPrompt = "", text

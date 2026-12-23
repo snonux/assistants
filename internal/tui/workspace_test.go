@@ -231,6 +231,23 @@ func TestWorkspaceOfferComesBeforeEveryMessage(t *testing.T) {
 	}
 }
 
+// The last question asked again from the transcript is a message too, and
+// a branch at an earlier one takes the offer along.
+func TestWorkspaceOfferComesBeforeAskingAgain(t *testing.T) {
+	d := newDriver(t, 240)
+	d.open()
+	d.level2()
+	dir := t.TempDir()
+	d.enableWorkspace(dir)
+	d.run(d.m.connLost(errClosed))
+	d.feed(`{"type":"history","running":false,"seq":0,"epoch":"e2","entries":[{"id":"q1","type":"message","message":{"role":"user","content":"earlier"}}]}`)
+	d.run(d.m.askAgainAt(lastQuestion(d.m.tr.Items)))
+	d.wantView(askAgain, dir)
+	if d.be.conn.promptCount() != 0 {
+		t.Fatal("sent without asking")
+	}
+}
+
 // The connection can go between "starting" and the run's first event. A
 // server that knows no run then has none, whatever was announced.
 func TestReconnectEndsStarting(t *testing.T) {
