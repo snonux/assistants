@@ -1,9 +1,7 @@
 package client
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"time"
 )
 
@@ -30,10 +28,6 @@ type ImportReceipt struct {
 
 func (c *Client) Import(ctx context.Context, bot string, x Exchange) (ImportReceipt, error) {
 	var ack ImportReceipt
-	body, err := json.Marshal(x)
-	if err != nil {
-		return ack, err
-	}
-	err = c.doContext(ctx, "POST", chatPath(bot, "import"), bytes.NewReader(body), "application/json", &ack)
+	err := c.jsonContext(ctx, "POST", chatPath(bot, "import"), x, &ack)
 	return ack, err
 }

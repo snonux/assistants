@@ -39,7 +39,7 @@ func (s *directSession) sync(ctx context.Context, arg string, out io.Writer) err
 		return errors.New("server changed during this session")
 	}
 	if s.bot.ID == "" {
-		if err := s.chooseSyncBot(c, arg); err != nil {
+		if err := s.chooseSyncBot(ctx, c, arg); err != nil {
 			return err
 		}
 		arg = ""
@@ -55,8 +55,8 @@ func (s *directSession) sync(ctx context.Context, arg string, out io.Writer) err
 // that its turns need not be lost. The list comes from the server: it is
 // needed now anyway, and there may be no cache. The persona is left out
 // because it would change the assistant in the middle of the chat.
-func (s *directSession) chooseSyncBot(c *client.Client, name string) error {
-	list, err := c.Bots()
+func (s *directSession) chooseSyncBot(ctx context.Context, c *client.Client, name string) error {
+	list, err := c.BotsContext(ctx)
 	if err != nil {
 		return err
 	}
@@ -111,7 +111,7 @@ func (s *directSession) importTurns(ctx context.Context, c *client.Client, resol
 		}
 		ack, err := c.Import(ctx, s.bot.ID, x)
 		if err != nil {
-			return s.syncProblem(c, err, out)
+			return s.syncProblem(ctx, c, err, out)
 		}
 		if ack.Chat == "" || ack.Revision != x.ID {
 			return errors.New("server did not confirm the import")
@@ -125,14 +125,14 @@ func (s *directSession) importTurns(ctx context.Context, c *client.Client, resol
 
 // syncProblem turns the refusals only the user can settle into a
 // question that names the command for each answer. The turns stay.
-func (s *directSession) syncProblem(c *client.Client, cause error, out io.Writer) error {
+func (s *directSession) syncProblem(ctx context.Context, c *client.Client, cause error, out io.Writer) error {
 	var api *client.Error
 	if !errors.As(cause, &api) {
 		return cause
 	}
 	switch {
 	case api.Code == "conflict" && s.chat != "":
-		sess, err := c.Messages(s.bot.ID, s.chat)
+		sess, err := c.MessagesContext(ctx, s.bot.ID, s.chat)
 		if err != nil {
 			return err
 		}

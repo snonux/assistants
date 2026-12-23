@@ -120,6 +120,9 @@ func errorFrom(status int, data []byte) *Error {
 }
 
 func (c *Client) json(method, path string, in, out any) error {
+	return c.jsonContext(context.Background(), method, path, in, out)
+}
+func (c *Client) jsonContext(ctx context.Context, method, path string, in, out any) error {
 	var body io.Reader
 	contentType := ""
 	if in != nil {
@@ -129,7 +132,7 @@ func (c *Client) json(method, path string, in, out any) error {
 		}
 		body, contentType = bytes.NewReader(data), "application/json"
 	}
-	return c.do(method, path, body, contentType, out)
+	return c.doContext(ctx, method, path, body, contentType, out)
 }
 
 // Info is the server's identity, whether it can work, and today's LLM
@@ -234,11 +237,13 @@ func (c *Client) Info() (*Info, error) {
 }
 
 // Bots lists the bots.
-func (c *Client) Bots() ([]bots.Bot, error) {
+func (c *Client) Bots() ([]bots.Bot, error) { return c.BotsContext(context.Background()) }
+
+func (c *Client) BotsContext(ctx context.Context) ([]bots.Bot, error) {
 	var out struct {
 		Bots []bots.Bot `json:"bots"`
 	}
-	return out.Bots, c.json("GET", "/api/bots", nil, &out)
+	return out.Bots, c.jsonContext(ctx, "GET", "/api/bots", nil, &out)
 }
 
 // Bot finds a bot by id or, case-insensitively, by name.
@@ -328,8 +333,12 @@ func (c *Client) DeleteChat(botID, chatID string) error {
 
 // Messages returns a chat with its settled history.
 func (c *Client) Messages(botID, chatID string) (*sessions.Session, error) {
+	return c.MessagesContext(context.Background(), botID, chatID)
+}
+
+func (c *Client) MessagesContext(ctx context.Context, botID, chatID string) (*sessions.Session, error) {
 	var out sessions.Session
-	return &out, c.json("GET", "/api/bots/"+botID+"/chats/"+chatID+"/messages", nil, &out)
+	return &out, c.jsonContext(ctx, "GET", "/api/bots/"+botID+"/chats/"+chatID+"/messages", nil, &out)
 }
 
 // MemoryFile is one file of a bot's memory.

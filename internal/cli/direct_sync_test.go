@@ -6,10 +6,14 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 
+	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/client"
 )
 
@@ -132,6 +136,44 @@ func TestDirectSyncChoosesBot(t *testing.T) {
 	s.bot.ID, s.synced, s.chat, s.base = "deleted", 0, "", ""
 	wantSync(t, s, "", "choose another bot")
 	wantSync(t, s, "Dr. Greger", "")
+}
+
+// The other requests of a sync can hang as well.
+func TestDirectSyncInterruptedElsewhere(t *testing.T) {
+	for _, stuck := range []string{"/api/bots", "/messages"} {
+		f, s := syncFixture(t)
+		f.head = "web1" // a conflict, which reads the messages
+		target, _ := url.Parse(s.server)
+		proxy := httputil.NewSingleHostReverseProxy(target)
+		reached := make(chan struct{})
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, stuck) {
+				proxy.ServeHTTP(w, r)
+				return
+			}
+			close(reached)
+			select {
+			case <-r.Context().Done():
+			case <-time.After(5 * time.Second): // or the red run hangs
+			}
+		}))
+		t.Cleanup(srv.Close)
+		t.Setenv("ASSISTANTS_URL", srv.URL)
+		s.server = srv.URL
+		arg := ""
+		if stuck == "/api/bots" {
+			s.bot, arg = bots.Bot{}, "ada"
+		}
+		go func() {
+			<-reached
+			_ = syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+		}()
+		start := time.Now()
+		wantSync(t, s, arg, "interrupted")
+		if time.Since(start) > 4*time.Second {
+			t.Errorf("%s: Ctrl-C did nothing", stuck)
+		}
+	}
 }
 
 // Ctrl-C while the server does not answer ends the sync, not the process
