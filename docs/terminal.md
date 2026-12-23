@@ -128,6 +128,10 @@ Only completed prompts and answers are eligible for manual `/sync`.
 Use relative paths within existing directories. Files must be UTF-8 text
 up to 512 KiB. Read before editing or overwriting. The terminal checks
 for intervening changes. Search matches literal text and filenames.
+It looks through the project's own files first and then through dependency
+and build directories such as `node_modules`, `vendor`, `target` and
+`.venv`, unless the path names one. A search stops after 4000 entries,
+8 MiB of text or 48 KiB of results and then says what it did not search.
 Long results are truncated. There is no local shell or delete tool.
 Temporary chats, group chat, scheduled jobs and `ask` have no laptop tools.
 
