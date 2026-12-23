@@ -26,7 +26,7 @@ func TestApprovedMailEnvelope(t *testing.T) {
 const smtpSink = `
 import email, email.policy
 cfg = json.load(sys.stdin)
-draft = dict(to='to@example.org', subject='Hello ✓', body='First\n.second\nПривет')
+draft = dict(to='to@example.org', subject='Hello ✓ \U0001f468\u200d\U0001f469 '+'я'*150, body='First\t\n.second\n\tПривет \U0001f468\u200d\U0001f469')
 received = []
 class Sink:
     def __init__(self, host, port, timeout):

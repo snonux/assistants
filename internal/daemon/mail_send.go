@@ -4,6 +4,9 @@ import (
 	"context"
 	_ "embed"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"net/http"
 	"net/mail"
 	"os"
@@ -11,6 +14,7 @@ import (
 	"strings"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"git.buetow.org/assistants/internal/browse"
 )
@@ -24,23 +28,95 @@ type emailDraft struct {
 	Body    string `json:"body"`
 }
 
-func (d emailDraft) valid() bool {
+const (
+	maxSubject = 200  // characters, as the tool's schema in assistants.ts says
+	maxBody    = 8000 // bytes
+	// maxDraft leaves room for the longest valid draft as JSON: a line
+	// break sent as CR LF takes four bytes there and counts as one.
+	maxDraft = 40 << 10
+)
+
+// readDraft reads the draft of a tool call. ok is false for a request
+// that is none. A draft the owner must not be asked about comes with the
+// reason, in words for the bot: it can only correct what it is told.
+func readDraft(r io.Reader) (d emailDraft, refusal string, ok bool) {
+	dec := json.NewDecoder(r)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&d); err != nil {
+		var tooLong *http.MaxBytesError
+		if errors.As(err, &tooLong) {
+			return d, fmt.Sprintf("The email is too long: the body may have at most %d bytes.", maxBody), true
+		}
+		return d, "", false
+	}
+	// Before the owner sees it, so that what is approved is what is sent.
+	d.Body = strings.ReplaceAll(d.Body, "\r\n", "\n")
+	return d, d.refusal(), true
+}
+
+// refusal names the field that keeps the draft from being sent and why,
+// "" for a draft the owner can be asked about.
+func (d emailDraft) refusal() string {
 	a, err := mail.ParseAddress(d.To)
 	if err != nil || a.Address != d.To || len(d.To) > 254 || strings.ContainsAny(d.To, "\"<> ,;") ||
 		strings.IndexFunc(d.To, func(r rune) bool { return r < 33 || r > 126 }) >= 0 {
-		return false
+		return "The recipient (to) must be one bare email address in ASCII, without a name, of at most 254 characters."
 	}
-	if len(d.Subject) > 200 || len(d.Body) > 8000 || strings.Contains(d.Subject, "\n") {
-		return false
+	if strings.ContainsAny(d.Subject, "\r\n") {
+		return "The subject must be one line."
 	}
-	for _, s := range []string{d.Subject, d.Body} {
-		if strings.TrimSpace(s) == "" || strings.IndexFunc(s, func(r rune) bool {
-			return (r != '\n' && unicode.IsControl(r)) || unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp)
-		}) >= 0 {
-			return false
+	if n := utf8.RuneCountInString(d.Subject); n > maxSubject {
+		return fmt.Sprintf("The subject has %d characters, at most %d are allowed.", n, maxSubject)
+	}
+	if len(d.Body) > maxBody {
+		return fmt.Sprintf("The body has %d bytes, at most %d are allowed.", len(d.Body), maxBody)
+	}
+	if why := textRefusal(d.Subject, ""); why != "" {
+		return "The subject " + why
+	}
+	if why := textRefusal(d.Body, "\n\t"); why != "" {
+		return "The body " + why
+	}
+	return ""
+}
+
+// textRefusal says why a text cannot be approved: it is blank, or has a
+// character the owner would not see. controls are the ones it may have.
+func textRefusal(s, controls string) string {
+	if strings.TrimSpace(s) == "" {
+		return "is empty."
+	}
+	text := []rune(s)
+	for i, r := range text {
+		if !unicode.IsControl(r) && !unicode.In(r, unicode.Cf, unicode.Zl, unicode.Zp) ||
+			strings.ContainsRune(controls, r) || r == joiner && joinsEmoji(text[:i], text[i+1:]) {
+			continue
 		}
+		return fmt.Sprintf("contains the control or invisible character %U, which is not allowed. Remove it.", r)
 	}
-	return true
+	return ""
+}
+
+// joiner makes one picture of the emoji around it (a family, a
+// profession). Anywhere else it is invisible, like the characters above.
+const joiner = '\u200d'
+
+// emoji are the blocks the joined emoji are made of, without the skin
+// tones. Go's unicode tables do not have the property.
+var emoji = &unicode.RangeTable{
+	R16: []unicode.Range16{{Lo: 0x2194, Hi: 0x2195, Stride: 1}, {Lo: 0x2600, Hi: 0x27bf, Stride: 1}, {Lo: 0x2b00, Hi: 0x2bff, Stride: 1}},
+	R32: []unicode.Range32{{Lo: 0x1f300, Hi: 0x1f3fa, Stride: 1}, {Lo: 0x1f400, Hi: 0x1faff, Stride: 1}},
+}
+
+// joinsEmoji reports whether a joiner between the two texts has an emoji
+// on both sides. The one before it may have a skin tone or the mark that
+// asks for the coloured form.
+func joinsEmoji(before, after []rune) bool {
+	i := len(before) - 1
+	for i >= 0 && (before[i] == 0xfe0f || before[i] >= 0x1f3fb && before[i] <= 0x1f3ff) {
+		i--
+	}
+	return i >= 0 && unicode.Is(emoji, before[i]) && len(after) > 0 && unicode.Is(emoji, after[0])
 }
 
 func (t *tools) sendMail(w http.ResponseWriter, r *http.Request, ticket string) {
@@ -63,17 +139,18 @@ func (t *tools) sendMail(w http.ResponseWriter, r *http.Request, ticket string) 
 		toolError(w, 403, "mail-send skill required")
 		return
 	}
-	var d emailDraft
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16384))
-	dec.DisallowUnknownFields()
-	if r.Method != "POST" || dec.Decode(&d) != nil || !d.valid() {
+	d, refusal, ok := readDraft(http.MaxBytesReader(w, r.Body, maxDraft))
+	if r.Method != "POST" || !ok {
 		toolError(w, 400, "invalid email")
 		return
 	}
-	msg := approveEmail(r.Context(), svc.Confirms, c, d, allowed, func(ctx context.Context) error {
-		_, err := mailCommand(ctx, mailSender, cfg, d)
-		return err
-	})
+	msg := "Email not sent. " + refusal + " The owner was not asked. Correct the draft and call mail_send again."
+	if refusal == "" {
+		msg = approveEmail(r.Context(), svc.Confirms, c, d, allowed, func(ctx context.Context) error {
+			_, err := mailCommand(ctx, mailSender, cfg, d)
+			return err
+		})
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	_ = json.NewEncoder(w).Encode(map[string]string{"text": msg})

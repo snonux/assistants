@@ -49,6 +49,7 @@ func TestMailReadOnly(t *testing.T) {
 
 const mailFixture = `
 class Fake:
+    raw = b'Subject: Hi\r\nContent-Type: text/html\r\n\r\n<b>hello</b><script>hidden</script>'
     def list(self):
         return 'OK', [b'(\\HasNoChildren \\Inbox) "/" "INBOX"', b'() "/" "All Mail"']
     def select(self, folder, readonly):
@@ -62,7 +63,7 @@ class Fake:
             assert 'UNSEEN' in args
             return 'OK', [b'4 7']
         assert command == 'FETCH' and args[0] == '7' and 'BODY.PEEK[' in args[1]
-        return 'OK', [(b'',b'Subject: Hi\r\nContent-Type: text/html\r\n\r\n<b>hello</b><script>hidden</script>')]
+        return 'OK', [(b'', self.raw)]
 c = Fake()
 assert query(c,dict(action='folders')) == ['INBOX','All Mail']
 assert query(c,dict(action='count',unread=True)) == {'count':2}
@@ -76,4 +77,68 @@ for req in [dict(action='read',id='16:7'),dict(action='read',id='17:1:*'),
         raise AssertionError('unsafe request accepted')
     except ValueError:
         pass
+def read(raw):
+    c.raw = raw
+    return query(c,dict(action='read',id='17:7'))['body']
+# A label Python does not know, or knows but cannot decode with, must not
+# hide the message. A known label still decides how the text is decoded.
+for label in (b'utf8mb4', b'cp-850', b'x-unknown', b'base64', b'undefined', b''):
+    got = read(b'Content-Type: text/plain; charset="'+label+b'"\r\n\r\ncaf\xc3\xa9 \xff')
+    assert got == 'caf\u00e9 \ufffd', (label, got)
+assert read(b'Content-Type: text/html; charset=x-unknown\r\n\r\n<b>caf\xc3\xa9</b>') == 'caf\u00e9'
+assert read(b'Content-Type: text/plain; charset=iso-8859-1\r\n\r\ncaf\xe9') == 'caf\u00e9'
+# Browsers accept a page that never closes its head. Only what is never
+# shown (title, script, style) stays hidden, wherever it stands.
+HTML = b'Content-Type: text/html\r\n\r\n'
+for page, want in [
+        (b'<html><head><meta charset=utf-8><body>The invoice is due.', 'The invoice is due.'),
+        (b'<html><head><title>x</title><body><p>The invoice is due.</p>', 'The invoice is due.'),
+        (b'<head><title>x</title><style>p{}</style></head><p>one<script>two</script></p><style>q{}</style>', 'one'),
+        (b'<p>Fish & chips', 'Fish & chips'),
+        (b'<p>shown</p><script>never closed & hidden', 'shown')]:
+    got = read(HTML+page).strip()
+    assert got == want, (page, got)
+def alternative(plain, html):
+    return read(b'Content-Type: multipart/alternative; boundary=b\r\n\r\n--b\r\nContent-Type: text/plain\r\n\r\n'
+                +plain+b'\r\n--b\r\nContent-Type: text/html\r\n\r\n'+html+b'\r\n--b--\r\n').strip()
+got = alternative(b' \r\n\t', b'<p>from html</p>')
+assert got == 'from html', ('blank plain part', got)
+assert alternative(b'from plain', b'<p>from html</p>') == 'from plain'
+assert read(b'Content-Type: text/plain\r\n\r\n \r\n').strip() == ''
+# IMAP folder names travel in modified UTF-7, quoted or as a literal. The
+# bot sees the real name, and what folders returned can be opened.
+class Folders(Fake):
+    def list(self):
+        return 'OK', [b'(\\HasNoChildren) "/" "Labels/B&APw-cher"',
+                      b'(\\HasNoChildren) "/" "Folders/&BCEEPAQ1BEIEOgQ4-"',
+                      b'(\\HasNoChildren) "/" "R&-D"',
+                      b'(\\HasNoChildren) "/" "a\\"b\\\\c"',
+                      b'(\\HasNoChildren) NIL Plain',
+                      (b'(\\HasNoChildren) "/" {6}', b'x"y\\zw'), b'',
+                      b'(\\Noselect) "/" "Labels"',
+                      (b'(\\Noselect) "/" {3}', b'top'), b'',
+                      b'() "/" "smile &2D3eAA-"',
+                      b'() "/" "broken &AP"', None]
+    def select(self, folder, readonly):
+        assert readonly
+        # imaplib sends arguments as ASCII and raises for anything else.
+        self.selected = folder.encode('ascii')
+        return 'OK', [b'2']
+f = Folders()
+names = query(f,dict(action='folders'))
+want = ['Labels/B\u00fccher', 'Folders/\u0421\u043c\u0435\u0442\u043a\u0438', 'R&D', 'a"b\\c', 'Plain',
+        'x"y\\zw', 'smile \U0001f600', 'broken &AP']
+assert names == want, names
+wire = [b'"Labels/B&APw-cher"', b'"Folders/&BCEEPAQ1BEIEOgQ4-"', b'"R&-D"', b'"a\\"b\\\\c"', b'"Plain"',
+        b'"x\\"y\\\\zw"', b'"smile &2D3eAA-"']
+for name, sent in zip(names, wire):
+    query(f,dict(action='count',folder=name,unread=True))
+    assert f.selected == sent, (name, f.selected)
+for name in ['', 'x\r\nSTORE', '\u0421\n', 'x'*257, 7]:
+    f.selected = None
+    try:
+        query(f,dict(action='count',folder=name,unread=True))
+        raise AssertionError('unsafe folder accepted')
+    except ValueError:
+        assert f.selected is None
 `
