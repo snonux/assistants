@@ -126,8 +126,8 @@ export function homeFile(home: string, cwd: string, given: unknown): HomeFile | 
 
 // What the model is told in a temporary chat, as a section of its
 // system prompt. It says what the code below enforces (no memory
-// through write and edit) and asks for the rest, which code cannot
-// hold: a bot has bash.
+// through write and edit, no Bash) and asks for the rest, which code
+// cannot hold: a bot may write other files.
 export const TEMPORARY_RULE = `This is a temporary chat. The user chose it so that nothing of this conversation is kept: it is not saved and it ends when they close it. So in this chat:
 - Your memory files are read-only here, and Bash is disabled.
 - If the user asks you to remember something, say plainly that you cannot remember things in a temporary chat, and that they can tell you again in a normal chat.

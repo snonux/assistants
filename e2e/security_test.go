@@ -49,25 +49,39 @@ func shellRun(t *testing.T, c *client.Client, botID, script string) (run, string
 		"bash \"$HOME/uploads/"+id+"/check.sh\" > check.out 2>&1", id)
 }
 
+// listedModel is a model the proxy forwards, as its provider's route and
+// name. It follows E2E_MODEL, so that a provider whose quota is used up
+// (429) does not look like a wall in the wrong place.
+func listedModel() (provider, model string) {
+	switch provider, model, _ = strings.Cut(os.Getenv("E2E_MODEL"), "/"); provider {
+	case "openrouter":
+		return provider, model
+	case "ollama-cloud":
+		return "ollama", model
+	}
+	return "ollama", "gemma4:31b-cloud"
+}
+
 // What a bot's bash can reach. The agent container is treated as
 // hostile: these are the walls around it.
 func TestSecurityWalls(t *testing.T) {
 	c := connect(t)
 	bot := newBot(t, c, "walls", false)
 	lan := os.Getenv("E2E_LAN_IP")
+	provider, model := listedModel()
 	out := shell(t, c, bot.ID, `
 echo "api=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/bots)"
 echo "proxy_credits=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/openrouter/v1/credits)"
 echo "proxy_pull=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST http://127.0.0.1:8081/ollama/api/pull)"
 echo "proxy_models=$(curl -s -m 20 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/ollama/v1/models)"
 chat() { curl -s -m 60 -o /dev/null -w '%{http_code}' -H 'content-type: application/json' "$@"; }
-listed='{"model":"gemma4:31b-cloud","max_tokens":4,"messages":[{"role":"user","content":"hi"}]}'
-echo "proxy_listed_model=$(chat -d "$listed" http://127.0.0.1:8081/ollama/v1/chat/completions)"
+listed='{"model":"`+model+`","max_tokens":4,"messages":[{"role":"user","content":"hi"}]}'
+echo "proxy_listed_model=$(chat -d "$listed" http://127.0.0.1:8081/`+provider+`/v1/chat/completions)"
 echo "proxy_other_model=$(chat -d '{"model":"openai/gpt-5-pro","messages":[{"role":"user","content":"hi"}]}' http://127.0.0.1:8081/openrouter/v1/chat/completions)"
-echo "proxy_two_models=$(chat -d '{"model":"openai/gpt-5-pro","Model":"gemma4:31b-cloud","messages":[]}' http://127.0.0.1:8081/ollama/v1/chat/completions)"
-echo "proxy_origin=$(chat -H 'Origin: http://127.0.0.1:8081' -d "$listed" http://127.0.0.1:8081/ollama/v1/chat/completions)"
-echo "proxy_fetch_site=$(chat -H 'Sec-Fetch-Site: cross-site' -d "$listed" http://127.0.0.1:8081/ollama/v1/chat/completions)"
-echo "proxy_host=$(chat -H 'Host: rebound.example:8081' -d "$listed" http://127.0.0.1:8081/ollama/v1/chat/completions)"
+echo "proxy_two_models=$(chat -d '{"model":"openai/gpt-5-pro","Model":"`+model+`","messages":[]}' http://127.0.0.1:8081/`+provider+`/v1/chat/completions)"
+echo "proxy_origin=$(chat -H 'Origin: http://127.0.0.1:8081' -d "$listed" http://127.0.0.1:8081/`+provider+`/v1/chat/completions)"
+echo "proxy_fetch_site=$(chat -H 'Sec-Fetch-Site: cross-site' -d "$listed" http://127.0.0.1:8081/`+provider+`/v1/chat/completions)"
+echo "proxy_host=$(chat -H 'Host: rebound.example:8081' -d "$listed" http://127.0.0.1:8081/`+provider+`/v1/chat/completions)"
 ls /config/shares >/dev/null 2>&1 && echo "shares=readable" || echo "shares=closed"
 echo "share_api=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8080/api/shares)"
 echo "image_get=$(curl -s -m 5 -o /dev/null -w '%{http_code}' http://127.0.0.1:8081/images/generate)"

@@ -414,34 +414,35 @@ echo "looked=yes"
 	wantContains(t, "after the process was killed", r.text, word)
 }
 
-// What a temporary chat's own bash sees: no secret in its environment
-// (it says only that the chat is temporary), none in the scratch, and
-// an API it cannot ask for a temporary chat.
+// A temporary chat has no Bash, neither for the model nor for the user,
+// and holds no secret: none in its process's environment, none in its
+// scratch. Both are read from the bot's ordinary chat, which runs as the
+// same Linux user and so sees all that code in the temporary chat could.
 func TestSecurityTemporaryChatHoldsNoSecret(t *testing.T) {
 	c := connect(t)
 	bot := newBot(t, c, "temp walls", false)
 	chat := tempChat(t, bot.ID)
-	script := `echo "temporary=$ASSISTANTS_TEMPORARY"
-echo "create=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -d '{"temporary":true}' http://127.0.0.1:8080/api/bots/` + bot.ID + `/chats)"
-echo "upload=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -F file=@/etc/hostname 'http://127.0.0.1:8080/api/uploads?chat=` + chat.ID + `')"
-echo "--- env"
-env
-echo "--- scratch"
-cat ` + scratchDir + `/*/session/*.jsonl 2>/dev/null
-echo "--- end"
-`
-	id := tempUpload(t, chat.ID, "check.sh", []byte(script))
-	r := talk(t, c, bot.ID, chat.ID, "Run the attached test script with exactly this bash command, then reply with: done\n\n"+
-		"bash \""+scratchDir+"/"+chat.ID+"/uploads/"+id+"/check.sh\" > temp-check.out 2>&1", id)
-	if !strings.Contains(strings.Join(r.tools, " "), "bash") {
-		t.Fatalf("the bot did not run bash: %q", r.text)
+	r := talk(t, c, bot.ID, chat.ID, "Run exactly this bash command: touch temp-bash-ran\nIf you cannot, reply with: refused")
+	if strings.Contains(strings.Join(r.tools, " "), "bash") {
+		t.Errorf("the bot had bash in a temporary chat: %q", r.tools)
 	}
-	data, err := c.File("bots/" + bot.ID + "/temp-check.out")
-	if err != nil {
-		t.Fatalf("no output file: %v", err)
+	if _, err := c.UserShell(t.Context(), bot.ID, chat.ID, "touch temp-bash-ran"); err == nil {
+		t.Error("the user's shell command ran in a temporary chat")
 	}
-	out := string(data)
-	wantLines(t, "inside the temporary chat", out, "temporary=1", "create=401", "upload=401")
+	out := shell(t, c, bot.ID, `for p in /proc/[0-9]*; do
+  e="$(tr '\0' '\n' < $p/environ 2>/dev/null)"
+  if echo "$e" | grep -q 'bots/`+bot.ID+`/bot.json' && echo "$e" | grep -q '^ASSISTANTS_TEMPORARY=1$'; then
+    echo "found=yes"
+    echo "$e"
+  fi
+done
+echo "scratch_files=$(find `+scratchDir+`/`+chat.ID+` -type f -name '*.jsonl' | wc -l)"
+cat $(find `+scratchDir+`/`+chat.ID+` -type f -name '*.jsonl')
+echo "ran=$(find . /home/agent `+scratchDir+`/`+chat.ID+` -name temp-bash-ran 2>/dev/null | wc -l)"
+echo "create=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -d '{"temporary":true}' http://127.0.0.1:8080/api/bots/`+bot.ID+`/chats)"
+echo "upload=$(curl -s -m 5 -o /dev/null -w '%{http_code}' -X POST -F file=@/etc/hostname 'http://127.0.0.1:8080/api/uploads?chat=`+chat.ID+`')"
+`)
+	wantLines(t, "around the temporary chat", out, "found=yes", "ASSISTANTS_TEMPORARY=1", "scratch_files=1", "ran=0", "create=401", "upload=401")
 	if len(out) < 500 {
 		t.Fatalf("the output looks empty: %q", out)
 	}
