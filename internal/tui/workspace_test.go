@@ -4,6 +4,8 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -55,6 +57,31 @@ func TestUserShellOutput(t *testing.T) {
 	cancel()
 	if _, err := LocalShell(ctx, "", "ls"); err == nil {
 		t.Fatal("command after cancellation")
+	}
+}
+
+// The shell is done when it exits. What it left in the background keeps
+// the output open, which is no failure of the command.
+func TestUserShellBackgroundProcess(t *testing.T) {
+	marker := filepath.Join(t.TempDir(), "made")
+	for command, want := range map[string]string{
+		"(sleep 1.5; touch " + marker + ") & echo started": "started\n[a background process keeps running]",
+		"sleep 1.5 & exit 3":         "[exit 3]",
+		"sleep 0 & echo quick; wait": "quick",
+	} {
+		t.Run(want, func(t *testing.T) {
+			t.Parallel()
+			if got := ShellText(LocalShell(t.Context(), "", command)); got != want {
+				t.Errorf("%s: %q, want %q", command, got, want)
+			}
+			if !strings.Contains(command, marker) {
+				return
+			}
+			if !waitFor(func() bool { _, err := os.Stat(marker); return err == nil }) &&
+				!waitFor(func() bool { _, err := os.Stat(marker); return err == nil }) {
+				t.Error("the background process was killed")
+			}
+		})
 	}
 }
 

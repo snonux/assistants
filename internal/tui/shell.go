@@ -42,6 +42,13 @@ func LocalShell(ctx context.Context, dir, command string) (client.ShellResult, e
 		out.ExitCode = exit.ExitCode()
 		err = nil
 	}
+	if errors.Is(err, exec.ErrWaitDelay) {
+		// The shell exited with 0, and something it started still holds
+		// the output open: a viewer opened with &, say. We stop reading
+		// after WaitDelay, and the command has succeeded.
+		out.Output = strings.TrimRight(out.Output, "\n") + "\n[a background process keeps running]"
+		err = nil
+	}
 	if ctx.Err() != nil {
 		err = ctx.Err()
 	}

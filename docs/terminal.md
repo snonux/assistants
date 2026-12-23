@@ -158,6 +158,8 @@ nonzero exit code on failure. Each command starts a new shell, has no
 interactive input and has a time and output limit. Ctrl-C cancels.
 Switching chats stops a running command. A lost connection stops only a
 server command. The command's line says when either happens.
+A `!!` command ends when its shell exits. What it started with `&` keeps
+running, but its later output is not shown.
 Neither shortcut is a model tool. `assistants ask` has no shell shortcuts.
 
 ### Server chat
