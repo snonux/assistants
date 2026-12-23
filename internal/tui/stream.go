@@ -104,6 +104,13 @@ func (m *Model) opened(rec *client.Record) {
 	m.adoptTemp(rec.Chat)
 }
 
+// reopened draws the client's own lines once the opening has settled
+// what the transcript is.
+func (m *Model) reopened() {
+	m.drawShell()
+	m.shellNote = shellDone{}
+}
+
 // onHistory replaces the transcript: a fresh open, or a reconnect to a
 // restarted server (a new epoch). The events of a run in flight follow
 // from their first one, so the event counter starts again.
@@ -119,6 +126,7 @@ func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	}
 	m.tr.Reset(rec.Entries)
 	m.tr.Running = rec.Running
+	m.reopened()
 	if rec.Chat.ForkedFrom != "" {
 		m.forkedFrom = rec.Chat.ForkedFrom
 	}
@@ -131,12 +139,7 @@ func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	}
 	// A question asked before this screen was here: the events of the
 	// run replay it, and the list route has it when they do not.
-	var shell tea.Cmd
-	if text := m.shell.waiting; text != "" {
-		m.shell.waiting = ""
-		shell = m.shellCommand(text)
-	}
-	return tea.Batch(shell, m.flushOutbox(), m.sendWantedAbort(rec.Running), seen, note, m.loadConfirms(m.botID, m.chatID))
+	return tea.Batch(m.sendWaitingShell(), m.flushOutbox(), m.sendWantedAbort(rec.Running), seen, note, m.loadConfirms(m.botID, m.chatID))
 }
 
 // onResumed keeps what the screen has: the events after lastEv follow.
@@ -146,6 +149,7 @@ func (m *Model) onResumed(rec *client.Record) tea.Cmd {
 		m.lastEv = max(m.lastEv, rec.LastSeq)
 	}
 	m.tr.Running = rec.Running
+	m.reopened()
 	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running))
 }
 

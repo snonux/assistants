@@ -73,11 +73,14 @@ const noticeTime = 6 * time.Second
 type Model struct {
 	localDir LocalDir
 	shell    shellState
-	laptop   laptopState
-	be       Backend
-	opts     Options
-	st       styles
-	now      func() time.Time
+	// shellNote is the line of a command that was stopped. It is kept
+	// until the chat's opening has drawn the transcript it belongs in.
+	shellNote shellDone
+	laptop    laptopState
+	be        Backend
+	opts      Options
+	st        styles
+	now       func() time.Time
 
 	width, height int
 

@@ -288,6 +288,7 @@ func capital(s string) string {
 // shutdown is everything quitting has to tidy up.
 func (m *Model) shutdown() {
 	m.saveDraftNow()
+	m.stopShell(textShellLeft)
 	m.closeConn()
 	m.speaker.Stop()
 	if m.tmpDir != "" {
