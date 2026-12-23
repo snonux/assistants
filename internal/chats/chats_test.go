@@ -40,13 +40,14 @@ type fakePi struct {
 	// id of the session it "made" (get_state reports it from then on).
 	fork    func(entryID string) string
 	session string
-	seen    []string // the commands received, by type; read after exited
+	seen    []string    // the commands received, by type; read after exited
+	bash    chan string // ids of the user's shell commands, which the test answers
 }
 
 func newFakePi() *fakePi { return newForkingPi(nil) }
 
 func newForkingPi(fork func(string) string) *fakePi {
-	f := &fakePi{closed: make(chan struct{}), exited: make(chan struct{}), fork: fork}
+	f := &fakePi{closed: make(chan struct{}), exited: make(chan struct{}), fork: fork, bash: make(chan string, 1)}
 	f.in, f.inW = io.Pipe()
 	f.out, f.outW = io.Pipe()
 	go f.run()
@@ -99,6 +100,8 @@ func (f *fakePi) run() {
 		case cmd.Type == "abort":
 			f.emit(`{"type":"agent_settled","aborted":true}`)
 			ok(`{}`)
+		case cmd.Type == "bash":
+			f.bash <- cmd.ID
 		case cmd.Type != "prompt":
 			ok(`{}`)
 		case strings.HasPrefix(cmd.Message, "/cmd"):

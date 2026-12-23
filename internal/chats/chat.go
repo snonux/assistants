@@ -74,6 +74,7 @@ type Chat struct {
 	seq        int64
 	ring       []Event // events of the run in flight, for clients that reconnect
 	running    bool
+	shell      bool      // a command of the user (!ls) is in flight: no run, but pi is in use
 	runStart   time.Time // when the run in flight began
 	stale      bool      // the profile changed: restart pi once the run settles
 	named      bool      // the chat has a display name

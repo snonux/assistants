@@ -28,6 +28,8 @@ func (c *Chat) UserShell(ctx context.Context, command string) (json.RawMessage, 
 	}
 	ctx, cancel := context.WithTimeout(ctx, 90*time.Second)
 	defer cancel()
+	c.holdForShell(true)
+	defer c.holdForShell(false)
 	rpc, err := c.idle(ctx)
 	if err != nil {
 		return nil, err
@@ -43,4 +45,19 @@ func (c *Chat) UserShell(ctx context.Context, command string) (json.RawMessage, 
 		return nil, err
 	}
 	return res.Data, nil
+}
+
+// holdForShell keeps pi from being stopped as idle while a command runs in
+// it. Set before pi is started, so that there is no moment in between.
+func (c *Chat) holdForShell(on bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.shell = on
+	if on {
+		return
+	}
+	c.lastUsed = time.Now()
+	if c.stale && !c.running {
+		c.stopLocked() // the profile was edited meanwhile
+	}
 }

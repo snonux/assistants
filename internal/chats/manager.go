@@ -275,7 +275,7 @@ func (m *Manager) evict(starting *Chat) {
 		}
 		if c.proc != nil {
 			procs++
-			if !c.running {
+			if !c.inUseLocked() {
 				idle = append(idle, candidate{c, c.lastUsed})
 			}
 		}
@@ -290,7 +290,7 @@ func (m *Manager) evict(starting *Chat) {
 		if !c.mu.TryLock() {
 			continue
 		}
-		if !c.running && c.proc != nil {
+		if !c.inUseLocked() && c.proc != nil {
 			c.stopLocked()
 			procs--
 		}
@@ -298,16 +298,20 @@ func (m *Manager) evict(starting *Chat) {
 	}
 }
 
+// inUseLocked reports work that stopping pi would cut off: a run, a
+// compaction or a command of the user.
+func (c *Chat) inUseLocked() bool { return c.running || c.compacting || c.shell }
+
 // Invalidate makes a bot's chats pick up an edited profile: idle
 // processes stop now and start again on their next use, and one with a
-// run in flight stops when the run settles.
+// run or a user's command in flight stops when that is over.
 func (m *Manager) Invalidate(botID string) {
 	for _, c := range m.snapshot() {
 		if c.BotID != botID {
 			continue
 		}
 		c.mu.Lock()
-		if c.running {
+		if c.running || c.shell {
 			c.stale = true
 		} else {
 			c.stopLocked()
@@ -478,7 +482,7 @@ func (m *Manager) Sweep() {
 // quietLocked reports whether nobody has used or watched the chat for
 // the given time.
 func (c *Chat) quietLocked(idle time.Duration) bool {
-	return !c.running && c.starting == nil && len(c.subs) == 0 && time.Since(c.lastUsed) > idle
+	return !c.inUseLocked() && c.starting == nil && len(c.subs) == 0 && time.Since(c.lastUsed) > idle
 }
 
 // forget drops a quiet chat without a process from the map. Checked
