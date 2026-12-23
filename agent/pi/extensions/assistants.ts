@@ -593,10 +593,10 @@ function registerMailSend(pi: ExtensionAPI): void {
 	pi.registerTool({
 		name: "mail_send",
 		label: "Send email",
-		description: "Only when the owner asks to send email. Submit one plain-text email for explicit owner approval. Never retry automatically.",
+		description: "Only when the owner asks to send email. Submit one plain-text email for explicit owner approval. If the draft is refused before the owner was asked, correct what the answer names. Otherwise never retry automatically.",
 		parameters: Type.Object({
 			to: Type.String({ description: "One bare email address" }),
-			subject: Type.String({ maxLength: 200 }),
+			subject: Type.String({ maxLength: 200, description: "One line, up to 200 characters" }),
 			body: Type.String({ description: "Plain text, up to 8000 UTF-8 bytes" }),
 		}),
 		async execute(_id, params, signal) {
