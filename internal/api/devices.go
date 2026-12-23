@@ -13,11 +13,13 @@ import (
 // Only the configured ingress may attest to TLS. The API also listens
 // on the pod network, where a caller can supply its own forwarded headers.
 func (s *Server) deviceTLS(r *http.Request) bool {
-	if r.TLS != nil {
-		return true
-	}
+	return r.TLS != nil || r.Header.Get("X-Forwarded-Proto") == "https" && s.fromIngress(r)
+}
+
+// fromIngress reports whether the request's peer is the configured ingress.
+func (s *Server) fromIngress(r *http.Request) bool {
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil || r.Header.Get("X-Forwarded-Proto") != "https" {
+	if err != nil {
 		return false
 	}
 	addr := peer.Addr().Unmap()

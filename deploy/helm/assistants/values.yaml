@@ -235,7 +235,8 @@ extraVolumeMounts: []
 
 # Source network of the ingress that terminates HTTPS and overwrites
 # X-Forwarded-Proto. With this and deviceProxyHost empty, device key
-# sharing behind a proxy is off.
+# sharing behind a proxy is off. It must also set X-Real-Ip: guesses of the
+# password are then limited per client, not per relay in front of it.
 deviceProxyCIDR: ""
 # The same ingress by name, for one whose address changes: the server
 # looks it up and trusts the addresses it has at that moment. The name

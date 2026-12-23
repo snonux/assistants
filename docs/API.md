@@ -168,7 +168,10 @@ address must fall within `ASSISTANTS_DEVICE_PROXY_CIDR` (Helm
 `ASSISTANTS_DEVICE_PROXY_HOST` (Helm `deviceProxyHost`) resolves to at
 that moment. The name suits an ingress pod, whose address changes with
 its restarts: the server looks it up again after ten seconds, and trusts
-nobody while the lookup fails. Leave both empty to reject forwarded
+nobody while the lookup fails. From the same peer the server takes the
+client's address out of `X-Real-Ip` when it limits password guesses and
+share requests; without it the last entry of `X-Forwarded-For` counts,
+which is one and the same for all clients behind a second relay. Leave both empty to reject forwarded
 requests for keys. Restrict them to the TLS terminator. All replies use `Cache-Control:
 no-store`. Keep credentials and response bodies out of logs.
 

@@ -132,7 +132,9 @@ func (s *Server) Handler() http.Handler {
 	root := http.NewServeMux()
 	root.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "ok\n") })
 	root.HandleFunc("POST /api/login", s.login)
+	s.Auth.TrustedProxy = s.fromIngress
 	s.shareRate = auth.NewRate(shareRequests, time.Second)
+	s.shareRate.TrustedProxy = s.fromIngress
 	s.shareRoutes(api, root)
 	root.Handle("/api/", s.Auth.Require(s.publishing(api)))
 	root.Handle("/js/", http.StripPrefix("/js/", static(s.Scripts)))

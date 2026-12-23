@@ -40,6 +40,9 @@ type Auth struct {
 	key   []byte // signs cookies; derived, so the cookie never holds the token
 	now   func() time.Time
 	limit limiter
+	// TrustedProxy reports whether the request's peer is the TLS
+	// ingress, whose X-Real-Ip names the client. nil trusts nobody.
+	TrustedProxy func(*http.Request) bool
 }
 
 // New returns an Auth for the given app token.
@@ -70,7 +73,7 @@ func (a *Auth) Authenticated(r *http.Request) bool {
 // guess checks a presented password, unless its source has guessed
 // wrong too often lately.
 func (a *Auth) guess(r *http.Request, presented string) bool {
-	src := source(r)
+	src := source(r, a.TrustedProxy)
 	if !a.limit.allowed(src, a.now()) {
 		return false
 	}
@@ -84,16 +87,23 @@ func (a *Auth) guess(r *http.Request, presented string) bool {
 // source names who is guessing. It is the peer address, except behind
 // a reverse proxy, where it is the address the proxy saw (the last
 // entry of X-Forwarded-For: earlier ones are the client's own claim).
+// When another relay stands before the ingress, that entry is the relay,
+// one source for every client, so the trusted ingress is asked for its
+// X-Real-Ip instead. It must overwrite the header, or take it only from
+// that relay. From any other peer it is a claim like the rest.
 // A peer on loopback is the bots' container, which shares the pod's
 // network: it is one source whatever headers it sends, or it could
 // take a fresh name for every guess.
-func source(r *http.Request) string {
+func source(r *http.Request, trusted func(*http.Request) bool) string {
 	host, _, err := net.SplitHostPort(r.RemoteAddr)
 	if err != nil {
 		host = r.RemoteAddr
 	}
 	if ip := net.ParseIP(host); ip != nil && ip.IsLoopback() {
 		return "loopback"
+	}
+	if ip := net.ParseIP(r.Header.Get("X-Real-Ip")); ip != nil && trusted != nil && trusted(r) {
+		return ip.String()
 	}
 	if xff := r.Header.Get("X-Forwarded-For"); xff != "" {
 		parts := strings.Split(xff, ",")
@@ -175,6 +185,8 @@ func (l *limiter) failed(src string, now time.Time) {
 type Rate struct {
 	limit limiter
 	now   func() time.Time
+	// TrustedProxy is as in Auth.
+	TrustedProxy func(*http.Request) bool
 }
 
 // NewRate allows each source burst requests at once and one more every
@@ -185,7 +197,7 @@ func NewRate(burst int, refill time.Duration) *Rate {
 
 // Allow counts a request and reports whether its source may make it.
 func (r *Rate) Allow(req *http.Request) bool {
-	src, now := source(req), r.now()
+	src, now := source(req, r.TrustedProxy), r.now()
 	if !r.limit.allowed(src, now) {
 		return false
 	}

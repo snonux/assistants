@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 )
@@ -113,6 +114,28 @@ func TestGuessingIsThrottled(t *testing.T) {
 	// Another source, behind the proxy, is not affected.
 	if !a.Authenticated(req("10.42.0.7:4000", "203.0.113.9, 10.0.0.1", "correct-horse-battery")) {
 		t.Error("another source was locked out")
+	}
+	// Behind the trusted ingress the client is X-Real-Ip: the last
+	// X-Forwarded-For entry is only the relay in front of the ingress,
+	// one source for everybody. From another peer the header is a claim.
+	a.TrustedProxy = func(r *http.Request) bool { return strings.HasPrefix(r.RemoteAddr, "10.42.0.7:") }
+	relayed := func(peer, client, token string) *http.Request {
+		r := req(peer, client+", 10.0.0.2", token)
+		r.Header.Set("X-Real-Ip", client)
+		return r
+	}
+	for i := 0; i < burst; i++ {
+		a.Authenticated(relayed("10.42.0.7:4000", "198.51.100.1", "guess"))
+		a.Authenticated(relayed("10.42.0.8:4000", "198.51.100."+strconv.Itoa(100+i), "guess"))
+	}
+	if a.Authenticated(relayed("10.42.0.7:4000", "198.51.100.1", "correct-horse-battery")) {
+		t.Error("the guessing client was not throttled")
+	}
+	if !a.Authenticated(relayed("10.42.0.7:4000", "198.51.100.2", "correct-horse-battery")) {
+		t.Error("a client behind the same relay was locked out")
+	}
+	if a.Authenticated(relayed("10.42.0.8:4000", "198.51.100.3", "correct-horse-battery")) {
+		t.Error("an untrusted peer took a fresh name with X-Real-Ip")
 	}
 	// A signed-in browser is not either, even from the throttled source.
 	rec := httptest.NewRecorder()
