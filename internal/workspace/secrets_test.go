@@ -2,6 +2,8 @@ package workspace
 
 import (
 	"encoding/json"
+	"fmt"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -59,6 +61,13 @@ var harmless = []struct{ file, text string }{
 	{"token.go", `	token := os.Getenv("SERVICE_TOKEN")`},
 	{"token.go", `	if token == "expired" || token != "missing" {`},
 	{"credentials.py", `token = os.environ["SERVICE_TOKEN"]`},
+	{"main.ts", `  password: form.password, username: "administrator",`},
+	{"main.ts", `  const password = input("Enter the password");`},
+	{"main.ts", "  password: {\n    type: \"string\","},
+	{"main.py", `password = data.get("password") or data.get("api_key")`},
+	{"main.tf", `  password = var.password # set in "production"`},
+	{"token.go", `	token := strings.TrimPrefix(header, "Bearer ")`},
+	{"token.go", `	return fmt.Errorf("token: %w", err)`},
 }
 
 // Lines that hold a value, in the same kinds of file.
@@ -108,6 +117,38 @@ var secretLines = []struct{ file, text string }{
 	{"credentials.py", `token: Optional[str] = "hunter2hunter"`},
 	{"credentials.py", `TOKENS = ["hunter2hunter"]`},
 	{"credentials.py", `x = {"user": token("a"), "token": "hunter2hunter"}`},
+	// On the next line, where formatters put long ones.
+	{"credentials.ts", "export const dbPassword =\n  \"hunter2hunter\";"},
+	{"token.go", "	token :=\n\t\t\"hunter2hunter\""},
+	{"credentials.py", "TOKEN = (\n    \"hunter2hunter\"\n)"},
+	{"main.py", "password = (\n    \"hunter2hunter\"\n)"},
+	// Another kind of quote is part of a password.
+	{"settings.ini", "password=ab`cdefghij"},
+	{"settings.ini", `password=ab"cdefghij`},
+	{"settings.ini", "password=``dZr%N%*)wV6$Y"},
+	{"login.py", `password = "<7HbnxYnYpFQ>"`},
+	{"settings.ini", `password="ab'cdefghij"`},
+	{"login.py", "password = \"ab`cdefghij\""},
+	{"login.py", `password = "ab\"cdefghij"`},
+	{"login.py", `password = b"hunter2hunter"`},
+	// Calls that take the secret itself, and fallbacks.
+	{"main.go", `	MasterUserPassword: aws.String("hunter2hunter"),`},
+	{"main.go", `	Password: pulumi.String("hunter2hunter"),`},
+	{"main.py", `password = pydantic.SecretStr("hunter2hunter")`},
+	{"main.rs", `    password: String::from("hunter2hunter"),`},
+	{"main.py", `password: str = Field(default="hunter2hunter")`},
+	{"main.py", `password = config.get("X", "hunter2hunter")`},
+	{"main.py", `api_key = os.getenv("X", default="hunter2hunter")`},
+	{"main.py", `api_key = os.environ["X"] or "hunter2hunter"`},
+	{"main.ts", `  apiKey: process.env["API_KEY"] || "hunter2hunter",`},
+	{"main.ts", `  apiKey: process.env["API_KEY"] ?? "hunter2hunter",`},
+	{"main.kt", `password = System.getenv("X") ?: "hunter2hunter"`},
+	{"main.ts", `  password: isProduction ? "hunter2hunter" : "",`},
+	{"main.py", `password = prefix + "hunter2hunter"`},
+	{"conf.yaml", `password: {{ .Values.password | default "hunter2hunter" }}`},
+	{"conf.yaml", "password: string#hunter2"},
+	{"main.py", "password = 0xDEADBEEFCAFE"},
+	{"token.ts", `const token = "Bearer hunter2hunter";`},
 }
 
 func TestSourceNamingACredentialIsReadable(t *testing.T) {
@@ -214,8 +255,43 @@ func TestLongLinesAreJudgedQuickly(t *testing.T) {
 	for _, part := range []string{"token=", "token:(", `token="a",`, "password=$a", "secret: [", "token = f(x) || "} {
 		start := time.Now()
 		_ = textRefusal("token.js", strings.Repeat(part, maxFile/len(part)))
-		if took := time.Since(start); took > 10*time.Second { // about one second; generous for a busy machine
+		// About a second, ten times that under -race. What this looks for
+		// is a time that grows with the square, which takes minutes.
+		if took := time.Since(start); took > time.Minute {
 			t.Errorf("%q: %s", part, took)
+		}
+	}
+}
+
+// Lists of examples missed whole kinds of passwords twice. Random ones, in
+// every form a secret is usually written in, find what nobody thought of.
+func TestRandomPasswordsStayRefused(t *testing.T) {
+	const signs = "abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ0123456789!#$%&()*+,-./:;<=>?@[]^_`{|}~"
+	r := rand.New(rand.NewSource(1)) // the same ones every time
+	for _, form := range []struct{ file, line string }{
+		{"a.ini", "password=%s"},
+		{"a.yaml", "password: %s"},
+		{"a.yaml", "password: '%s'"},
+		{"a.toml", `api_key = "%s"`},
+		{"a.sh", "export DB_PASSWORD='%s'"},
+		{"a.py", "password = '%s'"},
+		{"a.py", `secret = SecretStr("%s")`},
+		{"a.py", `api_key = os.getenv("X", default="%s")`},
+		{"a.go", `	password := "%s"`},
+		{"a.go", `	Password: aws.String("%s"),`},
+		{"a.go", `	secret = []byte("%s")`},
+		{"a.ts", `  secret: env.X || "%s",`},
+		{"token.go", `	token := "%s"`},
+		{"token.py", `TOKENS = ["%s"]`},
+	} {
+		for range 1000 {
+			password := make([]byte, 12+r.Intn(12))
+			for i := range password {
+				password[i] = signs[r.Intn(len(signs))]
+			}
+			if line := fmt.Sprintf(form.line, password); textRefusal(form.file, line) == nil {
+				t.Errorf("%s readable: %s", form.file, line)
+			}
 		}
 	}
 }

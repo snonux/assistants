@@ -1,0 +1,150 @@
+package workspace
+
+import (
+	"regexp"
+	"strings"
+	"unicode"
+)
+
+var (
+	// placeholder is a value that comes from elsewhere: ${VAR}, $VAR,
+	// $(command), {{ template }}, <your-key>. ${VAR:-default} is not one,
+	// since the default may be the secret.
+	placeholder = regexp.MustCompile(`\$?\{\{[^{}]*\}\}|\$\{[\w.]+(?::?\?[^{}]*|:?-)?\}|\$\([^()]*\)|\$(?:[A-Z_][A-Z0-9_]*|[a-z_]+)\b|<(?:[a-z _-]+|[A-Z _-]+)>`)
+	// fallback is the default within a template, where quotes may stand
+	// inside of quotes.
+	fallback = regexp.MustCompile("\\bdefault\\s+\\\\?[\"'`][^\\s\"'`]{6,}")
+	// lookupName is a text that says where a secret is: "access_token",
+	// "SERVICE_KEY", "secret.txt", "Password:". It is excused only as the
+	// argument of a call or an index. "supersecret" is no such name.
+	lookupName = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:[\w./:-]*[_./:-])?(?i:` + credentialWord + `)s?(?:[_./:-][\w./:-]*)?|[a-z]+(?:Password|Token|Secret|Key))$`)
+	// conversion is a call that takes the secret itself.
+	conversion = regexp.MustCompile(`(?:\b(?:byte|rune|string|str|bytes|String|Secret(?:Str|Bytes|String)?)|Buffer\.from|::from)$`)
+	typeName   = regexp.MustCompile(`^(?:string|number|integer|boolean|buffer|object)$`)
+	number     = regexp.MustCompile(`^(?:0x[0-9a-fA-F]{6,}|\d{6,})\b`)
+	unquoted   = regexp.MustCompile(`^[^\s"']\S{5,}`)
+	comment    = regexp.MustCompile(`\s(?:#|//).*$`)
+	// call is a call in a file that is not source code. Its arguments are
+	// quoted or missing: Tr0ub4dor(3) is a password.
+	call = regexp.MustCompile("^[\\w.]+\\((?:\\s*[\"'][^\"']*[\"']\\s*,?)*\\)$")
+	// symbol is a type or a reference in files that are not source code:
+	// a snippet in a document, a schema, Terraform.
+	symbol = regexp.MustCompile(`^(?:(?:string|str|number|integer|boolean|bytes|buffer)(?:\[\])?(?:\s*\|.*)?|(?:var|local|data|module|process\.env|os\.environ)[.\[][\w.\[\]"']+)$`)
+)
+
+const credentialWord = `password|passwd|passphrase|pwd|api[_-]?key|key|token|secret|credential`
+
+// literal reports whether value holds a secret itself, instead of naming a
+// type, a call or a variable that does. In source code only a quoted text
+// or a long number is a literal; a configuration file needs no quotes.
+//
+// In doubt it is a secret. A rule that lists the forms a literal can have
+// misses the next one (aws.String("..."), env ?: "..."), so every quoted
+// text counts, and the exceptions are few and match the whole text:
+// generated passwords contain "(ab)" and "$word" too.
+func literal(value string, source bool) bool {
+	if source && strings.HasPrefix(value, "=") {
+		return false // password == "...", a comparison
+	}
+	if fallback.MatchString(value) {
+		return true
+	}
+	if reference(strings.Trim(value, "\"'` \t;,")) {
+		return false
+	}
+	for _, q := range quotedTexts(value) {
+		if q.secret() {
+			return true
+		}
+	}
+	if source {
+		return number.MatchString(value)
+	}
+	value = strings.TrimRight(comment.ReplaceAllString(value, ""), " \t;,")
+	return unquoted.MatchString(value) && !symbol.MatchString(value) && !call.MatchString(value) && !reference(value)
+}
+
+// reference reports whether text consists of placeholders and the signs
+// between them.
+func reference(text string) bool {
+	rest := placeholder.ReplaceAllString(text, "")
+	return rest != text && !strings.ContainsFunc(rest, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+}
+
+// quotedText is one literal of a value. argument says that it is given to
+// a call or an index, which may only name the secret.
+type quotedText struct {
+	text     string
+	argument bool
+}
+
+func (q quotedText) secret() bool {
+	if reference(q.text) || typeName.MatchString(q.text) {
+		return false
+	}
+	first, _, sentence := strings.Cut(q.text, " ")
+	if q.argument && (sentence || lookupName.MatchString(q.text)) {
+		return false // input("Enter the password"), get("password")
+	}
+	return len(strings.TrimSpace(first)) >= 6
+}
+
+// quotedTexts finds the literals of a value. The value ends with the comma,
+// semicolon, bracket or comment that ends its expression.
+func quotedTexts(value string) (found []quotedText) {
+	var open []bool // for each open bracket: does it take arguments?
+	for i := 0; i < len(value); i++ {
+		switch c := value[i]; c {
+		case '"', '\'', '`':
+			end := closingQuote(value, i)
+			found = append(found, quotedText{value[i+1 : end], len(open) > 0 && open[len(open)-1]})
+			i = end
+		case '(', '[', '{':
+			open = append(open, takesArguments(value[:i], c))
+		case ')', ']', '}':
+			if len(open) == 0 {
+				return found
+			}
+			open = open[:len(open)-1]
+		case ',', ';':
+			if len(open) == 0 {
+				return found
+			}
+		case '#', '/':
+			if len(open) == 0 && i > 0 && value[i-1] == ' ' && (c == '#' || strings.HasPrefix(value[i:], "//")) {
+				return found
+			}
+		}
+	}
+	return found
+}
+
+// closingQuote is the index of the quote that ends the text begun at start,
+// or the end of the value. Another kind of quote is part of the text.
+func closingQuote(value string, start int) int {
+	for i := start + 1; i < len(value); i++ {
+		switch value[i] {
+		case '\\':
+			i++
+		case value[start]:
+			return i
+		}
+	}
+	return len(value)
+}
+
+// takesArguments tells a call, an index and an object from what only wraps
+// a literal: brackets around it, a list, a conversion.
+func takesArguments(before string, bracket byte) bool {
+	if bracket == '{' {
+		return !strings.Contains(before, "[]") // []string{"..."} is a list
+	}
+	if before == "" || !isWord(before[len(before)-1]) && !strings.HasSuffix(before, ")") && !strings.HasSuffix(before, "]") {
+		return false
+	}
+	return bracket == '[' || !conversion.MatchString(before[max(0, len(before)-32):])
+}
+
+func isWord(b byte) bool {
+	return b == '_' || b >= '0' && b <= '9' || b >= 'a' && b <= 'z' || b >= 'A' && b <= 'Z'
+}
