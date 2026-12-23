@@ -164,15 +164,20 @@ func (s *directSession) answer(prompt string, timeout time.Duration, w *answerWr
 	err := direct.Complete(ctx, s.key, s.model, s.bot.Persona, s.turns, prompt, w.delta, local)
 	w.finish()
 	if ctx.Err() != nil {
-		return ctx.Err()
+		err = askError(ctx.Err())
 	}
-	if err != nil {
+	if err == nil || errors.Is(err, direct.ErrCut) {
+		// A cut answer is kept too: the user has read it and may ask to go on.
+		x.Answer = w.text()
+		x.Finished = time.Now().UTC()
+		s.turns = append(s.turns, x)
 		return err
 	}
-	x.Answer = w.text()
-	x.Finished = time.Now().UTC()
-	s.turns = append(s.turns, x)
-	return nil
+	if local != nil && len(local.Changed) > 0 {
+		// The failed turn is not remembered, so nobody else will say this.
+		err = fmt.Errorf("%w. Laptop files were already changed: %s", err, strings.Join(local.Changed, ", "))
+	}
+	return err
 }
 
 func directAsk(o *askOptions, out, stderr io.Writer) error {
@@ -186,7 +191,7 @@ func directAsk(o *askOptions, out, stderr io.Writer) error {
 	started := time.Now()
 	w := directOutput(out, o.asJSON)
 	w.activity = terminalActivity(stderr, o.quiet || o.asJSON)
-	err = askError(s.answer(o.prompt, o.timeout, w))
+	err = s.answer(o.prompt, o.timeout, w)
 	if o.asJSON {
 		// Also after a failure, like ask through the server: a script
 		// reads the reason and the partial text from the same object.

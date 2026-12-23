@@ -3,15 +3,12 @@ package direct
 
 import (
 	"bufio"
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/http"
 	"strings"
-	"time"
 
 	"git.buetow.org/assistants/internal/client"
 	"git.buetow.org/assistants/internal/workspace"
@@ -24,12 +21,61 @@ type message struct {
 	Content string `json:"content"`
 }
 
+const (
+	maxRounds = 12 // requests per answer
+	maxCalls  = 32 // laptop calls per answer
+)
+
+// ErrCut marks an answer that ended early. Its text has been delivered
+// and is worth keeping.
+var ErrCut = errors.New("the answer is incomplete")
+
 // Complete never shares the server's HTTP client, credentials or tools.
-// The caller only records the exchange once the stream has ended cleanly.
+// The caller records the exchange once the stream has ended cleanly or
+// with ErrCut.
 func Complete(ctx context.Context, key, model, persona string, history []client.Exchange, prompt string, delta func(string), local *Local) error {
-	system := "Direct chat. You have no tools, server files, memory or ability to perform actions."
+	messages := opening(persona, history, prompt, local != nil)
+	request := map[string]any{"model": model, "stream": true}
 	if local != nil {
-		system = workspace.Rule + " No server files, tools or memory."
+		request["tools"] = schemas()
+	}
+	delta = separated(delta)
+	calls := 0
+	for round := 1; ; round++ {
+		last := round == maxRounds || calls >= maxCalls
+		if local != nil && last {
+			// Ask for the answer with what there is. The tools stay in the
+			// request: providers want them next to a history that used them.
+			request["tool_choice"] = "none"
+		}
+		request["messages"] = messages
+		reply := message{Role: "assistant"}
+		delta("") // a new step
+		if err := send(ctx, key, request, delta, &reply); err != nil {
+			return err
+		}
+		if len(reply.Calls) == 0 {
+			return nil
+		}
+		if local == nil {
+			return errors.New("the model called a tool although it has none")
+		}
+		if last {
+			return errors.New("the model kept calling laptop tools instead of answering")
+		}
+		results, err := local.execute(ctx, reply.Calls, calls)
+		if err != nil {
+			return err
+		}
+		calls += len(reply.Calls)
+		messages = append(append(messages, reply), results...)
+	}
+}
+
+func opening(persona string, history []client.Exchange, prompt string, laptop bool) []message {
+	system := "Direct chat. You have no tools, server files, memory or ability to perform actions."
+	if laptop {
+		system = workspace.Rule + fmt.Sprintf(" At most %d laptop calls per answer. No server files, tools or memory.", maxCalls)
 	}
 	if persona != "" {
 		system = persona + "\n" + system
@@ -38,55 +84,25 @@ func Complete(ctx context.Context, key, model, persona string, history []client.
 	for _, x := range history[max(0, len(history)-40):] {
 		messages = append(messages, message{Role: "user", Content: x.Prompt}, message{Role: "assistant", Content: x.Answer})
 	}
-	messages = append(messages, message{Role: "user", Content: prompt})
-	seen := map[string]bool{}
-	for round := 0; round < 12; round++ {
-		request := map[string]any{"model": model, "messages": messages, "stream": true}
-		if local != nil {
-			request["tools"] = schemas()
-		}
-		reply := message{Role: "assistant"}
-		if err := send(ctx, key, request, delta, &reply); err != nil {
-			return err
-		}
-		if len(reply.Calls) == 0 {
-			return nil
-		}
-		if local == nil || len(seen)+len(reply.Calls) > 32 || round == 11 {
-			return errors.New("unexpected or excessive tool calls")
-		}
-		messages = append(messages, reply)
-		results, err := local.execute(ctx, reply.Calls, seen)
-		if err != nil {
-			return err
-		}
-		messages = append(messages, results...)
-	}
-	return invalid
+	return append(messages, message{Role: "user", Content: prompt})
 }
 
-func send(ctx context.Context, key string, request map[string]any, delta func(string), reply *message) error {
-	body, err := json.Marshal(request)
-	if err != nil {
-		return err
+// separated puts a blank line between the texts of two steps, which
+// would otherwise run together around a tool call. An empty delta starts
+// a step.
+func separated(delta func(string)) func(string) {
+	earlier, current := false, false
+	return func(s string) {
+		if s == "" {
+			earlier, current = earlier || current, false
+			return
+		}
+		if earlier && !current {
+			delta("\n\n")
+		}
+		current = true
+		delta(s)
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "https://openrouter.ai/api/v1/chat/completions", bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Authorization", "Bearer "+key)
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "text/event-stream")
-	httpClient := &http.Client{Timeout: 5 * time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	res, err := httpClient.Do(req)
-	if err != nil {
-		return err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != http.StatusOK {
-		return fmt.Errorf("OpenRouter returned HTTP %d", res.StatusCode)
-	}
-	return streamReply(res.Body, delta, reply)
 }
 
 type event struct {
@@ -114,16 +130,7 @@ func streamReply(r io.Reader, delta func(string), reply *message) error {
 		data = strings.TrimSpace(data)
 		if data == "[DONE]" {
 			reply.Content = content.String()
-			if len(reply.Calls) > 0 {
-				if finish != "tool_calls" {
-					return invalid
-				}
-				return nil
-			}
-			if content.Len() == 0 {
-				return errors.New("OpenRouter returned no text")
-			}
-			return nil
+			return ending(finish, reply)
 		}
 		var e event
 		if json.Unmarshal([]byte(data), &e) != nil || (e.Error != nil && string(e.Error) != "null") {
@@ -154,4 +161,27 @@ func streamReply(r io.Reader, delta func(string), reply *message) error {
 		return err
 	}
 	return errors.New("OpenRouter connection closed before the answer finished")
+}
+
+// ending judges a finished stream by the reason the model gave.
+func ending(finish string, reply *message) error {
+	why := map[string]string{
+		"length":         "the model reached its length limit",
+		"content_filter": "the provider's content filter stopped it",
+	}[finish]
+	switch {
+	case len(reply.Calls) > 0 && why != "":
+		return errors.New("no answer: " + why + " in the middle of a laptop tool call")
+	case len(reply.Calls) > 0 && finish != "tool_calls":
+		return invalid
+	case len(reply.Calls) > 0:
+		return nil
+	case reply.Content == "" && why != "":
+		return errors.New("no answer: " + why + " before any text")
+	case reply.Content == "":
+		return errors.New("OpenRouter returned no text")
+	case why != "":
+		return fmt.Errorf("%w: %s", ErrCut, why)
+	}
+	return nil
 }

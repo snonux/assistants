@@ -4,6 +4,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"maps"
+	"slices"
 	"strings"
 
 	"git.buetow.org/assistants/internal/workspace"
@@ -12,6 +15,7 @@ import (
 type Local struct {
 	Files    *workspace.Workspace
 	Activity func(string)
+	Changed  []string // paths written so far, for the case that no answer follows
 }
 
 type function struct {
@@ -54,8 +58,10 @@ func schemas() []any {
 
 var invalid = errors.New("invalid or incomplete laptop tool call")
 
+// merge collects a call that arrives in pieces. The bounds are against
+// a broken stream; how many calls may run is decided in execute.
 func (m *message) merge(c call) error {
-	if c.Index < 0 || c.Index > len(m.Calls) || c.Index >= 8 {
+	if c.Index < 0 || c.Index > len(m.Calls) || c.Index >= 128 {
 		return invalid
 	}
 	if c.Index == len(m.Calls) {
@@ -76,28 +82,52 @@ func (m *message) merge(c call) error {
 	return nil
 }
 
-func (l *Local) execute(ctx context.Context, calls []call, seen map[string]bool) ([]message, error) {
-	for _, c := range calls {
-		_, ok := functions[c.Function.Name]
-		if !ok || seen[c.ID] || c.ID == "" || !json.Valid([]byte(c.Function.Arguments)) {
-			return nil, invalid
-		}
-		seen[c.ID] = true
-	}
+// execute answers every call, also one it does not run: the model can
+// react to a reason, while an error here would end the answer after files
+// may have been changed. done is the number of earlier calls.
+//
+// It also repairs calls for the history that goes back to the provider.
+// Models number them anew in every step, or send arguments that are not
+// JSON, and both are refused there.
+func (l *Local) execute(ctx context.Context, calls []call, done int) ([]message, error) {
 	var results []message
-	for _, c := range calls {
+	for i := range calls {
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
 		}
-		var a workspace.Args
-		raw := json.RawMessage(c.Function.Arguments)
-		if json.Unmarshal(raw, &a) != nil {
-			return nil, invalid
+		c := &calls[i]
+		c.ID = fmt.Sprintf("call_%d", done+i)
+		var text string
+		if done+i >= maxCalls {
+			text = fmt.Sprintf("Not run: the limit of %d laptop calls per answer is reached. Answer with what you have.", maxCalls)
+		} else {
+			text = l.run(ctx, c)
 		}
-		l.Activity(c.Function.Name + " " + strings.Join(strings.Fields(a.Path), " "))
-		text := l.Files.Call(ctx, c.Function.Name, raw)
+		if !json.Valid([]byte(c.Function.Arguments)) {
+			c.Function.Arguments = "{}"
+		}
 		results = append(results, message{Role: "tool", CallID: c.ID, Content: text})
 	}
 	l.Activity("Thinking…")
 	return results, nil
+}
+
+func (l *Local) run(ctx context.Context, c *call) string {
+	if _, ok := functions[c.Function.Name]; !ok {
+		return "Not run: there is no such tool. Use " + strings.Join(slices.Sorted(maps.Keys(functions)), ", ") + "."
+	}
+	var a workspace.Args
+	raw := json.RawMessage(c.Function.Arguments)
+	if !json.Valid(raw) {
+		return "Not run: the arguments are not valid JSON."
+	}
+	if json.Unmarshal(raw, &a) != nil {
+		return "Not run: the arguments do not match the tool's parameters."
+	}
+	l.Activity(c.Function.Name + " " + strings.Join(strings.Fields(a.Path), " "))
+	text := l.Files.Call(ctx, c.Function.Name, raw)
+	if text == "Saved "+a.Path && !slices.Contains(l.Changed, a.Path) {
+		l.Changed = append(l.Changed, a.Path)
+	}
+	return text
 }
