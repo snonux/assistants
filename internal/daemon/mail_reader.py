@@ -41,11 +41,20 @@ def ok(response):
     return data
 
 
+def content(part):
+    try:
+        return part.get_content()
+    except (LookupError, ValueError):
+        # The sender names a charset Python does not know (utf8mb4) or
+        # cannot decode with. Damaged letters are better than no message.
+        return part.get_payload(decode=True).decode('utf-8', 'replace')
+
+
 def body(message):
     part = message.get_body(preferencelist=('plain', 'html'))
     if part is None:
         return ''
-    text = part.get_content()
+    text = content(part)
     if part.get_content_subtype() == 'html':
         parser = Text()
         parser.feed(text)

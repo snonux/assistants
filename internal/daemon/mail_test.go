@@ -49,6 +49,7 @@ func TestMailReadOnly(t *testing.T) {
 
 const mailFixture = `
 class Fake:
+    raw = b'Subject: Hi\r\nContent-Type: text/html\r\n\r\n<b>hello</b><script>hidden</script>'
     def list(self):
         return 'OK', [b'(\\HasNoChildren \\Inbox) "/" "INBOX"', b'() "/" "All Mail"']
     def select(self, folder, readonly):
@@ -62,7 +63,7 @@ class Fake:
             assert 'UNSEEN' in args
             return 'OK', [b'4 7']
         assert command == 'FETCH' and args[0] == '7' and 'BODY.PEEK[' in args[1]
-        return 'OK', [(b'',b'Subject: Hi\r\nContent-Type: text/html\r\n\r\n<b>hello</b><script>hidden</script>')]
+        return 'OK', [(b'', self.raw)]
 c = Fake()
 assert query(c,dict(action='folders')) == ['INBOX','All Mail']
 assert query(c,dict(action='count',unread=True)) == {'count':2}
@@ -76,4 +77,14 @@ for req in [dict(action='read',id='16:7'),dict(action='read',id='17:1:*'),
         raise AssertionError('unsafe request accepted')
     except ValueError:
         pass
+def read(raw):
+    c.raw = raw
+    return query(c,dict(action='read',id='17:7'))['body']
+# A label Python does not know, or knows but cannot decode with, must not
+# hide the message. A known label still decides how the text is decoded.
+for label in (b'utf8mb4', b'cp-850', b'x-unknown', b'base64', b'undefined', b''):
+    got = read(b'Content-Type: text/plain; charset="'+label+b'"\r\n\r\ncaf\xc3\xa9 \xff')
+    assert got == 'caf\u00e9 \ufffd', (label, got)
+assert read(b'Content-Type: text/html; charset=x-unknown\r\n\r\n<b>caf\xc3\xa9</b>') == 'caf\u00e9'
+assert read(b'Content-Type: text/plain; charset=iso-8859-1\r\n\r\ncaf\xe9') == 'caf\u00e9'
 `
