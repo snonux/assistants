@@ -14,11 +14,11 @@ func TestDirectContinuation(t *testing.T) {
 	c := connect(t)
 	bot := newBot(t, c, "direct", false)
 	x := client.Exchange{ID: bots.NewID(), Prompt: "Remember the codeword kumquat.", Answer: "The codeword is kumquat.", Model: "example/model", Sent: time.Now(), Finished: time.Now()}
-	ack, err := c.Import(bot.ID, x)
+	ack, err := c.Import(t.Context(), bot.ID, x)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if again, err := c.Import(bot.ID, x); err != nil || again != ack {
+	if again, err := c.Import(t.Context(), bot.ID, x); err != nil || again != ack {
 		t.Fatalf("import retry: %+v %v", again, err)
 	}
 	r := talk(t, c, bot.ID, ack.Chat, "What is the codeword? Reply with the word alone.")
