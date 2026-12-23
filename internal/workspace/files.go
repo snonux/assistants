@@ -6,16 +6,13 @@ import (
 	"crypto/rand"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
-	"regexp"
 	"strings"
 	"sync"
-	"unicode/utf8"
 )
 
 const maxFile = 512 << 10
@@ -46,11 +43,37 @@ func Resolve(dir string) (string, error) {
 		return "", err
 	}
 	info, err := os.Stat(abs)
-	home, _ := os.UserHomeDir()
-	if err != nil || !info.IsDir() || abs == home || abs == filepath.Dir(abs) || blocked(filepath.ToSlash(abs)) || strings.ContainsAny(abs, "\r\n\x1b") {
+	if err == nil && holdsHome(info) {
+		return "", errors.New("choose a project directory, not your home directory or one that contains it")
+	}
+	if err != nil || !info.IsDir() || abs == filepath.Dir(abs) || blocked(filepath.ToSlash(abs)) || strings.ContainsAny(abs, "\r\n\x1b") {
 		return "", errors.New("choose a project directory without credentials")
 	}
 	return abs, nil
+}
+
+// holdsHome reports whether dir is the home directory or one of its
+// parents. $HOME may itself go through a symlink (/home -> /var/home), so
+// it is resolved first, and the directories are compared by identity:
+// that also holds on file systems that ignore case.
+func holdsHome(dir fs.FileInfo) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	for {
+		if st, err := os.Stat(home); err == nil && os.SameFile(st, dir) {
+			return true
+		}
+		parent := filepath.Dir(home)
+		if parent == home {
+			return false
+		}
+		home = parent
+	}
 }
 
 func Open(dir string) (*Workspace, error) {
@@ -80,38 +103,50 @@ func (w *Workspace) Close() {
 	}
 }
 
-var private = regexp.MustCompile(`(?i)^(\.git|\.ssh|\.gnupg|\.aws|\.azure|\.kube|\.docker|\.config|\.password-store|\.netrc|\.npmrc|\.pypirc|\.env(rc|\..*)?|\.git-credentials|\.authinfo.*|\.mozilla|\.local|\.kdbx|id_(rsa|dsa|ecdsa|ed25519).*|.*(credentials?|secrets?|passwords?|api[_-]?key|tokens?)(\..*)?|.*\.(key|pem|p12|pfx|kdbx|jks|gpg|age))$`)
-var sensitive = regexp.MustCompile(`(?im)-----BEGIN [^-]*PRIVATE KEY-----|\b(sk-[a-zA-Z0-9_-]{20,}|gh[pousr]_[a-zA-Z0-9]{20,}|AKIA[A-Z0-9]{16})|^\s*(export\s+)?[\w.-]*(password|api[_-]?key|access[_-]?token|secret)\s*[:=]\s*["']?[^\s"']{6,}`)
+var (
+	tooLarge = &refusal{"over 512 KiB", "larger than 512 KiB"}
+	odd      = &refusal{"symlink or special file", "a symlink or special file (never followed)"}
+	unusable = &refusal{"unusable name", "use a relative path inside the workspace, without .. or special characters"}
+	missing  = &refusal{ruleMissing, "does not exist"}
+	broken   = &refusal{"unreadable", "cannot be read"}
+)
 
-func blocked(name string) bool {
+func nameRefusal(name string) *refusal {
+	if !fs.ValidPath(name) || strings.ContainsAny(name, "\\:\x00\n\r\x1b") {
+		return unusable
+	}
 	for _, part := range strings.Split(name, "/") {
-		if private.MatchString(part) {
-			return true
+		if blockedPart(part) {
+			return protectedName(part)
 		}
 	}
-	return false
+	return nil
 }
 
-func valid(name string) bool {
-	return fs.ValidPath(name) && !strings.ContainsAny(name, "\\:\x00\n\r\x1b") && !blocked(name)
-}
-
-func (w *Workspace) check(name string, create bool) bool {
-	if !valid(name) {
-		return false
+// check looks at the name before the file system, so that a protected file
+// is refused the same way whether it exists or not.
+func (w *Workspace) check(name string, create bool) *refusal {
+	if no := nameRefusal(name); no != nil {
+		return no
 	}
 	p := "."
 	for _, part := range strings.Split(name, "/") {
 		p = path.Join(p, part)
 		st, err := w.root.Lstat(p)
+		if errors.Is(err, fs.ErrNotExist) {
+			if create && p == name {
+				return nil
+			}
+			return missing
+		}
 		if err != nil {
-			return create && errors.Is(err, fs.ErrNotExist) && p == name
+			return broken
 		}
 		if !st.IsDir() && (p != name || !st.Mode().IsRegular()) {
-			return false
+			return odd
 		}
 	}
-	return true
+	return nil
 }
 
 type Args struct {
@@ -124,8 +159,6 @@ type Args struct {
 	New     *string `json:"new"`
 }
 
-const denied = "Unavailable path, protected, binary or oversized file"
-
 func (w *Workspace) Call(ctx context.Context, name string, raw json.RawMessage) string {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -136,16 +169,16 @@ func (w *Workspace) Call(ctx context.Context, name string, raw json.RawMessage) 
 	if a.Path == "" {
 		a.Path = "."
 	}
-	if !w.check(a.Path, name == "local_write") {
-		return denied
+	if no := w.check(a.Path, name == "local_write"); no != nil {
+		return no.String()
 	}
 	switch name {
 	case "local_list", "local_search":
 		return w.list(ctx, a, name == "local_search")
 	case "local_read":
-		s, _, ok := w.read(a.Path)
-		if !ok {
-			return denied
+		s, _, no := w.read(a.Path)
+		if no != nil {
+			return no.String()
 		}
 		if len(w.seen) >= 64 {
 			clear(w.seen)
@@ -170,40 +203,53 @@ func bounded(s string) string {
 	return strings.ToValidUTF8(s[:maxOutput], "") + "\n[truncated]"
 }
 
-func safe(s string) bool {
-	return len(s) <= maxFile && utf8.ValidString(s) && !strings.ContainsRune(s, 0) && !sensitive.MatchString(s)
-}
-
-func (w *Workspace) read(name string) (string, fs.FileMode, bool) {
+func (w *Workspace) read(name string) (string, fs.FileMode, *refusal) {
 	st, err := w.root.Lstat(name)
-	if err != nil || !st.Mode().IsRegular() || st.Size() > maxFile || !singleLink(st) {
-		return "", 0, false
+	switch {
+	case errors.Is(err, fs.ErrNotExist):
+		return "", 0, missing
+	case err != nil:
+		return "", 0, broken
+	case st.IsDir():
+		return "", 0, &refusal{"directory", "a directory, not a file"}
+	case !st.Mode().IsRegular():
+		return "", 0, odd
+	case st.Size() > maxFile:
+		return "", 0, tooLarge
+	case !singleLink(st):
+		// The other name may be a protected one.
+		return "", 0, &refusal{"hard link", "a hard link: the file has another name"}
 	}
 	f, err := w.root.Open(name)
 	if err != nil {
-		return "", 0, false
+		return "", 0, broken
 	}
 	defer f.Close()
 	opened, err := f.Stat()
 	if err != nil || !os.SameFile(st, opened) {
-		return "", 0, false
+		return "", 0, broken
 	}
 	data, err := io.ReadAll(io.LimitReader(f, maxFile+1))
+	if err != nil {
+		return "", 0, broken
+	}
 	s := string(data)
-	return s, st.Mode().Perm(), err == nil && safe(s)
+	return s, st.Mode().Perm(), textRefusal(name, s)
 }
 
 func (w *Workspace) change(ctx context.Context, a Args, edit bool) string {
-	old, mode, ok := w.read(a.Path)
-	_, err := w.root.Lstat(a.Path)
-	create := errors.Is(err, fs.ErrNotExist)
+	old, mode, no := w.read(a.Path)
+	create := no == missing
 	seen, known := w.seen[a.Path]
 	if create && known {
 		delete(w.seen, a.Path)
 		return "File removed since it was read"
 	}
 	if !create {
-		if !ok || !known || old != seen {
+		if no != nil {
+			return no.String()
+		}
+		if !known || old != seen {
 			return "Read the current file before changing it"
 		}
 	} else {
@@ -217,8 +263,11 @@ func (w *Workspace) change(ctx context.Context, a Args, edit bool) string {
 		s := strings.Replace(old, a.Old, *a.New, 1)
 		next = &s
 	}
-	if next == nil || !safe(*next) {
-		return denied
+	if next == nil {
+		return "Supply the content to write"
+	}
+	if no := textRefusal(a.Path, *next); no != nil {
+		return "Not written: " + no.detail
 	}
 	if !w.replace(ctx, a.Path, old, *next, mode, create) {
 		return "Write failed or file changed. Read again."
@@ -238,69 +287,12 @@ func (w *Workspace) replace(ctx context.Context, name, old, next string, mode fs
 	if err == nil {
 		err = f.Chmod(mode)
 	}
-	if f.Close() != nil || err != nil || ctx.Err() != nil || !w.check(name, create) {
+	if f.Close() != nil || err != nil || ctx.Err() != nil || w.check(name, create) != nil {
 		return false
 	}
 	if create {
 		return w.root.Link(tmp, name) == nil
 	}
-	current, _, ok := w.read(name)
-	return ok && old == current && ctx.Err() == nil && w.root.Rename(tmp, name) == nil
-}
-
-func (w *Workspace) list(ctx context.Context, a Args, search bool) string {
-	if search && a.Query == "" {
-		return "Supply a literal search query"
-	}
-	var out strings.Builder
-	query := strings.ToLower(a.Query)
-	count, budget := 0, 8<<20
-	err := fs.WalkDir(w.root.FS(), a.Path, func(p string, d fs.DirEntry, err error) error {
-		count++
-		if ctx.Err() != nil || count > 4000 || out.Len() > maxOutput || budget <= 0 {
-			return errors.New("limit")
-		}
-		if err != nil || !valid(p) || d.Type()&os.ModeSymlink != 0 {
-			if d != nil && d.IsDir() {
-				return fs.SkipDir
-			}
-			return nil
-		}
-		if p == a.Path && d.IsDir() {
-			return nil
-		}
-		if !d.IsDir() && !d.Type().IsRegular() {
-			return nil
-		}
-		if !search || strings.Contains(strings.ToLower(path.Base(p)), query) {
-			fmt.Fprintln(&out, p)
-		}
-		if d.IsDir() && !search {
-			return fs.SkipDir
-		}
-		if !search || !d.Type().IsRegular() {
-			return nil
-		}
-		s, _, ok := w.read(p)
-		if !ok {
-			return nil
-		}
-		budget -= len(s)
-		for i, line := range strings.Split(s, "\n") {
-			if strings.Contains(strings.ToLower(line), query) {
-				fmt.Fprintf(&out, "%s:%d: %s\n", p, i+1, line)
-				if out.Len() > maxOutput {
-					break
-				}
-			}
-		}
-		return nil
-	})
-	if err != nil {
-		out.WriteString("[truncated]")
-	}
-	if out.Len() == 0 {
-		return "(empty)"
-	}
-	return bounded(out.String())
+	current, _, no := w.read(name)
+	return no == nil && old == current && ctx.Err() == nil && w.root.Rename(tmp, name) == nil
 }

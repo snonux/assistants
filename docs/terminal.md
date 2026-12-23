@@ -125,9 +125,13 @@ a branch. If you had a workspace open, the new branch asks you to
 approve it again. Press `y` to enable it, then Enter to send the draft.
 Run one prompt at a time.
 
-Choose a trusted project with no secrets. Hidden and ignored files are
+Choose a trusted project with no secrets. Your home directory and the
+directories that contain it are refused. Hidden and ignored files are
 included. The terminal skips symlinks, Git internals, common credential
-paths and recognizable keys. These filters cannot identify every secret.
+paths and recognizable keys. A source file such as `token.go` is judged
+by its text: a literal password or key hides it, a type, a call or a
+variable does not. A refusal names the rule, and a listing or search says
+how many entries it left out. These filters cannot identify every secret.
 The model sees tool results. In server chat, the server and bot receive
 them too, and results may stay in history. Direct mode uses OpenRouter.
 Only completed prompts and answers are eligible for manual `/sync`.
@@ -135,6 +139,10 @@ Only completed prompts and answers are eligible for manual `/sync`.
 Use relative paths within existing directories. Files must be UTF-8 text
 up to 512 KiB. Read before editing or overwriting. The terminal checks
 for intervening changes. Search matches literal text and filenames.
+It looks through the project's own files first and then through dependency
+and build directories such as `node_modules`, `vendor`, `target` and
+`.venv`, unless the path names one. A search stops after 4000 entries,
+8 MiB of text or 48 KiB of results and then says what it did not search.
 Long results are truncated. There is no local shell or delete tool.
 Temporary chats, group chat, scheduled jobs and `ask` have no laptop tools.
 
