@@ -7,7 +7,9 @@ Assistants is the phone client for your own assistants server: personal LLM bots
 * Share text, links, pictures and PDFs from any app into a chat. Nothing is sent until you send it.
 * Dictation through the phone's own speech recogniser, when it has one.
 * Pick the model per chat, edit a bot's persona, skills, colour and avatar, and read or correct what it remembers.
+* A group chat with all your bots, and lists that follow what happens on your other devices at once.
+* Direct mode, if you set it up: when the server is away, the chat goes on with OpenRouter from the phone, and the answers are saved on the server later.
 * Reconnects by itself and picks a running answer up where it left off.
-* The server's password and the proxy password are stored in the Android keystore. No accounts, no tracking, no network access except to your server.
+* The server's password and the proxy password are stored in the Android keystore. No accounts, no tracking. The app talks to your server only; in Direct mode also to OpenRouter and the web pages a bot looks up.
 
 You need a server running assistants (https://git.buetow.org/assistants), and its password.

@@ -15,6 +15,7 @@ import 'dart:math';
 
 import 'package:assistants/chat/chat_session.dart';
 import 'package:assistants/net/api.dart';
+import 'package:assistants/net/changes.dart';
 import 'package:assistants/net/endpoint.dart';
 import 'package:assistants/net/server_check.dart';
 import 'package:assistants/net/transport.dart';
@@ -58,6 +59,19 @@ void main() {
     final wrong = Endpoint(endpoint.base, token: 'wrong', username: endpoint.username, password: endpoint.password);
     final result = await checkServer(wrong, transport);
     expect(result.message, contains('password is missing or wrong'));
+  });
+
+  test('the server says at once that a list has changed', () async {
+    final feed = ChangeFeed(api);
+    addTearDown(feed.close);
+    final seen = <Changes>[];
+    feed.stream.listen(seen.add);
+    await until(() => seen.isNotEmpty, 'the connection', seconds: 5);
+    expect([seen.single.lists, seen.single.group], [true, true]);
+    final bot = await api.createBot({'name': 'e2e-changes'});
+    addTearDown(() => api.deleteBot(bot.id));
+    await until(() => seen.length > 1, 'the new bot', seconds: 3);
+    expect(seen[1].lists, isTrue);
   });
 
   test('bot, upload, memory and a chat over the stream', () async {

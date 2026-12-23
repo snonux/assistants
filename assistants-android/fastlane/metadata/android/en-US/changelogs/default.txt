@@ -1,1 +1,3 @@
-Start a direct chat from the home screen even when your server is down. If no bots are cached, start without one and choose a bot when you reconnect. During chat retries, you can open a separate direct chat while your queued messages wait for the server.
+* Group chat with all your bots, with settings for how often and how they reply.
+* Direct mode now continues the open chat instead of starting a separate one, and can search the web and read pages. Its answers are saved on the server later.
+* Chats, lists and the group chat change at once with what you do on other devices. Needs server 0.12.0.
