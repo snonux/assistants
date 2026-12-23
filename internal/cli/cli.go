@@ -12,7 +12,7 @@ const usage = `assistants: talk to your bots from the terminal
 
   assistants                         open the chat screen (the last chat)
   assistants chat [-b bot] [-c chat] the same, starting with a bot or chat
-  assistants direct [-b bot] [-m provider/model]  chat directly through OpenRouter
+  assistants direct [-b bot] [-m provider/model]  a chat of its own through OpenRouter
       --workspace dir   offer one project folder in interactive chat or direct
       !command runs in the server chat, !!command on your laptop
   assistants direct refresh | bots   cache bot profiles from the server or list the cache
@@ -71,6 +71,7 @@ const usage = `assistants: talk to your bots from the terminal
   assistants files [path] [-o file]  list the agent's home, or download a file
   assistants chats [bot]             list the chats; • marks an answer not seen yet
   assistants group [message…]        read the group chat, or send and wait for replies
+                                     (in the chat screen: /group, with its settings)
   assistants unread [--count]        the unread chats of all bots (nothing when none)
   assistants fork <bot> <chat|last> [--entry ID | --last]
                                      branch before one of your messages (default: the last);
@@ -85,7 +86,8 @@ const usage = `assistants: talk to your bots from the terminal
 
 Settings live in ~/.config/assistants/config.toml (url, password, password_cmd,
 basic_user, basic_pass, basic_pass_cmd, editor_keys, speak_command, theme, theme_light,
-theme_dark, direct_model, direct_key_cmd); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
+theme_dark, direct_model, direct_key_cmd: with one of these two an open chat goes on
+through OpenRouter while the server is away, F6 switches by hand); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
 ASSISTANTS_BASIC_USER and ASSISTANTS_BASIC_PASS override them. Inside a
 bot's own container, "bots" reads the files directly and needs neither.
 `

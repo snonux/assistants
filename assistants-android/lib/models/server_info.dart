@@ -27,6 +27,7 @@ class ServerInfo {
     this.browserReason = '',
     this.vault = false,
     this.groupChat = false,
+    this.events = false,
   });
 
   final String name;
@@ -83,6 +84,9 @@ class ServerInfo {
   /// The server keeps saved logins (level 6, `vault`).
   final bool vault;
   final bool groupChat;
+
+  /// It says when a list has changed (`GET /api/events`).
+  final bool events;
 
   /// The server has what API level 6 added: the browser, its
   /// confirmations and the saved logins.
@@ -161,6 +165,7 @@ class ServerInfo {
       browserReason: str(j, 'browser_reason'),
       vault: flag(j, 'vault'),
       groupChat: flag(j, 'group_chat'),
+      events: flag(j, 'events'),
     );
   }
 }

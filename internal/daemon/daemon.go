@@ -311,6 +311,7 @@ func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.L
 	}
 	manager.Vision = srv.HasVision
 	srv.GroupChat = groupchat.Open(filepath.Join(config, "group-chat.json"), manager.GroupReply, manager.TempOff)
+	manager.OnChange, srv.GroupChat.OnChange = srv.Changes.Chats, srv.Changes.Group
 	srv.BotUsers = botUsers(rc)
 	if srv.Shares, err = shareStore(config); err != nil {
 		return nil, nil, err

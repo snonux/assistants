@@ -22,7 +22,7 @@ type commandSpec struct {
 	group   string // chat, bot, bots, app, or terminal (this client's own)
 	does    string // one line for /help and the completion
 	level   int    // the API level of the server it needs
-	feature string // what must be on at the server: temporary, shares, browser, vault, or ""
+	feature string // what must be on at the server: temporary, shares, browser, vault, group, or ""
 }
 
 // usage is a command as it is written: "/rename [name]".
@@ -83,6 +83,8 @@ func (m *Model) unavailable(c commandSpec) string {
 		return m.info.BrowserOff()
 	case c.feature == "vault":
 		return m.info.VaultOff()
+	case c.feature == "group":
+		return m.info.GroupChatOff()
 	}
 	return ""
 }
@@ -114,6 +116,11 @@ func (m *Model) appCommand(name, arg string) (tea.Cmd, bool) {
 		return m.browserCommand(arg), true
 	case "vault":
 		return m.vaultCommand(), true
+	case "group":
+		if off := m.info.GroupChatOff(); off != "" {
+			return m.setNotify(off, noticeTime), true
+		}
+		return m.openGroup(), true
 	}
 	return m.clientCommand(name, arg)
 }

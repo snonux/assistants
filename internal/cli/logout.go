@@ -20,8 +20,12 @@ func runLogout(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	if err := os.Remove(profilePath(directServer(cfg))); err != nil && !os.IsNotExist(err) {
+	lost, err := forgetDirect(directServer(cfg))
+	if err != nil {
 		return err
+	}
+	if lost > 0 {
+		fmt.Fprintf(stdout, "%d answers of Direct mode had not reached the server and are deleted.\n", lost)
 	}
 	had := cfg.Token != "" || cfg.BasicPass != ""
 	cfg.Token, cfg.BasicPass = "", ""

@@ -26,7 +26,8 @@ class AppCommand {
   final String does;
 
   /// The API level the server needs for it, and the feature that must
-  /// be switched on there ("shares", "temporary", "browser", "vault"), if any.
+  /// be switched on there ("shares", "temporary", "browser", "vault",
+  /// "group"), if any.
   final int level;
   final String feature;
 
@@ -111,6 +112,12 @@ const appCommands = <AppCommand>[
     args: '[name]',
   ),
   AppCommand('newbot', 'bots', 'Create a bot', args: '[name]'),
+  AppCommand(
+    'group',
+    'bots',
+    'The group chat: one room with all bots',
+    feature: 'group',
+  ),
   AppCommand('skills', 'bots', 'The skills: what the bots know how to do'),
   AppCommand('prompts', 'bots', 'The prompts: the bots\' own slash commands'),
   AppCommand(

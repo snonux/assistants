@@ -317,3 +317,11 @@ test("a budget error is not shown as a retryable provider failure", () => {
 	assert.equal(s.seen.phases.some((p) => p.includes("Retry")), false, s.seen.phases.join(" | "));
 	s.stream.close();
 });
+
+test("a !command of another window becomes a note", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history());
+	s.socket().deliver({ seq: 1, event: { type: "user_shell", client_id: "x", message: { role: "bashExecution", command: "ls", output: "a\nb\n", exitCode: 0 } } });
+	assert.deepEqual(shape(s.stream), ["note:$ ls\na\nb"]);
+});

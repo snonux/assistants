@@ -81,14 +81,13 @@ class Terminal(unittest.TestCase):
         self.addCleanup(self.tmux, 'kill-server', check=False)
         self.wait_screen(self.name + ' ·')
         self.tmux('send-keys', 'F6')
-        self.wait_screen('Direct mode · OpenRouter · ' + self.name)
+        self.wait_screen('─ Direct mode ─')
         self.tmux('send-keys', 'Reply with the result of 167 plus 54, digits only.', 'Enter')
         self.wait_screen('221', timeout=60)
-        self.tmux('send-keys', '/sync', 'Enter')
-        self.wait_screen('Saved to server chat')
-        chat = self.tmux('capture-pane', '-p').split('Saved to server chat ')[1].split()[0]
-        self.tmux('send-keys', '/quit', 'Enter')
-        self.wait_screen(self.name + ' ·')
+        self.tmux('send-keys', 'F6')
+        self.wait_screen('Back on the server')
+        self.assertIn('221', self.tmux('capture-pane', '-p'), 'the same chat stays on screen')
+        chat = self.cli('chats', self.bot).lstrip('• ').split()[0]
         self.assertIn('221', self.cli('bots', 'show', self.bot, chat))
 
     def direct_turn(self, prompt, answer):

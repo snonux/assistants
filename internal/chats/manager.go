@@ -76,6 +76,10 @@ type Manager struct {
 	// (deleted, a temporary chat over, its bot deleted), live or not:
 	// what the server keeps for a chat elsewhere ends with it.
 	OnEnd func(chatID string)
+	// OnChange, when set, hears the bot of a chat that looks different in
+	// the lists now: a run began or ended, or the chat got its name. It is
+	// called with the chat locked: it must not block or call back.
+	OnChange func(botID string)
 	// Temp is set where temporary chats can be kept (see temp.go).
 	Temp *Temp
 	// AttachFor, when set, resolves a chat's attachments for its bot

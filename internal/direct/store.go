@@ -1,0 +1,159 @@
+package direct
+
+import (
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+
+	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/client"
+)
+
+// Thread is the part of a server chat that was said without the server.
+type Thread struct {
+	ID   string `json:"id"` // names its file
+	Bot  string `json:"bot"`
+	Chat string `json:"chat,omitempty"` // "" for a chat the server does not have yet
+	// Base is the server's entry the next turn continues from, once an
+	// import has told it. Seen is the newest answer of the server that
+	// the user had before: Sync finds the base with it (sync.go).
+	Base string `json:"base,omitempty"`
+	Seen string `json:"seen,omitempty"`
+	// History is what was said with the server before: the model's
+	// context, and the screen's when the client starts without a server.
+	History []client.Exchange `json:"history,omitempty"`
+	// Turns are complete and not on the server yet.
+	Turns []client.Exchange `json:"turns,omitempty"`
+}
+
+// Exchanges is the whole conversation as far as this machine knows it.
+func (t *Thread) Exchanges() []client.Exchange {
+	return append(append([]client.Exchange(nil), t.History...), t.Turns...)
+}
+
+// Store keeps threads in a directory of this machine, one private file
+// each: two terminals then never overwrite each other's turns. The chat
+// opened last has a file of its own, without turns, so that a start
+// without the server can go on where the last session ended.
+//
+// A nil Store keeps nothing.
+type Store struct{ Dir string }
+
+const lastFile = "last"
+
+// threadID also guards the file name: ids come out of files again.
+var threadID = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
+
+// Save writes a thread, or removes the file of one with nothing left to
+// bring to the server.
+func (s *Store) Save(t *Thread) error {
+	if s == nil {
+		return nil
+	}
+	if t.ID == "" {
+		t.ID = bots.NewID()
+	}
+	if len(t.Turns) == 0 {
+		err := os.Remove(s.path(t.ID))
+		if errors.Is(err, os.ErrNotExist) {
+			return nil
+		}
+		return err
+	}
+	return s.write(t.ID, t)
+}
+
+// SaveLast remembers the open chat, and only its recent part.
+func (s *Store) SaveLast(t Thread) error {
+	if s == nil {
+		return nil
+	}
+	t.ID, t.Turns = lastFile, nil
+	t.History = t.History[max(0, len(t.History)-Remembered):]
+	return s.write(lastFile, &t)
+}
+
+// Pending lists the threads with turns for the server.
+func (s *Store) Pending() []*Thread {
+	if s == nil {
+		return nil
+	}
+	files, _ := os.ReadDir(s.Dir) // no directory: nothing was ever kept
+	var list []*Thread
+	for _, f := range files {
+		id, ok := strings.CutSuffix(f.Name(), ".json")
+		if !ok || id == lastFile {
+			continue
+		}
+		if t := s.read(id); t != nil && len(t.Turns) > 0 {
+			list = append(list, t)
+		}
+	}
+	return list
+}
+
+// Find returns what is known about a chat: its unsynced thread, else the
+// remembered end of it, else nil. A chat without an id is a new one, and
+// only an unsynced thread can be meant by it.
+func (s *Store) Find(bot, chat string) *Thread {
+	for _, t := range s.Pending() {
+		if t.Bot == bot && t.Chat == chat {
+			return t
+		}
+	}
+	if s == nil || chat == "" {
+		return nil
+	}
+	if t := s.read(lastFile); t != nil && t.Bot == bot && t.Chat == chat {
+		t.ID = ""
+		return t
+	}
+	return nil
+}
+
+// Forget removes everything (logout).
+func (s *Store) Forget() error { return os.RemoveAll(s.Dir) }
+
+func (s *Store) path(id string) string { return filepath.Join(s.Dir, id+".json") }
+
+func (s *Store) read(id string) *Thread {
+	if !threadID.MatchString(id) {
+		return nil
+	}
+	data, err := os.ReadFile(s.path(id))
+	if err != nil {
+		return nil
+	}
+	t := &Thread{}
+	if json.Unmarshal(data, t) != nil || t.ID != id {
+		return nil
+	}
+	return t
+}
+
+// write replaces the file in one step: a crash in between leaves the
+// earlier turns.
+func (s *Store) write(id string, t *Thread) error {
+	if !threadID.MatchString(id) {
+		return errors.New("invalid thread")
+	}
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(s.Dir, ".thread-*") // 0600
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	err = json.NewEncoder(f).Encode(t)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+	if err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), s.path(id))
+}

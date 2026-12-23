@@ -55,11 +55,15 @@ func parseKeyset(name string) (modal.Keyset, bool) {
 }
 
 // box is the text field the modal keys act on: the composer, or the
-// memory editor while it is open (memedit.go). The binding below is
-// the same for both, so the editor has the composer's keys exactly.
+// memory editor (memedit.go) or the group's message box (grouproom.go)
+// while that is open. The binding below is the same for all, so they
+// have the composer's keys exactly.
 func (m *Model) box() *textarea.Model {
 	if m.mem != nil {
 		return &m.mem.ta
+	}
+	if m.group != nil {
+		return &m.group.ta
 	}
 	return &m.ta
 }
@@ -68,6 +72,9 @@ func (m *Model) box() *textarea.Model {
 func (m *Model) boxKeys() *keyState {
 	if m.mem != nil {
 		return &m.mem.keys
+	}
+	if m.group != nil {
+		return &m.group.keys
 	}
 	return &m.keys
 }
@@ -162,9 +169,9 @@ func (m *Model) coreKey(msg tea.KeyMsg) (modal.Key, bool) {
 // runeKey maps a typed rune. A few rune keys keep their old meaning
 // while the composer is empty (see the policy above).
 func (m *Model) runeKey(r rune) (modal.Key, bool) {
-	// (The memory editor has no help or retry key: there every rune is
-	// the core's.)
-	empty := m.mem == nil && m.ta.Value() == ""
+	// (The memory editor and the group have no help or retry key: there
+	// every rune is the core's.)
+	empty := m.mem == nil && m.group == nil && m.ta.Value() == ""
 	if empty && (r == '?' || (r == 'r' && m.fatal != "" && m.lastPrompt != "")) {
 		return modal.Key{}, false
 	}

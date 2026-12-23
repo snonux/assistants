@@ -239,7 +239,7 @@ func (s *Server) appendExchange(d *records, bot string, x exchange) error {
 		d.add(bots.NewID(), "session_info", x.Sent, fields{"name": name})
 	}
 	if x.Resolution == "merge" {
-		d.add(bots.NewID(), "custom_message", x.Sent, fields{"display": true, "customType": "phone", "content": "Phone conversation continued independently from entry " + x.Base + "."})
+		d.add(bots.NewID(), "custom_message", x.Sent, fields{"display": true, "customType": "phone", "content": "What follows was said in Direct mode, without the server, while this chat went on here."})
 	}
 	text, images, err := s.Uploads.AttachFor(bot)(x.Prompt, x.Attachments, true)
 	if err != nil {

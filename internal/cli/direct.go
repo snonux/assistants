@@ -2,15 +2,12 @@ package cli
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"os"
 	"os/exec"
 	"os/signal"
-	"path/filepath"
 	"regexp"
 	"strings"
 	"time"
@@ -66,11 +63,10 @@ func newDirect(bot, model string) (*directSession, error) {
 	if err != nil {
 		return nil, err
 	}
-	model = strings.TrimPrefix(first(model, cfg.DirectModel, defaultDirectModel), "openrouter/")
-	if len(model) > 200 || !directModelID.MatchString(model) {
-		return nil, usagef("expected an OpenRouter model such as provider/model")
+	if model, err = directModel(first(model, cfg.DirectModel)); err != nil {
+		return nil, err
 	}
-	s := &directSession{model: model, server: directServer(cfg), bot: bots.Bot{Name: "Assistant"}}
+	s := &directSession{model: model, server: directServer(cfg), bot: bots.Bot{Name: "Assistant", Web: true}}
 	if bot != "" {
 		list, err := directBots(s.server)
 		if err != nil {
@@ -86,66 +82,16 @@ func newDirect(bot, model string) (*directSession, error) {
 	return s, err
 }
 
+func directModel(name string) (string, error) {
+	model := strings.TrimPrefix(first(name, defaultDirectModel), "openrouter/")
+	if len(model) > 200 || !directModelID.MatchString(model) {
+		return "", usagef("expected an OpenRouter model such as provider/model")
+	}
+	return model, nil
+}
+
 func directServer(cfg Config) string {
 	return strings.TrimRight(first(os.Getenv("ASSISTANTS_URL"), cfg.URL), "/")
-}
-
-func profilePath(server string) string {
-	return filepath.Join(filepath.Dir(stateFile()), fmt.Sprintf("direct-%x.json", sha256.Sum256([]byte(server))))
-}
-
-func directBots(server string) ([]bots.Bot, error) {
-	data, err := os.ReadFile(profilePath(server))
-	if errors.Is(err, os.ErrNotExist) {
-		return nil, errors.New("no cached bots for this server: run assistants direct refresh when connected or omit -b")
-	}
-	if err != nil {
-		return nil, err
-	}
-	var list []bots.Bot
-	if err = json.Unmarshal(data, &list); err != nil {
-		return nil, err
-	}
-	return list, nil
-}
-
-// Cache only the fields needed for local selection, prompting and import.
-func refreshDirect(w io.Writer) error {
-	c, err := connect()
-	if err != nil {
-		return err
-	}
-	list, err := c.Bots()
-	if err != nil {
-		return err
-	}
-	type profile struct{ ID, Name, Persona string }
-	profiles := make([]profile, 0, len(list))
-	for _, b := range list {
-		profiles = append(profiles, profile{b.ID, b.Name, b.Persona})
-	}
-	path := profilePath(c.URL)
-	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return err
-	}
-	f, err := os.CreateTemp(filepath.Dir(path), ".profiles-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	err = json.NewEncoder(f).Encode(profiles)
-	closeErr := f.Close()
-	if err != nil {
-		return err
-	}
-	if closeErr != nil {
-		return closeErr
-	}
-	if err = os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	fmt.Fprintf(w, "Cached %d bot profiles for Direct mode.\n", len(list))
-	return nil
 }
 
 func (s *directSession) answer(prompt string, timeout time.Duration, w *answerWriter) error {
@@ -162,7 +108,7 @@ func (s *directSession) answer(prompt string, timeout time.Duration, w *answerWr
 	if s.files != nil {
 		local = &direct.Local{Files: s.files, Activity: func(label string) { w.activity.show(client.Printable(label)) }}
 	}
-	err := direct.Complete(ctx, s.key, s.model, s.bot.Persona, s.turns, prompt, w.delta, local)
+	err := direct.Complete(ctx, direct.Request{Key: s.key, Model: s.model, Persona: s.bot.Persona, Web: s.bot.Web, History: s.turns, Prompt: prompt, Local: local}, w.delta)
 	w.finish()
 	if ctx.Err() != nil {
 		err = askError(ctx.Err())
@@ -174,11 +120,7 @@ func (s *directSession) answer(prompt string, timeout time.Duration, w *answerWr
 		s.turns = append(s.turns, x)
 		return err
 	}
-	if local != nil && len(local.Changed) > 0 {
-		// The failed turn is not remembered, so nobody else will say this.
-		err = fmt.Errorf("%w. Laptop files were already changed: %s", err, strings.Join(local.Changed, ", "))
-	}
-	return err
+	return local.Explain(err)
 }
 
 func directAsk(o *askOptions, out, stderr io.Writer) error {

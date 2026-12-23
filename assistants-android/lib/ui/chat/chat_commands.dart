@@ -20,6 +20,7 @@ import '../bot_editor.dart';
 import '../bot_tile.dart';
 import '../budget_line.dart';
 import '../files_screen.dart';
+import '../group_chat_screen.dart';
 import '../library_screen.dart';
 import '../memory_screen.dart';
 import '../navigation.dart';
@@ -134,6 +135,8 @@ bool _botCommand(BuildContext context, WidgetRef ref, ChatCommandHost host, Stri
       unawaited(browserCommand(context, ref, host, arg));
     case 'vault':
       openVault(context, ref);
+    case 'group':
+      openGroupChat(context, ref);
     case 'files':
       openFiles(context, host.bot);
     case 'bot':

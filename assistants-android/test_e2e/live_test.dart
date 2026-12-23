@@ -57,7 +57,7 @@ void main() {
   test('a wrong password is told apart from the proxy login', () async {
     final wrong = Endpoint(endpoint.base, token: 'wrong', username: endpoint.username, password: endpoint.password);
     final result = await checkServer(wrong, transport);
-    expect(result.message, contains('Wrong password'));
+    expect(result.message, contains('password is missing or wrong'));
   });
 
   test('bot, upload, memory and a chat over the stream', () async {

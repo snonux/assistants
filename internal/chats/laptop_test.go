@@ -6,7 +6,7 @@ import (
 )
 
 func TestLaptopBoundToPromptAndConnection(t *testing.T) {
-	c := &Chat{}
+	c := &Chat{m: &Manager{}}
 	out := make(chan any, 1)
 	peer := &Laptop{Out: out, Done: make(chan struct{})}
 	if _, _, err := c.beginLocked(0, false, peer, "prompt"); err != nil {

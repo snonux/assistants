@@ -468,6 +468,11 @@ export class ChatStream {
 			case "model_changed":
 				this.on.modelSet(ev.model ?? "");
 				return;
+			case "user_shell": // someone ran a !command in the terminal
+				if (typeof ev.message === "object") this.transcript.addMessage(ev.message, true);
+				if (!this.isRunning) this.on.phase(""); // pi may have been started for this alone
+				this.on.changed();
+				return;
 			case "thinking_changed":
 				if (!ev.thinking) return;
 				this.transcript.setThinking(ev.thinking);

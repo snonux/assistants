@@ -15,6 +15,7 @@ everywhere.
  "device_pairing":true,"chat_import":true,
  "shares":true,
  "html_export":true,
+ "events":true,
  "temporary":true,
  "images":{"enabled":true,"model":"google/gemini-3.1-flash-lite-image","used":3,"limit":20},
  "browser":true,"vault":true,
@@ -150,11 +151,12 @@ refused with 401 for a few seconds each, the right one too. The 401 of a
 reverse proxy's basic auth has no JSON body and a `WWW-Authenticate`
 header: that is how a client tells the two doors apart.
 
-## Android Direct mode
+## Direct mode
 
 `device_pairing` and `chat_import` are optional capabilities on level 7.
-Missing means unavailable. Only the Android client provisions a key.
-Web and terminal clients read imported conversations as ordinary histories.
+Missing means unavailable. Only the Android client provisions a key; it
+and the terminal client import exchanges. Every client reads imported
+conversations as ordinary histories.
 
 ### Device provisioning
 
@@ -209,14 +211,16 @@ returned chat and revision for the next pair. The server stores receipts
 across restarts and never runs a prompt during import.
 
 A 409 `busy` is retryable. On 409 `conflict`, fetch the latest messages
-and show both continuations. After the user's decision, retry with
-`resolution` set to `merge` or `branch` and `expected` set to the last
-entry id just shown. Merge appends a visible divider and the independent
-continuation. Branch copies history through base and returns a new chat.
-A changed expected head triggers another conflict. On 404 keep the
-local exchanges and offer recovery as a new chat. Temporary conversations
-are never cached or imported. Server tools, browser, memory writes, group
-chats and schedules remain unavailable in Direct mode.
+and retry with `resolution` set to `merge` or `branch` and `expected` set
+to the last entry id just fetched. Merge appends a visible divider and the
+independent continuation; it loses nothing, so a client may do it without
+asking. Branch copies history through base and returns a new chat.
+A changed expected head triggers another conflict. On 404 the chat is
+gone: import the exchanges as a new one. A chat without any entry has no
+base to continue from either. A client that does not know the last entry
+sends any other text as `base`: that is a conflict, and so a merge. Temporary conversations are never cached or
+imported. Server tools, browser, memory writes, group chats and schedules
+remain unavailable in Direct mode.
 
 ## Bots
 
@@ -262,6 +266,8 @@ may use. See [Browser and vault](#browser-and-vault).
 
 A profile edit reaches a chat when its pi process next starts: at once
 for idle chats, after the run for a chat that is answering. A changed
+`events: true` advertises the stream of changes (see "Changes").
+
 `model` applies to new chats; an existing chat keeps its model until it
 is switched (`PUT …/model` or `/model`).
 
@@ -270,24 +276,44 @@ is switched (`PUT …/model` or `/model`).
 `GET /api/info` advertises the room with `group_chat: true`.
 `GET /api/group-chat` returns the owner-only room:
 
-- `participants` contains each current bot's `id`, `name`, and `handle`.
+- `participants` contains each current bot's `id`, `name`, and `handle`,
+  and `muted: true` for one that sits out.
 - `messages` contains the last 120 entries, oldest first. Each has
   `id`, `name`, `text`, and `at` (RFC 3339). Bot replies also have a
   `bot_id`.
 - `running` is true while the room is producing replies. `error` can
-  report partial failures. `off` explains when the runner cannot start
-  scratch replies.
+  report partial failures. `off` explains why nobody can answer: the
+  room is switched off, or the runner cannot start scratch replies.
+- `settings` is how the bots behave (below). A server from before 0.12.0
+  sends none; clients then offer no settings.
 
 `POST /api/group-chat` accepts `{"id":"<client UUID>","text":"…"}`
 and returns 202 after saving the owner message. Text is limited to 4,000
 UTF-8 bytes. Reuse an ID with the same text to retry a message still in
 the transcript. A distinct message sent during a turn gets 409.
-Clients poll for newly settled messages while the room is open.
+While the room is open, clients read it again when the server says that
+it has changed (`group`, see "Changes"), and poll it slowly as well.
 
-A matching `@handle` takes the next turn. Otherwise a random eligible
-bot can answer or pass. Replies can address another participant, and
-short spontaneous follow-ups can occur. The server tries at most four
-bots per message, once per bot. Each reply uses the bot's model and
+`PATCH /api/group-chat/settings` changes the fields it is given, keeps
+the others and answers with all of them; a value out of range is a 400.
+The settings are the server's and so the same for all clients. They
+count from the next bot on, also in a turn that is running.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `enabled` | `true` | `false`: a message is refused with 503, no bot answers, and a running turn stops. The transcript stays readable |
+| `reply_chance` | `100` | Percent of the messages naming no bot that get an answer. At 0 only a bot that is named speaks |
+| `followup_chance` | `50` | Percent at which another bot is asked after a reply that hands over to nobody |
+| `max_replies` | `4` | How many bots one message is put to at most, 1 to 8 |
+| `handoffs` | `true` | A bot's `@handle` gives that bot the next turn |
+| `reply_length` | `"brief"` | `brief`, `normal` or `detailed` |
+| `muted` | `[]` | The ids of the bots that sit out |
+
+A matching `@handle` takes the next turn. Otherwise, as far as the
+probabilities allow, a random eligible bot can answer or pass; after a
+pass another one is asked. Each bot is asked once per message at most.
+A turn ends after two minutes, or 30 seconds for each of `max_replies`
+if that is longer. Each reply uses the bot's model and
 persona with recent group text. The scratch reply process has no tools
 or private memory context. The shared transcript is stored separately
 from ordinary chats. Restarting during a turn keeps saved messages and
@@ -650,6 +676,7 @@ upgrades to a websocket. The server sends, in order:
    | `{"type":"starting"}` | the assistant's process is being started (a few seconds) |
    | `{"type":"model_changed","model":"provider/id"}` | after `/model` or `PUT …/model` |
    | `{"type":"thinking_changed","thinking":"high"}` | after `/thinking`, `/effort` or `PUT …/thinking`; show it as a quiet note |
+   | `{"type":"user_shell","client_id":"…","message":{"role":"bashExecution","command":"ls","output":"…","exitCode":0}}` | a command of the user has ended (`POST …/shell`); `message` is what the history will hold. The client that sent this `client_id` shows the result already. No run follows, so a `starting` before it is over. A command that was cut off has `cancelled: true` and no output |
    | `{"type":"queue_cleared","steering":[…],"followUp":[…]}` | stop removed these queued messages; their author puts them back in the composer |
    | `{"type":"dialog_closed","id":"…"}` | another client answered this dialog |
    | `{"type":"expires","expires":"<RFC 3339 time>"}` | in a temporary chat only: the moment it ends has moved (a message, an answer, an upload, a switch); replace what the opening's `chat.expires` said |
@@ -694,11 +721,12 @@ appear in normal tool history. Disconnect, abort, settlement or
 `local_off` ends routing. Other prompts cannot steer a laptop run.
 Web and Android display the tool events without participating.
 
-`POST /api/bots/{bot}/chats/{chat}/shell` takes `{"command":"ls"}` for
-a user's interactive server shell shortcut. Requires an idle regular
+`POST /api/bots/{bot}/chats/{chat}/shell` takes
+`{"command":"ls","client_id":"…"}` (the id is optional) for a user's interactive server shell shortcut. Requires an idle regular
 chat with Bash enabled. Runs via Pi in the bot's runner with a 90-second
 timeout and returns Pi's `output`, `exitCode`, `truncated` and `cancelled`.
 Pi records the command as a bash execution excluded from model context.
+The clients of the chat get it as the event `user_shell`.
 Clients must never automatically retry it. Laptop shell commands have no
 server endpoint.
 
@@ -765,6 +793,29 @@ single spaces where the person typed several or a line break, and
 without the quotes around a quoted argument. And a template with a
 default or a slice (`${1:-x}`, `${@:2}`) or with next to no text of
 its own is never recognised.
+
+## Changes
+
+`GET /api/events` (server 0.12.0, `events: true` in `/api/info`) is one
+websocket per client that says what to load again. It has the
+credentials and the origin rule of a chat's stream, carries no content,
+and the client sends nothing.
+
+| Message | |
+|---|---|
+| `{"type":"listening"}` | first; no change is missed from now on, so load once everything that is on the screen |
+| `{"type":"changed","changes":[{"what":"chats","bot":"…"},{"what":"group"}]}` | see below; at most about three a second, the same change once |
+| `{"type":"ping"}` | every 25 s; a client that hears nothing for a minute reconnects |
+
+| `what` | Load again |
+|---|---|
+| `chats` | the chats of `bot`, and the list of bots, which shows its newest one: a run began or ended, a chat was made, named, imported, read, deleted or restored, or something else of the bot was changed |
+| `bots` | the list of bots: one was made, changed or deleted |
+| `group` | the group chat: a message, a turn's start or end, a setting |
+
+Ignore a `what` you do not know. There is no resuming: after a lost
+connection the next `listening` has everything loaded. Keep a slow poll
+for a server without this stream and for the time without a connection.
 
 ## Schedules
 

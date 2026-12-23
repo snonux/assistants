@@ -97,8 +97,14 @@ class AnswerView extends ViewItem {
 /// A line between messages: a summary of compacted history, an
 /// extension's message, a command the user ran.
 class NoteView extends ViewItem {
-  const NoteView(this.text);
+  const NoteView(this.text, {this.line = false, this.output = ''});
   final String text;
+
+  /// What the user's command printed.
+  final String output;
+
+  /// Drawn as a divider: the conversation goes on in another way below it.
+  final bool line;
 }
 
 List<ViewItem> buildView(Transcript t, {DateTime? resetsAt}) {
@@ -119,10 +125,10 @@ List<ViewItem> buildView(Transcript t, {DateTime? resetsAt}) {
         items.add(UserView(m));
       case 'bashExecution':
         flush();
-        items.add(NoteView('Ran `${m.command}`'));
+        items.add(NoteView('Ran `${m.command}`', output: m.text));
       default:
         flush();
-        if (m.text.isNotEmpty) items.add(NoteView(m.text));
+        if (m.text.isNotEmpty) items.add(NoteView(m.text, line: m.role == dividerRole));
     }
   }
   final live = t.live;

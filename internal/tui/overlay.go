@@ -452,7 +452,7 @@ var helpLines = []string{
 	"Ctrl-N new chat · Ctrl-K switch bot or chat (there: Ctrl-R rename, Ctrl-D delete) · Ctrl-R search",
 	"Ctrl-B sidebar · Alt-↑/↓ previous/next chat · PgUp/PgDn/Home/End scroll",
 	"!command runs on the server · !!command runs locally · /workspace offers laptop files",
-	"Ctrl-O tool output and links · Ctrl-T thinking · Ctrl-Y copy last answer · F6 Direct mode (cached bot)",
+	"Ctrl-O tool output and links · Ctrl-T thinking · Ctrl-Y copy last answer · F6 Direct mode on or off",
 	"Ctrl-X or /copy: choose a message, code block or link to copy; opens a remembered file",
 	"r (empty composer) or /retry: send again what failed or got no answer · /discard drops it",
 	"Ctrl-E or /editor: write the message in $EDITOR · /attach <path>",

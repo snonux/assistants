@@ -132,8 +132,10 @@ def reload_into_run(cdp, bot):
     """
     chat = chat_id(cdp)
     count = cdp.js('document.querySelectorAll(".msg.assistant").length')
+    mine = cdp.js('document.querySelectorAll(".msg.user").length')
     send(cdp, 'Reply with exactly: almond')
-    cdp.wait('!!document.querySelector(".msg.user:last-of-type .bubble") && !document.querySelector(".msg.user.pending")', 'my message taken', 20)
+    # Counted, not looked for at the end: a fast answer is below it at once.
+    cdp.wait('document.querySelectorAll(".msg.user").length > %d && !document.querySelector(".msg.user.pending")' % mine, 'my message taken', 20)
     cdp.call('Page.reload')
     cdp.wait('document.querySelectorAll(".msg.assistant").length > %d' % count, 'the answer in the reloaded page', 120)
     settled(cdp)
@@ -816,6 +818,7 @@ def scheduled_tasks(cdp, bot):
     cdp.wait('[...document.querySelectorAll(".schedule-card .schedule-bot")].some(e => e.textContent === %s)' % json.dumps(bot['name']),
              'the tasks of all bots, with the bot named', 20)
     cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/schedules' % bot['id'])
+    cdp.wait('!!document.querySelector(".schedule-delete")', 'the task on the page of its bot', 20)
     cdp.click('.schedule-delete')
     cdp.click('dialog.confirm button.danger')
     cdp.wait('!document.querySelector(".schedule-card") && !!document.querySelector(".schedules-empty")', 'the task to be deleted', 20)

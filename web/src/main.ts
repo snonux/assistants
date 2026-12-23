@@ -11,7 +11,8 @@ import { mainMenu } from "./menu.js";
 import { setEditorKeys } from "./modalbind.js";
 import { botEditor, filesPage, libraryPage, memoryPage, sharesPage } from "./pages.js";
 import { vaultPage } from "./vaultpage.js";
-import { groupChatPage } from "./groupchat.js";
+import { follow, oneAtATime } from "./changes.js";
+import { groupChanged, groupChatPage } from "./groupchat.js";
 import { botWaiting, isWaiting, noteWaiting, pollWaiting } from "./waiting.js";
 import { WAITING_MARK } from "./confirm.js";
 import { NO_BROWSER } from "./commands.js";
@@ -71,7 +72,7 @@ const host = {
 	// command runs one of the page's slash commands (commands.ts);
 	// false: it is not the page's, or it is the bot's with this argument.
 	command: (name: string, arg: string) => runCommand(name, arg),
-	get server(): Server { return { api: host.api, shares: host.shares, temporaryOff: host.api >= 4 ? host.temporaryOff : "", browserOff: host.browser ? "" : host.browserOff, vault: host.vault }; },
+	get server(): Server { return { api: host.api, shares: host.shares, temporaryOff: host.api >= 4 ? host.temporaryOff : "", browserOff: host.browser ? "" : host.browserOff, vault: host.vault, group: state.info?.group_chat === true }; },
 	// Level 6: the server has a headless browser (browserOff: its own
 	// sentence while it has none) and keeps saved logins.
 	get browser() { return state.info?.browser === true; },
@@ -369,6 +370,7 @@ const BOT_COMMANDS: Record<string, (arg: string) => void> = {
 
 // The commands about all bots and about the page itself.
 const APP_COMMANDS: Record<string, (arg: string) => void> = {
+	group: () => host.navigate("#/group-chat"),
 	skills: () => host.navigate("#/library"),
 	prompts: () => host.navigate("#/library"),
 	shares: () => host.navigate("#/shares"),
@@ -605,6 +607,16 @@ async function start(): Promise<void> {
 	}
 	drawSidebar();
 	route();
+	followChanges();
+}
+
+const refreshNow = oneAtATime(refresh);
+
+// followChanges keeps the stream of changes open. A page in the
+// background loads nothing: it does when it is looked at again.
+function followChanges(): void {
+	if (!state.info?.events) return;
+	follow({ lists: () => { if (document.visibilityState === "visible") refreshNow(); }, group: groupChanged });
 }
 
 function showFatal(message: string): void {
@@ -677,11 +689,16 @@ setUnauthorizedHandler(() => showLogin());
 window.addEventListener("hashchange", route);
 // The lists stay fresh while the window is in view: who is answering,
 // who answered on another device.
-setInterval(() => { if (document.visibilityState === "visible" && !document.querySelector(".login")) void refresh(); }, 10000);
+setInterval(() => {
+	if (document.visibilityState !== "visible" || document.querySelector(".login")) return;
+	void refresh();
+	followChanges();
+}, 10000);
 document.addEventListener("visibilitychange", () => {
 	countUnread(); // a hidden page counts the open chat too
 	if (document.visibilityState !== "visible") return;
 	void refresh();
+	followChanges();
 	if (host.api >= 4) void countTemporary(); // another device may have made or ended one
 });
 window.addEventListener("keydown", onKey, true);

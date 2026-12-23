@@ -19,6 +19,15 @@ type Local struct {
 	Changed  []string // paths written so far, for the case that no answer follows
 }
 
+// Explain adds to the reason of a failed answer which files it changed
+// before: the turn is not remembered, so nobody else will say it.
+func (l *Local) Explain(err error) error {
+	if err == nil || l == nil || len(l.Changed) == 0 {
+		return err
+	}
+	return fmt.Errorf("%w. Laptop files were already changed: %s", err, strings.Join(l.Changed, ", "))
+}
+
 type function struct {
 	Name      string `json:"name"`
 	Arguments string `json:"arguments"`

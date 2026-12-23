@@ -13,7 +13,7 @@ export interface CommandSpec {
 	group: Group;
 	does: string; // one line for /help and the suggestions
 	level: number; // the API level of the server it needs
-	feature: "" | "temporary" | "shares" | "browser" | "vault"; // what must be on at the server
+	feature: "" | "temporary" | "shares" | "browser" | "vault" | "group"; // what must be on at the server
 }
 
 function c(name: string, group: Group, does: string, more: Partial<CommandSpec> = {}): CommandSpec {
@@ -37,6 +37,7 @@ export const COMMANDS: CommandSpec[] = [
 	c("files", "bot", "The files the bots have written"),
 	c("bot", "bots", "Switch to another bot; without a name, the list", { args: "[name]" }),
 	c("newbot", "bots", "Create a bot", { args: "[name]" }),
+	c("group", "bots", "The group chat: one room with all bots", { feature: "group" }),
 	c("skills", "bots", "The skills: what the bots know how to do"),
 	c("prompts", "bots", "The prompts: the bots' own slash commands"),
 	c("shares", "bots", "The public links, to open or revoke them", { level: 2, feature: "shares" }),
@@ -63,9 +64,11 @@ export interface Server {
 	// against it.
 	browserOff?: string;
 	vault?: boolean;
+	group?: boolean; // whether it has the group chat
 }
 
 export const NO_BROWSER = "This server has no browser.";
+export const NO_GROUP = "This server has no group chat.";
 export const NO_VAULT = "This server keeps no saved logins.";
 
 // RELEASES names the release an API level came with, for "needs …".
@@ -80,6 +83,7 @@ export function unavailable(spec: CommandSpec, s: Server): string {
 	if (spec.feature === "temporary" && s.temporaryOff) return s.temporaryOff;
 	if (spec.feature === "browser" && s.browserOff) return s.browserOff;
 	if (spec.feature === "vault" && s.vault === false) return NO_VAULT;
+	if (spec.feature === "group" && s.group === false) return NO_GROUP;
 	return "";
 }
 
@@ -154,6 +158,7 @@ const MENU: { title: string; bot?: boolean; entries: MenuEntry[] }[] = [
 	] },
 	{ title: "All bots", entries: [
 		{ label: "Switch bot…", run: "bot" },
+		{ label: "Group chat", run: "group", cls: "group-link" },
 		{ label: "Create new bot", run: "newbot", cls: "new-bot" },
 		{ label: "Skills and prompts", run: "skills" },
 		{ label: "Shared links", run: "shares", cls: "shares-link" },

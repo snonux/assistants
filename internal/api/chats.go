@@ -232,7 +232,8 @@ func (s *Server) restoreChat(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) userShell(w http.ResponseWriter, r *http.Request) {
 	var body struct {
-		Command string `json:"command"`
+		Command  string `json:"command"`
+		ClientID string `json:"client_id"`
 	}
 	if !readJSON(w, r, &body) {
 		return
@@ -242,7 +243,7 @@ func (s *Server) userShell(w http.ResponseWriter, r *http.Request) {
 		fail(w, http.StatusNotFound, err)
 		return
 	}
-	data, err := chat.UserShell(r.Context(), body.Command)
+	data, err := chat.UserShell(r.Context(), body.ClientID, body.Command)
 	if err != nil {
 		fail(w, http.StatusBadRequest, err)
 		return

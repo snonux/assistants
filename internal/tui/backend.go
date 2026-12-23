@@ -92,6 +92,13 @@ type Backend interface {
 	CreateVaultEntry(change client.VaultChange) (*client.VaultEntry, error)
 	UpdateVaultEntry(id string, change client.VaultChange) (*client.VaultEntry, error)
 	DeleteVaultEntry(id string) error
+	// The room with all bots (/group). A send with an id the server has
+	// already is taken as done.
+	GroupChat() (*client.GroupChat, error)
+	SendGroupChat(id, text string) error
+	ChangeGroupChat(fields map[string]any) (*client.GroupSettings, error)
+	// OpenEvents connects to the stream of what to load again (changes.go).
+	OpenEvents(ctx context.Context) (Events, error)
 	// Open connects to a chat's stream; since and epoch resume it.
 	Open(ctx context.Context, botID, chatID string, since int64, epoch string) (Conn, error)
 }

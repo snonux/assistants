@@ -7,14 +7,23 @@ import 'package:workmanager/workmanager.dart';
 import '../models/json.dart';
 import '../offline/background.dart';
 import '../state/providers.dart';
+import 'database.dart';
 import 'keys.dart';
+import 'provider.dart';
 import 'sync.dart';
+
+/// Where the turns are kept; tests give a store in memory.
+final directStorageProvider = Provider<Future<DirectDatabase> Function(DirectKeys)?>((_) => null);
+
+/// Makes the connection of one answer; tests script it.
+final openRouterProvider = Provider<OpenRouter Function()>((_) => OpenRouter.new);
 
 final directProvider = Provider<DirectController?>((ref) {
   final api = ref.watch(apiProvider);
   if (api == null) return null;
   final store = ref.read(storeProvider);
-  final c = DirectController(DirectKeys(api, store.prefs, store.secrets));
+  final keys = DirectKeys(api, store.prefs, store.secrets);
+  final c = DirectController(keys, storage: ref.read(directStorageProvider)?.call(keys));
   ref.onDispose(c.dispose);
   if (c.keys.enabled) unawaited(c.update());
   ref.listen(infoProvider, (old, next) {
@@ -26,7 +35,7 @@ final directProvider = Provider<DirectController?>((ref) {
 });
 
 class DirectController extends ChangeNotifier {
-  DirectController(DirectKeys keys) : sync = DirectSync(keys);
+  DirectController(DirectKeys keys, {Future<DirectDatabase>? storage}) : sync = DirectSync(keys, storage: storage);
   final DirectSync sync;
   DirectKeys get keys => sync.keys;
   List<Json> get threads => sync.threads;
@@ -40,6 +49,12 @@ class DirectController extends ChangeNotifier {
     if (_closed || !keys.enabled) return;
     _timer ??= Timer.periodic(const Duration(minutes: 2), (_) => unawaited(update()));
     await sync.run(loaded: changed);
+    changed();
+  }
+
+  /// Reads again what waits, without asking the server.
+  Future<void> reload() async {
+    await sync.reload();
     changed();
   }
 

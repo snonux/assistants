@@ -11,6 +11,10 @@ import (
 	"git.buetow.org/assistants/internal/client"
 )
 
+// groupTurn is a little more than the longest turn the server allows:
+// 30 seconds for each of at most 8 bots.
+const groupTurn = 250 * time.Second
+
 func runGroup(args []string, out, progress io.Writer) error {
 	if len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		fmt.Fprintln(out, "usage: assistants group [message…]")
@@ -64,7 +68,7 @@ func groupReplies(c *client.Client, id string, out io.Writer, activity *activity
 	const waiting = "Waiting for the bots…"
 	activity.show(waiting)
 	defer activity.clear()
-	deadline := time.Now().Add(130 * time.Second)
+	deadline := time.Now().Add(groupTurn)
 	seen := map[string]bool{}
 	for time.Now().Before(deadline) {
 		room, err := c.GroupChat()

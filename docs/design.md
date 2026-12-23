@@ -13,23 +13,50 @@ bots get pi's tools (read, write, edit, bash, grep, find, ls), web search
 and fetch, skills and prompt templates. One API serves a web UI, an
 Android app and a terminal client.
 
-## Android Direct mode
+## Direct mode
 
-While the server is unreachable, Android can run a conversation with
-OpenRouter. The user first enables this in Settings. A custom key stays
-on the phone. [Device pairing](API.md#device-provisioning) allows a
-trusted phone to obtain the server's real key over HTTPS, separately
-from chat and bot configuration. A device can use the key independently
-of the proxy and its spending limits. Revoking the device prevents a
-refresh. Rotate the key at OpenRouter if the phone is lost.
+While the server is unreachable, the Android app and the terminal client
+continue the open chat with OpenRouter. It is a state of the chat, not a
+chat of its own: same screen, same transcript, a line where the server was
+left and a mark for as long as it lasts. The user turns it on once (in the
+app's Settings, or with a line in the terminal's config file). That is
+their consent to send the chat to OpenRouter, so a key that is merely
+present starts nothing by itself. It begins only after several failed
+attempts to reconnect, since most outages are a blip.
 
-Direct messages never enter the prompt queue. An interrupted request
-leaves a local draft. A completed exchange waits in encrypted SQLite
-storage for import, with its own id. The server checks the last visible
-entry before writing a continuation through the runner. A changed chat
-requires a merge or branch decision on the phone. During a merge the
-two sequences stay intact, with a marker between them. The original
-timestamps can therefore go backwards at the boundary.
+On Android a custom key stays on the phone.
+[Device pairing](API.md#device-provisioning) allows a trusted phone to
+obtain the server's real key over HTTPS, separately from chat and bot
+configuration. A device can use the key independently of the proxy and its
+spending limits. Revoking the device prevents a refresh. Rotate the key at
+OpenRouter if the phone is lost.
+
+**Nothing is answered twice.** Direct messages never enter the prompt
+queue, and a message that was sent to the server and not acknowledged
+waits for it: it may have arrived. Only what never left the device is
+answered directly.
+
+**The way back.** A completed exchange waits on the device for import, with
+its own id (encrypted SQLite on Android, private files in the terminal).
+The server checks the last visible entry before it writes a continuation
+through the runner. If the chat changed meanwhile, both clients merge
+without asking: the turns are appended below a marker, so both sequences
+stay intact and nobody has to decide about a chat they are in the middle
+of. The original timestamps can therefore go backwards at the boundary. A
+deleted chat becomes a new one. The import route still offers `branch`,
+which the line-oriented `assistants direct` uses.
+
+**The web runs at OpenRouter.** Its `web_search` and `web_fetch` are server
+tools: the model calls them and OpenRouter executes them. Every model with
+tool support has them, neither client needs a search service or an HTML
+reader, and a page that names an address in a private network is fetched
+from OpenRouter's side, where it leads nowhere. They follow links, but run
+no scripts and fill in no forms: that stays with the server's
+[browser](browserd.md). A bot whose web switch is off has no web here
+either. With a laptop workspace open the model has both, as it has with
+the server: text from a page can then ask it to read a file and to put it
+into an address. The workspace's own rules on secrets are the limit, so
+open one only on a project whose text may leave the machine.
 
 ## Two containers in one pod
 
@@ -360,6 +387,23 @@ cannot be used without them until its files are chowned back.
 - Which chats are unread is one read mark per chat on the config
   volume (`state/read.json`), set by the clients. The server does not
   guess who is looking at what.
+
+### What another client does shows at once
+
+An open chat has its own stream. The lists and the group room are read
+with ordinary requests, and a second stream (`/api/events`,
+`internal/changes`) says when to read them again. It carries no content:
+what is shown comes from one route however the client learned of the
+change, and a notice that was missed costs no more than the wait for the
+next slow poll, which all clients keep. The changes of a client that is
+slow wait in a set, so nobody has to be cut off for lagging. The server
+publishes them in two places: in front of the bot routes, for every
+request that succeeded and was not a read, so that a new route cannot
+forget it, and in the chats, for runs that begin and end.
+
+A user's `!command` is no run and pi sends no event for it, so the
+server tells the chat's clients itself (`user_shell`), in the shape the
+command has in the history.
 
 ## Temporary chats
 

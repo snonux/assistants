@@ -133,7 +133,7 @@ func (m *Model) shellCommand(text string) tea.Cmd {
 	if m.running || m.starting || m.shell.id != "" || m.shell.waiting != "" || len(m.outbox) > 0 {
 		return m.setNotify("Wait for this chat to become idle", noticeTime)
 	}
-	if !local && (m.temp != nil || m.reconnecting) {
+	if !local && (m.temp != nil || m.reconnecting || m.direct.on) {
 		return m.setNotify("Server commands need a connected regular chat", noticeTime)
 	}
 	m.ta.Reset()
@@ -167,7 +167,7 @@ func (m *Model) runShell(text, command string, local bool) tea.Cmd {
 		if local {
 			res, err = LocalShell(ctx, dir, command)
 		} else if be, ok := m.be.(apiBackend); ok {
-			res, err = be.UserShell(ctx, bot, chat, command)
+			res, err = be.UserShell(ctx, bot, chat, id, command)
 		} else {
 			err = errors.New("Server shell unavailable")
 		}

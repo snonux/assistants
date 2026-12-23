@@ -324,8 +324,9 @@ class _TranscriptListState extends State<TranscriptList> {
                       images: item.images,
                       live: item.live))),
               (entry) => retry && item.entries.contains(entry)));
-        case NoteView(:final text):
-          out.add(_Note(text));
+        case NoteView(:final text, :final line, :final output):
+          out.add(line ? _Divider(text) : _Note(text));
+          if (output.isNotEmpty) out.add(_Output(output));
       }
     }
     return lastUser;
@@ -381,6 +382,20 @@ class _Note extends StatelessWidget {
         child: Text(text,
             textAlign: TextAlign.center,
             style: Theme.of(context).textTheme.bodySmall?.copyWith(fontStyle: FontStyle.italic)),
+      );
+}
+
+/// What a command of the user printed. Its columns need a font of one
+/// width and lines that are not broken.
+class _Output extends StatelessWidget {
+  const _Output(this.text);
+  final String text;
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.fromLTRB(16, 0, 16, 6),
+        child: SelectableText(text, style: Theme.of(context).textTheme.bodySmall?.copyWith(fontFamily: 'monospace')),
       );
 }
 

@@ -1,5 +1,5 @@
 {
- "about": "The slash commands the clients run themselves (the bot never sees them). One list for the web UI, the terminal client and the Android app: each client's own table is tested against this file, and docs/commands.md lists it. group: chat, bot, bots, app, or terminal (the terminal client's own). level: the API level of the server the command needs. feature: what must be on at the server (temporary, shares, browser, vault), or empty.",
+ "about": "The slash commands the clients run themselves (the bot never sees them). One list for the web UI, the terminal client and the Android app: each client's own table is tested against this file, and docs/commands.md lists it. group: chat, bot, bots, app, or terminal (the terminal client's own). level: the API level of the server the command needs. feature: what must be on at the server (temporary, shares, browser, vault, group), or empty.",
  "groups": {
   "chat": "This chat",
   "bot": "This bot",
@@ -234,6 +234,20 @@
    "does": "Create a bot",
    "level": 1,
    "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "group",
+   "aliases": [],
+   "args": "",
+   "group": "bots",
+   "does": "The group chat: one room with all bots",
+   "level": 1,
+   "feature": "group",
    "clients": [
     "web",
     "tui",

@@ -62,6 +62,9 @@ func (m *Model) noteLostWorkspace() {
 // laptopHold keeps a message in the composer that must not go out now:
 // it would disturb the laptop run, or start one without the laptop.
 func (m *Model) laptopHold() (cmd tea.Cmd, held bool) {
+	if cmd, held := m.directHold(); held {
+		return cmd, true
+	}
 	if m.laptopBusy() {
 		return m.waitForLaptop(), true
 	}
@@ -76,7 +79,7 @@ func (m *Model) askWorkspaceFirst() (cmd tea.Cmd, held bool) {
 	switch {
 	case m.laptop.offer == "":
 		return nil, false
-	case m.conn == nil || m.reconnecting:
+	case (m.conn == nil || m.reconnecting) && !m.direct.on:
 		return m.setNotify("Laptop access ended. Send this once the connection is back.", noticeTime), true
 	case m.running || m.starting:
 		return nil, false // it steers a run that has no laptop tools anyway

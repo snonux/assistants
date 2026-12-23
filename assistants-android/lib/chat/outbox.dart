@@ -37,6 +37,11 @@ class Outgoing {
   final bool followUp;
   final DateTime at;
   SendState state = SendState.sending;
+
+  /// Written to a connection at least once: the server may have it, so
+  /// nobody else may answer it.
+  bool transmitted = false;
+
   String error = '';
 
   Map<String, Object> toPrompt() => {

@@ -64,53 +64,72 @@ password.
 
 ### Direct mode
 
-`assistants direct` opens a separate text chat with OpenRouter. It works
-without an Assistants server, login or bot. It needs internet access and
-your own OpenRouter key. Set `OPENROUTER_API_KEY` or add a command that
-prints the key to your local `config.toml`. The environment wins.
+When the server cannot be reached, the open chat goes on with OpenRouter.
+It is the same chat on the same screen: a line across the transcript shows
+where the server was left, and `Direct mode` stands in the status line for
+as long as it lasts. When the server is back, what was said is added to
+the chat there and the line goes away.
+
+It needs your own OpenRouter key and an entry in your local `config.toml`:
 
 ```toml
-direct_key_cmd = "pass show openrouter/api-key"
-direct_model = "google/gemma-4-31b-it"
+direct_key_cmd = "pass show openrouter/api-key"  # or set OPENROUTER_API_KEY, which wins
+direct_model = "google/gemma-4-31b-it"           # the default
 ```
 
+With either line a chat goes over by itself, after about three seconds
+without the server, and the client can also start without it: it opens the
+last chat with what this machine remembers of it. With only the key in the
+environment nothing happens by itself. F6 switches Direct mode on and off
+by hand; switched on that way it stays until you press F6 again. During an
+answer, F6 goes back when the answer is finished.
+
+- **What leaves for OpenRouter:** the bot's persona, your message and up to
+  40 earlier turns of the chat. It bills you directly; the server's limits
+  do not apply.
+- **The web works.** A bot with web access can search, open pages and
+  follow links. OpenRouter runs both, so a page cannot reach into your own
+  network. A search costs about a cent, reading a page only the tokens.
+  There is no browser: no scripts, forms or sign-ins. A model without tool
+  support answers without the web.
+- **What does not work:** the bot's files, memory, skills, mail, schedules
+  and commands, attachments, and temporary chats. A
+  [laptop workspace](#laptop-files) does: approve it again when asked.
+- **A message that was already sent** when the connection broke waits for
+  the server, because it may have arrived. One typed later is answered.
+- **If the chat went on elsewhere meanwhile,** your turns are added at its
+  end, below a line that says so. If it was deleted, they become a new
+  chat.
+
+Turns that the server does not have yet, the end of the last chat and the
+bots' names, roles and personas are kept in private files under
+`$XDG_STATE_HOME/assistants` (default `~/.local/state/assistants`), so
+nothing is lost when you quit. The next start with the server brings the
+turns over. Logging out deletes these files.
+
+`assistants direct` is Direct mode without the chat screen, also without a
+server, a login or a bot. Scripts ask for it with `--direct`.
+
 ```sh
-assistants direct refresh                   # while connected, cache bot profiles
-assistants direct bots                      # list the cached names
-assistants direct -b Ada                    # start with Ada's cached persona
-assistants chat --direct -m provider/model  # override the default model
+assistants direct refresh                   # remember the bots now
+assistants direct bots                      # list the remembered names
+assistants direct -b Ada                    # a session of its own as Ada
+assistants chat --direct -m provider/model  # with another model
 assistants ask --direct "Explain tides"     # one answer, also accepts piped text
 ```
 
-Normal chat still uses the server. If it cannot connect at startup, it
-offers a new Direct chat. Press F6 in an ordinary chat to start a separate
-Direct session with the cached bot. Use `/quit` to return. Scripts must
-request `--direct` explicitly. Server drafts and history stay on their
-original route.
-
-OpenRouter receives the selected persona, your prompt and up to 40 recent
-turns in this session. Its billing applies directly. Server limits, tools,
-mail, memory, attachments and scheduled jobs are unavailable. The profile
-cache contains bot names, IDs and personas in a private file under
-`$XDG_STATE_HOME/assistants` (default `~/.local/state/assistants`).
-Refresh it after editing a bot. Logout removes this server's cache.
-
-Direct chat keeps turns in memory. Type `/sync` before leaving to save
-completed turns to a new server chat. Repeat to append further turns or
-retry an interrupted import. The server imports the answers without
-running the prompts again. Without `-b`, name the bot that gets the chat
-once: `/sync Ada`. `/new` starts over and discards unsynced turns.
+Such a session stays in memory. `/sync` saves its turns to a new server
+chat, and again later to the same one (without `-b`, name the bot once:
+`/sync Ada`). `/new` starts over and discards unsynced turns. If the chat
+was continued on the server in the meantime, `/sync` shows both
+continuations; `/sync merge` then adds your turns at its end and
+`/sync branch` saves them as a separate chat. If it was deleted,
+`/sync new` saves the whole conversation to a new one.
 
 Ctrl-C clears the line. On an empty line it leaves, like Ctrl-D and
 `/quit`. With unsynced turns the first request only warns, and repeating
 it discards them. A paste of several lines shows `↵` for each line break
 and is sent as one message when you press Enter.
-
-If the chat was continued on the server in the meantime, `/sync` shows
-both continuations and saves nothing yet. `/sync merge` then adds your
-turns at the end of that chat, and `/sync branch` saves them as a separate
-chat from the last common answer. If the chat was deleted, `/sync new`
-saves the whole conversation to a new one.
 
 ### Laptop files
 
@@ -137,7 +156,7 @@ variable does not. A refusal names the rule, and a listing or search says
 how many entries it left out. These filters cannot identify every secret.
 The model sees tool results. In server chat, the server and bot receive
 them too, and results may stay in history. Direct mode uses OpenRouter.
-Only completed prompts and answers are eligible for manual `/sync`.
+Only completed prompts and answers are brought to the server from there.
 
 Use relative paths within existing directories. Files must be UTF-8 text
 up to 512 KiB. Read before editing or overwriting. The terminal checks
@@ -149,12 +168,25 @@ and build directories such as `node_modules`, `vendor`, `target` and
 Long results are truncated. There is no local shell or delete tool.
 Temporary chats, group chat, scheduled jobs and `ask` have no laptop tools.
 
+### Group chat
+
+`/group` opens the room with all bots. It has a message box of its own;
+what you were writing to a bot stays where it is. Enter sends, Tab
+completes an `@name`, PgUp and PgDn scroll, Esc closes. Ctrl-S opens the
+settings: the room on or off, how likely an answer and a follow-up are,
+how many bots a message is put to, handing over, the reply length, and
+which bots take part. They are kept on the server and hold for every
+client. From a shell, `assistants group [message…]` reads the room or
+sends to it and prints the replies.
+
 ### Commands you run yourself
 
 Type `!ls` to run a command in the current bot's server environment.
 The bot needs Bash enabled and a regular server chat. Pi saves the command
-and output in that chat with model context excluded. In Direct mode, an explicit `!`
-requires a cached bot selected with `-b` and an available server. It
+and output in that chat with model context excluded, and the other windows
+that have the chat open show both when the command ends. In Direct mode there is
+no server to run it. An `assistants direct` session accepts `!` with a
+bot selected with `-b` and an available server, and
 creates a separate server chat for the commands. Direct messages and
 laptop files are never sent with them. A server failure does not run
 the command locally.

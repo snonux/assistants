@@ -18,7 +18,7 @@ func startShell(t *testing.T, m *Manager, sp *fakeSpawner, botID string) (*fakeP
 	}
 	done := make(chan error, 1)
 	go func() {
-		_, err := c.UserShell(context.Background(), "hold")
+		_, err := c.UserShell(context.Background(), "me", "hold")
 		done <- err
 	}()
 	for until := time.Now().Add(5 * time.Second); time.Now().Before(until); time.Sleep(5 * time.Millisecond) {

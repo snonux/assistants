@@ -4,7 +4,7 @@
 // with the simple selectors the code uses: tag, .class, [attr],
 // [attr=value], their compounds, and "a b" for a descendant.
 class Node_ {
-	constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.parent = null; this.listeners = {}; }
+	constructor(tag) { this.tag = tag; this.children = []; this.attrs = {}; this.parent = null; this.listeners = {}; this.style = {}; }
 	appendChild(c) { c.parent?.removeChild?.(c); c.parent = this; this.children.push(c); return c; }
 	append(...list) { for (const c of list) this.appendChild(typeof c === "string" ? text(c) : c); }
 	removeChild(c) { this.children = this.children.filter((x) => x !== c); c.parent = null; }

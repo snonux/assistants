@@ -140,6 +140,8 @@ func (c *Client) jsonContext(ctx context.Context, method, path string, in, out a
 type Info struct {
 	DevicePairing bool   `json:"device_pairing"`
 	ChatImport    bool   `json:"chat_import"`
+	GroupChat     bool   `json:"group_chat"`
+	Events        bool   `json:"events"` // GET /api/events
 	Name          string `json:"name"`
 	API           int    `json:"api"`
 	Version       string `json:"version"`
@@ -438,9 +440,11 @@ type ShellResult struct {
 	Cancelled bool   `json:"cancelled"`
 }
 
-func (c *Client) UserShell(ctx context.Context, bot, chat, command string) (ShellResult, error) {
+// UserShell runs a command of the user in the bot's container. The chat's
+// clients hear of it as a "user_shell" event with this id.
+func (c *Client) UserShell(ctx context.Context, bot, chat, id, command string) (ShellResult, error) {
 	var result ShellResult
-	body, _ := json.Marshal(map[string]string{"command": command})
+	body, _ := json.Marshal(map[string]string{"command": command, "client_id": id})
 	err := c.doContext(ctx, "POST", chatPath(bot, chat)+"/shell", bytes.NewReader(body), "application/json", &result)
 	return result, err
 }

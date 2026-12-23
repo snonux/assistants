@@ -301,6 +301,7 @@ export interface Info {
 	device_pairing?: boolean;
 	chat_import?: boolean;
 	group_chat?: boolean;
+	events?: boolean; // GET /api/events, the stream of what to load again
 	// API level 3: whether the server can make pictures, and how many of
 	// the day's it has made (limit 0: no cap).
 	images?: { enabled: boolean; model?: string; used: number; limit: number };
@@ -318,10 +319,22 @@ export interface Info {
 
 export interface GroupChat {
 	messages: { id: string; name: string; text: string; bot_id?: string; at: string }[];
-	participants: { id: string; name: string; handle: string }[];
+	participants: { id: string; name: string; handle: string; muted?: boolean }[];
+	settings?: GroupSettings; // absent: a server from before the room had any
 	running: boolean;
 	off?: string;
 	error?: string;
+}
+
+// How the bots behave in the group chat; kept on the server.
+export interface GroupSettings {
+	enabled: boolean;
+	reply_chance: number; // percent: a message that names no bot is answered
+	followup_chance: number; // percent: one more bot joins in after a reply
+	max_replies: number; // 1 to 8 bots a message is put to at most
+	handoffs: boolean;
+	reply_length: "brief" | "normal" | "detailed";
+	muted: string[]; // bot ids
 }
 
 // A saved login as the vault lists it (API level 6). There is no
@@ -457,6 +470,8 @@ export const api = {
 	info: () => request<Info>("GET", "/api/info"),
 	groupChat: () => request<GroupChat>("GET", "/api/group-chat"),
 	sendGroupChat: (id: string, text: string) => request<void>("POST", "/api/group-chat", { id, text }),
+	// The fields given change, the others stay.
+	changeGroupChat: (part: Partial<GroupSettings>) => request<GroupSettings>("PATCH", "/api/group-chat/settings", part),
 
 	bots: async () => (await request<{ bots: Bot[] }>("GET", "/api/bots")).bots,
 	createBot: (bot: Partial<Bot>) => request<Bot>("POST", "/api/bots", bot),
@@ -570,6 +585,7 @@ export const api = {
 	deleteResource: (kind: "skills" | "prompts", name: string) => request<void>("DELETE", `/api/${kind}/${enc(name)}`),
 
 	uploadURL: (id: string) => `/api/uploads/${id}`,
+	eventsURL: () => `${location.protocol === "https:" ? "wss:" : "ws:"}//${location.host}/api/events`,
 	streamURL: (bot: string, chat: string, since: number, epoch: string) => {
 		const scheme = location.protocol === "https:" ? "wss:" : "ws:";
 		return `${scheme}//${location.host}/api/bots/${bot}/chats/${chat}/stream?since=${since}&epoch=${enc(epoch)}`;

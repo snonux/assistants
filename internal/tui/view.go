@@ -56,6 +56,9 @@ func (m *Model) layout() {
 	if m.viewer != nil {
 		m.layoutViewer() // and so has a file being read
 	}
+	if m.group != nil {
+		m.layoutGroup()
+	}
 	m.ta.SetWidth(w)
 	m.ta.SetHeight(min(maxComposer, composerLines(m.ta.Value(), w-3)))
 	chrome := m.ta.Height() + 2 // status line and the rule above the composer
@@ -187,6 +190,9 @@ func (m *Model) content() string {
 	if m.mem != nil {
 		col = m.memView()
 	}
+	if m.group != nil {
+		col = m.groupView()
+	}
 	if m.viewer != nil {
 		col = m.viewerView()
 	}
@@ -215,21 +221,22 @@ func (m *Model) statusLine() string {
 		parts = append(parts, phase)
 	case m.fatal != "":
 		parts = append(parts, "Stopped: press r to retry")
-	case m.chatID == "":
+	case m.chatID == "" && !m.direct.on:
 		parts = append(parts, "New chat")
 	}
 	if m.reconnecting {
 		// (The web's banner adds that the answer keeps being written on
 		// the server; one status row has no room for the sentence.)
 		parts = append(parts, "Reconnecting…")
-		if m.temp == nil {
+		if m.temp == nil && m.opts.Direct != nil {
 			parts = append(parts, "F6 Direct mode")
 		}
 	}
 	if m.thinking != "" {
 		parts = append(parts, thinkingNote(m.thinking))
 	}
-	if ctx := contextText(m.tr.Context, m.contextWindow()); ctx != "" {
+	// (The size is the server's figure of its own model's context.)
+	if ctx := contextText(m.tr.Context, m.contextWindow()); ctx != "" && !m.direct.on {
 		parts = append(parts, ctx)
 	}
 	for _, key := range sortedKeys(m.statuses) {
@@ -263,6 +270,9 @@ func (m *Model) statusLead() string {
 	lead := m.workspaceLead()
 	if ind := m.modeIndicator(); ind != "" {
 		lead += ind + " · "
+	}
+	if m.direct.on {
+		lead += directMark + " · "
 	}
 	switch {
 	case m.tempOver():

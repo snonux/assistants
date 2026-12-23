@@ -28,6 +28,7 @@ func Run(opts Options) error {
 	final, err := p.Run()
 	if m, ok := final.(*Model); ok {
 		m.stopShell(textShellLeft)
+		m.leaveDirect()
 		m.revokeWorkspace()
 	}
 	if err != nil {

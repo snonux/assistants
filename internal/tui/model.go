@@ -61,6 +61,9 @@ type Options struct {
 	SaveDraft func(key, text string)
 	// Links: the terminal gets OSC 8 hyperlinks for the pages a bot read.
 	Links bool
+	// Direct lets a chat go on without the server (directmode.go). nil:
+	// not offered.
+	Direct *DirectOptions
 	// SpeakCommand is the program /speak pipes the text to (an argument
 	// list, never a shell line); empty: the first one found installed.
 	SpeakCommand []string
@@ -71,17 +74,22 @@ const noticeTime = 6 * time.Second
 
 // Model is the Bubble Tea model of the chat screen.
 type Model struct {
-	localDir LocalDir
-	shell    shellState
+	localDir  LocalDir
+	shell     shellState
+	following bool // connected to the stream of changes, or on the way to it
 	// shellNote is the line of the newest command that is over. The
 	// server's history does not know it, so a reconnect draws it again,
 	// until the next message or command follows it.
 	shellNote shellDone
 	laptop    laptopState
-	be        Backend
-	opts      Options
-	st        styles
-	now       func() time.Time
+	direct    directState // Direct mode of the open chat (directmode.go)
+	// unsynced is what the background sync of earlier Direct mode turns
+	// is doing, for the chats that are not open.
+	unsynced directBacklog
+	be       Backend
+	opts     Options
+	st       styles
+	now      func() time.Time
 
 	width, height int
 
@@ -200,7 +208,10 @@ type Model struct {
 
 	// Level 3 of the API.
 	viewer *fileViewer // /view: a file the bot wrote, shown in the main column (filechips.go)
-	sched  *schedView  // /schedules: the list, and the runs waited for (schedules.go)
+	group  *groupRoom  // /group while it is open (grouproom.go)
+	// groupDraft is what was typed there and not sent when it was closed.
+	groupDraft string
+	sched      *schedView // /schedules: the list, and the runs waited for (schedules.go)
 	// scheduledBy is the task whose run made the open chat; schedTitles
 	// are the tasks' names by id, as far as a list has told them, and
 	// schedAsked the bots whose list was fetched for a name already.
@@ -234,6 +245,9 @@ type outgoing struct {
 	files *workspace.Workspace
 	text  string
 	atts  []string
+	// sent: it went to the server at least once and may have arrived,
+	// so Direct mode must not answer it a second time.
+	sent bool
 	// followUp: sent during a run, it waits for the run's end instead
 	// of steering it.
 	followUp bool
@@ -377,6 +391,10 @@ type (
 )
 
 func (m *Model) loadBots(first bool) tea.Cmd {
+	if first && m.offlineStart() {
+		known := m.opts.Direct.Bots
+		return func() tea.Msg { return botsMsg{bots: known, first: true} }
+	}
 	return func() tea.Msg {
 		bs, err := m.be.BotList()
 		return botsMsg{bots: bs, err: err, first: first}
@@ -437,6 +455,9 @@ func (m *Model) botName() string {
 // for it when the list is loaded, else the id without its provider.
 func (m *Model) modelName() string {
 	id := m.chatModel
+	if m.direct.on {
+		id = "openrouter/" + m.opts.Direct.Model
+	}
 	if id == "" {
 		if b := m.bot(); b != nil {
 			id = b.Model

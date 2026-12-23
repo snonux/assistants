@@ -291,6 +291,33 @@ class FakeServer implements Transport {
     return _notFound;
   }
 
+  // ---- Direct mode's import ----------------------------------------------
+
+  /// The bodies of every POST …/chats/import, refused ones included.
+  final imports = <Json>[];
+
+  /// Runs before an import is judged: another client writing in between.
+  void Function()? beforeImport;
+
+  /// The rules of internal/api/import.go: an exchange continues the entry
+  /// it was based on; with anything after that, only a merge that names the
+  /// chat's last entry goes through.
+  HttpReply _import(String bot, Json j) {
+    beforeImport?.call();
+    imports.add(j);
+    if (j['chat'] != '' && j['base'] == '') return _json({'error': 'bad import', 'code': 'bad_request'}, 400);
+    final c = j['chat'] == '' ? addChat(bot, 'direct-${imports.length}') : chat(bot, j['chat'] as String);
+    if (c == null) return _notFound;
+    if (c.running) return _json({'error': 'the chat is answering', 'code': 'busy'}, 409);
+    final head = c.entries.isEmpty ? '' : c.entries.last['id'];
+    final fits = j['resolution'] == 'merge' ? head == j['expected'] : j['chat'] == '' || head == j['base'];
+    if (!fits) return _json({'error': 'The conversation changed.', 'code': 'conflict'}, 409);
+    c.entries
+      ..add({'id': '${j['id']}-q', 'type': 'message', 'message': {'role': 'user', 'content': [{'type': 'text', 'text': j['prompt']}]}})
+      ..add({'id': j['id'], 'type': 'message', 'message': {'role': 'assistant', 'content': [{'type': 'text', 'text': j['answer']}], 'stopReason': 'stop'}});
+    return _json({'chat': c.id, 'revision': j['id']});
+  }
+
   // ---- Level 6: the saved logins and the browser's questions ------------
 
   /// The saved logins as the server lists them (never a password), and
@@ -539,6 +566,8 @@ class FakeServer implements Transport {
       case 'DELETE ':
         bots.remove(b);
         return _json({'ok': true});
+      case 'POST chats/import':
+        return _import(bot, _decode(body));
       case 'GET commands':
         return _json({'commands': commands});
       case 'GET memory':
@@ -987,6 +1016,11 @@ class FakeServer implements Transport {
     }
     if (headers['X-Assistants-Token'] != token) throw const TransportException('The chat stream was refused');
     final p = url.pathSegments;
+    if (url.path.endsWith('/api/events')) {
+      final socket = FakeSocket(this, url, FakeChat('events'));
+      events.add(socket);
+      return socket..push({'type': 'listening'});
+    }
     final c = chat(p[2], p[4]) ?? _temp(p[2], p[4]);
     if (c == null) throw const TransportException('The chat stream was refused (404)');
     final socket = FakeSocket(this, url, c);
@@ -1041,6 +1075,16 @@ class FakeServer implements Transport {
         _abort(s.chat);
       case 'ping':
         s.push({'type': 'pong'});
+    }
+  }
+
+  /// The connections to `/api/events` (with info `events: true`).
+  final events = <FakeSocket>[];
+
+  /// Tells the open ones that [what] has changed.
+  void changed(String what, [String bot = '']) {
+    for (final s in events.where((s) => s.isOpen)) {
+      s.push({'type': 'changed', 'changes': [{'what': what, if (bot.isNotEmpty) 'bot': bot}]});
     }
   }
 

@@ -426,7 +426,7 @@ func TestSecurityTemporaryChatHoldsNoSecret(t *testing.T) {
 	if strings.Contains(strings.Join(r.tools, " "), "bash") {
 		t.Errorf("the bot had bash in a temporary chat: %q", r.tools)
 	}
-	if _, err := c.UserShell(t.Context(), bot.ID, chat.ID, "touch temp-bash-ran"); err == nil {
+	if _, err := c.UserShell(t.Context(), bot.ID, chat.ID, "", "touch temp-bash-ran"); err == nil {
 		t.Error("the user's shell command ran in a temporary chat")
 	}
 	out := shell(t, c, bot.ID, `for p in /proc/[0-9]*; do

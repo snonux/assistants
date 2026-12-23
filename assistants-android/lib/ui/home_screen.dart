@@ -77,6 +77,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
   @override
   Widget build(BuildContext context) {
     final info = ref.watch(infoProvider);
+    ref.listen(changesProvider, (_, next) {
+      if (next.value?.lists ?? false) unawaited(_refresh());
+    });
     final ready = info.value?.ready ?? true;
     // A fresh install answers "not ready" for a few seconds: ask more often.
     final every = ready ? pollInterval : setupPollInterval;
@@ -87,7 +90,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
     return Scaffold(
       appBar: AppBar(title: const Text('Assistants'), actions: [
         if (info.value?.groupChat == true)
-          IconButton(tooltip: 'Group chat', icon: const Icon(Icons.groups_outlined), onPressed: _openGroupChat),
+          IconButton(tooltip: 'Group chat', icon: const Icon(Icons.groups_outlined), onPressed: () => openGroupChat(context, ref)),
         IconButton(
             tooltip: 'Skills and prompts',
             icon: const Icon(Icons.menu_book_outlined),
@@ -102,16 +105,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> {
       body: Column(children: [
         // Above everything, also above "cannot reach the server".
         const QueueBanner(),
-        DirectBanner(offline: info.hasError),
+        DirectWaiting(offline: info.hasError),
         Expanded(child: RefreshIndicator(onRefresh: _refresh, child: _body(info.value))),
       ]),
     );
-  }
-
-  void _openGroupChat() {
-    final api = ref.read(apiProvider);
-    if (api == null) return;
-    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => GroupChatScreen(api: api))));
   }
 
   Widget _body(ServerInfo? info) {

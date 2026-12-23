@@ -8,13 +8,22 @@ import 'keys.dart';
 
 String historyId(String bot, String chat) => 'history:$bot:$chat';
 
+/// The `issue` of a thread whose bot the server no longer has. (Threads of
+/// earlier versions may say 'conflict' or 'missing': both are settled by
+/// the next run without asking, so they are not looked at.)
+const botGone = 'bot';
+
+/// Only a person can say where this thread belongs: it was begun without a
+/// bot, or its bot was deleted.
+bool needsBot(Json thread) => str(thread, 'bot').isEmpty || str(thread, 'issue') == botGone;
+
 class DirectSync {
   DirectSync(this.keys, {this.storage});
   final Future<DirectDatabase>? storage;
   final DirectKeys keys;
   ApiClient get api => keys.api;
   late final Future<DirectDatabase> database = storage ?? DirectDatabase.open(keys);
-  bool _running = false;
+  Future<void>? _run;
   String status = '';
   List<Json> threads = [];
   Future<void> reload() async {
@@ -29,9 +38,13 @@ class DirectSync {
     threads = list;
   }
 
-  Future<void> run({void Function()? loaded}) async {
-    if (!keys.enabled || _running) return;
-    _running = true;
+  /// Imports what waits. A second caller gets the run in flight: when its
+  /// future completes, everything that could be imported is.
+  Future<void> run({void Function()? loaded}) =>
+      _run ??= _sync(loaded).whenComplete(() => _run = null);
+
+  Future<void> _sync(void Function()? loaded) async {
+    if (!keys.enabled) return;
     try {
       await reload();
       loaded?.call();
@@ -45,28 +58,19 @@ class DirectSync {
         }
       }
       if (!flag(info, 'chat_import')) {
-        status = 'Server upgrade needed to sync';
+        if (threads.isNotEmpty) status = 'Server upgrade needed to sync';
         return;
       }
       for (final thread in threads) {
         try {
           await sendThread(str(thread, 'id'));
         } on ApiException catch (e) {
-          if (e.code == 'conflict' || e.status == 404) {
-            await (await database).change(
-              str(thread, 'id'),
-              (j) => j['issue'] = e.status == 404 ? 'missing' : 'conflict',
-            );
-          } else {
-            status = e.kind == ApiFailure.busy ? 'Waiting for the server chat' : 'Sync pending';
-          }
+          status = e.kind == ApiFailure.busy ? 'Waiting for the server chat' : 'Sync pending';
         }
       }
       await reload();
     } on Object {
       status = 'Sync pending';
-    } finally {
-      _running = false;
     }
   }
 
@@ -74,52 +78,107 @@ class DirectSync {
     final db = await database;
     while (true) {
       final j = await db.read(id);
-      if (j == null || str(j, 'issue').isNotEmpty) return;
+      if (j == null || needsBot(j)) return;
       final turn = objects(j, 'turns').firstOrNull;
       if (turn == null) return;
-      final bot = str(j, 'bot');
       final files = await uploadFiles(db, id, turn);
-      final reply = await api.send(
-        'POST',
-        '/api/bots/$bot/chats/import',
-        json: {
-          for (final k in ['id', 'sent', 'finished', 'prompt', 'answer', 'model']) k: turn[k],
-          'attachments': files.values.toList(),
-          for (final k in ['chat', 'base', 'resolution', 'expected']) k: str(j, k),
-        },
-      );
-      final ack = reply.json;
-      if (ack == null || ack['revision'] != turn['id'] || str(ack, 'chat').isEmpty) {
-        throw const FormatException();
-      }
-      final chat = str(ack, 'chat');
-      final local = objects(j, 'entries');
-      if (objects(j, 'turns').length == 1 && local.isNotEmpty) {
-        await db.save(historyId(bot, chat), {'entries': local});
-      }
-      await db.change(id, (current) {
-        final turns = objects(current, 'turns');
-        if (turns.firstOrNull?['id'] != turn['id']) return;
-        current['turns'] = turns.skip(1).toList();
-        current['chat'] = ack['chat'];
-        current['base'] = ack['revision'];
-        if (turns.length == 1 && current['draft'] == null) {
-          current.remove('entries');
-        }
-        current.remove('resolution');
-        current.remove('expected');
-      });
+      final ack = await _import(db, id, turn, files.values.toList());
+      if (ack == null) return;
+      await _imported(db, id, turn, ack);
       for (final f in files.keys) {
         await db.remove('file:$f');
       }
-      if (objects(j, 'turns').length == 1) {
-        try {
-          final entries = await api.messages(bot, chat);
-          await db.save(historyId(bot, chat), {'entries': entries});
-        } on ApiException {
-          // The receipt already committed. Keep the phone's cached copy.
+    }
+  }
+
+  /// Sends one exchange to the thread's chat and returns the receipt; null
+  /// when its bot is gone too.
+  ///
+  /// Nobody is asked when the chat went on at the server meanwhile: a merge
+  /// only appends, with a marker, so nothing is lost and the chat stays the
+  /// one the user is in. A chat that was deleted gets a new one, for the
+  /// same reason.
+  Future<Json?> _import(DirectDatabase db, String id, Json turn, List<String> files) async {
+    for (var attempt = 0;; attempt++) {
+      final j = (await db.read(id))!;
+      final bot = str(j, 'bot'), chat = str(j, 'chat');
+      try {
+        final reply = await api.send('POST', '/api/bots/$bot/chats/import', json: {
+          for (final k in ['id', 'sent', 'finished', 'prompt', 'answer', 'model']) k: turn[k],
+          'attachments': files,
+          for (final k in ['chat', 'base', 'resolution', 'expected']) k: str(j, k),
+        });
+        final ack = reply.json;
+        if (ack == null || ack['revision'] != turn['id'] || str(ack, 'chat').isEmpty) throw const FormatException();
+        return ack;
+      } on ApiException catch (e) {
+        // A 404 without the server's code is a proxy with no server behind
+        // it: that says nothing about the chat.
+        final gone = e.status == 404 && e.code.isNotEmpty;
+        if (gone && chat.isEmpty) {
+          await db.change(id, (row) => row['issue'] = botGone);
+          return null;
+        }
+        if (gone) {
+          await _asNewChat(db, id);
+        } else if (e.code == 'conflict' && attempt < 4) {
+          // More than one round: another client may write in between.
+          await _merge(db, id, bot, chat);
+        } else {
+          rethrow;
         }
       }
+    }
+  }
+
+  Future<void> _merge(DirectDatabase db, String id, String bot, String chat) async {
+    final List<Json> now;
+    try {
+      now = await api.messages(bot, chat);
+    } on ApiException catch (e) {
+      if (e.status != 404 || e.code.isEmpty) rethrow;
+      return _asNewChat(db, id);
+    }
+    // An empty chat has no entry to continue from; the server refuses it.
+    if (now.isEmpty) return _asNewChat(db, id);
+    await db.change(id, (row) {
+      row['resolution'] = 'merge';
+      row['expected'] = now.last['id'];
+    });
+  }
+
+  Future<void> _asNewChat(DirectDatabase db, String id) => db.change(id, (row) {
+    row['chat'] = '';
+    row['base'] = '';
+    row.remove('resolution');
+    row.remove('expected');
+  });
+
+  /// The server has [turn]: the thread goes on from its receipt, and once
+  /// nothing waits the offline history is the server's again.
+  Future<void> _imported(DirectDatabase db, String id, Json turn, Json ack) async {
+    final chat = str(ack, 'chat');
+    final before = (await db.read(id))!;
+    final bot = str(before, 'bot');
+    final last = objects(before, 'turns').length == 1;
+    final local = objects(before, 'entries');
+    if (last && local.isNotEmpty) await db.save(historyId(bot, chat), {'entries': local});
+    await db.change(id, (current) {
+      final turns = objects(current, 'turns');
+      if (turns.firstOrNull?['id'] != turn['id']) return;
+      current['turns'] = turns.skip(1).toList();
+      current['chat'] = chat;
+      current['base'] = ack['revision'];
+      if (turns.length == 1 && current['draft'] == null) current.remove('entries');
+      for (final k in ['resolution', 'expected', 'issue']) {
+        current.remove(k);
+      }
+    });
+    if (!last) return;
+    try {
+      await db.save(historyId(bot, chat), {'entries': await api.messages(bot, chat)});
+    } on ApiException {
+      // The receipt already committed. Keep the phone's cached copy.
     }
   }
 

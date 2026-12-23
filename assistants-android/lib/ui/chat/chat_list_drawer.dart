@@ -279,6 +279,9 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
 
   @override
   Widget build(BuildContext context) {
+    ref.listen(changesProvider, (_, next) {
+      if (next.value?.lists ?? false) unawaited(_load());
+    });
     return Drawer(
       child: SafeArea(
         child: Column(children: [

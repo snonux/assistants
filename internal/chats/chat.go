@@ -225,6 +225,14 @@ func (c *Chat) trimRingLocked() {
 	}
 }
 
+// listedLocked tells that the chat's line in the lists has changed. A
+// temporary chat is in no list, and the group's replies are not chats.
+func (c *Chat) listedLocked() {
+	if c.m.OnChange != nil && !c.Temp && !c.group {
+		c.m.OnChange(c.BotID)
+	}
+}
+
 // noteLocked emits an event of the server's own making (pi's events
 // pass through onRecord): starting, model_changed, queue_cleared,
 // dialog_closed. keep puts it in the run's replay.
@@ -276,6 +284,7 @@ func (c *Chat) onRecord(rpc *pirpc.Client, rec *pirpc.Record) {
 		var info struct{ Name string }
 		_ = json.Unmarshal(rec.Raw, &info)
 		c.name, c.named = info.Name, info.Name != ""
+		c.listedLocked()
 	}
 	data, ok := slim(rec)
 	if !ok {
@@ -323,6 +332,7 @@ func (c *Chat) settledLocked() {
 	c.expecting, c.echo = nil, "" // nothing is queued once pi has settled
 	c.lastUsed = time.Now()
 	c.touchLocked() // a temporary chat's time counts from its last answer
+	c.listedLocked()
 	if c.stale {
 		c.stopLocked()
 	}
@@ -344,6 +354,7 @@ func (c *Chat) endedLocked(reason string) {
 	c.compacting = false
 	if wasRunning {
 		c.died = strings.TrimSpace("the assistant stopped unexpectedly " + reason)
+		c.listedLocked()
 	}
 	c.runOverLocked()
 	if wasRunning || reason != "" {

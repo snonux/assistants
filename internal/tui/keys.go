@@ -35,6 +35,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	if m.viewer != nil && !(m.mode == modeAsk && m.signingIn) {
 		return m, m.viewerKey(asText(msg)) // and so has a file being read
 	}
+	if m.group != nil && m.mode == modeChat {
+		return m, m.groupKey(msg) // the group chat too; its settings are an ordinary list
+	}
 	typed := msg // the modal core takes a burst apart into its keys
 	msg = asText(msg)
 	if cmd, open := m.overlayKey(msg); open {
@@ -104,20 +107,7 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	empty := m.ta.Value() == ""
 	switch msg.String() {
 	case "f6":
-		if m.shell.id != "" {
-			return m.setNotify("Wait for the command to finish", noticeTime), true
-		}
-		if m.temp != nil {
-			return m.setNotify("Leave the temporary chat before starting Direct mode.", noticeTime), true
-		}
-		exe, err := os.Executable()
-		if err != nil {
-			return m.setNotify(err.Error(), noticeTime), true
-		}
-		if m.laptop.files != nil {
-			m.workspaceCommand("off")
-		}
-		return tea.ExecProcess(exec.Command(exe, "direct", "-b", m.botID), func(err error) tea.Msg { return directDone{err} }), true
+		return m.toggleDirect(), true
 	case "ctrl+c", "esc":
 		if m.shell.cancel != nil {
 			m.shell.cancel()
@@ -245,6 +235,9 @@ func (m *Model) escape() tea.Cmd {
 		m.layout()
 		return nil
 	}
+	if m.direct.stop() {
+		return nil
+	}
 	if (m.running || m.starting) && (m.conn == nil || !m.connected) {
 		// Disconnected: remember the Stop and send it after the next
 		// opening that shows the run still going.
@@ -354,6 +347,11 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 	}
 	if !local {
 		// A command the client does not run itself is a message as well.
+		if cmd, refused := m.directRefusesCommand(text); refused {
+			m.setComposer(raw)
+			m.layout()
+			return cmd
+		}
 		if hold, held := m.holdMessage(); held {
 			m.setComposer(raw)
 			m.layout()
@@ -524,6 +522,9 @@ func (m *Model) sendWith(text string, shown []Attachment, followUp bool) tea.Cmd
 	if cmd, held := m.laptopHold(); held {
 		return cmd // a choice from a list, say: the model, a message to ask again
 	}
+	if m.direct.on {
+		return m.sendDirect(text, shown)
+	}
 	clientID := newClientID()
 	m.fatal, m.lastPrompt = "", text
 	m.tr.RemoveNotice("fatal")
@@ -572,6 +573,9 @@ func (m *Model) onChatCreated(msg chatCreatedMsg) tea.Cmd {
 		// with them creates the chat.
 		m.shell.waiting = ""
 		m.draftSent, m.phase = false, ""
+		if m.directReady() && unreachable(msg.err) {
+			return m.startDirect(false) // and answers what is waiting to be sent
+		}
 		for id := range m.outbox {
 			m.tr.FailSend(id, errText(msg.err))
 		}
@@ -713,5 +717,3 @@ func (m *Model) stepChat(d int) tea.Cmd {
 	}
 	return m.openChat(m.botID, list[idx].ID)
 }
-
-type directDone struct{ err error }

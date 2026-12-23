@@ -65,6 +65,15 @@ func (h *heard) Read(p []byte) (int, error) {
 	return n, err
 }
 
+// refusal is a request that OpenRouter did not take.
+type refusal struct {
+	status int
+	advice string
+	first  bool // the first request of an answer, see toolsRefused
+}
+
+func (r *refusal) Error() string { return r.advice }
+
 // statusError says what the user can do about a refused request. The
 // words are our own: the body is the provider's and may quote the prompt.
 func statusError(status int) error {
@@ -83,7 +92,7 @@ func statusError(status int) error {
 	case status >= 500:
 		advice = "OpenRouter or the model's provider has a problem. Try again later or use another model."
 	default:
-		return fmt.Errorf("OpenRouter returned HTTP %d", status)
+		return &refusal{status: status, advice: fmt.Sprintf("OpenRouter returned HTTP %d", status)}
 	}
-	return fmt.Errorf("OpenRouter: %s (HTTP %d)", advice, status)
+	return &refusal{status: status, advice: fmt.Sprintf("OpenRouter: %s (HTTP %d)", advice, status)}
 }

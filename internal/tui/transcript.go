@@ -2,6 +2,7 @@ package tui
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"time"
 
@@ -164,6 +165,8 @@ type message struct {
 	Command      string          `json:"command"` // bashExecution
 	Output       string          `json:"output"`
 	ExitCode     *int            `json:"exitCode"`
+	Cancelled    bool            `json:"cancelled"`
+	Truncated    bool            `json:"truncated"`
 	// raw is the message as it came: a tool result's details are read
 	// from it (pictures.go).
 	raw json.RawMessage
@@ -286,18 +289,17 @@ func (t *Transcript) loadMessage(id string, m message) {
 	case "toolResult":
 		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError, toolImages(m.raw), toolFiles(m.raw))
 	case "bashExecution":
-		it := t.ensureTool(id, "bash", mustJSON(map[string]string{"command": m.Command}))
-		it.Output, it.Finished = m.Output, true
-		it.IsError = m.ExitCode != nil && *m.ExitCode != 0
+		// The user's own command, not the bot's: with what it printed in
+		// full, as in the window it was typed in (finishShell).
+		res := client.ShellResult{Output: m.Output, Cancelled: m.Cancelled, Truncated: m.Truncated}
+		if m.ExitCode != nil {
+			res.ExitCode = *m.ExitCode
+		}
+		t.notice(id, "Server !"+m.Command+"\n"+ShellText(res, nil))
 	}
 }
 
 func resultFromContent(m message) string { return blocksText(m.Content) }
-
-func mustJSON(v any) json.RawMessage {
-	b, _ := json.Marshal(v)
-	return b
-}
 
 // finishAssistant stores a complete assistant message: into the item at
 // idx when it was streamed, else as a new item. Its tool calls become
@@ -446,6 +448,8 @@ func (t *Transcript) Apply(ev Event) Result {
 		t.dropNotice("compaction")
 		t.notice("compaction", textCompacted)
 		t.Context = 0
+	case "user_shell": // a command someone ran in another window
+		t.loadMessage(fmt.Sprintf("shell-%s-%d", ev.ClientID, len(t.Items)), parseMessage(ev.Message))
 	case "thinking_changed":
 		t.dropNotice("thinking")
 		t.notice("thinking", thinkingNote(ev.Thinking))

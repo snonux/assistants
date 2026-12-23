@@ -141,6 +141,7 @@ func (c *Chat) PromptWithLaptop(ctx context.Context, clientID, text string, atta
 		// the prompt), so no agent_settled will come to clear the flag.
 		c.mu.Lock()
 		c.running, c.ring, c.ringBytes = false, nil, 0
+		c.listedLocked()
 		c.runOverLocked()
 		c.mu.Unlock()
 	}
@@ -279,6 +280,7 @@ func (c *Chat) beginLocked(aborts int, followUp bool, peer *Laptop, clientID str
 	c.prompted = true
 	c.lastUsed = time.Now()
 	c.touchLocked()
+	c.listedLocked()
 	return behavior, !c.named, nil
 }
 

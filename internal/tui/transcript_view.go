@@ -99,6 +99,11 @@ func (m *Model) renderItem(it Item, width int) string {
 	case KindTool:
 		return m.renderTool(it, width)
 	}
+	if it.Key == directKey {
+		// A line across the chat where it leaves the server, and what
+		// that means in small print under it.
+		return m.st.dim.Render(divider(directMark, width) + "\n" + ansi.Wrap(it.Text, width-1, ""))
+	}
 	if it.Key == dividerKey {
 		return m.st.dim.Render(divider(it.Text, width))
 	}

@@ -74,12 +74,12 @@ class _Settings extends ConsumerState<DirectSettings> {
               onChanged: (v) => act(() => c.enable(v)),
             ),
             const Text(
-              'When the server is unavailable, you can send the bot persona, recent messages and files directly to OpenRouter. Server spending limits do not apply. Revoking a phone stops future downloads. Rotate the key at OpenRouter to invalidate existing copies.',
+              'When the server does not answer, an open chat goes on by itself with OpenRouter: the bot persona, recent messages and your files are sent there, and the model can search the web and open pages through it. What was said is saved in the same chat when the server is back. Server spending limits do not apply. Revoking a phone stops future downloads. Rotate the key at OpenRouter to invalidate existing copies.',
             ),
             ...pairing(k),
             ...keySelection(k),
             ...modelSelection(k, models.map((m) => m.id)),
-            Text('${c.threads.length} conversations awaiting sync'),
+            Text('${c.threads.length} conversations waiting for the server'),
             if (k.enabled)
               FutureBuilder(
                 future: c.sync.database.then((db) => db.usage()),

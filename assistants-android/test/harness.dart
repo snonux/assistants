@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:assistants/app.dart';
+import 'package:assistants/direct/controller.dart';
 import 'package:assistants/platform/biometric.dart';
 import 'package:assistants/platform/speech.dart';
 import 'package:assistants/state/providers.dart';
@@ -16,6 +17,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'direct_fakes.dart';
 import 'fakes.dart';
 
 const testServer = ServerSettings(url: 'https://bots.example.org/', token: 'tok');
@@ -45,6 +47,7 @@ Future<App> pumpApp(WidgetTester tester,
     FakeNotes? notes,
     FakeGate? gate,
     Biometric? biometric,
+    FakeDirect? direct,
     ServerSettings? settings,
     Future<Object?> Function(MethodCall)? approvalPush,
     Size size = const Size(1080, 2400)}) async {
@@ -74,12 +77,17 @@ Future<App> pumpApp(WidgetTester tester,
   // A phone that has not been asked for the notification permission.
   final noteShelf = notes ?? gate?.notes ?? FakeNotes();
   final noteGate = gate ?? FakeGate(noteShelf);
+  final directParts = direct ?? FakeDirect();
+  if (direct != null) await direct.setUp(store, settings ?? testServer, server);
   final container = ProviderContainer(
     retry: (_, _) => null,
     overrides: [
       storeProvider.overrideWithValue(store),
       initialServerProvider.overrideWithValue(configured ? (settings ?? testServer) : null),
       transportProvider.overrideWithValue(server),
+      // Direct mode never reaches SQLite or OpenRouter in a widget test.
+      directStorageProvider.overrideWithValue((_) => Future.value(directParts.db)),
+      openRouterProvider.overrideWithValue(directParts.router),
       biometricProvider.overrideWithValue(biometric ?? const NoBiometric()),
       pickerProvider.overrideWithValue(picker),
       saverProvider.overrideWithValue(saver),

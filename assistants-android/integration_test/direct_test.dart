@@ -8,7 +8,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:assistants/app.dart';
-import 'package:assistants/direct/chat.dart';
+import 'package:assistants/direct/banner.dart';
 import 'package:assistants/direct/controller.dart';
 import 'package:assistants/direct/provider.dart';
 import 'package:assistants/models/json.dart';
@@ -60,10 +60,6 @@ void main() {
       debugPrint('DIRECT_OFFLINE');
       await waitForServer(tester, api, false);
       openChat(tester.state<NavigatorState>(find.byType(Navigator)).context, bot.id);
-      await until(tester, () => find.text('New direct chat').evaluate().isNotEmpty, 'Direct mode button');
-      await tester.pump(const Duration(seconds: 1));
-      await tester.tap(find.text('New direct chat'));
-      await until(tester, () => find.byType(DirectChat).evaluate().isNotEmpty, 'Direct mode');
       await tester.pump(const Duration(seconds: 1));
       await tester.enterText(find.byType(TextField), 'Reply with the single word kumquat.');
       await tester.pump(const Duration(milliseconds: 300));
@@ -74,6 +70,7 @@ void main() {
         'encrypted pending answer',
         timeout: const Duration(minutes: 2),
       );
+      expect(find.byType(DirectMark), findsOneWidget);
       final row = direct.threads.singleWhere((j) => j['bot'] == bot.id);
       expect(str(objects(row, 'turns').single, 'answer').toLowerCase(), contains('kumquat'));
       await waitForServer(tester, api, false);
@@ -81,7 +78,7 @@ void main() {
       await waitForServer(tester, api, true);
       await until(
         tester,
-        () => direct.threads.isEmpty && find.byType(DirectChat).evaluate().isEmpty,
+        () => direct.threads.isEmpty && find.byType(DirectMark).evaluate().isEmpty,
         'synchronization',
         timeout: const Duration(minutes: 3),
       );

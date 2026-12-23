@@ -90,7 +90,7 @@ textarea { resize: vertical; }
 .grow { flex: 1; min-width: 0; }
 .muted { color: var(--muted); }
 .small { font-size: .85rem; }
-.hidden { display: none !important; }
+.hidden, [hidden] { display: none !important; }
 
 /* shell: sidebar and main pane; on a phone one of them at a time */
 #app { height: 100dvh; display: grid; grid-template-columns: var(--side) 1fr; }
@@ -331,6 +331,31 @@ textarea + .modal-mode { display: inline-block; margin: .35rem 0 0; }
 .file-list { display: grid; gap: .15rem; }
 .file-list a, .file-list button { display: flex; gap: .6rem; align-items: center; padding: .45rem .5rem; border-radius: 8px; border: 0; background: none; text-align: left; color: inherit; text-decoration: none; width: 100%; }
 .file-list a:hover, .file-list button:hover { background: var(--panel-2); }
+
+/* The group chat: the messages scroll, the box stays at the foot. As in
+   chat apps for teams there are no bubbles: one line of name and time,
+   then the text, and what the same sender adds stands right under it. */
+.page.group-page { display: flex; flex-direction: column; overflow: hidden; padding-top: 0; padding-bottom: calc(.6rem + env(safe-area-inset-bottom)); }
+.group-log { flex: 1; min-height: 0; overflow-y: auto; padding: .5rem 0; font-size: .94rem; line-height: 1.4; }
+.group-msg { display: grid; grid-template-columns: 28px 1fr; column-gap: .6rem; padding: .08rem .4rem; border-radius: 6px; }
+.group-msg.head { margin-top: .45rem; }
+.group-msg:hover { background: var(--panel-2); }
+.group-msg .avatar { grid-row: span 2; margin-top: .15rem; border-radius: 7px; }
+.group-name { display: flex; gap: .5rem; align-items: baseline; line-height: 1.25; }
+.group-name time { color: var(--muted); font-size: .74rem; }
+.group-text { grid-column: 2; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.group-status { margin: .1rem 0; min-height: 1.3em; }
+.group-page > .chips { flex-wrap: nowrap; overflow-x: auto; margin: 0 0 .4rem; flex: none; }
+.group-page > .chips .chip { cursor: pointer; padding: .05rem .55rem; min-height: 1.6rem; white-space: nowrap; }
+.group-composer { display: flex; gap: .4rem; align-items: flex-end; }
+.group-composer textarea { resize: none; max-height: 30dvh; field-sizing: content; }
+.group-settings { flex: none; max-height: 60dvh; overflow-y: auto; padding: .4rem .2rem .6rem; border-bottom: 1px solid var(--line); font-size: .92rem; }
+.group-option { display: flex; gap: .6rem; align-items: center; padding: .3rem 0; }
+.group-option .help { display: block; color: var(--muted); font-size: .8rem; }
+.group-option select { width: auto; }
+.group-option input[type=range] { width: 9rem; accent-color: var(--accent); }
+.group-option output { width: 3.2rem; text-align: right; font-variant-numeric: tabular-nums; }
+.group-members { display: flex; flex-wrap: wrap; gap: 0 1rem; align-items: center; padding-top: .3rem; }
 
 /* login and dialogs */
 .login { position: fixed; inset: 0; background: var(--bg); display: grid; place-items: center; z-index: 100; padding: 1rem; }

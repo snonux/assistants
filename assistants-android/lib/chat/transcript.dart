@@ -209,6 +209,11 @@ class Transcript {
     switch (str(ev, 'type')) {
       case 'model_changed':
         model = str(ev, 'model', model);
+      case 'user_shell':
+        // A command someone ran in a terminal; in the history it is a
+        // message of this same shape.
+        messages.add(Msg.fromJson(obj(ev, 'message')));
+        if (!running) _phase(Phase.idle); // pi may have been started for this alone
       case 'thinking_changed':
         // Every device of the chat gets this, so the note is written
         // here and not where the level was picked.
@@ -385,6 +390,13 @@ class Transcript {
     runStarted = null;
     statuses.clear();
     _phase(Phase.idle);
+  }
+
+  /// The link to a run is given up while it goes on at the server: what was
+  /// written so far stays, not marked as stopped by the user.
+  void detach() {
+    if (live?.stopReason == 'pending' || live?.stopReason == '') live!.stopReason = 'detached';
+    _endRun();
   }
 
   List<Effect> _ui(Json ev) {

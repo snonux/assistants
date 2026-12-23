@@ -304,11 +304,8 @@ func TestReducerBashExecutionCompactionAndCustom(t *testing.T) {
 		{ID: "2", Type: "compaction", Summary: "s"},
 		{ID: "3", Type: "custom_message", Message: json.RawMessage(`{"role":"custom","content":"note to self"}`)},
 	})
-	if kinds(tr) != "T:Ran git status | N:Earlier messages were summarised to make room. | N:note to self" {
+	if kinds(tr) != "N:Server !git status\nclean\n[exit 1] | N:Earlier messages were summarised to make room. | N:note to self" {
 		t.Errorf("got %s", kinds(tr))
-	}
-	if !tr.Items[0].IsError || tr.Items[0].Output != "clean" {
-		t.Errorf("bash = %+v", tr.Items[0])
 	}
 }
 

@@ -157,6 +157,13 @@ class ChatSession extends ChangeNotifier {
   /// as the app lives.
   void Function(List<Outgoing> stranded)? onStranded;
 
+  /// Whether a message that never left the phone stays here when the
+  /// server cannot be reached: Direct mode will answer it. Null: never.
+  bool Function(Outgoing o)? keepUnsent;
+
+  /// A draft could not become a chat because no server answered.
+  void Function()? onUnreachable;
+
   /// A draft became a chat on the server: called with its id before
   /// anything is sent into it.
   void Function(String chat)? onChatCreated;
@@ -344,7 +351,12 @@ class ChatSession extends ChangeNotifier {
     } on ApiException catch (e) {
       link = LinkState.draft;
       // No server: the queue creates the chat when there is one again.
-      if (classify(e) == Failure.unreachable && _strand()) return _changed();
+      if (classify(e) == Failure.unreachable) {
+        final stranded = _strand();
+        final kept = outbox.any(_kept);
+        if (kept) onUnreachable?.call();
+        if (stranded || kept) return _changed();
+      }
       for (final o in outbox) {
         o.state = SendState.failed;
         o.error = e.message;
@@ -388,14 +400,21 @@ class ChatSession extends ChangeNotifier {
   void _transmit(Outgoing o) {
     o.state = SendState.sending;
     if (!isOpen) return;
+    _write(o);
+  }
+
+  void _write(Outgoing o) {
+    o.transmitted = true;
     _socket?.send(jsonEncode(o.toPrompt()));
   }
+
+  bool _kept(Outgoing o) => o.state == SendState.sending && !o.transmitted && (keepUnsent?.call(o) ?? false);
 
   /// Hands the messages still on their way to the offline queue; false
   /// when there is none to take them, or nothing to hand over.
   bool _strand() {
     final take = onStranded;
-    final stranded = outbox.where((o) => o.state == SendState.sending).toList();
+    final stranded = outbox.where((o) => o.state == SendState.sending && !_kept(o)).toList();
     if (take == null || stranded.isEmpty) return false;
     outbox.removeWhere(stranded.contains);
     take(stranded);
@@ -437,12 +456,65 @@ class ChatSession extends ChangeNotifier {
     if (isOpen) _socket?.send(jsonEncode(message));
   }
 
+  /// Attempts to connect since the stream was last open, the loss itself
+  /// included.
+  int get failures => _attempt;
+
+  /// Direct mode has the chat (lib/direct/in_chat.dart): the link is given
+  /// up and not tried again until [resume].
+  bool get paused => _paused;
+  bool _paused = false;
+
+  /// Hands the chat to Direct mode. Returns the messages that never left
+  /// the phone, for it to answer; any other that is still on its way goes
+  /// to the offline queue, since it may have arrived.
+  List<Outgoing> pause() {
+    _paused = true;
+    _retry?.cancel();
+    _drop();
+    transcript.detach();
+    if (chatId != null) link = LinkState.reconnecting;
+    final unsent = outbox.where(_kept).toList();
+    outbox.removeWhere(unsent.contains);
+    _strand();
+    _changed();
+    return unsent;
+  }
+
+  /// Back on the server, in [chat] when a draft became one there (or a
+  /// deleted chat got a successor). The history is read anew: it has what
+  /// was imported, and the screen's own notes are gone with it.
+  void resume({String? chat}) {
+    if (!_paused || _disposed) return;
+    _paused = false;
+    if (chat != null) moveTo(chat);
+    _attempt = 0;
+    if (chatId == null) {
+      link = LinkState.draft;
+      return _changed();
+    }
+    seq = 0;
+    epoch = '';
+    link = LinkState.connecting;
+    unawaited(_connect());
+  }
+
+  /// This session's chat has the id [chat] from now on.
+  void moveTo(String chat) {
+    if (chat == chatId) return;
+    if (chatId != null) {
+      transcript.name = '';
+      forkedFrom = scheduledBy = scheduledTitle = '';
+    }
+    chatId = chat;
+  }
+
   /// The app is back in the foreground, where Android may have cut the
   /// socket meanwhile. A waiting reconnect happens now instead of after
   /// its backoff; a link that looks alive must answer a ping within a few
   /// seconds or is replaced.
   void reconnectNow() {
-    if (_disposed || chatId == null) return;
+    if (_disposed || _paused || chatId == null) return;
     if (link == LinkState.reconnecting) {
       _attempt = 0;
       unawaited(_connect());
@@ -453,6 +525,7 @@ class ChatSession extends ChangeNotifier {
   }
 
   Future<void> _connect() async {
+    if (_paused) return;
     final generation = ++_generation;
     _retry?.cancel();
     _opened = false;
@@ -717,9 +790,7 @@ class ChatSession extends ChangeNotifier {
       stopPending = false;
       if (transcript.running) _socket?.send(jsonEncode({'type': 'abort'}));
     }
-    for (final o in outbox.where((o) => o.state == SendState.sending)) {
-      _socket?.send(jsonEncode(o.toPrompt()));
-    }
+    outbox.where((o) => o.state == SendState.sending).forEach(_write);
   }
 
   /// After a full history (a new epoch: the server restarted) the

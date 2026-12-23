@@ -18,7 +18,7 @@ func runChat(args []string, stderr io.Writer) error {
 	fs.SetOutput(stderr)
 	var bot, chat, model string
 	dir := fs.String("workspace", "", "offer local project files to this chat")
-	direct := fs.Bool("direct", false, "open a separate OpenRouter conversation without the server")
+	withoutServer := fs.Bool("direct", false, "open a separate OpenRouter conversation without the server")
 	fs.StringVar(&model, "m", "", "OpenRouter model for --direct")
 	fs.StringVar(&bot, "b", "", "bot name or id")
 	fs.StringVar(&chat, "c", "", "chat id")
@@ -32,7 +32,7 @@ func runChat(args []string, stderr io.Writer) error {
 	if fs.NArg() > 0 {
 		return errors.New("unexpected argument: " + fs.Arg(0))
 	}
-	if *direct {
+	if *withoutServer {
 		if chat != "" {
 			return usagef("Direct mode starts a separate chat. Omit -c.")
 		}
@@ -49,15 +49,28 @@ func runChat(args []string, stderr io.Writer) error {
 	if err != nil {
 		return offerDirectOnFailure(bot, err, true)
 	}
-	original := c.HTTP.Timeout
-	c.HTTP.Timeout = serverProbeTimeout
-	_, err = c.Info()
-	c.HTTP.Timeout = original
+	direct, err := directOptions(cfg, c.URL)
 	if err != nil {
+		return err
+	}
+	if err := probeServer(c); err != nil && !(serverDown(err) && openOffline(direct, c.URL)) {
 		return offerDirectOnFailure(bot, err, false)
 	}
-	return tui.Run(tui.Options{
-		Workspace: *dir, Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, Theme: cfg.Theme, ThemeLight: cfg.ThemeLight, ThemeDark: cfg.ThemeDark,
+	return tui.Run(chatOptions(cfg, c, direct, *dir, bot, chat))
+}
+
+// probeServer finds out quickly whether the server answers.
+func probeServer(c *client.Client) error {
+	original := c.HTTP.Timeout
+	c.HTTP.Timeout = serverProbeTimeout
+	defer func() { c.HTTP.Timeout = original }()
+	_, err := c.Info()
+	return err
+}
+
+func chatOptions(cfg Config, c *client.Client, direct *tui.DirectOptions, dir, bot, chat string) tui.Options {
+	return tui.Options{
+		Workspace: dir, Direct: direct, Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, Theme: cfg.Theme, ThemeLight: cfg.ThemeLight, ThemeDark: cfg.ThemeDark,
 		SaveTheme: saveTheme, SignOut: signOut, SpeakCommand: cfg.SpeakCommand, Bot: bot, Chat: chat, URL: c.URL,
 		LoadLast: func() (string, string) { st := loadState(); return st.TUI.Bot, st.TUI.Chat },
 		SaveLast: func(bot, chat string) {
@@ -69,7 +82,7 @@ func runChat(args []string, stderr io.Writer) error {
 		// NO_COLOR asks for plain output; a dumb terminal would print the
 		// link sequences as text.
 		Links: os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb",
-	})
+	}
 }
 
 // signOut is /logout in the chat screen: `assistants logout`, with its

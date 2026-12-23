@@ -90,6 +90,7 @@ func (m *Model) handleRecord(rec *client.Record) tea.Cmd {
 // opened is the common part of both opening records.
 func (m *Model) opened(rec *client.Record) {
 	m.reconnecting, m.attempt = false, 0
+	m.direct.declined = false // the next outage is another one
 	m.laptop.supported = rec.LocalTools
 	m.epoch = rec.Epoch
 	m.setRunning(rec.Running, rec.RunStarted)
@@ -110,11 +111,15 @@ func (m *Model) opened(rec *client.Record) {
 // reopened draws the client's own lines once the opening has settled
 // what the transcript is.
 func (m *Model) reopened() {
+	if n := len(m.tr.Items); n > 0 && m.tr.Items[n-1].Kind == KindNotice && m.tr.Items[n-1].Text == m.shellNote.text {
+		m.shellNote = shellDone{} // the history that was just loaded ends with it
+	}
 	m.drawShell()
 	if strings.HasSuffix(m.shellNote.text, textShellLeft) || strings.HasSuffix(m.shellNote.text, textShellNotRun) {
 		m.shellNote = shellDone{} // about the chat before this one: once is enough
 	}
 	m.noteLostWorkspace()
+	m.rememberChat()
 }
 
 // onHistory replaces the transcript: a fresh open, or a reconnect to a
@@ -145,7 +150,7 @@ func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	}
 	// A question asked before this screen was here: the events of the
 	// run replay it, and the list route has it when they do not.
-	return tea.Batch(m.sendWaitingShell(), m.flushOutbox(), m.sendWantedAbort(rec.Running), seen, note, m.loadConfirms(m.botID, m.chatID))
+	return tea.Batch(m.catchUpDirect(), m.sendWaitingShell(), m.flushOutbox(), m.sendWantedAbort(rec.Running), seen, note, m.loadConfirms(m.botID, m.chatID))
 }
 
 // onResumed keeps what the screen has: the events after lastEv follow.
@@ -156,7 +161,7 @@ func (m *Model) onResumed(rec *client.Record) tea.Cmd {
 	}
 	m.tr.Running = rec.Running
 	m.reopened()
-	return tea.Batch(m.flushOutbox(), m.sendWantedAbort(rec.Running))
+	return tea.Batch(m.catchUpDirect(), m.flushOutbox(), m.sendWantedAbort(rec.Running))
 }
 
 // sendWantedAbort sends the Stop the user asked for while disconnected,
@@ -195,8 +200,10 @@ func (m *Model) sendPrompt(clientID string, out outgoing) tea.Cmd {
 		if m.epoch == "" {
 			return nil
 		}
+		m.markSent(clientID)
 		return m.sendLaptop(c, clientID, out)
 	}
+	m.markSent(clientID)
 	return func() tea.Msg {
 		_, err := conn.PromptAs(clientID, out.text, out.atts, out.followUp)
 		return sentMsg{err: err}
@@ -256,6 +263,13 @@ func (m *Model) onEvent(ev Event) tea.Cmd {
 		}
 		m.starting, m.phase = true, textWaking
 		cmds = append(cmds, m.startTicker())
+	case "user_shell":
+		if ev.ClientID != "" && (ev.ClientID == m.shell.id || ev.ClientID == m.shellNote.id) {
+			return nil // this window's own command: drawShell has its line
+		}
+		if !m.running {
+			m.starting, m.phase = false, "" // pi was started for this alone
+		}
 	case "agent_start":
 		m.starting, m.fatal, m.phase = false, "", textThinking
 		if !m.running {
@@ -290,6 +304,7 @@ func (m *Model) onEvent(ev Event) tea.Cmd {
 	}
 	res := m.tr.Apply(ev)
 	if res.Settled {
+		m.rememberChat()                                  // after Apply: with the answer that just ended
 		cmds = append(cmds, m.speakNewAnswer(ev.Aborted)) // /speak on; after Apply, which completed the answer
 	}
 	if len(res.Restored) > 0 {

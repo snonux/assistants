@@ -115,6 +115,8 @@ type fakeBackend struct {
 	tempEndAlls   int                    // DELETE /api/temporary
 	fakeLevel3                           // schedules, the profile picture from a prompt (parity_helpers_test.go)
 	fakeLevel6                           // the browser's questions and the saved logins (level6_test.go)
+	fakeGroup                            // the group chat (grouproom_test.go)
+	fakeEvents                           // what to load again (changes_test.go)
 }
 
 func (b *fakeBackend) Settings() (client.Settings, error) { return b.settings, nil }
@@ -333,6 +335,7 @@ func (d *driver) key(s string) {
 
 func keyMsg(s string) tea.KeyMsg {
 	named := map[string]tea.KeyMsg{
+		"f6":    {Type: tea.KeyF6},
 		"enter": {Type: tea.KeyEnter}, "esc": {Type: tea.KeyEsc}, "tab": {Type: tea.KeyTab},
 		"up": {Type: tea.KeyUp}, "down": {Type: tea.KeyDown}, "backspace": {Type: tea.KeyBackspace},
 		"alt+enter": {Type: tea.KeyEnter, Alt: true},

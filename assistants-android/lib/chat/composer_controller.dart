@@ -82,10 +82,14 @@ String insertedText(String before, String after) {
 }
 
 class ComposerController extends ChangeNotifier {
-  ComposerController(this.api, {this.prepare = downscaleIfLarge, this.local = false});
+  ComposerController(this.api, {this.prepare = downscaleIfLarge});
 
   final ApiClient api;
-  final bool local;
+
+  /// Files stay on the phone (Direct mode): nothing is uploaded, and the
+  /// bytes are read from [directFiles].
+  bool get local => _local;
+  bool _local = false;
 
   /// Shrinks an image before upload; tests pass the file through.
   final Future<PickedFile> Function(PickedFile) prepare;
@@ -113,6 +117,26 @@ class ComposerController extends ChangeNotifier {
     _changed();
   }
 
+  /// Goes to Direct mode and back with what is attached. A file whose
+  /// upload failed for want of a server is fine for Direct mode; one that
+  /// was only kept here is uploaded when the server is there again.
+  void setLocal(bool on) {
+    if (_local == on) return;
+    _local = on;
+    for (final a in attachments) {
+      if (on ? !a.done : a.uploaded?.id == '') {
+        a.uploaded = null;
+        retry(a);
+      }
+    }
+    _changed();
+  }
+
+  /// The attached files with their bytes; null when one is only on the
+  /// server (an edited message's).
+  List<PickedFile>? directFiles() =>
+      attachments.any((a) => a.file.bytes.isEmpty) ? null : [for (final a in attachments) a.file];
+
   Future<void> _upload(DraftAttachment a) async {
     try {
       a.file = await prepare(a.file);
@@ -129,11 +153,14 @@ class ComposerController extends ChangeNotifier {
       return _changed();
     }
     try {
-      a.uploaded = await api.upload(a.file.name, a.file.bytes, a.file.mime, chat: uploadChat, onProgress: (sent, total) {
+      final sent = await api.upload(a.file.name, a.file.bytes, a.file.mime, chat: uploadChat, onProgress: (sent, total) {
         a.progress = total == 0 ? 1 : sent / total;
         _changed();
       });
+      // Direct mode began while the upload hung: the file is kept here now.
+      if (!_local) a.uploaded = sent;
     } on ApiException catch (e) {
+      if (_local) return;
       a.error = e.message;
       a.unreachable = classify(e) == Failure.unreachable;
       if (!_disposed) onRefused?.call(e);

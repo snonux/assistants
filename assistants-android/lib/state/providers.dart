@@ -15,6 +15,7 @@ import '../models/catalog.dart';
 import '../models/json.dart';
 import '../models/server_info.dart';
 import '../net/api.dart';
+import '../net/changes.dart';
 import '../net/transport.dart';
 import '../notify/answers.dart';
 import '../notify/approval_push.dart';
@@ -518,6 +519,19 @@ ApiClient requireApi(Ref ref) {
 }
 
 final infoProvider = FutureProvider<ServerInfo>((ref) => requireApi(ref).info());
+
+/// What to load again, as the server says it; silent for a server that
+/// does not. Connected only in the foreground, like the polls: a closed
+/// app costs no connection.
+final changesProvider = StreamProvider<Changes>((ref) {
+  final api = ref.watch(apiProvider);
+  final has = ref.watch(infoProvider.select((info) => info.value?.events ?? false));
+  final front = ref.watch(foregroundProvider);
+  if (api == null || !has || !front) return const Stream.empty();
+  final feed = ChangeFeed(api);
+  ref.onDispose(feed.close);
+  return feed.stream;
+});
 
 /// The bots, refreshed by the home screen's poll without flashing a
 /// spinner: a refresh keeps the old list until the new one is there.

@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../direct/banner.dart';
 import '../../direct/controller.dart';
+import '../../direct/in_chat.dart';
 import '../../direct/sync.dart';
 import '../../chat/chat_session.dart';
 import '../../chat/composer_controller.dart';
@@ -70,7 +71,12 @@ class ChatScreen extends ConsumerStatefulWidget {
     this.showChats = false,
     this.temporary = false,
     this.expires,
+    this.directThread = '',
   });
+
+  /// A conversation of Direct mode that has no chat on the server yet:
+  /// shown again until it is imported.
+  final String directThread;
   final String botId;
   final String? chatId;
 
@@ -126,6 +132,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   late final ScreenPrivacy _privacy = ref.read(screenPrivacyProvider);
   bool _hidden = false;
   late final ComposerController composer = ComposerController(_api, prepare: ref.read(prepareProvider));
+
+  /// Direct mode in this chat: takes over while the server is away.
+  late final DirectInChat direct = DirectInChat(
+      controller: ref.read(directProvider),
+      session: session,
+      composer: composer,
+      store: ref.read(storeProvider),
+      queue: _queue,
+      bot: () => _bot,
+      models: () => ref.read(modelsProvider).value ?? const [],
+      create: ref.read(openRouterProvider),
+      tell: (text) {
+        if (mounted) _snack(text);
+      });
   StreamSubscription<SessionSignal>? _signals;
   late String _reveal = widget.reveal;
   bool _speech = false;
@@ -208,6 +228,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // A temporary chat has no queue: its session fails what cannot go out.
     session.onStranded = widget.temporary ? null : _stranded;
     _created = _queue.created.stream.listen(_draftCreated);
+    direct.addListener(_rebuild);
+    unawaited(direct.open(thread: widget.directThread));
     HardwareKeyboard.instance.addHandler(_escape);
     unawaited(ref.read(speechProvider).available().then((ok) {
       if (mounted) setState(() => _speech = ok);
@@ -215,6 +237,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // Back in the foreground: Android may have cut the socket meanwhile.
     ref.listenManual(foregroundProvider, (_, now) {
       if (now) session.reconnectNow();
+      if (now) unawaited(direct.check());
       if (!now) _voice.stop();
       if (now) _sessionChanged();
       // Looking at the chat again: the card is the notice now.
@@ -520,6 +543,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       unawaited(_voice.input.cancel());
     }
     scheduleMicrotask(reader.stop);
+    direct.dispose(); // before the session and the composer it works on
     if (_hidden) unawaited(_privacy.release());
     unawaited(_signals?.cancel());
     session.dispose();
@@ -565,7 +589,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _draftCreated((String, String) created) {
     final (bot, chat) = created;
     if (!mounted || bot != widget.botId || session.chatId != null) return;
-    // A direct conversation may be on top when a queued draft arrives.
+    // What is said in Direct mode here goes on in that chat.
+    if (direct.active) return unawaited(direct.joinChat(chat));
+    // Something may be on top when a queued draft arrives.
     final route = ModalRoute.of(context);
     if (route != null && !route.isCurrent) {
       Navigator.of(context).replace(
@@ -582,9 +608,33 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// the chat's connection is down.
   bool get _offline =>
       !session.temporary &&
+      !direct.active &&
       (_pending.isNotEmpty ||
           session.link == LinkState.reconnecting ||
           (session.chatId == null && _queue.unreachable && !_queue.isEmpty));
+
+  /// The message waits on the screen: for the link, should this be a
+  /// blip, or for Direct mode, which begins if it is none. In the queue it
+  /// would be the server's alone.
+  bool get _standsBy => direct.standsBy && _pending.isEmpty;
+
+  /// A message in Direct mode. The message box is emptied once it is
+  /// stored on the phone, and gets it back when no answer comes.
+  Future<void> _sendDirect(String text) async {
+    if (direct.busy) return _snack('Wait for the answer, or stop it.');
+    if (await composer.uploads() == null) return _snack('Check the attachments.');
+    final files = composer.directFiles();
+    if (files == null) return _snack('An attachment is only on the server. Remove it, or turn Direct mode off.');
+    await direct.send(text, files, stored: composer.clear);
+  }
+
+  /// "Direct mode" of the menu and its mark in the bar.
+  Future<void> _toggleDirect() async {
+    if (direct.active) return direct.turnOff();
+    if (!direct.available) return openDirectSettings(context);
+    if (session.busy) return _snack('Wait for the answer, or stop it, before switching to Direct mode.');
+    await direct.start(manual: true);
+  }
 
   Future<void> _enqueue(String text, bool followUp) async {
     final files = composer.forQueue();
@@ -694,9 +744,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final text = command.isEmpty ? typed : '$command $typed'.trim();
     if (text.isEmpty && composer.attachments.isEmpty) return;
     _reader.stop(); // the reader gives way to the next question
-    if (_offline) return _enqueue(text, followUp);
+    if (direct.active) return _sendDirect(text);
+    if (_offline && !_standsBy) return _enqueue(text, followUp);
     final attachments = await composer.uploads();
     if (!mounted) return;
+    // It took over while the upload hung, or has to: the files go along.
+    if (attachments == null && composer.stranded && _standsBy) await direct.start();
+    if (!mounted) return;
+    if (direct.active) return _sendDirect(text);
     // No server for the upload: the message waits, with its files.
     // Not a temporary chat's: it has no queue, and its files stay off the phone.
     if (attachments == null && composer.stranded && session.temporary) return _snack(temporaryNotQueued);
@@ -769,18 +824,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (chat != null && mounted) _openTemporary(TempChat(chat.bot, chat.id, chat.expires));
   }
 
-  void _resend(Msg m) => unawaited(session.send(m.shownText, attachments: m.attachments));
+  void _resend(Msg m) {
+    if (!direct.active) return unawaited(session.send(m.shownText, attachments: m.attachments));
+    if (m.attachments.isNotEmpty) return _snack('Its files are only on the server.');
+    if (direct.busy) return _snack('Wait for the answer, or stop it.');
+    unawaited(direct.send(m.shownText, const [], stored: () {}));
+  }
 
   void _stop() {
     _voice.stop();
     _reader.stop();
-    session.abort();
+    direct.active ? direct.stop() : session.abort();
   }
 
   /// Branching needs a chat on a server that can (level 2), and one
   /// that is kept: a branch of a temporary chat would be a kept chat,
   /// which the server refuses (409 `temporary`).
-  bool get _canBranch => session.chatId != null && ref.read(level2Provider) && !session.temporary;
+  bool get _canBranch => session.chatId != null && !direct.active && ref.read(level2Provider) && !session.temporary;
 
   /// Share links are on, for a chat that is kept (a share is a copy
   /// that is kept: 409 `temporary` otherwise).
@@ -953,7 +1013,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   bool _canVoiceListen() =>
-      mounted && _voiceVisible && ref.read(foregroundProvider) && !_listening && !_offline &&
+      mounted && _voiceVisible && !direct.active && ref.read(foregroundProvider) && !_listening && !_offline &&
       session.ended == null && (session.isOpen || session.link == LinkState.draft) &&
       !session.busy && session.confirmations.isEmpty && _reader.speaking == null;
 
@@ -972,9 +1032,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final bot = _bot;
     final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
     final ended = session.ended;
-    // Keep unsent server messages on their original route. The user can
-    // still start a separate direct conversation while they are waiting.
-    final waiting = _pending.isNotEmpty || session.outbox.isNotEmpty;
     // A temporary chat that lives is not left by accident: back asks.
     final asks = session.temporary && ended == null;
     return PopScope(
@@ -1004,15 +1061,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         body: Column(children: [
           if (asks) TempBanner(session: session, onEnd: () => unawaited(_endNow())),
           // The end of a temporary chat stands where the composer was.
-          if (ended == null) LinkBanner(session),
-          if (!session.temporary && ended == null)
-            DirectBanner(
-              bot: bot,
-              chat: waiting ? null : session.chatId,
-              composer: waiting ? null : composer,
-              offline: _offline,
-              offer: _offline || session.chatId == null || session.link == LinkState.connecting,
-            ),
+          // In Direct mode its mark in the bar says it all: one sign, not two.
+          if (ended == null && !direct.active) LinkBanner(session),
+          if (_offline && !direct.available) const DirectSetup(),
           const QueueBanner(),
           Expanded(child: _transcript(bot, models)),
         ]),
@@ -1045,7 +1096,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         // box, where no notice of the Scaffold can lie on its buttons.
         ConfirmArea(session: session),
         StatusLine(session: session, botName: bot.name, onStop: _stop),
-        VisionWarning(composer: composer, models: models, modelId: _modelId, onSwitch: _setModel),
+        // Direct mode has a model of its own and checks it when sending.
+        if (!direct.active) VisionWarning(composer: composer, models: models, modelId: _modelId, onSwitch: _setModel),
         CommandSuggestions(botId: widget.botId, text: composer.text.text, onPick: _pickCommand),
         AttachmentChips(controller: composer, onEstimateCalories: () => _send(command: '/nutrition')),
         if (_voice.active) _voiceControls(),
@@ -1188,6 +1240,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
                 padding: const EdgeInsets.only(right: 4),
                 child: Icon(temporaryIcon, size: 14, color: small?.color, semanticLabel: 'Temporary chat'),
               ),
+            if (direct.active) DirectMark(onOff: direct.turnOff),
             Flexible(child: Text(line, maxLines: 1, overflow: TextOverflow.ellipsis, style: small)),
           ]),
         ]),
@@ -1205,6 +1258,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           'memory' => openMemory(context, bot),
           'clear' => unawaited(_clear()),
           'thinking' => unawaited(_pickThinking()),
+          'direct' => unawaited(_toggleDirect()),
           'export' => _exportChat(),
           'export-html' => _exportChat(html: true),
           'share' => _shareChat(),
@@ -1221,6 +1275,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           if (narrow) PopupMenuItem(value: 'model', child: Text('Model: $model')),
           PopupMenuItem(value: 'clear', enabled: session.chatId != null, child: const Text('Clear conversation')),
           const PopupMenuItem(value: 'thinking', child: Text('Thinking level')),
+          if (!session.temporary)
+            PopupMenuItem(value: 'direct', child: Text(direct.active ? 'Turn Direct mode off' : 'Use Direct mode')),
           if (session.chatId != null && ref.read(level2Provider)) ...[
             const PopupMenuItem(value: 'export', child: Text('Export as Markdown')),
             if (ref.read(infoProvider).value?.htmlExport == true)

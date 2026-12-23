@@ -270,7 +270,8 @@ class Msg {
           ? [Block(BlockKind.text, text: content)]
           : content is List
               ? content.whereType<Json>().map(Block.fromJson).toList()
-              : [],
+              // A command the user ran has its output in a field of its own.
+              : [if (str(m, 'output').trim().isNotEmpty) Block(BlockKind.text, text: str(m, 'output').trimRight())],
       attachments: objects(m, 'attachments').map(Attachment.fromJson).toList(),
       toolCallId: str(m, 'toolCallId'),
       toolName: str(m, 'toolName'),
@@ -291,6 +292,9 @@ class Msg {
   /// A line of the app's own between messages.
   factory Msg.note(String role, String text) => Msg(role: role, blocks: [Block(BlockKind.text, text: text)]);
 }
+
+/// The role of an app's own note that is drawn as a divider.
+const dividerRole = 'divider';
 
 /// A history entry as a message; null for entries the app does not show.
 Msg? entryMessage(Json entry) {

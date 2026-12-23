@@ -135,11 +135,24 @@ the provider too: the prompt speed is a lower bound. An answer loaded
 from the history has its tokens per second over the whole request and
 no first-token time.
 
+## Group chat
+
+"Group chat" at the top of the sidebar (or `/group`) opens the room with
+all bots. Messages stand close together: a name and a time once, and
+under it what the same sender adds within five minutes. Enter sends,
+Shift+Enter is a new line, a click on an `@name` addresses that bot. The
+gear opens the settings (docs/API.md, "Group chat"); each change is saved
+at once and holds for all clients.
+
 ## Sidebar
 
 On a wide screen the button at the left of the head, or
 Ctrl+\, hides the list of bots and chats and shows it again; this too
 is kept on the server.
+
+The lists and the group chat change at once with what happens in other
+windows and on other devices. With a server that is away, or older, they
+are read every few seconds.
 
 ## Keys
 

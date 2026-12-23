@@ -22,6 +22,7 @@ var commandSpecs = []commandSpec{
 	{name: "files", aliases: nil, args: "", group: "bot", does: "The files the bots have written", level: 1, feature: ""},
 	{name: "bot", aliases: nil, args: "[name]", group: "bots", does: "Switch to another bot; without a name, the list", level: 1, feature: ""},
 	{name: "newbot", aliases: nil, args: "[name]", group: "bots", does: "Create a bot", level: 1, feature: ""},
+	{name: "group", aliases: nil, args: "", group: "bots", does: "The group chat: one room with all bots", level: 1, feature: "group"},
 	{name: "skills", aliases: nil, args: "", group: "bots", does: "The skills: what the bots know how to do", level: 1, feature: ""},
 	{name: "prompts", aliases: nil, args: "", group: "bots", does: "The prompts: the bots' own slash commands", level: 1, feature: ""},
 	{name: "shares", aliases: nil, args: "", group: "bots", does: "The public links, to open or revoke them", level: 2, feature: "shares"},

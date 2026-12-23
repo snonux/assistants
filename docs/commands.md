@@ -49,6 +49,7 @@ a test, and so is this page (`internal/tui/commands_test.go`).
 |---|---|---|
 | `/bot [name]` | Switch to another bot; without a name, the list | all |
 | `/newbot [name]` | Create a bot | all |
+| `/group` | The group chat: one room with all bots — needs a server with the group chat | all |
 | `/skills` | The skills: what the bots know how to do | all |
 | `/prompts` | The prompts: the bots' own slash commands | all |
 | `/shares` | The public links, to open or revoke them — needs API level 2, share links switched on | all |

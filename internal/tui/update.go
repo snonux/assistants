@@ -44,12 +44,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case shellDone:
 		m.finishShell(msg)
 		return m, nil
-	case directDone:
-		if msg.err != nil {
-			return m, m.setNotify("Direct mode unavailable. Check your key and run assistants direct refresh.", 2*noticeTime)
-		}
-		// A /sync in there may have made or extended a chat of any bot.
-		return m, tea.Batch(m.loadChats(m.botID), m.loadBots(false))
+	case directPiece, directProbed, directSynced, directCaughtUp:
+		return m, m.onDirect(msg)
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.layout()
@@ -57,7 +53,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyMsg:
 		model, cmd := m.handleKey(msg)
 		return model, tea.Batch(cmd, m.draftChanged())
-	case actionMsg, infoMsg, signedInMsg, searchTickMsg, draftTickMsg, clearedMsg, restoredMsg, chatCreatedMsg, uploadedMsg, editorDoneMsg, readMsg:
+	case actionMsg, infoMsg, eventsMsg, signedInMsg, searchTickMsg, draftTickMsg, clearedMsg, restoredMsg, chatCreatedMsg, uploadedMsg, editorDoneMsg, readMsg:
 		return m, m.onDone(msg)
 	case botsMsg, chatsMsg, commandsMsg, modelsMsg:
 		return m, m.onData(cleanData(msg))
@@ -90,7 +86,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tickMsg:
 		return m, m.onTick()
 	case refreshMsg:
-		return m, tea.Batch(m.refreshLists(), tea.Tick(20*time.Second, func(time.Time) tea.Msg { return refreshMsg{} }))
+		return m, tea.Batch(m.refreshLists(), m.catchUpDirect(), tea.Tick(20*time.Second, func(time.Time) tea.Msg { return refreshMsg{} }))
 	case expireNotifyMsg:
 		if msg.id == m.notifyID {
 			m.notify = ""
@@ -110,7 +106,9 @@ func (m *Model) onDone(msg tea.Msg) tea.Cmd {
 	case actionMsg:
 		return m.onAction(msg)
 	case infoMsg:
-		return m.onInfo(msg)
+		return tea.Batch(m.onInfo(msg), m.followChanges())
+	case eventsMsg:
+		return m.onChanges(msg)
 	case signedInMsg:
 		return m.onSignedIn(msg)
 	case searchTickMsg:
@@ -187,6 +185,7 @@ func (m *Model) onBots(msg botsMsg) tea.Cmd {
 	}
 	m.bots = msg.bots
 	sortBots(m.bots)
+	m.rememberBots()
 	if !first {
 		return nil
 	}
@@ -199,6 +198,9 @@ func (m *Model) onBots(msg botsMsg) tea.Cmd {
 		return nil
 	}
 	cmd := m.openChat(botID, chatID) // clears the status line's message
+	if m.offlineStart() {
+		cmd = m.startDirect(false)
+	}
 	if m.signedNote != "" {
 		cmd, m.signedNote = tea.Batch(cmd, m.setNotify(m.signedNote, noticeTime)), ""
 	}
@@ -250,6 +252,8 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 		}
 	}
 	parked := m.parkTemp(temp)
+	direct := m.direct
+	m.leaveDirect()
 	m.temp = temp
 	if temp != nil {
 		m.rememberTemp(temp)
@@ -286,6 +290,9 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	if dir := m.opts.Workspace; dir != "" {
 		m.opts.Workspace = ""
 		cmds = append(cmds, m.workspaceCommand(dir))
+	}
+	if direct.on && chatID == "" && temp == nil {
+		cmds = append(cmds, m.startDirect(direct.manual)) // a new chat needs no history of the server
 	}
 	if parked {
 		cmds = append(cmds, m.setNotify(textTempLeft, 2*noticeTime))
@@ -363,6 +370,9 @@ func (m *Model) connLost(err error) tea.Cmd {
 		}
 	}
 	m.cutServerShell()
+	if m.directInstead() && unreachable(err) {
+		return m.startDirect(false)
+	}
 	m.reconnecting = true
 	delay := backoff[min(m.attempt, len(backoff)-1)]
 	m.attempt++

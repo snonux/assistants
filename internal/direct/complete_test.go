@@ -74,7 +74,7 @@ func laptop(t *testing.T) (*Local, string) {
 
 func complete(local *Local) (string, error) {
 	var b strings.Builder
-	err := Complete(context.Background(), "key", "p/m", "", nil, "question", func(s string) { b.WriteString(s) }, local)
+	err := Complete(context.Background(), Request{Key: "key", Model: "p/m", Prompt: "question", Local: local}, func(s string) { b.WriteString(s) })
 	return b.String(), err
 }
 

@@ -176,6 +176,10 @@ class ApiClient {
     await send('POST', '/api/group-chat', json: {'id': id, 'text': text});
   }
 
+  /// Changes the given settings of the group chat; the others stay.
+  Future<GroupSettings> changeGroupSettings(Json fields) async =>
+      GroupSettings.fromJson(_object(await send('PATCH', '/api/group-chat/settings', json: fields)));
+
   /// The person's preferences, which the server keeps so that they
   /// follow to every client ({"editor_keys": …}). A server from before
   /// the route answers 404 ([ApiFailure.notFound]).
@@ -433,6 +437,9 @@ class ApiClient {
   /// `path` behind the address this app talks to.
   String shareLink(ShareInfo s) => s.url.isNotEmpty ? s.url : endpoint.resolve(s.path).toString();
 
+  /// Opens the stream of what to load again (changes.dart).
+  Future<WireSocket> openEvents() => _connect(endpoint.socket('/api/events', const {}));
+
   /// Opens the chat's stream. [since] and [epoch] resume where the last
   /// connection stopped; without them the server sends the whole history.
   Future<WireSocket> openStream(String bot, String chat, {int since = 0, String epoch = ''}) async {
@@ -440,6 +447,10 @@ class ApiClient {
       if (since > 0) 'since': '$since',
       if (epoch.isNotEmpty) 'epoch': epoch,
     });
+    return _connect(url);
+  }
+
+  Future<WireSocket> _connect(Uri url) async {
     try {
       return await transport.connect(url, endpoint.headers);
     } on TransportException catch (e) {

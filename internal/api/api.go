@@ -15,6 +15,7 @@ import (
 	"git.buetow.org/assistants/internal/auth"
 	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/browse"
+	"git.buetow.org/assistants/internal/changes"
 	"git.buetow.org/assistants/internal/chats"
 	"git.buetow.org/assistants/internal/confirmpush"
 	"git.buetow.org/assistants/internal/groupchat"
@@ -85,6 +86,8 @@ type Server struct {
 	Vault       *vault.Store
 	Oura        *oura.Client
 	GroupChat   *groupchat.Room
+	// Changes tells the clients which lists to load again; see events.go.
+	Changes changes.Hub
 
 	previews  previews   // generated avatars nobody has taken yet; see avatargen.go
 	read      readState  // the read marks; see read.go
@@ -116,6 +119,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/devices/openrouter-key", s.device)
 	api.HandleFunc("DELETE /api/devices/current", s.device)
 	api.HandleFunc("GET /api/info", s.info)
+	api.HandleFunc("GET /api/events", s.events)
 	api.HandleFunc("POST /api/logout", func(w http.ResponseWriter, _ *http.Request) {
 		s.Auth.Logout(w)
 		writeJSON(w, map[string]bool{"ok": true})
@@ -126,7 +130,7 @@ func (s *Server) Handler() http.Handler {
 	root.HandleFunc("POST /api/login", s.login)
 	s.shareRate = auth.NewRate(shareRequests, time.Second)
 	s.shareRoutes(api, root)
-	root.Handle("/api/", s.Auth.Require(api))
+	root.Handle("/api/", s.Auth.Require(s.publishing(api)))
 	root.Handle("/js/", http.StripPrefix("/js/", static(s.Scripts)))
 	root.Handle("/", static(s.Web))
 	return secure(root)
@@ -210,6 +214,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	s.browserInfo(answer)
 	s.ouraInfo(answer)
 	answer["group_chat"] = s.GroupChat != nil
+	answer["events"] = true // GET /api/events, since 0.12.0
 	// HTML export was added after the API level that introduced Markdown.
 	answer["html_export"] = true
 	if s.BotUsers != nil {

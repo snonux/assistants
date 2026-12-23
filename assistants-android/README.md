@@ -17,7 +17,8 @@ marks, export, share links and pictures made by tools.
 
 - **Bots as contacts**, most recently active first, with their last
   message, the time, and "answering…" while one of their chats runs. The
-  list follows the server every 10 s while the app is in front. A tap
+  list changes at once with what happens on other devices (a server
+  before 0.12.0: every 10 s) while the app is in front. A tap
   continues the bot's last chat if it was active in the last six hours,
   and starts a new one otherwise. Today's usage against the server's
   daily caps is shown under the title and turns amber at 80 %.
@@ -259,17 +260,40 @@ can send alerts again once ntfy reconnects.
 
 ## Offline
 
-With **Settings → Direct mode** enabled, tap **New direct chat** on the
-home screen, even while the server is connecting. Pick a cached bot or,
-if none is available, start without one. For a chat started without a bot,
-open **Direct conversations** and tap **Resolve** to choose a destination
-once the bots are available.
+### Direct mode
 
-In a reconnecting chat, **Continue in Direct mode** uses cached history.
-If a server message is waiting, **New direct chat** starts separately.
-The original message stays queued for the server. Direct replies require
-internet access and an OpenRouter key already on the phone or a custom
-key entered in Settings. Server tools are unavailable in Direct mode.
+With **Settings → Direct mode** set up, a chat goes on when the server
+does not answer: same screen, same transcript, same message box. It
+needs internet access and an OpenRouter key on the phone (from pairing,
+or a custom one).
+
+It starts by itself when an open chat has had no link for about five
+seconds and two attempts failed, when a chat is opened without a
+connection, and when a new chat cannot be created. A line in the
+transcript names the model, and **Direct** beside the bot's name shows
+that it is active; tap that to open the settings or turn it off. The
+chat's menu also turns it on by hand (**Use Direct mode**); it then stays
+on until you turn it off, even if the server answers.
+
+- The model can search the web and open pages and their links. Both run
+  at OpenRouter, not on the phone; a search costs about a cent. A bot
+  whose web access is off has none here either, and a model without tool
+  support answers without it. The bot's files, memory and other tools
+  stay on the server.
+- When the server is back, what was said is saved in the same chat and
+  the chat goes on there. If the chat changed meanwhile, it is added at
+  the end with a marker; if it was deleted, it becomes a new chat.
+- A message already waiting for the server stays with the server, since
+  it may have arrived: it is never answered twice.
+- Unsaved exchanges are kept encrypted on the phone, also when the app
+  is closed. The bot list shows a line while there are any. If you leave
+  a chat in the middle of an answer, the question is back in the message
+  box the next time; the half answer is dropped.
+- Temporary chats never use Direct mode.
+
+### The queue
+
+Without Direct mode, messages wait for the server.
 
 When the server cannot be reached (no network, DNS or TLS failure, a
 timeout, a gateway's 502, 503 or 504), Send still works: the message is

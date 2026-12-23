@@ -16,20 +16,25 @@ const (
 	// MaxMessageBytes limits both owner messages and published replies.
 	MaxMessageBytes = 4000
 	maxHistory      = 120
-	maxAttempts     = 4
-	roundTimeout    = 2 * time.Minute
+	// roundTimeout is the least a turn gets; replyTimeout more for each
+	// bot it may be put to, so that a longer round is not cut short.
+	roundTimeout = 2 * time.Minute
+	replyTimeout = 30 * time.Second
 )
 
 var (
 	ErrBusy    = errors.New("The group is still answering.")
 	ErrInvalid = errors.New("Enter a new message of at most 4,000 bytes.")
 	ErrNoBots  = errors.New("Create a bot before starting a group chat.")
+	ErrMuted   = errors.New("Every bot is muted in the group chat.")
+	ErrOff     = errors.New(SwitchedOff)
 )
 
 type Participant struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Handle  string `json:"handle"`
+	Muted   bool   `json:"muted,omitempty"`
 	Role    string `json:"-"`
 	Persona string `json:"-"`
 }
@@ -58,13 +63,25 @@ type Room struct {
 
 	mu      sync.Mutex
 	running bool
+	cancel  context.CancelFunc // ends the running turn; nil without one
+
+	// setMu guards the settings file. Taken before mu, never after it.
+	setMu sync.Mutex
+
+	// OnChange, when set, hears that the room or its settings have
+	// changed. It is called with locks held and must not call back.
+	OnChange func()
 }
 
 func Open(path string, reply Reply, off func() string) *Room {
 	return &Room{path: path, reply: reply, off: off, pick: rand.IntN}
 }
 
+// Off is why nobody can answer right now, "" when the bots can.
 func (r *Room) Off() string {
+	if s, err := r.Settings(); err == nil && !s.Enabled {
+		return SwitchedOff
+	}
 	if r.off == nil {
 		return ""
 	}
@@ -89,6 +106,17 @@ func (r *Room) Send(id, text string, bots []Participant) error {
 	if !messageID.MatchString(id) || text == "" || len(text) > MaxMessageBytes || !utf8.ValidString(text) {
 		return ErrInvalid
 	}
+	// Held to the end: a switch to off between this check and the start
+	// of the turn would find nothing to stop.
+	r.setMu.Lock()
+	defer r.setMu.Unlock()
+	set, err := r.loadSettings()
+	if err != nil {
+		return err
+	}
+	if !set.Enabled {
+		return ErrOff
+	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, err := r.load()
@@ -109,13 +137,17 @@ func (r *Room) Send(id, text string, bots []Participant) error {
 	if len(bots) == 0 {
 		return ErrNoBots
 	}
+	if bots = set.unmuted(bots); len(bots) == 0 {
+		return ErrMuted
+	}
 	s.append(Message{ID: id, Name: "You", Text: text, At: time.Now().UTC()})
 	s.Running, s.Error = true, ""
 	if err := r.save(s); err != nil {
 		return err
 	}
-	r.running = true
-	go r.run(s, slices.Clone(bots))
+	ctx, cancel := context.WithTimeout(context.Background(), max(roundTimeout, time.Duration(set.MaxReplies)*replyTimeout))
+	r.running, r.cancel = true, cancel
+	go r.run(ctx, s, bots)
 	return nil
 }
 
@@ -126,25 +158,31 @@ func (s *State) append(m Message) {
 	}
 }
 
-func (r *Room) run(s State, bots []Participant) {
-	ctx, cancel := context.WithTimeout(context.Background(), roundTimeout)
-	defer cancel()
+// run puts the owner's message to one bot after another. The settings
+// are read again for each: a change counts at once.
+func (r *Room) run(ctx context.Context, s State, bots []Participant) {
 	defer r.finish(&s)
 	last := s.Messages[len(s.Messages)-1].Text
 	ownerID := s.Messages[len(s.Messages)-1].ID
-	for step := 0; step < maxAttempts && len(bots) > 0 && ctx.Err() == nil; step++ {
-		i, named := r.next(last, bots)
-		// After a published reply, idle chatter is optional. A direct
-		// handoff takes precedence over that stopping chance.
-		if !named && step > 0 && last != "" && r.pick(2) == 0 {
+	for step := 0; len(bots) > 0 && ctx.Err() == nil; step++ {
+		set, err := r.Settings()
+		if err != nil {
+			s.Error = "The group settings could not be read."
+			break
+		}
+		bots = set.unmuted(bots)
+		i, ok := r.turn(step, last, bots, set)
+		if !ok {
 			break
 		}
 		bot := bots[i]
 		bots = slices.Delete(bots, i, i+1)
-		text, err := r.reply(ctx, bot.ID, prompt(bot, bots, s.Messages))
+		text, err := r.reply(ctx, bot.ID, prompt(bot, bots, s.Messages, set))
 		last = ""
 		if err != nil {
-			s.Error = "Some bots could not answer this turn."
+			if ctx.Err() == nil {
+				s.Error = "Some bots could not answer this turn."
+			}
 			continue
 		}
 		text = strings.TrimSpace(text)
@@ -158,7 +196,8 @@ func (r *Room) run(s State, bots []Participant) {
 			break
 		}
 	}
-	if ctx.Err() != nil {
+	// A turn the owner stopped by switching the room off is no error.
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		s.Error = "The group turn reached its time limit."
 	}
 }
@@ -168,7 +207,8 @@ func (r *Room) finish(s *State) {
 	defer r.mu.Unlock()
 	s.Running = false
 	_ = r.save(*s) // State reports an interrupted turn if the write failed.
-	r.running = false
+	r.cancel()     // releases the timer of a turn that ended in time
+	r.running, r.cancel = false, nil
 }
 
 func clip(text string) string {

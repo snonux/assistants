@@ -46,7 +46,7 @@ func directChat(bot, model, dir string) error {
 		return err
 	}
 	fmt.Printf("Direct mode · OpenRouter · %s · %s\n", client.Printable(s.bot.Name), s.model)
-	fmt.Println("No server tools or spending limits. Chat stays in memory until /quit. /new clears it.")
+	fmt.Println("The bot can search and read the web. No server tools or spending limits. Chat stays in memory until /quit. /new clears it.")
 	if s.bot.ID != "" {
 		fmt.Println("/sync saves completed turns to a new server chat when connected.")
 	} else {
@@ -142,13 +142,20 @@ func (s *directSession) command(line string) {
 	}
 }
 
-func offerDirectOnFailure(bot string, cause error, configFailed bool) error {
+// serverDown: nobody answered, or a proxy in front of the server did.
+func serverDown(err error) bool {
 	var api *client.Error
-	if !(configFailed || errors.Is(cause, errNotSignedIn) || exitCode(cause) == exitUnreachable || exitCode(cause) == exitTimeout ||
-		(errors.As(cause, &api) && api.Status >= 500)) {
+	return exitCode(err) == exitUnreachable || exitCode(err) == exitTimeout || errors.As(err, &api) && api.Status >= 500
+}
+
+// offerDirectOnFailure asks before a chat without the server begins. It is
+// for those who have not set Direct mode up, or have no server or no known
+// bots yet: for the others the chat screen opens as usual (openOffline).
+func offerDirectOnFailure(bot string, cause error, configFailed bool) error {
+	if !configFailed && !errors.Is(cause, errNotSignedIn) && !serverDown(cause) {
 		return cause
 	}
-	fmt.Fprintln(os.Stderr, "Assistants unavailable. Direct mode uses OpenRouter without server tools or spending limits.")
+	fmt.Fprintln(os.Stderr, "Assistants unavailable. Direct mode uses OpenRouter, without the server's tools or spending limits.")
 	choice, err := newPrompter(os.Stdin, os.Stderr).line("Start a new direct chat? [y/N]", "")
 	if err != nil || !saidYes(strings.TrimSpace(choice)) {
 		return cause
@@ -242,5 +249,5 @@ func (s *directSession) serverShell(ctx context.Context, command string) (client
 		}
 		s.shellChat = chat.ID
 	}
-	return c.UserShell(ctx, s.bot.ID, s.shellChat, command)
+	return c.UserShell(ctx, s.bot.ID, s.shellChat, "", command)
 }
