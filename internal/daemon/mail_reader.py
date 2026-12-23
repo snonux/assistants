@@ -1,4 +1,5 @@
 """Private server helper. No raw IMAP commands or endpoints from the caller."""
+import binascii
 import email
 import email.policy
 import html.parser
@@ -36,6 +37,41 @@ def quote(value):
     if not isinstance(value, str) or not re.fullmatch(r'[^\x00-\x1f\x7f]{1,256}', value):
         raise ValueError()
     return '"' + value.replace('\\', '\\\\').replace('"', '\\"') + '"'
+
+
+def utf7(name):
+    """Encode a folder name in the modified UTF-7 of IMAP (RFC 3501, 5.1.3)."""
+    def run(match):
+        coded = binascii.b2a_base64(match[0].encode('utf-16-be'), newline=False)
+        return '&' + coded.decode('ascii').rstrip('=').replace('/', ',') + '-'
+    return re.sub(r'[^\x20-\x7e]+', run, name.replace('&', '&-'))
+
+
+def from_utf7(raw):
+    def run(match):
+        coded = match[1].replace(',', '/')
+        if not coded:
+            return '&'
+        try:
+            return binascii.a2b_base64(coded + '=' * (-len(coded) % 4)).decode('utf-16-be')
+        except ValueError:
+            # One damaged name must not hide the other folders.
+            return match[0]
+    return re.sub('&([A-Za-z0-9+,]*)-', run, raw.decode('utf-8', 'replace'))
+
+
+def folder_name(row):
+    """Return the name in one LIST reply, None if it cannot be opened."""
+    # imaplib returns a name sent as a literal in a tuple, as it is. A
+    # quoted name has escapes, which quote adds again.
+    head, literal = row if isinstance(row, tuple) else (row or b'', None)
+    match = re.fullmatch(rb'\(([^)]*)\) (?:NIL|"(?:[^"\\]|\\.)*") (.+)', head, re.DOTALL)
+    if not match or b'\\Noselect' in match[1]:
+        return None
+    name = match[2] if literal is None else literal
+    if literal is None and name.startswith(b'"'):
+        name = re.sub(rb'\\(.)', rb'\1', name[1:-1])
+    return from_utf7(name)
 
 
 def ok(response):
@@ -95,11 +131,11 @@ def fetch(conn, uid, validity, full):
 def query(conn, req):
     action = req['action']
     if action == 'folders':
-        return [row.partition(b') ')[2].split(b' ', 1)[-1].decode().strip('"') for row in ok(conn.list())
-                if row and b'\\Noselect' not in row][:200]
+        names = map(folder_name, ok(conn.list()))
+        return [name for name in names if name is not None][:200]
     if action not in ('count', 'search', 'read'):
         raise ValueError()
-    folder = quote(req.get('folder', 'INBOX'))
+    folder = utf7(quote(req.get('folder', 'INBOX')))
     ok(conn.select(folder, readonly=True))
     validity = conn.response('UIDVALIDITY')[1][0].decode('ascii')
     if action == 'read':

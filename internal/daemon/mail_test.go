@@ -105,4 +105,40 @@ got = alternative(b' \r\n\t', b'<p>from html</p>')
 assert got == 'from html', ('blank plain part', got)
 assert alternative(b'from plain', b'<p>from html</p>') == 'from plain'
 assert read(b'Content-Type: text/plain\r\n\r\n \r\n').strip() == ''
+# IMAP folder names travel in modified UTF-7, quoted or as a literal. The
+# bot sees the real name, and what folders returned can be opened.
+class Folders(Fake):
+    def list(self):
+        return 'OK', [b'(\\HasNoChildren) "/" "Labels/B&APw-cher"',
+                      b'(\\HasNoChildren) "/" "Folders/&BCEEPAQ1BEIEOgQ4-"',
+                      b'(\\HasNoChildren) "/" "R&-D"',
+                      b'(\\HasNoChildren) "/" "a\\"b\\\\c"',
+                      b'(\\HasNoChildren) NIL Plain',
+                      (b'(\\HasNoChildren) "/" {6}', b'x"y\\zw'), b'',
+                      b'(\\Noselect) "/" "Labels"',
+                      (b'(\\Noselect) "/" {3}', b'top'), b'',
+                      b'() "/" "smile &2D3eAA-"',
+                      b'() "/" "broken &AP"', None]
+    def select(self, folder, readonly):
+        assert readonly
+        # imaplib sends arguments as ASCII and raises for anything else.
+        self.selected = folder.encode('ascii')
+        return 'OK', [b'2']
+f = Folders()
+names = query(f,dict(action='folders'))
+want = ['Labels/B\u00fccher', 'Folders/\u0421\u043c\u0435\u0442\u043a\u0438', 'R&D', 'a"b\\c', 'Plain',
+        'x"y\\zw', 'smile \U0001f600', 'broken &AP']
+assert names == want, names
+wire = [b'"Labels/B&APw-cher"', b'"Folders/&BCEEPAQ1BEIEOgQ4-"', b'"R&-D"', b'"a\\"b\\\\c"', b'"Plain"',
+        b'"x\\"y\\\\zw"', b'"smile &2D3eAA-"']
+for name, sent in zip(names, wire):
+    query(f,dict(action='count',folder=name,unread=True))
+    assert f.selected == sent, (name, f.selected)
+for name in ['', 'x\r\nSTORE', '\u0421\n', 'x'*257, 7]:
+    f.selected = None
+    try:
+        query(f,dict(action='count',folder=name,unread=True))
+        raise AssertionError('unsafe folder accepted')
+    except ValueError:
+        assert f.selected is None
 `
