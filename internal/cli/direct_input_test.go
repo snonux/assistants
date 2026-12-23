@@ -53,3 +53,29 @@ func TestDirectPaste(t *testing.T) {
 		}
 	}
 }
+
+func TestDirectLeaving(t *testing.T) {
+	for keys, want := range map[string]string{
+		"half a ques\x03hello\r":                 "hello",   // Ctrl-C clears the line
+		"abcd\x02\x02\x04\r":                     "abd",     // Ctrl-D deletes under the cursor
+		"\x03never\r":                            "",        // nothing to lose: leaves at once
+		"\x04never\r":                            "",        //
+		"/quit\rnever\r":                         "",        //
+		"one\r\x03two\r\x03\x03never\r":          "one|two", // the second one in a row leaves
+		"one\r\x04two\r\x04\x04never\r":          "one|two", //
+		"one\r/quit\rtwo\r/quit\r/exit\rnever\r": "one|two", //
+		"one\r\x03x\x03\x03two\r":                "one|two", // clearing a line starts over
+		"one\r\x03/unknown\r\x03two\r":           "one|two", // nor is one before a command
+	} {
+		for _, slow := range []bool{false, true} {
+			if got := strings.Join(talk(t, &directSession{}, keys, slow), "|"); got != want {
+				t.Errorf("%q (slow %v): sent %q, want %q", keys, slow, got, want)
+			}
+		}
+	}
+	// Synced turns are safe on the server.
+	s := &directSession{turns: []client.Exchange{{ID: "a"}}, synced: 1}
+	if got := talk(t, s, "\x03never\r", false); len(got) != 0 {
+		t.Errorf("asked although all is synced: %q", got)
+	}
+}

@@ -62,16 +62,25 @@ func directChat(bot, model, dir string) error {
 // converse runs the chat until the user leaves. read returns a message
 // and whether it was pasted, which keeps it from being a command.
 func (s *directSession) converse(read func(prompt string) (string, bool, error), send func(string)) error {
+	warned := false
 	for {
 		line, pasted, err := read(s.prompt())
-		if errors.Is(err, io.EOF) {
-			fmt.Println()
-			return nil
-		}
-		if err != nil {
+		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
 		line = strings.TrimSpace(line)
+		if err != nil || !pasted && (line == "/quit" || line == "/exit") {
+			unsaved := len(s.turns) - s.synced
+			if warned || unsaved == 0 {
+				return nil
+			}
+			// The second request in a row leaves, so this cannot trap
+			// anybody, not even an input that has really ended.
+			warned = true
+			fmt.Printf("Not saved: %d turn(s). /sync saves them. To discard them, repeat Ctrl-C, Ctrl-D or /quit.\n", unsaved)
+			continue
+		}
+		warned = false
 		switch {
 		case line == "":
 		case strings.HasPrefix(line, "!") && pasted:
@@ -80,8 +89,6 @@ func (s *directSession) converse(read func(prompt string) (string, bool, error),
 			s.shell(line)
 		case pasted || !strings.HasPrefix(line, "/"):
 			send(line)
-		case line == "/quit" || line == "/exit":
-			return nil
 		default:
 			s.command(line)
 		}

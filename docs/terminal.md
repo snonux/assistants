@@ -99,8 +99,12 @@ Direct chat keeps turns in memory. Type `/sync` before leaving to save
 completed turns to a new server chat. Repeat to append further turns or
 retry an interrupted import. The server imports the answers without
 running the prompts again. Without `-b`, name the bot that gets the chat
-once: `/sync Ada`. `/new` starts over and `/quit` exits. Both discard
-unsynced turns.
+once: `/sync Ada`. `/new` starts over and discards unsynced turns.
+
+Ctrl-C clears the line. On an empty line it leaves, like Ctrl-D and
+`/quit`. With unsynced turns the first request only warns, and repeating
+it discards them. A paste of several lines shows `↵` for each line break
+and is sent as one message when you press Enter.
 
 If the chat was continued on the server in the meantime, `/sync` shows
 both continuations and saves nothing yet. `/sync merge` then adds your

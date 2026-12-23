@@ -6,20 +6,26 @@ import (
 	"io"
 	"os"
 	"strings"
+	"unicode/utf8"
 
 	"golang.org/x/term"
 )
 
 // directInput reads the user's messages of a Direct chat.
 type directInput struct {
-	term *term.Terminal
+	term  *term.Terminal
+	keys  *keyReader
+	leave bool // Ctrl-C or Ctrl-D on an empty line
 }
 
 func newDirectInput(in io.Reader, out io.Writer) *directInput {
-	return &directInput{term: term.NewTerminal(struct {
+	d := &directInput{keys: &keyReader{in: in}}
+	d.term = term.NewTerminal(struct {
 		io.Reader
 		io.Writer
-	}{&pasteReader{in: in}, out}, "› ")}
+	}{d.keys, out}, "› ")
+	d.term.AutoCompleteCallback = d.control
+	return d
 }
 
 // next reads one message from the user's terminal, which is raw only
@@ -40,18 +46,44 @@ func (d *directInput) next(prompt string) (string, bool, error) {
 }
 
 // read is next without the terminal's modes. Text with a pasted line
-// break in it counts as pasted.
+// break in it counts as pasted. io.EOF means that the user wants to leave.
 func (d *directInput) read(prompt string) (line string, pasted bool, err error) {
 	d.term.SetPrompt(prompt)
 	line, err = d.term.ReadLine()
 	if errors.Is(err, term.ErrPasteIndicator) {
 		err = nil
 	}
+	if d.leave {
+		d.leave = false
+		return "", false, io.EOF
+	}
 	text := strings.ReplaceAll(line, pastedBreak, "\n")
 	return text, text != line, err
 }
 
+// control handles Ctrl-C and Ctrl-D. The line editor answers both with the
+// same io.EOF, Ctrl-C also when there is text, and a chat that lives only
+// in memory must not end on the key that clears a line everywhere else.
+// Both end the line with an Enter, so that the editor starts a fresh one.
+func (d *directInput) control(line string, pos int, key rune) (string, int, bool) {
+	switch {
+	case key == keyInterrupt || key == keyDelete && line == "":
+		d.leave = line == ""
+		d.keys.out = append([]byte("\r"), d.keys.out...)
+		return "", 0, true
+	case key == keyDelete:
+		_, size := utf8.DecodeRuneInString(line[pos:])
+		return line[:pos] + line[pos+size:], pos, true
+	}
+	return "", 0, false
+}
+
 const (
+	// Private-use characters carry the two keys past the line editor,
+	// which would act on the real ones itself.
+	keyInterrupt = '\uE003'
+	keyDelete    = '\uE004'
+
 	pasteStart = "\x1b[200~"
 	pasteEnd   = "\x1b[201~"
 	// pastedBreak stands for a line break inside a paste. The line editor
@@ -61,9 +93,10 @@ const (
 	pastedBreak = "↵"
 )
 
-// pasteReader puts pastedBreak in place of the line breaks between the
-// marks of a bracketed paste, and passes everything else on.
-type pasteReader struct {
+// keyReader puts pastedBreak in place of the line breaks between the
+// marks of a bracketed paste, renames Ctrl-C and Ctrl-D outside of it,
+// and passes everything else on.
+type keyReader struct {
 	in      io.Reader
 	raw     []byte // read, but perhaps the beginning of a mark
 	out     []byte // ready for the line editor
@@ -72,7 +105,7 @@ type pasteReader struct {
 	err     error
 }
 
-func (r *pasteReader) Read(p []byte) (int, error) {
+func (r *keyReader) Read(p []byte) (int, error) {
 	for len(r.out) == 0 && r.err == nil {
 		buf := make([]byte, 256)
 		var n int
@@ -87,13 +120,18 @@ func (r *pasteReader) Read(p []byte) (int, error) {
 		r.err = nil
 		return 0, err
 	}
-	n := copy(p, r.out)
+	// Stop after a renamed key: control may put an Enter behind it.
+	end := len(r.out)
+	if i := bytes.IndexAny(r.out, string([]rune{keyInterrupt, keyDelete})); i >= 0 {
+		end = i + utf8.RuneLen(keyInterrupt)
+	}
+	n := copy(p, r.out[:end])
 	r.out = r.out[n:]
 	return n, nil
 }
 
 // filter moves raw to out, but for a beginning of a mark at its end.
-func (r *pasteReader) filter() {
+func (r *keyReader) filter() {
 	for len(r.raw) > 0 {
 		mark := pasteStart
 		if r.pasting {
@@ -114,6 +152,10 @@ func (r *pasteReader) filter() {
 		case r.pasting && b == '\n' && r.cr:
 		case r.pasting && (b == '\r' || b == '\n'):
 			r.out = append(r.out, pastedBreak...)
+		case !r.pasting && b == 3:
+			r.out = utf8.AppendRune(r.out, keyInterrupt)
+		case !r.pasting && b == 4:
+			r.out = utf8.AppendRune(r.out, keyDelete)
 		default:
 			r.out = append(r.out, b)
 		}
