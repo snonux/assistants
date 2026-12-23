@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -53,28 +54,35 @@ func blocked(name string) bool {
 var (
 	keyMaterial = regexp.MustCompile(`(?i)-----BEGIN [^-]*PRIVATE KEY-----|\b(sk-[a-zA-Z0-9_-]{20,}|gh[pousr]_[a-zA-Z0-9]{20,}|AKIA[A-Z0-9]{16})`)
 	// assignment captures what a line gives to a credential's name.
-	assignment = regexp.MustCompile(`(?im)^\s*(?:export\s+)?[\w.-]*(?:password|api[_-]?key|access[_-]?token|secret)[ \t]*[:=][ \t]*(.*)$`)
+	assignment = regexp.MustCompile(`(?im)^\s*(?:export\s+)?[\w.-]*(?:password|api[_-]?key|access[_-]?token|secret)[ \t]*(?::=|[:=])[ \t]*(.*)$`)
 	// credentialText is the stricter rule for a source file with a
-	// credential name: any quoted value next to such a word, wherever it
-	// is in the line.
-	credentialText = regexp.MustCompile("(?i)(?:pass(?:word|wd|phrase)?|pwd|api[_-]?key|token|secret|credential)s?[\"'`]?(?:\\s+\\w+)?\\s*(?::=|=>|[:=])\\s*(?:\\w+\\s*=\\s*)?([\"'`][^\\s\"'`]*)")
+	// credential name: such a word anywhere in the line, up to the sign.
+	// What follows is judged like any other value.
+	credentialText = regexp.MustCompile("(?i)(?:pass(?:word|wd|phrase)?|pwd|api[_-]?key|token|secret|credential)s?[\"'`]?(?:\\s+[\\w.\\[\\]*]+)?\\s*(?::=|=>|[:=])[ \\t]*")
 
 	// placeholder is a value that comes from elsewhere: ${VAR}, $VAR,
 	// $(command), {{ template }}, <your-key>. ${VAR:-default} is not one,
 	// since the default may be the secret.
 	placeholder = regexp.MustCompile(`\$?\{\{[^{}]*\}\}|\$\{[\w.]+(?::?\?[^{}]*|:?-)?\}|\$\([^()]*\)|\$(?:[A-Z_][A-Z0-9_]*|[a-z_]+)\b|<[\w -]+>`)
-	call        = regexp.MustCompile(`[\w.]+\([^()]*\)`)
+	// call is a call in a file that is not source code. Its arguments are
+	// quoted or missing: Tr0ub4dor(3) is a password.
+	call = regexp.MustCompile("^[\\w.]+\\((?:\\s*[\"'][^\"']*[\"']\\s*,?)*\\)$")
+	// conversion wraps a literal without making it anything else.
+	conversion = regexp.MustCompile(`(?:\[\](?:byte|rune)|\b(?:string|str|bytes|String|Secret(?:Str|Bytes|String)?|Buffer\.from))\(`)
 	// envDefault is the fallback in getenv("NAME", "fallback"). Other calls
 	// are not looked into: their arguments are mostly names.
 	envDefault = regexp.MustCompile("(?i)env[\\w.]*\\([^()]*,\\s*[\"'`][^\\s\"'`]{6,}[\"'`]")
-	// quoted is a literal at the start of the value, after a type
-	// (string = "...") or as a fallback (env || "...").
-	quoted   = regexp.MustCompile("^(?:[^\"'`,;]*(?:[^=!<>]=|\\|\\||\\?\\?|\\bor)\\s*)?[\"'`][^\\s\"'`]{6,}")
+	// quoted captures a literal at the start of the value, after a type
+	// (string = "..."), as a fallback (env || "...") or in a list.
+	quoted   = regexp.MustCompile("^(?:[^\"'`,;]*(?:[^=!<>]=|\\|\\||\\?\\?|\\bor)\\s*|=\\s*)?(?:\\[\\][\\w.]*\\{\\s*|\\[\\s*|\\{\\s*)?[\"'`]([^\\s\"'`]{6,})")
 	unquoted = regexp.MustCompile("^[^\\s\"'`]{6,}")
+	number   = regexp.MustCompile(`^\d{6,}\b`)
 	// symbol is a type or a reference in files that are not source code:
 	// a snippet in a document, a schema, Terraform.
 	symbol = regexp.MustCompile(`^(?:(?:string|str|number|integer|boolean|bytes|buffer)(?:\[\])?(?:\s*(?:\||#|//).*)?|(?:var|local|data|module|process\.env|os\.environ)[.\[][\w.\[\]"']+)$`)
-	nested = regexp.MustCompile(`^(?:- )?[\w."'-]+\s*[:=](?:\s|$)`)
+	// nested is a key with a value of its own. A lone = at the end is the
+	// padding of a base64 value instead.
+	nested = regexp.MustCompile(`^(?:- )?[\w."'-]+(?:\s*:(?:\s|$)|\s+=(?:\s|$)|=\s+\S)`)
 )
 
 // textRefusal checks a file's whole text, for reading and for writing.
@@ -97,9 +105,11 @@ func textRefusal(name, s string) *refusal {
 	if !source || !credentialName.MatchString(path.Base(name)) {
 		return nil
 	}
-	for _, m := range credentialText.FindAllStringSubmatchIndex(s, -1) {
-		if literal(s[m[2]:m[3]], true) {
-			return secretAt(s, m[2], "gives a literal value to a password, key or token")
+	for _, m := range credentialText.FindAllStringIndex(s, -1) {
+		// Bounded, or one long line with many such words takes minutes.
+		line, _, _ := strings.Cut(s[m[1]:min(len(s), m[1]+128)], "\n")
+		if literal(strings.TrimSpace(line), true) {
+			return secretAt(s, m[1], "gives a literal value to a password, key or token")
 		}
 	}
 	return nil
@@ -126,26 +136,64 @@ func assigned(s string, start, end int) string {
 
 // literal reports whether value holds a secret itself, instead of naming a
 // type, a call or a variable that does. In source code only a quoted value
-// is a literal; a configuration file needs no quotes.
+// or a long number is a literal; a configuration file needs no quotes.
+//
+// A value is excused only as a whole. Generated passwords contain "(ab)"
+// or "$word", so what looks like a reference inside a literal is part of it.
 func literal(value string, source bool) bool {
 	if source && strings.HasPrefix(value, "=") {
 		return false // password == "...", a comparison
 	}
-	value = placeholder.ReplaceAllString(value, "")
+	if reference(strings.Trim(value, "\"'` \t;,")) {
+		return false // "${VAR:?with a message}" has spaces, which end a literal
+	}
 	if envDefault.MatchString(value) {
 		return true
 	}
-	// Innermost calls first; the bound only guards against odd input.
-	for range 8 {
-		next := call.ReplaceAllString(value, "")
-		if next == value {
-			break
-		}
-		value = next
-	}
-	if quoted.MatchString(value) {
-		return true
+	if m := quoted.FindStringSubmatch(withoutArguments(value)); m != nil {
+		return !reference(m[1])
 	}
 	value = strings.TrimRight(value, " \t;,")
-	return !source && !symbol.MatchString(value) && unquoted.MatchString(value)
+	if source {
+		return number.MatchString(value)
+	}
+	return unquoted.MatchString(value) && !symbol.MatchString(value) && !call.MatchString(value) && !reference(value)
+}
+
+// reference reports whether text consists of placeholders and the signs
+// between them.
+func reference(text string) bool {
+	rest := placeholder.ReplaceAllString(text, "")
+	return rest != text && !strings.ContainsFunc(rest, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
+}
+
+// withoutArguments drops what is in the parentheses of calls, where quoted
+// texts are mostly names (get("password")). Parentheses inside a quoted
+// text stay, and so does what a conversion wraps.
+func withoutArguments(value string) string {
+	if i := strings.IndexAny(value, "\"'`"); i > 0 {
+		value = conversion.ReplaceAllString(value[:i], "") + value[i:]
+	}
+	var out strings.Builder
+	depth, quote := 0, rune(0)
+	for _, r := range value {
+		switch {
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			}
+		case strings.ContainsRune("\"'`", r):
+			quote = r
+		case r == '(':
+			depth++
+			continue
+		case r == ')':
+			depth = max(0, depth-1)
+			continue
+		}
+		if depth == 0 {
+			out.WriteRune(r)
+		}
+	}
+	return out.String()
 }

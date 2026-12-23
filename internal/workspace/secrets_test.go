@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func put(t *testing.T, dir, name, text string) {
@@ -52,6 +53,12 @@ var harmless = []struct{ file, text string }{
 	{"notes.md", "password: string;"},
 	{"notes.md", "api_key: <your-api-key>"},
 	{"schema.yaml", "password:\n  description: What the user types"},
+	{"main.tf", `  password = file("secret.txt")`},
+	{"main.go", `	password := os.Getenv("SERVICE_PASSWORD")`},
+	{"main.go", `	secret := []byte(os.Getenv("SERVICE_SECRET"))`},
+	{"token.go", `	token := os.Getenv("SERVICE_TOKEN")`},
+	{"token.go", `	if token == "expired" || token != "missing" {`},
+	{"credentials.py", `token = os.environ["SERVICE_TOKEN"]`},
 }
 
 // Lines that hold a value, in the same kinds of file.
@@ -80,6 +87,27 @@ var secretLines = []struct{ file, text string }{
 	{"token.go", `const accessToken string = "hunter2hunter"`},
 	{"token.go", `	token := "hunter2hunter"`},
 	{"secrets.php", `return ['token' => 'hunter2hunter'];`},
+	// Generated passwords contain what looks like a call or a variable.
+	{"settings.ini", "password=Xk9(mQ2)vL"},
+	{"settings.ini", "password=Tr0ub4dor(3)"},
+	{"settings.ini", "password=P4ss$word"},
+	{"settings.ini", "password=abc<def>gh"},
+	{"conf.yaml", `password: "Xk9mQ2(ab)vL"`},
+	{"login.py", `password = "Xk9mQ2(ab)vL"`},
+	{"login.py", `password = 'P@ss$word'`},
+	{"login.ts", `  password: string = "Xk9mQ2(ab)vL";`},
+	{"conf.yaml", "client_secret: pre${MIDDLE}fix"},
+	// Conversions, lists and longer types around the literal.
+	{"main.go", `	jwtSecret = []byte("hunter2hunter")`},
+	{"main.go", `	password := "hunter2hunter"`},
+	{"main.py", `password = SecretStr("hunter2hunter")`},
+	{"main.py", `password = 1234567890`},
+	{"secrets.go", `var jwtSecret = []byte("hunter2hunter")`},
+	{"token.go", `	token := []byte("hunter2hunter")`},
+	{"token.go", `	tokens := []string{"hunter2hunter"}`},
+	{"credentials.py", `token: Optional[str] = "hunter2hunter"`},
+	{"credentials.py", `TOKENS = ["hunter2hunter"]`},
+	{"credentials.py", `x = {"user": token("a"), "token": "hunter2hunter"}`},
 }
 
 func TestSourceNamingACredentialIsReadable(t *testing.T) {
@@ -171,8 +199,23 @@ func TestRefusalsNameTheirRule(t *testing.T) {
 	if got := callPath(t, w, "local_write", Args{Path: "new.yaml", Content: &broken}); !strings.Contains(got, "line 1") {
 		t.Errorf("value on the next line: %s", got)
 	}
+	broken = "client_secret:\n  aGVsbG8gd29ybGQ=\n"
+	if got := callPath(t, w, "local_write", Args{Path: "new.yaml", Content: &broken}); !strings.Contains(got, "line 1") {
+		t.Errorf("padded value on the next line: %s", got)
+	}
 	text := `password = "hunter2hunter"`
 	if got := callPath(t, w, "local_write", Args{Path: "new.py", Content: &text}); !strings.Contains(got, "line 1") || strings.Contains(got, "hunter2") {
 		t.Errorf("write: %s", got)
+	}
+}
+
+// One line of a minified file can name a credential very often.
+func TestLongLinesAreJudgedQuickly(t *testing.T) {
+	for _, part := range []string{"token=", "token:(", `token="a",`, "password=$a", "secret: [", "token = f(x) || "} {
+		start := time.Now()
+		_ = textRefusal("token.js", strings.Repeat(part, maxFile/len(part)))
+		if took := time.Since(start); took > 10*time.Second { // about one second; generous for a busy machine
+			t.Errorf("%q: %s", part, took)
+		}
 	}
 }
