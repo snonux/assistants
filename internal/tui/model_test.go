@@ -288,8 +288,7 @@ func (d *driver) run(cmd tea.Cmd) {
 	}
 	res := make(chan tea.Msg, 1)
 	go func() { res <- cmd() }()
-	select {
-	case msg := <-res:
+	if msg, ok := soon(res); ok {
 		switch v := msg.(type) {
 		case tea.BatchMsg:
 			for _, c := range v {
@@ -302,8 +301,26 @@ func (d *driver) run(cmd tea.Cmd) {
 		default:
 			d.send(msg)
 		}
-	case <-time.After(20 * time.Millisecond):
 	}
+}
+
+// soon waits 20 ms for a command's message. Only pauses that ended on time
+// count: on a loaded machine the command got as little of the processor as
+// this test did, and dropping it then failed tests at random.
+func soon(res <-chan tea.Msg) (tea.Msg, bool) {
+	const pause = 5 * time.Millisecond
+	for calm, rounds := 0, 0; calm < 4 && rounds < 1000; rounds++ {
+		start := time.Now()
+		select {
+		case msg := <-res:
+			return msg, true
+		case <-time.After(pause):
+		}
+		if time.Since(start) < 2*pause {
+			calm++
+		}
+	}
+	return nil, false
 }
 
 // quit records that the program was told to quit.
