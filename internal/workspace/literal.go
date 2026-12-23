@@ -12,12 +12,14 @@ var (
 	// since the default may be the secret.
 	placeholder = regexp.MustCompile(`\$?\{\{[^{}]*\}\}|\$\{[\w.]+(?::?\?[^{}]*|:?-)?\}|\$\([^()]*\)|\$(?:[A-Z_][A-Z0-9_]*|[a-z_]+)\b|<(?:[a-z _-]+|[A-Z _-]+)>`)
 	// fallback is the default within a template, where quotes may stand
-	// inside of quotes.
-	fallback = regexp.MustCompile("\\bdefault\\s+\\\\?[\"'`][^\\s\"'`]{6,}")
+	// inside of quotes, and spoken a text that a command only passes on.
+	fallback = regexp.MustCompile("(?:\\bdefault\\s*\\(?|\\|\\|)\\s*\\\\?[\"'`][^\\s\"'`]{6,}")
+	spoken   = regexp.MustCompile(`\$\([^()$]*(?:\becho\b|\bprintf\b|<<<)[^()$]*\)`)
 	// lookupName is a text that says where a secret is: "access_token",
-	// "SERVICE_KEY", "secret.txt", "Password:". It is excused only as the
-	// argument of a call or an index. "supersecret" is no such name.
-	lookupName = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:[\w./:-]*[_./:-])?(?i:` + credentialWord + `)s?(?:[_./:-][\w./:-]*)?|[a-z]+(?:Password|Token|Secret|Key))$`)
+	// "SERVICE_KEY", "secret.txt", "Password:". It is made of plain words:
+	// real keys begin with "key-" or "secret_" too. It is excused only as
+	// the first argument of a call or as an index.
+	lookupName = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:[a-z]+[_./:-]+|[./]+)*(?:` + credentialWord + `)s?(?:[_./:-]+[a-z]+)*:?|Password:?|[a-z]+(?:Password|Token|Secret|Key))$`)
 	// conversion is a call that takes the secret itself.
 	conversion = regexp.MustCompile(`(?:\b(?:byte|rune|string|str|bytes|String|Secret(?:Str|Bytes|String)?)|Buffer\.from|::from)$`)
 	typeName   = regexp.MustCompile(`^(?:string|number|integer|boolean|buffer|object)$`)
@@ -46,7 +48,7 @@ func literal(value string, source bool) bool {
 	if source && strings.HasPrefix(value, "=") {
 		return false // password == "...", a comparison
 	}
-	if fallback.MatchString(value) {
+	if fallback.MatchString(value) || spoken.MatchString(value) {
 		return true
 	}
 	if reference(strings.Trim(value, "\"'` \t;,")) {
@@ -71,11 +73,12 @@ func reference(text string) bool {
 	return rest != text && !strings.ContainsFunc(rest, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) })
 }
 
-// quotedText is one literal of a value. argument says that it is given to
-// a call or an index, which may only name the secret.
+// quotedText is one literal of a value. A call or an index may only name
+// the secret with it (lookup), but what follows such a name is a default,
+// where even a sentence counts.
 type quotedText struct {
-	text     string
-	argument bool
+	text             string
+	lookup, fallback bool
 }
 
 func (q quotedText) secret() bool {
@@ -83,8 +86,11 @@ func (q quotedText) secret() bool {
 		return false
 	}
 	first, _, sentence := strings.Cut(q.text, " ")
-	if q.argument && (sentence || lookupName.MatchString(q.text)) {
+	if q.lookup && (sentence || lookupName.MatchString(q.text)) {
 		return false // input("Enter the password"), get("password")
+	}
+	if q.fallback {
+		first = q.text
 	}
 	return len(strings.TrimSpace(first)) >= 6
 }
@@ -92,15 +98,22 @@ func (q quotedText) secret() bool {
 // quotedTexts finds the literals of a value. The value ends with the comma,
 // semicolon, bracket or comment that ends its expression.
 func quotedTexts(value string) (found []quotedText) {
-	var open []bool // for each open bracket: does it take arguments?
+	type bracket struct{ arguments, named bool }
+	var open []bracket
 	for i := 0; i < len(value); i++ {
 		switch c := value[i]; c {
 		case '"', '\'', '`':
 			end := closingQuote(value, i)
-			found = append(found, quotedText{value[i+1 : end], len(open) > 0 && open[len(open)-1]})
+			q := quotedText{text: value[i+1 : end]}
+			if n := len(open) - 1; n >= 0 && open[n].arguments {
+				q.lookup = !open[n].named && !strings.HasSuffix(strings.TrimRight(value[:i], " "), "=")
+				q.fallback = open[n].named
+				open[n].named = true
+			}
+			found = append(found, q)
 			i = end
 		case '(', '[', '{':
-			open = append(open, takesArguments(value[:i], c))
+			open = append(open, bracket{arguments: takesArguments(value[:i], c)})
 		case ')', ']', '}':
 			if len(open) == 0 {
 				return found

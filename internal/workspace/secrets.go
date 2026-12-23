@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"unicode/utf8"
 )
@@ -62,10 +63,15 @@ var (
 	// nested is a key with a value of its own. A lone = at the end is the
 	// padding of a base64 value instead.
 	nested = regexp.MustCompile(`^(?:- )?[\w."'-]+(?:\s*:(?:\s|$)|\s+=(?:\s|$)|=\s+\S)`)
-	// goesOn is a line that cannot end there, and wrapped a next line in
-	// source code that is a value: a literal, perhaps within a call.
-	goesOn  = regexp.MustCompile(`(?:[(=\[+\\]|\|\||\?\?|\?:|\bor)$`)
-	wrapped = regexp.MustCompile("^[^\\s\"'`]*[\"'`(]")
+	// valueKey is a key of a nested mapping that holds the value after all.
+	valueKey = regexp.MustCompile(`^(?:value|default|plain|text|data)["']?\s*[:=]\s*`)
+	// statement is a next line in source code that is not the value: a sign
+	// with nothing behind it was a label or the end of a header.
+	statement = regexp.MustCompile(`^(?:return|case|default|if|else|elif|for|while|switch|try|raise|throw|break|continue|pass|def|class|func|function|var|let|const)\b|^[})\]]`)
+	// goesOn is a line that cannot end there, joins a line that cannot
+	// begin there.
+	goesOn = regexp.MustCompile(`(?:[=+\\?:]|\|\||\bor|\belse|\bif)$`)
+	joins  = regexp.MustCompile(`^(?:[?:+.]|\|\||or\b|if\b|else\b)`)
 )
 
 // textRefusal checks a file's whole text, for reading and for writing.
@@ -80,8 +86,10 @@ func textRefusal(name, s string) *refusal {
 		return secretAt(s, at[0], "holds what looks like a private key or an access key")
 	}
 	source := sourceFile.MatchString(name)
+	inText := embedded(s, source)
 	for _, m := range assignment.FindAllStringSubmatchIndex(s, -1) {
-		if literal(assigned(s, m[2], maxFile, source), source) {
+		code := source && !inText(m[2])
+		if literal(assigned(s, m[2], maxFile, code), code) {
 			return secretAt(s, m[2], "gives a literal value to a password, key or secret")
 		}
 	}
@@ -101,23 +109,99 @@ func secretAt(s string, at int, what string) *refusal {
 	return &refusal{"possible secret in the text", fmt.Sprintf("line %d %s", strings.Count(s[:at], "\n")+1, what)}
 }
 
-// assigned is the value that begins at start. When its line ends after the
-// sign, a bracket or an operator, the next line belongs to it: formatters
-// break long literals there. A next line with a key of its own is a nested
-// mapping and not the value, and in source code neither is a statement.
+// assigned is the value that begins at start: the rest of the line, and the
+// lines that belong to the same expression, since formatters wrap long ones.
+// limit is for one line.
 func assigned(s string, start, limit int, source bool) string {
 	value := ""
-	for i := range 3 {
+	for i := range 8 {
 		line, _, more := strings.Cut(s[start:min(len(s), start+limit)], "\n")
+		at := start
 		start += len(line) + 1
 		line = strings.TrimSpace(line)
-		if i > 0 && value == "" && line != "" && (nested.MatchString(line) || source && !wrapped.MatchString(line)) {
+		switch {
+		case i == 0 || value == "" && line == "":
+			value = line
+		case value == "" && nested.MatchString(line):
+			return nestedValue(s, at, limit)
+		case value == "" && source && statement.MatchString(line):
 			return ""
+		case value == "" || unclosed(value) || goesOn.MatchString(value) || joins.MatchString(line):
+			value = strings.TrimSpace(value + " " + line)
+		default:
+			return value
 		}
-		value += line
-		if !more || value != "" && !goesOn.MatchString(value) {
+		if !more {
 			break
 		}
 	}
 	return value
+}
+
+// nestedValue looks into a mapping under a credential's name. Most describe
+// it (type, description); a key such as "value" holds it. The mapping ends
+// with a line that is indented less than its first one.
+func nestedValue(s string, start, limit int) string {
+	indent := -1
+	for range 8 {
+		line, _, more := strings.Cut(s[start:min(len(s), start+limit)], "\n")
+		text := strings.TrimLeft(line, " \t")
+		if text != "" {
+			if indent < 0 {
+				indent = len(line) - len(text)
+			} else if len(line)-len(text) < indent {
+				return ""
+			}
+		}
+		if key := valueKey.FindString(text); key != "" {
+			return strings.TrimSpace(text[len(key):])
+		}
+		start += len(line) + 1
+		if !more {
+			break
+		}
+	}
+	return ""
+}
+
+// unclosed reports a call or a list that goes on in the next line. An
+// object does not count: its keys have values of their own.
+func unclosed(value string) bool {
+	depth := 0
+	for i := 0; i < len(value); i++ {
+		switch value[i] {
+		case '"', '\'', '`':
+			i = closingQuote(value, i)
+		case '(', '[':
+			depth++
+		case ')', ']':
+			depth--
+		}
+	}
+	return depth > 0
+}
+
+var (
+	longText = regexp.MustCompile("(?s)`[^`]*`|\"\"\".*?\"\"\"|'''.*?'''")
+	heredoc  = regexp.MustCompile(`<<[<~-]?\s*["']?([A-Za-z_]\w*)["']?[^\n]*\n`)
+)
+
+// embedded finds the texts of several lines in source code. A piece of
+// configuration in one needs no quotes for its values.
+func embedded(s string, source bool) func(at int) bool {
+	var spans [][]int
+	if source {
+		spans = longText.FindAllStringIndex(s, -1)
+		for _, m := range heredoc.FindAllStringSubmatchIndex(s, 64) {
+			end := regexp.MustCompile(`(?m)^\s*` + s[m[2]:m[3]] + `\b`).FindStringIndex(s[m[1]:])
+			if end != nil {
+				spans = append(spans, []int{m[0], m[1] + end[0]})
+			}
+		}
+	}
+	return func(at int) bool {
+		return slices.ContainsFunc(spans, func(span []int) bool {
+			return span[0] < at && at < span[1] && strings.Contains(s[span[0]:at], "\n")
+		})
+	}
 }

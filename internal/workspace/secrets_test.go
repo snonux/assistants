@@ -68,6 +68,15 @@ var harmless = []struct{ file, text string }{
 	{"main.tf", `  password = var.password # set in "production"`},
 	{"token.go", `	token := strings.TrimPrefix(header, "Bearer ")`},
 	{"token.go", `	return fmt.Errorf("token: %w", err)`},
+	{"token.go", "	case token:\n		return \"something\", nil"},
+	{"a.ts", "  apiKey:\n    process.env.SERVICE_API_KEY || loadKey(),"},
+	{"a.py", "password = os.environ.get(\n    \"SERVICE_PASSWORD\",\n)"},
+	{"a.py", "password = load()\nname = \"something\""},
+	{"a.ts", "const a = `one`;\nconst b = {\n  password: options.password,\n  c: `two`,\n};"},
+	{"a.go", "// `quoted`\n	password: options.Password,"},
+	{"a.ts", "const env = `\nDB_PASSWORD=${password}\n`;"},
+	{"a.yaml", "password:\n  description: The database\n  type: string\nvalue: something"},
+	{"a.sh", `DB_PASSWORD=$(echo "$OTHER" | base64)`},
 }
 
 // Lines that hold a value, in the same kinds of file.
@@ -149,6 +158,36 @@ var secretLines = []struct{ file, text string }{
 	{"conf.yaml", "password: string#hunter2"},
 	{"main.py", "password = 0xDEADBEEFCAFE"},
 	{"token.ts", `const token = "Bearer hunter2hunter";`},
+	// Expressions as formatters wrap them.
+	{"a.ts", "  apiKey:\n    process.env.SERVICE_API_KEY || \"hunter2hunter\","},
+	{"a.ts", "  this.apiKey =\n    process.env.SERVICE_API_KEY ?? \"hunter2hunter\";"},
+	{"a.py", "password = os.environ.get(\n    \"SERVICE_PASSWORD\",\n    \"hunter2hunter\",\n)"},
+	{"a.ts", "  password: isProduction\n    ? \"hunter2hunter\"\n    : other,"},
+	{"a.ts", "  password: isProduction\n    ? other\n    : \"hunter2hunter\","},
+	{"a.ts", "  password: process.env.PASSWORD\n    || \"hunter2hunter\","},
+	{"a.kt", "val x = 1\npassword = System.getenv(\"X\")\n    ?: \"hunter2hunter\""},
+	// A default argument is a value, also when it reads like a name.
+	{"a.py", `api_key = os.getenv("SERVICE_API_KEY", "key-3ax6xnjp29jd6fds4gc373sgvjxteol0")`},
+	{"a.py", `api_key = os.getenv("SERVICE_API_KEY", "secret_AbCdEfGh1234567890abcdefXYZ")`},
+	{"a.py", `password = os.getenv("DB_PASSWORD", "my-secret-password-123")`},
+	{"a.py", `password = os.getenv("DB_PASSWORD", "my-secret-password")`},
+	{"a.py", `password = os.getenv("DB_PASSWORD", "correct horse battery staple")`},
+	{"a.py", `password = Field(default="my-secret-password")`},
+	{"a.py", `password = load("key-3ax6xnjp29jd6fds4gc373sgvjxteol0")`},
+	// Configuration within source code needs no quotes.
+	{"a.ts", "const env = `\nDB_PASSWORD=hunter2hunter\n`;"},
+	{"a.go", "const conf = `\npassword: hunter2hunter\n`"},
+	{"a.py", "CONF = \"\"\"\npassword: hunter2hunter\n\"\"\""},
+	{"a.php", "$c = <<<EOT\npassword=hunter2hunter\nEOT;"},
+	{"a.rb", "c = <<~CONF\n  password=hunter2hunter\nCONF"},
+	// A mapping that says "value" holds one.
+	{"a.yaml", "password:\n  value: hunter2hunter"},
+	{"a.yaml", "db_password:\n  description: The database\n  default: \"hunter2hunter\""},
+	// A command and a template can hold it as well.
+	{"a.sh", "DB_PASSWORD=$(echo -n 'hunter2hunter' | base64)"},
+	{"a.sh", "DB_PASSWORD=$(printf hunter2hunter)"},
+	{"a.yaml", `password: "{{db_password|default('hunter2hunter')}}"`},
+	{"a.yaml", "password: ${{secrets.X||'hunter2hunter'}}"},
 }
 
 func TestSourceNamingACredentialIsReadable(t *testing.T) {
@@ -171,11 +210,11 @@ func TestLiteralSecretsStayRefused(t *testing.T) {
 		put(t, dir, c.file, "first\n"+c.text+"\n")
 		put(t, dir, "sub/other", "")
 		got := callPath(t, w, "local_read", Args{Path: c.file})
-		if strings.Contains(got, c.text) || !strings.Contains(got, "line 2") {
+		if strings.Contains(got, c.text) || !strings.HasPrefix(got, "Unavailable: line ") {
 			t.Errorf("read %s with %q: %s", c.file, c.text, got)
 		}
 		text := c.text
-		if got := callPath(t, w, "local_write", Args{Path: "sub/" + c.file, Content: &text}); !strings.Contains(got, "line 1") {
+		if got := callPath(t, w, "local_write", Args{Path: "sub/" + c.file, Content: &text}); !strings.HasPrefix(got, "Not written: line ") {
 			t.Errorf("write %s with %q: %s", c.file, c.text, got)
 		}
 	}
@@ -283,6 +322,9 @@ func TestRandomPasswordsStayRefused(t *testing.T) {
 		{"a.ts", `  secret: env.X || "%s",`},
 		{"token.go", `	token := "%s"`},
 		{"token.py", `TOKENS = ["%s"]`},
+		{"a.py", "password = os.getenv(\n    \"X\",\n    \"%s\",\n)"},
+		{"a.ts", "  password: production\n    ? \"%s\"\n    : other,"},
+		{"a.ts", "  password:\n    process.env.X || \"%s\","},
 	} {
 		for range 300 {
 			password := make([]byte, 12+r.Intn(12))
