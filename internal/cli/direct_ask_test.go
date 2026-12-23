@@ -41,6 +41,11 @@ func TestDirectAskJSONFailure(t *testing.T) {
 			t.Fatalf("exit %d, %+v, stderr %q", code, got, stderr.String())
 		}
 	}
+	// Nor does a failure before the request leave the script without an object.
+	var early bytes.Buffer
+	if code := Main([]string{"ask", "--direct", "--json", "-b", "nobody", "question"}, nil, &early, io.Discard); code == 0 || !strings.Contains(early.String(), `"error":"`) {
+		t.Fatalf("unknown bot: exit %d, stdout %q", code, early.String())
+	}
 	// Without --json a failure prints nothing on stdout.
 	openRouter(t, 402, "")
 	var out bytes.Buffer

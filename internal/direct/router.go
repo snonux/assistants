@@ -89,13 +89,24 @@ func opening(persona string, history []client.Exchange, prompt string, laptop bo
 
 // separated puts a blank line between the texts of two steps, which
 // would otherwise run together around a tool call. An empty delta starts
-// a step.
+// a step. A step's empty lines before its text are dropped: some models
+// send one before they call a tool.
 func separated(delta func(string)) func(string) {
-	earlier, current := false, false
+	earlier, current, lead := false, false, ""
 	return func(s string) {
 		if s == "" {
-			earlier, current = earlier || current, false
+			earlier, current, lead = earlier || current, false, ""
 			return
+		}
+		if !current {
+			s, lead = lead+s, ""
+			text := strings.TrimLeft(s, " \t\r\n")
+			indent := s[:len(s)-len(text)]
+			s = s[strings.LastIndex(indent, "\n")+1:]
+			if text == "" {
+				lead = s
+				return
+			}
 		}
 		if earlier && !current {
 			delta("\n\n")
@@ -116,6 +127,18 @@ type event struct {
 	} `json:"choices"`
 }
 
+// streamError is for a failure after the status 200 was sent. Its number
+// is the status it would have been; its text stays unread, see statusError.
+func streamError(raw json.RawMessage) error {
+	var e struct {
+		Code int `json:"code"`
+	}
+	if json.Unmarshal(raw, &e) == nil && e.Code >= 400 && e.Code < 600 {
+		return statusError(e.Code)
+	}
+	return errors.New("OpenRouter stream failed")
+}
+
 func streamReply(r io.Reader, delta func(string), reply *message) error {
 	var content strings.Builder
 	finish := ""
@@ -134,7 +157,7 @@ func streamReply(r io.Reader, delta func(string), reply *message) error {
 		}
 		var e event
 		if json.Unmarshal([]byte(data), &e) != nil || (e.Error != nil && string(e.Error) != "null") {
-			return errors.New("OpenRouter stream failed")
+			return streamError(e.Error)
 		}
 		for _, c := range e.Choices {
 			if c.Finish != "" {

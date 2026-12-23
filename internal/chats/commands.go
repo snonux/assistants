@@ -456,6 +456,7 @@ func (c *Chat) Compact(ctx context.Context) error {
 	_, err = rpc.Data(ctx, "compact")
 	c.mu.Lock()
 	c.compacting = false
+	c.releasedLocked()
 	c.mu.Unlock()
 	return err
 }

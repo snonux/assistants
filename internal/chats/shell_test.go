@@ -100,3 +100,31 @@ func TestShellSurvivesProfileEdit(t *testing.T) {
 		t.Errorf("%d commands reached pi", n)
 	}
 }
+
+// A compaction rewrites the chat for a minute or more. An edit of the
+// profile waits for its end, as it does for a run.
+func TestCompactionSurvivesProfileEdit(t *testing.T) {
+	m, sp, bot := setup(t)
+	c, _ := m.Create(bot.ID)
+	sub, _ := c.Subscribe(0, "")
+	_, _ = c.Prompt(context.Background(), "hi", nil, false)
+	next(t, sub, "agent_settled")
+	pi := sp.procs[0]
+	pi.holdCompact = true // pi is idle: nothing reads it now
+	done := make(chan error, 1)
+	go func() { done <- c.Compact(context.Background()) }()
+	id := <-pi.bash
+	m.Invalidate(bot.ID)
+	select {
+	case <-pi.closed:
+		t.Fatal("the process was stopped under the compaction")
+	default:
+	}
+	pi.emit(fmt.Sprintf(`{"type":"response","id":%q,"command":"compact","success":true,"data":{}}`, id))
+	wantShell(t, done)
+	select {
+	case <-pi.closed: // the edit takes effect now
+	case <-time.After(5 * time.Second):
+		t.Error("the process kept the old profile")
+	}
+}

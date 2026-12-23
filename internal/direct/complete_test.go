@@ -181,6 +181,11 @@ func TestStepsAreSeparated(t *testing.T) {
 	if text, err := complete(local); err != nil || text != "One file." {
 		t.Fatalf("%q, %v", text, err)
 	}
+	// Some models send a line break before they call a tool.
+	provider(t, 200, calls("\n", list), says("  - One file.", "stop"))
+	if text, err := complete(local); err != nil || text != "  - One file." {
+		t.Fatalf("%q, %v", text, err)
+	}
 }
 
 func TestCutAnswer(t *testing.T) {
@@ -211,6 +216,13 @@ func TestFailureSaysWhatToDo(t *testing.T) {
 		provider(t, status, `{"error":{"message":"private"}}`)
 		if _, err := complete(nil); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "private") {
 			t.Errorf("%d: %v", status, err)
+		}
+	}
+	// The same after the answer has begun, where the status was 200.
+	for code, want := range map[string]string{"429": "Wait", "402": "credit", `"429"`: "stream failed", "200": "stream failed", "null": "stream failed"} {
+		provider(t, 200, `data: {"error":{"code":`+code+`,"message":"private"},"choices":[]}`+"\n")
+		if _, err := complete(nil); err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "private") {
+			t.Errorf("%s in the stream: %v", code, err)
 		}
 	}
 }

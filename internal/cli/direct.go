@@ -185,23 +185,19 @@ func directAsk(o *askOptions, out, stderr io.Writer) error {
 	if o.chat != "" || o.name != "" || len(o.files) > 0 || o.asJSONL || o.stdin != "" {
 		return usagef("Direct mode accepts one text prompt, -b, -m, --timeout, --quiet, --temp, --speak and --json")
 	}
-	s, err := newDirect(o.bot, o.model)
-	if err != nil {
-		return err
-	}
 	started := time.Now()
 	w := directOutput(out, o.asJSON)
+	s, err := newDirect(o.bot, o.model)
+	if err != nil {
+		if o.asJSON {
+			_ = printDirectResult(out, o.bot, w, started, err)
+		}
+		return err
+	}
 	w.activity = terminalActivity(stderr, o.quiet || o.asJSON)
 	err = s.answer(o.prompt, o.timeout, w)
 	if o.asJSON {
-		// Also after a failure, like ask through the server: a script
-		// reads the reason and the partial text from the same object.
-		result := askResult{Bot: s.bot.Name, Temporary: true, Text: w.text(), Tools: []toolInfo{}, DurationMS: time.Since(started).Milliseconds()}
-		result.Aborted = errors.Is(err, errTimeout) || errors.Is(err, errInterrupted)
-		if err != nil && !errors.Is(err, errInterrupted) {
-			result.Error = err.Error()
-		}
-		if encodeErr := json.NewEncoder(out).Encode(result); encodeErr != nil && err == nil {
+		if encodeErr := printDirectResult(out, s.bot.Name, w, started, err); encodeErr != nil && err == nil {
 			err = encodeErr
 		}
 	}
@@ -215,6 +211,18 @@ func directAsk(o *askOptions, out, stderr io.Writer) error {
 		return speakAnswer(w.text(), sig)
 	}
 	return nil
+}
+
+// printDirectResult is the object of --json. It comes also after a failure,
+// like ask through the server: a script reads the reason and the partial
+// text from the same place.
+func printDirectResult(out io.Writer, bot string, w *answerWriter, started time.Time, err error) error {
+	result := askResult{Bot: bot, Temporary: true, Text: w.text(), Tools: []toolInfo{}, DurationMS: time.Since(started).Milliseconds()}
+	result.Aborted = errors.Is(err, errTimeout) || errors.Is(err, errInterrupted)
+	if err != nil && !errors.Is(err, errInterrupted) {
+		result.Error = err.Error()
+	}
+	return json.NewEncoder(out).Encode(result)
 }
 
 // askError words the end of a context as ask through the server does.

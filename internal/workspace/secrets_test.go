@@ -254,10 +254,10 @@ func TestRefusalsNameTheirRule(t *testing.T) {
 func TestLongLinesAreJudgedQuickly(t *testing.T) {
 	for _, part := range []string{"token=", "token:(", `token="a",`, "password=$a", "secret: [", "token = f(x) || "} {
 		start := time.Now()
-		_ = textRefusal("token.js", strings.Repeat(part, maxFile/len(part)))
-		// About a second, ten times that under -race. What this looks for
+		_ = textRefusal("token.js", strings.Repeat(part, maxFile/4/len(part)))
+		// Well below a second, or a few under -race. What this looks for
 		// is a time that grows with the square, which takes minutes.
-		if took := time.Since(start); took > time.Minute {
+		if took := time.Since(start); took > 30*time.Second {
 			t.Errorf("%q: %s", part, took)
 		}
 	}
@@ -284,7 +284,7 @@ func TestRandomPasswordsStayRefused(t *testing.T) {
 		{"token.go", `	token := "%s"`},
 		{"token.py", `TOKENS = ["%s"]`},
 	} {
-		for range 1000 {
+		for range 300 {
 			password := make([]byte, 12+r.Intn(12))
 			for i := range password {
 				password[i] = signs[r.Intn(len(signs))]

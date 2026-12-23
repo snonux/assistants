@@ -40,8 +40,10 @@ type fakePi struct {
 	// id of the session it "made" (get_state reports it from then on).
 	fork    func(entryID string) string
 	session string
-	seen    []string    // the commands received, by type; read after exited
-	bash    chan string // ids of the user's shell commands, which the test answers
+	// holdCompact leaves a compaction to the test, like a shell command.
+	holdCompact bool
+	seen        []string    // the commands received, by type; read after exited
+	bash        chan string // ids of the user's shell commands, which the test answers
 }
 
 func newFakePi() *fakePi { return newForkingPi(nil) }
@@ -100,7 +102,7 @@ func (f *fakePi) run() {
 		case cmd.Type == "abort":
 			f.emit(`{"type":"agent_settled","aborted":true}`)
 			ok(`{}`)
-		case cmd.Type == "bash":
+		case cmd.Type == "bash", cmd.Type == "compact" && f.holdCompact:
 			f.bash <- cmd.ID
 		case cmd.Type != "prompt":
 			ok(`{}`)

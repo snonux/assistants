@@ -53,11 +53,7 @@ func (c *Chat) holdForShell(on bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	c.shell = on
-	if on {
-		return
-	}
-	c.lastUsed = time.Now()
-	if c.stale && !c.running {
-		c.stopLocked() // the profile was edited meanwhile
+	if !on {
+		c.releasedLocked()
 	}
 }

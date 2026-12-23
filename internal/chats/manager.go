@@ -302,16 +302,25 @@ func (m *Manager) evict(starting *Chat) {
 // compaction or a command of the user.
 func (c *Chat) inUseLocked() bool { return c.running || c.compacting || c.shell }
 
+// releasedLocked is called when a compaction or a command is over. A
+// profile that was edited meanwhile takes effect now.
+func (c *Chat) releasedLocked() {
+	c.lastUsed = time.Now()
+	if c.stale && !c.inUseLocked() {
+		c.stopLocked()
+	}
+}
+
 // Invalidate makes a bot's chats pick up an edited profile: idle
 // processes stop now and start again on their next use, and one with a
-// run or a user's command in flight stops when that is over.
+// run, a compaction or a user's command in flight stops when that is over.
 func (m *Manager) Invalidate(botID string) {
 	for _, c := range m.snapshot() {
 		if c.BotID != botID {
 			continue
 		}
 		c.mu.Lock()
-		if c.running || c.shell {
+		if c.inUseLocked() {
 			c.stale = true
 		} else {
 			c.stopLocked()

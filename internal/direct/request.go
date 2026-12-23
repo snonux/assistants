@@ -76,8 +76,8 @@ func statusError(status int) error {
 		advice = "not enough credit. Add credit to your OpenRouter account or raise the key's limit."
 	case status == http.StatusForbidden:
 		advice = "the request was refused, by moderation or by the limits of the API key."
-	case status == http.StatusBadRequest || status == http.StatusNotFound:
-		advice = "the request or the model was not accepted. Check the model given with -m or direct_model, and that it supports tools when a laptop workspace is on."
+	case status == http.StatusBadRequest || status == http.StatusNotFound || status == http.StatusRequestEntityTooLarge:
+		advice = "the request or the model was not accepted. Check the model given with -m or direct_model, and that it supports tools when a laptop workspace is on. A long chat may exceed its limit: start over with /new."
 	case status == http.StatusTooManyRequests:
 		advice = "too many requests. Wait a moment and try again."
 	case status >= 500:
