@@ -109,7 +109,8 @@ The terminal shows the directory and asks for approval once. Any bot
 in this chat can then list, search, read, create and edit text files there
 automatically. Use `/workspace status` to see the folder and
 `/workspace off` to revoke access. Switching chats, disconnecting or
-leaving the session also ends access. Editing a message with Up creates
+leaving the session also ends access. After a lost connection the chat
+says so and asks you to approve the same folder again. Editing a message with Up creates
 a branch. If you had a workspace open, the new branch asks you to
 approve it again. Press `y` to enable it, then Enter to send the draft.
 Run one prompt at a time.

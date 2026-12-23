@@ -30,6 +30,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.startAnimation()
 	}
 	model, cmd := m.update(msg)
+	cmd = tea.Batch(cmd, m.offerWorkspace())
 	// The banner of a temporary chat wraps differently as its countdown
 	// gets shorter.
 	if len(m.overlayLines()) != m.overlayRows || len(m.bannerLines()) != m.bannerRows || len(m.confirmCardLines()) != m.cardRows {
@@ -345,7 +346,7 @@ func (m *Model) readCmd() tea.Cmd {
 // connLost schedules a reconnect, unless the failure is one that
 // retrying cannot fix.
 func (m *Model) connLost(err error) tea.Cmd {
-	m.closeConn()
+	m.loseWorkspace()
 	var apiErr *client.Error
 	if errors.As(err, &apiErr) {
 		switch apiErr.Status {

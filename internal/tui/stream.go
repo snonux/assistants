@@ -109,6 +109,7 @@ func (m *Model) opened(rec *client.Record) {
 func (m *Model) reopened() {
 	m.drawShell()
 	m.shellNote = shellDone{}
+	m.noteLostWorkspace()
 }
 
 // onHistory replaces the transcript: a fresh open, or a reconnect to a

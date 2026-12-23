@@ -339,6 +339,11 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 	if m.laptop.files != nil && (m.running || m.starting || len(m.outbox) > 0) && !strings.HasPrefix(text, "/") {
 		return m.setNotify("Wait for the laptop run to finish", noticeTime)
 	}
+	if !strings.HasPrefix(text, "/") {
+		if cmd, held := m.askWorkspaceFirst(); held {
+			return cmd
+		}
+	}
 	m.ta.Reset()
 	m.resetKeys()
 	m.popup = nil

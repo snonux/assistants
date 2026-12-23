@@ -12,7 +12,10 @@ import (
 )
 
 type laptopState struct {
-	files     *workspace.Workspace
+	files *workspace.Workspace
+	// offer is the folder whose grant ended with the connection, until
+	// the user has been asked for it again.
+	offer     string
 	supported bool
 	prompt    string
 	calls     map[string]bool
@@ -31,7 +34,58 @@ func (m *Model) resetLaptopRun() {
 func (m *Model) revokeWorkspace() {
 	m.resetLaptopRun()
 	m.laptop.files.Close()
-	m.laptop.files = nil
+	m.laptop.files, m.laptop.offer = nil, ""
+}
+
+const laptopLostKey = "laptop-lost"
+
+// loseWorkspace closes the connection and notes which folder went with
+// it. Several attempts can fail before one succeeds: the note stays.
+func (m *Model) loseWorkspace() {
+	offer := m.laptop.offer
+	if m.laptop.files != nil {
+		offer = m.laptop.files.Name()
+	}
+	m.closeConn()
+	m.laptop.offer = offer
+}
+
+// noteLostWorkspace says it in the transcript: the question may have to
+// wait, and the label missing from the status line is easily overlooked.
+func (m *Model) noteLostWorkspace() {
+	if m.laptop.offer != "" {
+		m.tr.Notice(laptopLostKey, "Laptop access ended with the lost connection: "+m.laptop.offer)
+	}
+}
+
+// offerWorkspace asks for the lost folder once the chat is idle and
+// nothing else is open. Every key answers the question, so it does not
+// open while something is being typed: askWorkspaceFirst has that case.
+func (m *Model) offerWorkspace() tea.Cmd {
+	if m.laptop.offer == "" || m.conn == nil || m.reconnecting || m.running || m.starting ||
+		m.shell.id != "" || len(m.outbox) > 0 || m.mode != modeChat || m.mem != nil || m.viewer != nil || m.ta.Value() != "" {
+		return nil
+	}
+	return m.askWorkspaceAgain()
+}
+
+func (m *Model) askWorkspaceAgain() tea.Cmd {
+	return m.confirmWorkspace(m.laptop.offer, "Enable laptop tools again?")
+}
+
+// askWorkspaceFirst holds a message back while the lost folder has not
+// been asked for: without the laptop's tools the bot would look for the
+// files on the server. The text stays in the composer meanwhile.
+func (m *Model) askWorkspaceFirst() (cmd tea.Cmd, held bool) {
+	switch {
+	case m.laptop.offer == "":
+		return nil, false
+	case m.conn == nil || m.reconnecting:
+		return m.setNotify("Laptop access ended. Send this once the connection is back.", noticeTime), true
+	case m.running || m.starting:
+		return nil, false // it steers a run that has no laptop tools anyway
+	}
+	return m.askWorkspaceAgain(), true
 }
 
 func (m *Model) workspaceCommand(arg string) tea.Cmd {
@@ -55,6 +109,7 @@ func (m *Model) workspaceCommand(arg string) tea.Cmd {
 }
 
 func (m *Model) confirmWorkspace(path, question string) tea.Cmd {
+	m.laptop.offer = "" // asked now, for this folder or another: once is enough
 	dir, err := workspace.Resolve(path)
 	if err != nil {
 		return m.setNotify(err.Error(), noticeTime)
@@ -72,6 +127,7 @@ func (m *Model) confirmWorkspace(path, question string) tea.Cmd {
 		m.laptop.files = files
 		// Replace the /lcd hint even when it wrapped into the transcript.
 		m.tr.RemoveNotice(longNoticeKey)
+		m.tr.RemoveNotice(laptopLostKey)
 		m.refreshView(false)
 		return m.setNotify("Laptop workspace enabled", noticeTime)
 	})
