@@ -234,5 +234,13 @@ extraVolumes: []
 extraVolumeMounts: []
 
 # Source network of the ingress that terminates HTTPS and overwrites
-# X-Forwarded-Proto. Empty disables device key sharing behind a proxy.
+# X-Forwarded-Proto. With this and deviceProxyHost empty, device key
+# sharing behind a proxy is off.
 deviceProxyCIDR: ""
+# The same ingress by name, for one whose address changes: the server
+# looks it up and trusts the addresses it has at that moment. The name
+# must give the pods' own addresses, so it is a headless Service
+# (clusterIP: None) that selects the ingress pods, not the ingress's
+# usual Service. End it with a dot to skip the search domains, e.g.
+# "traefik-pods.kube-system.svc.cluster.local.".
+deviceProxyHost: ""

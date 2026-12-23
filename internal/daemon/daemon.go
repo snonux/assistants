@@ -305,6 +305,7 @@ func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.L
 		Pictures:        proxy,
 		DirectKey:       os.Getenv("OPENROUTER_API_KEY"),
 		DeviceProxyCIDR: os.Getenv("ASSISTANTS_DEVICE_PROXY_CIDR"),
+		DeviceProxyHost: os.Getenv("ASSISTANTS_DEVICE_PROXY_HOST"),
 		AgentHome:       env("ASSISTANTS_AGENT_HOME", home),
 		PublicURL:       os.Getenv("ASSISTANTS_PUBLIC_URL"),
 		Providers:       map[string]bool{"ollama": os.Getenv("OLLAMA_API_KEY") != "", "openrouter": os.Getenv("OPENROUTER_API_KEY") != ""},

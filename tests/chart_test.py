@@ -181,6 +181,15 @@ class Chart(unittest.TestCase):
         _, c = containers(render('livenessProbe.agent.exec.command[0]=ls'))
         self.assertEqual(c['agent']['livenessProbe']['exec']['command'], ['ls'])
 
+    def test_device_proxy_by_name(self):
+        # Unset, no proxy is believed; set, only the server hears of it.
+        _, c = containers(render())
+        self.assertNotIn('DEVICE_PROXY', yaml.safe_dump(c['server']['env']))
+        _, c = containers(render('deviceProxyHost=pods.ingress.svc.cluster.local.'))
+        env = {e['name']: e.get('value') for e in c['server']['env']}
+        self.assertEqual(env['ASSISTANTS_DEVICE_PROXY_HOST'], 'pods.ingress.svc.cluster.local.')
+        self.assertNotIn('DEVICE_PROXY', yaml.safe_dump(c['agent']))
+
     def test_cost_cap_and_shares(self):
         def env(*sets):
             _, c = containers(render(*sets))

@@ -39,8 +39,11 @@ type Home interface {
 
 // Server holds what the handlers need.
 type Server struct {
-	DirectKey       string `json:"-"`
+	DirectKey string `json:"-"`
+	// The ingress whose word is taken for "this came over HTTPS": by its
+	// network, by a name that is looked up (proxytrust.go), or both.
 	DeviceProxyCIDR string
+	DeviceProxyHost string
 	AgentHome       string
 	Auth            *auth.Auth
 	Bots            *bots.Store
@@ -90,6 +93,7 @@ type Server struct {
 	Changes changes.Hub
 
 	previews  previews   // generated avatars nobody has taken yet; see avatargen.go
+	proxy     proxyAddrs // where DeviceProxyHost is right now
 	read      readState  // the read marks; see read.go
 	shareRate *auth.Rate // bounds the routes that need no password
 }

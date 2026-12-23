@@ -164,8 +164,12 @@ These routes require HTTPS, the server password in `X-Assistants-Token`
 and no Origin. A session cookie alone is insufficient. The ingress must
 overwrite `X-Forwarded-Proto` with the actual protocol and its source
 address must fall within `ASSISTANTS_DEVICE_PROXY_CIDR` (Helm
-`deviceProxyCIDR`). Leave this empty to reject forwarded requests for
-keys. Restrict it to the TLS terminator. All replies use `Cache-Control:
+`deviceProxyCIDR`) or be one that the name in
+`ASSISTANTS_DEVICE_PROXY_HOST` (Helm `deviceProxyHost`) resolves to at
+that moment. The name suits an ingress pod, whose address changes with
+its restarts: the server looks it up again after ten seconds, and trusts
+nobody while the lookup fails. Leave both empty to reject forwarded
+requests for keys. Restrict them to the TLS terminator. All replies use `Cache-Control:
 no-store`. Keep credentials and response bodies out of logs.
 
 1. Run `assistantsd pair-device` inside the server container as the

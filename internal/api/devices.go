@@ -4,6 +4,7 @@ import (
 	"errors"
 	"net/http"
 	"net/netip"
+	"time"
 
 	"git.buetow.org/assistants/internal/auth"
 	"git.buetow.org/assistants/internal/devices"
@@ -16,11 +17,14 @@ func (s *Server) deviceTLS(r *http.Request) bool {
 		return true
 	}
 	peer, err := netip.ParseAddrPort(r.RemoteAddr)
-	if err != nil {
+	if err != nil || r.Header.Get("X-Forwarded-Proto") != "https" {
 		return false
 	}
-	prefix, err := netip.ParsePrefix(s.DeviceProxyCIDR)
-	return err == nil && prefix.Contains(peer.Addr().Unmap()) && r.Header.Get("X-Forwarded-Proto") == "https"
+	addr := peer.Addr().Unmap()
+	if prefix, err := netip.ParsePrefix(s.DeviceProxyCIDR); err == nil && prefix.Contains(addr) {
+		return true
+	}
+	return s.DeviceProxyHost != "" && s.proxy.has(r.Context(), s.DeviceProxyHost, addr, time.Now())
 }
 
 func (s *Server) device(w http.ResponseWriter, r *http.Request) {
