@@ -89,10 +89,13 @@ func TestExcessAndUnknownCalls(t *testing.T) {
 		calls []fakeCall
 		want  string // in the last call's result
 	}{
-		"nine at once":   {many[:9], "changed.txt"},
-		"over the total": {many, "Not run"},
-		"unknown tool":   {[]fakeCall{{"local_find", `{"path":"."}`}}, "local_search"},
-		"broken JSON":    {[]fakeCall{{"local_list", `{"path":`}}, "not valid JSON"},
+		"nine at once":    {many[:9], "changed.txt"},
+		"over the total":  {many, "Not run"},
+		"unknown tool":    {[]fakeCall{{"local_find", `{"path":"."}`}}, "local_search"},
+		"no object":       {[]fakeCall{{"local_list", `[]`}}, "parameters"},
+		"null":            {[]fakeCall{{"local_list", `null`}}, "parameters"},
+		"impossible name": {[]fakeCall{{"functions.local list", `{"path":"."}`}}, "local_search"},
+		"broken JSON":     {[]fakeCall{{"local_list", `{"path":`}}, "not valid JSON"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			local, dir := laptop(t)
@@ -120,7 +123,8 @@ func checkPairs(t *testing.T, messages []message) {
 	open, used := map[string]bool{}, map[string]bool{}
 	for _, m := range messages {
 		for _, c := range m.Calls {
-			if used[c.ID] || !json.Valid([]byte(c.Function.Arguments)) {
+			var args map[string]any
+			if used[c.ID] || json.Unmarshal([]byte(c.Function.Arguments), &args) != nil || args == nil || strings.ContainsAny(c.Function.Name, ". ") {
 				t.Errorf("call sent back: %+v", c)
 			}
 			open[c.ID], used[c.ID] = true, true

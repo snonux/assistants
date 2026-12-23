@@ -53,18 +53,19 @@ func directChat(bot, model, dir string) error {
 		fmt.Println("/sync <bot> saves completed turns to a new chat of that server bot when connected.")
 	}
 	defer func() { s.files.Close() }()
+	s.read = newDirectInput(os.Stdin, os.Stdout).next
 	if dir != "" {
 		s.workspace(dir)
 	}
-	return s.converse(newDirectInput(os.Stdin, os.Stdout).next, s.send)
+	return s.converse(s.send)
 }
 
-// converse runs the chat until the user leaves. read returns a message
+// converse runs the chat until the user leaves. s.read returns a message
 // and whether it was pasted, which keeps it from being a command.
-func (s *directSession) converse(read func(prompt string) (string, bool, error), send func(string)) error {
+func (s *directSession) converse(send func(string)) error {
 	warned := false
 	for {
-		line, pasted, err := read(s.prompt())
+		line, pasted, err := s.read(s.prompt())
 		if err != nil && !errors.Is(err, io.EOF) {
 			return err
 		}
@@ -120,7 +121,7 @@ func (s *directSession) command(line string) {
 		s.workspace(strings.TrimSpace(arg))
 		return
 	case "/sync":
-		if err := s.sync(strings.TrimSpace(arg), os.Stdout); err != nil {
+		if err := s.interruptibleSync(strings.TrimSpace(arg), os.Stdout); err != nil {
 			fmt.Fprintln(os.Stderr, client.Printable(err.Error()))
 		} else {
 			fmt.Println("Saved to server chat", client.Printable(s.chat))
@@ -149,7 +150,7 @@ func offerDirectOnFailure(bot string, cause error, configFailed bool) error {
 	}
 	fmt.Fprintln(os.Stderr, "Assistants unavailable. Direct mode uses OpenRouter without server tools or spending limits.")
 	choice, err := newPrompter(os.Stdin, os.Stderr).line("Start a new direct chat? [y/N]", "")
-	if err != nil || !saidYes(choice) {
+	if err != nil || !saidYes(strings.TrimSpace(choice)) {
 		return cause
 	}
 	return directChat(bot, "", "")
@@ -174,8 +175,11 @@ func (s *directSession) workspace(arg string) {
 		return
 	}
 	fmt.Println("Laptop workspace ·", client.Printable(dir))
-	choice, err := newPrompter(os.Stdin, os.Stderr).line(workspace.Warning+" [y/N]", "")
-	if err != nil || !saidYes(choice) {
+	fmt.Println(workspace.Warning)
+	// Through the chat's own input: there Ctrl-C is an answer (no). Read
+	// from the terminal directly it would end the process and the chat.
+	choice, _, err := s.read("Enable? [y/N] ")
+	if err != nil || !saidYes(strings.TrimSpace(choice)) {
 		// Say what holds now: an earlier folder stays open after a no.
 		fmt.Println("Not changed. Laptop workspace ·", client.Printable(s.files.Name()))
 		return

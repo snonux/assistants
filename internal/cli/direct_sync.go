@@ -1,9 +1,12 @@
 package cli
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"os/signal"
 	"slices"
 	"strings"
 
@@ -12,10 +15,19 @@ import (
 	"git.buetow.org/assistants/internal/sessions"
 )
 
+// interruptibleSync lets Ctrl-C end a sync that hangs. Without a handler
+// the key would end the process, and the turns with it. What was confirmed
+// stays synced, and the next /sync repeats the rest under the same IDs.
+func (s *directSession) interruptibleSync(arg string, out io.Writer) error {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt)
+	defer stop()
+	return askError(s.sync(ctx, arg, out))
+}
+
 // sync is /sync, the only thing that imports the conversation. The
 // argument names a bot while the session has none. After that it is the
 // user's answer to what the previous /sync reported: merge, branch or new.
-func (s *directSession) sync(arg string, out io.Writer) error {
+func (s *directSession) sync(ctx context.Context, arg string, out io.Writer) error {
 	if len(s.turns) == 0 {
 		return errors.New("no completed turns")
 	}
@@ -36,7 +48,7 @@ func (s *directSession) sync(arg string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	return s.importTurns(c, resolution, out)
+	return s.importTurns(ctx, c, resolution, out)
 }
 
 // chooseSyncBot gives a session started without -b its destination, so
@@ -90,14 +102,14 @@ func (s *directSession) syncChoice(arg string) (string, error) {
 // importTurns sends the unsynced turns in order. Each keeps its original
 // ID, so a lost acknowledgement cannot duplicate the prompt. A resolution
 // is for the first turn only: the rest continue from its receipt.
-func (s *directSession) importTurns(c *client.Client, resolution string, out io.Writer) error {
+func (s *directSession) importTurns(ctx context.Context, c *client.Client, resolution string, out io.Writer) error {
 	for s.synced < len(s.turns) {
 		x := s.turns[s.synced]
 		x.Chat, x.Base = s.chat, s.base
 		if resolution != "" {
 			x.Resolution, x.Expected = resolution, s.expected
 		}
-		ack, err := c.Import(s.bot.ID, x)
+		ack, err := c.Import(ctx, s.bot.ID, x)
 		if err != nil {
 			return s.syncProblem(c, err, out)
 		}

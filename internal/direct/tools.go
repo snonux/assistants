@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -87,8 +88,8 @@ func (m *message) merge(c call) error {
 // may have been changed. done is the number of earlier calls.
 //
 // It also repairs calls for the history that goes back to the provider.
-// Models number them anew in every step, or send arguments that are not
-// JSON, and both are refused there.
+// Models number them anew in every step, or send names and arguments that
+// are refused there.
 func (l *Local) execute(ctx context.Context, calls []call, done int) ([]message, error) {
 	var results []message
 	for i := range calls {
@@ -103,14 +104,26 @@ func (l *Local) execute(ctx context.Context, calls []call, done int) ([]message,
 		} else {
 			text = l.run(ctx, c)
 		}
-		if !json.Valid([]byte(c.Function.Arguments)) {
-			c.Function.Arguments = "{}"
-		}
+		c.repair()
 		results = append(results, message{Role: "tool", CallID: c.ID, Content: text})
 	}
 	l.Activity("Thinking…")
 	return results, nil
 }
+
+// repair makes a call that was refused acceptable as history: a name of
+// the allowed characters and an object as arguments.
+func (c *call) repair() {
+	if !toolName.MatchString(c.Function.Name) {
+		c.Function.Name = "unknown"
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(c.Function.Arguments), &args) != nil || args == nil {
+		c.Function.Arguments = "{}"
+	}
+}
+
+var toolName = regexp.MustCompile(`^[A-Za-z0-9_-]{1,64}$`)
 
 func (l *Local) run(ctx context.Context, c *call) string {
 	if _, ok := functions[c.Function.Name]; !ok {
@@ -121,7 +134,7 @@ func (l *Local) run(ctx context.Context, c *call) string {
 	if !json.Valid(raw) {
 		return "Not run: the arguments are not valid JSON."
 	}
-	if json.Unmarshal(raw, &a) != nil {
+	if json.Unmarshal(raw, &a) != nil || !strings.HasPrefix(strings.TrimSpace(string(raw)), "{") {
 		return "Not run: the arguments do not match the tool's parameters."
 	}
 	l.Activity(c.Function.Name + " " + strings.Join(strings.Fields(a.Path), " "))

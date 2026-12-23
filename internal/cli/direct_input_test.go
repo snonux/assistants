@@ -23,7 +23,8 @@ func talk(t *testing.T, s *directSession, keys string, slow bool) []string {
 		sent = append(sent, prompt)
 		s.turns = append(s.turns, client.Exchange{Prompt: prompt})
 	}
-	if err := s.converse(newDirectInput(in, io.Discard).read, send); err != nil && !errors.Is(err, io.EOF) {
+	s.read = newDirectInput(in, io.Discard).read
+	if err := s.converse(send); err != nil && !errors.Is(err, io.EOF) {
 		t.Fatal(err)
 	}
 	return sent
@@ -36,6 +37,7 @@ func TestDirectPaste(t *testing.T) {
 		for keys, want := range map[string]string{
 			pasteOn + "line one\rline two\r\nline three" + pasteOff + "\r":         "line one\nline two\nline three",
 			pasteOn + "a\nb" + pasteOff + "\r":                                     "a\nb",
+			pasteOn + "a\x1b[31m\rb\x1b" + pasteOff + "x\x7f\r":                    "a[31m\nb", // ESC would hide the end mark
 			"look: " + pasteOn + "a\rb" + pasteOff + " ok?\r":                      "look: a\nb ok?",
 			pasteOn + "one line\r" + pasteOff + "\r":                               "one line",
 			pasteOn + "/quit\rno command" + pasteOff + "\r":                        "/quit\nno command",
@@ -71,6 +73,12 @@ func TestDirectLeaving(t *testing.T) {
 			if got := strings.Join(talk(t, &directSession{}, keys, slow), "|"); got != want {
 				t.Errorf("%q (slow %v): sent %q, want %q", keys, slow, got, want)
 			}
+		}
+	}
+	// The key arrives in the middle of a full buffer of the line editor.
+	for n := 240; n < 260; n++ {
+		if got := talk(t, &directSession{}, strings.Repeat("x", n)+"\x03hello\r", false); len(got) != 1 || got[0] != "hello" {
+			t.Fatalf("after %d letters: sent %q", n, got)
 		}
 	}
 	// Synced turns are safe on the server.

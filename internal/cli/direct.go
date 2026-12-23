@@ -28,6 +28,7 @@ var directModelID = regexp.MustCompile(`^[A-Za-z0-9_.-]+/[A-Za-z0-9_.:/-]+$`)
 
 type directSession struct {
 	localDir           tui.LocalDir
+	read               func(prompt string) (string, bool, error) // see converse
 	shellChat          string
 	files              *workspace.Workspace
 	key, model, server string

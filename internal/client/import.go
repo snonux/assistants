@@ -1,6 +1,11 @@
 package client
 
-import "time"
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"time"
+)
 
 // Exchange is a completed user and assistant pair. Retrying an import
 // uses the same ID, even when the previous HTTP response was lost.
@@ -23,8 +28,12 @@ type ImportReceipt struct {
 	Revision string `json:"revision"`
 }
 
-func (c *Client) Import(bot string, x Exchange) (ImportReceipt, error) {
+func (c *Client) Import(ctx context.Context, bot string, x Exchange) (ImportReceipt, error) {
 	var ack ImportReceipt
-	err := c.json("POST", chatPath(bot, "import"), x, &ack)
+	body, err := json.Marshal(x)
+	if err != nil {
+		return ack, err
+	}
+	err = c.doContext(ctx, "POST", chatPath(bot, "import"), bytes.NewReader(body), "application/json", &ack)
 	return ack, err
 }

@@ -120,10 +120,13 @@ func (r *keyReader) Read(p []byte) (int, error) {
 		r.err = nil
 		return 0, err
 	}
-	// Stop after a renamed key: control may put an Enter behind it.
+	// Hand over a renamed key alone: control may put an Enter behind it,
+	// and at the end of a full buffer it would be cut in two.
 	end := len(r.out)
-	if i := bytes.IndexAny(r.out, string([]rune{keyInterrupt, keyDelete})); i >= 0 {
-		end = i + utf8.RuneLen(keyInterrupt)
+	if i := bytes.IndexAny(r.out, string([]rune{keyInterrupt, keyDelete})); i > 0 {
+		end = i
+	} else if i == 0 {
+		end = utf8.RuneLen(keyInterrupt)
 	}
 	n := copy(p, r.out[:end])
 	r.out = r.out[n:]
@@ -152,6 +155,9 @@ func (r *keyReader) filter() {
 		case r.pasting && b == '\n' && r.cr:
 		case r.pasting && (b == '\r' || b == '\n'):
 			r.out = append(r.out, pastedBreak...)
+		case r.pasting && b == 0x1b:
+			// The line editor would take it and the end mark behind it for
+			// one unknown key, and stay in the paste.
 		case !r.pasting && b == 3:
 			r.out = utf8.AppendRune(r.out, keyInterrupt)
 		case !r.pasting && b == 4:

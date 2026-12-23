@@ -3,9 +3,11 @@ package cli
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"syscall"
 	"testing"
 
 	"git.buetow.org/assistants/internal/client"
@@ -66,7 +68,7 @@ func syncFixture(t *testing.T) (*syncServer, *directSession) {
 func wantSync(t *testing.T, s *directSession, arg, refusal string) string {
 	t.Helper()
 	var out strings.Builder
-	err := s.sync(arg, &out)
+	err := s.interruptibleSync(arg, &out)
 	if refusal == "" && err != nil || refusal != "" && (err == nil || !strings.Contains(err.Error(), refusal)) {
 		t.Fatalf("/sync %s: %v, want %q", arg, err, refusal)
 	}
@@ -130,4 +132,34 @@ func TestDirectSyncChoosesBot(t *testing.T) {
 	s.bot.ID, s.synced, s.chat, s.base = "deleted", 0, "", ""
 	wantSync(t, s, "", "choose another bot")
 	wantSync(t, s, "Dr. Greger", "")
+}
+
+// Ctrl-C while the server does not answer ends the sync, not the process
+// with its turns. The next /sync sends the same exchange again.
+func TestDirectSyncInterrupted(t *testing.T) {
+	f, s := syncFixture(t)
+	reached := make(chan struct{})
+	slow := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		close(reached)
+		<-r.Context().Done()
+	}))
+	defer slow.Close()
+	good := s.server
+	t.Setenv("ASSISTANTS_URL", slow.URL)
+	s.server = slow.URL
+	go func() {
+		<-reached
+		_ = syscall.Kill(syscall.Getpid(), syscall.SIGINT)
+	}()
+	wantSync(t, s, "", "interrupted")
+	if s.synced != 1 || len(s.turns) != 3 {
+		t.Fatalf("synced %d of %d", s.synced, len(s.turns))
+	}
+	t.Setenv("ASSISTANTS_URL", good)
+	s.server = good
+	wantSync(t, s, "", "")
+	if len(f.imports) != 2 || f.imports[0].ID != "t2" {
+		t.Fatalf("imports: %+v", f.imports)
+	}
 }
