@@ -27,7 +27,7 @@ func Run(opts Options) error {
 	p := tea.NewProgram(New(opts), tea.WithAltScreen())
 	final, err := p.Run()
 	if m, ok := final.(*Model); ok {
-		m.stopShell()
+		m.stopShell(textShellLeft)
 		m.revokeWorkspace()
 	}
 	if err != nil {

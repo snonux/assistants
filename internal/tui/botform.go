@@ -154,6 +154,7 @@ func (m *Model) confirmDeleteBot(b client.BotSummary) tea.Cmd {
 func (m *Model) botDeleted(b client.BotSummary) tea.Cmd {
 	m.bots = slices.DeleteFunc(m.bots, func(x client.BotSummary) bool { return x.ID == b.ID })
 	if len(m.bots) == 0 {
+		m.stopShell(textShellLeft)
 		m.closeConn()
 		m.gen++
 		m.botID, m.chatID, m.noBots = "", "", true

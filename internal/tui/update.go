@@ -30,6 +30,7 @@ func (m *Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m, m.startAnimation()
 	}
 	model, cmd := m.update(msg)
+	cmd = tea.Batch(cmd, m.offerWorkspace())
 	// The banner of a temporary chat wraps differently as its countdown
 	// gets shorter.
 	if len(m.overlayLines()) != m.overlayRows || len(m.bannerLines()) != m.bannerRows || len(m.confirmCardLines()) != m.cardRows {
@@ -257,6 +258,8 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	m.ta.Placeholder = textComposer // a temporary chat that ended had its own
 	m.swapDraft(botID, chatID)
 	m.swapBranchFiles(chatID) // an edited message's files stay with its branch too
+	m.shellNote = shellDone{} // said in the chat that is left
+	m.stopShell(textShellLeft)
 	m.closeConn()
 	m.gen++
 	m.undo, m.earlier, m.freshModel = nil, nil, ""
@@ -264,6 +267,7 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	m.botID, m.chatID = botID, chatID
 	m.tr = NewTranscript()
 	m.tr.Now = m.now
+	m.drawShell()
 	m.phase, m.thinking, m.unseen, m.forkedFrom, m.scheduledBy, m.scheduledTitle = "", "", false, "", "", ""
 	m.outbox = map[string]outgoing{}
 	m.lastEv, m.epoch, m.attempt, m.abortWanted = 0, "", 0, false
@@ -290,8 +294,9 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	return tea.Batch(cmds...)
 }
 
+// closeConn drops the connection and what depends on it. Commands the
+// user runs are not part of that: see stopShell and cutServerShell.
 func (m *Model) closeConn() {
-	m.stopShell()
 	m.revokeWorkspace()
 	m.laptop.supported = false
 	if m.conn != nil {
@@ -342,11 +347,12 @@ func (m *Model) readCmd() tea.Cmd {
 // connLost schedules a reconnect, unless the failure is one that
 // retrying cannot fix.
 func (m *Model) connLost(err error) tea.Cmd {
-	m.closeConn()
+	m.loseWorkspace()
 	var apiErr *client.Error
 	if errors.As(err, &apiErr) {
 		switch apiErr.Status {
 		case 401, 403:
+			m.cutServerShell()
 			return m.authLost()
 		case 404:
 			// A temporary chat that ended is shown as ended: no
@@ -357,6 +363,7 @@ func (m *Model) connLost(err error) tea.Cmd {
 			return m.chatGone(textChatGone)
 		}
 	}
+	m.cutServerShell()
 	m.reconnecting = true
 	delay := backoff[min(m.attempt, len(backoff)-1)]
 	m.attempt++
