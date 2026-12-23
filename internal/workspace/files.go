@@ -46,11 +46,37 @@ func Resolve(dir string) (string, error) {
 		return "", err
 	}
 	info, err := os.Stat(abs)
-	home, _ := os.UserHomeDir()
-	if err != nil || !info.IsDir() || abs == home || abs == filepath.Dir(abs) || blocked(filepath.ToSlash(abs)) || strings.ContainsAny(abs, "\r\n\x1b") {
+	if err == nil && holdsHome(info) {
+		return "", errors.New("choose a project directory, not your home directory or one that contains it")
+	}
+	if err != nil || !info.IsDir() || abs == filepath.Dir(abs) || blocked(filepath.ToSlash(abs)) || strings.ContainsAny(abs, "\r\n\x1b") {
 		return "", errors.New("choose a project directory without credentials")
 	}
 	return abs, nil
+}
+
+// holdsHome reports whether dir is the home directory or one of its
+// parents. $HOME may itself go through a symlink (/home -> /var/home), so
+// it is resolved first, and the directories are compared by identity:
+// that also holds on file systems that ignore case.
+func holdsHome(dir fs.FileInfo) bool {
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return false
+	}
+	if real, err := filepath.EvalSymlinks(home); err == nil {
+		home = real
+	}
+	for {
+		if st, err := os.Stat(home); err == nil && os.SameFile(st, dir) {
+			return true
+		}
+		parent := filepath.Dir(home)
+		if parent == home {
+			return false
+		}
+		home = parent
+	}
 }
 
 func Open(dir string) (*Workspace, error) {
