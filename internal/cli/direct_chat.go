@@ -10,8 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"golang.org/x/term"
-
 	"git.buetow.org/assistants/internal/client"
 	"git.buetow.org/assistants/internal/tui"
 	"git.buetow.org/assistants/internal/workspace"
@@ -40,21 +38,6 @@ func runDirect(args []string, out, stderr io.Writer) error {
 	return runChat(append([]string{"--direct"}, args...), stderr)
 }
 
-func directLine(t *term.Terminal) (string, error) {
-	fd := int(os.Stdin.Fd())
-	state, err := term.MakeRaw(fd)
-	if err != nil {
-		return "", err
-	}
-	defer term.Restore(fd, state)
-	if w, h, err := term.GetSize(fd); err == nil {
-		_ = t.SetSize(w, h)
-	}
-	t.SetBracketedPasteMode(true)
-	defer t.SetBracketedPasteMode(false)
-	return t.ReadLine()
-}
-
 // A direct session is independent of the server chat. Nothing queued,
 // pasted as a command, or already in a server transcript is replayed.
 func directChat(bot, model, dir string) error {
@@ -73,49 +56,51 @@ func directChat(bot, model, dir string) error {
 	if dir != "" {
 		s.workspace(dir)
 	}
-	t := term.NewTerminal(struct {
-		io.Reader
-		io.Writer
-	}{os.Stdin, os.Stdout}, "› ")
+	return s.converse(newDirectInput(os.Stdin, os.Stdout).next, s.send)
+}
+
+// converse runs the chat until the user leaves. read returns a message
+// and whether it was pasted, which keeps it from being a command.
+func (s *directSession) converse(read func(prompt string) (string, bool, error), send func(string)) error {
 	for {
-		prompt := "› "
-		if s.files != nil {
-			prompt = "Laptop " + client.Printable(s.files.Name()) + " › "
-		}
-		t.SetPrompt(prompt)
-		line, err := directLine(t)
+		line, pasted, err := read(s.prompt())
 		if errors.Is(err, io.EOF) {
 			fmt.Println()
 			return nil
 		}
-		pasted := errors.Is(err, term.ErrPasteIndicator)
-		if err != nil && !pasted {
+		if err != nil {
 			return err
 		}
 		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		if strings.HasPrefix(line, "!") {
-			if pasted {
-				fmt.Println("Type a shell command directly to run it.")
-			} else {
-				s.shell(line)
-			}
-			continue
-		}
-		if !pasted && strings.HasPrefix(line, "/") {
-			if line == "/quit" || line == "/exit" {
-				return nil
-			}
+		switch {
+		case line == "":
+		case strings.HasPrefix(line, "!") && pasted:
+			fmt.Println("Type a shell command directly to run it.")
+		case strings.HasPrefix(line, "!"):
+			s.shell(line)
+		case pasted || !strings.HasPrefix(line, "/"):
+			send(line)
+		case line == "/quit" || line == "/exit":
+			return nil
+		default:
 			s.command(line)
-			continue
 		}
-		w := directOutput(os.Stdout, false)
-		w.activity = terminalActivity(os.Stdout, false)
-		if err = s.answer(line, 0, w); err != nil {
-			fmt.Fprintln(os.Stderr, client.Printable(err.Error()))
-		}
+	}
+}
+
+func (s *directSession) prompt() string {
+	if s.files != nil {
+		return "Laptop " + client.Printable(s.files.Name()) + " › "
+	}
+	return "› "
+}
+
+// send asks the model and prints the answer or why there is none.
+func (s *directSession) send(prompt string) {
+	w := directOutput(os.Stdout, false)
+	w.activity = terminalActivity(os.Stdout, false)
+	if err := s.answer(prompt, 0, w); err != nil {
+		fmt.Fprintln(os.Stderr, client.Printable(err.Error()))
 	}
 }
 
