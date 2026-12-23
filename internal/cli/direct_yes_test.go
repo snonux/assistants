@@ -58,3 +58,42 @@ func TestDirectWorkspaceQuestionInterrupted(t *testing.T) {
 		t.Fatal("on without an answer")
 	}
 }
+
+// After a no the user reads what holds now.
+func TestDirectWorkspaceNoSaysWhatHolds(t *testing.T) {
+	directEnv(t)
+	t.Setenv("HOME", t.TempDir())
+	answer := "no"
+	s := &directSession{read: func(string) (string, bool, error) { return answer, false, nil }}
+	if out := stdoutOf(t, func() { s.workspace(t.TempDir()) }); !strings.Contains(out, "Not changed. Laptop workspace · off") {
+		t.Errorf("after the first no: %q", out)
+	}
+	first := t.TempDir()
+	answer = "yes"
+	s.workspace(first)
+	defer s.files.Close()
+	answer = "no"
+	if out := stdoutOf(t, func() { s.workspace(t.TempDir()) }); !strings.Contains(out, "Not changed. Laptop workspace · "+first) {
+		t.Errorf("with a workspace open: %q", out)
+	}
+}
+
+// stdoutOf returns what f prints. The text must fit into a pipe.
+func stdoutOf(t *testing.T, f func()) string {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	old := os.Stdout
+	os.Stdout = w
+	f()
+	os.Stdout = old
+	w.Close()
+	out, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(out)
+}
