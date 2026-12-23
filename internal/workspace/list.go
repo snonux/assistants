@@ -61,6 +61,9 @@ func (w *Workspace) list(ctx context.Context, a Args, search bool) string {
 	}
 	text := l.out.String()
 	if len(text) > maxOutput {
+		if l.stopped == "" { // the last entry of all went over the limit
+			l.stopped = l.limit()
+		}
 		text = strings.ToValidUTF8(text[:maxOutput], "")
 	}
 	if text == "" {

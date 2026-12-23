@@ -101,3 +101,14 @@ func TestListKeepsNameOrder(t *testing.T) {
 		t.Error(got)
 	}
 }
+
+// The size is checked before an entry, so the last one has no later check.
+func TestListCutAtItsLastEntry(t *testing.T) {
+	dir, w := project(t)
+	for i := range 245 {
+		put(t, dir, fmt.Sprintf("%03d%s", i, strings.Repeat("a", 197)), "")
+	}
+	if got := callPath(t, w, "local_list", Args{Path: "."}); !strings.Contains(got, "[truncated") {
+		t.Errorf("cut without a note: %d bytes, end %q", len(got), got[len(got)-40:])
+	}
+}
