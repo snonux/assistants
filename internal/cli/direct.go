@@ -186,14 +186,21 @@ func directAsk(o *askOptions, out, stderr io.Writer) error {
 	started := time.Now()
 	w := directOutput(out, o.asJSON)
 	w.activity = terminalActivity(stderr, o.quiet || o.asJSON)
-	if err = s.answer(o.prompt, o.timeout, w); err != nil {
-		return err
-	}
+	err = askError(s.answer(o.prompt, o.timeout, w))
 	if o.asJSON {
+		// Also after a failure, like ask through the server: a script
+		// reads the reason and the partial text from the same object.
 		result := askResult{Bot: s.bot.Name, Temporary: true, Text: w.text(), Tools: []toolInfo{}, DurationMS: time.Since(started).Milliseconds()}
-		if err = json.NewEncoder(out).Encode(result); err != nil {
-			return err
+		result.Aborted = errors.Is(err, errTimeout) || errors.Is(err, errInterrupted)
+		if err != nil && !errors.Is(err, errInterrupted) {
+			result.Error = err.Error()
 		}
+		if encodeErr := json.NewEncoder(out).Encode(result); encodeErr != nil && err == nil {
+			err = encodeErr
+		}
+	}
+	if err != nil {
+		return err
 	}
 	if o.speak {
 		sig := make(chan os.Signal, 1)
@@ -202,6 +209,17 @@ func directAsk(o *askOptions, out, stderr io.Writer) error {
 		return speakAnswer(w.text(), sig)
 	}
 	return nil
+}
+
+// askError words the end of a context as ask through the server does.
+func askError(err error) error {
+	switch {
+	case errors.Is(err, context.DeadlineExceeded):
+		return errTimeout
+	case errors.Is(err, context.Canceled):
+		return errInterrupted
+	}
+	return err
 }
 
 func directOutput(out io.Writer, asJSON bool) *answerWriter {
