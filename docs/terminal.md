@@ -117,7 +117,10 @@ Run one prompt at a time.
 Choose a trusted project with no secrets. Your home directory and the
 directories that contain it are refused. Hidden and ignored files are
 included. The terminal skips symlinks, Git internals, common credential
-paths and recognizable keys. These filters cannot identify every secret.
+paths and recognizable keys. A source file such as `token.go` is judged
+by its text: a literal password or key hides it, a type, a call or a
+variable does not. A refusal names the rule, and a listing or search says
+how many entries it left out. These filters cannot identify every secret.
 The model sees tool results. In server chat, the server and bot receive
 them too, and results may stay in history. Direct mode uses OpenRouter.
 Only completed prompts and answers are eligible for manual `/sync`.

@@ -1,0 +1,178 @@
+package workspace
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func put(t *testing.T, dir, name, text string) {
+	t.Helper()
+	p := filepath.Join(dir, name)
+	if err := os.MkdirAll(filepath.Dir(p), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p, []byte(text), 0600); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func callPath(t *testing.T, w *Workspace, tool string, a Args) string {
+	t.Helper()
+	raw, err := json.Marshal(a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w.Call(t.Context(), tool, raw)
+}
+
+// Lines that name a credential without holding one.
+var harmless = []struct{ file, text string }{
+	{"login.ts", "  password: string;"},
+	{"login.ts", "  password: string | undefined,"},
+	{"login.ts", "  apiKey = process.env.API_KEY;"},
+	{"login.ts", "  secret: `${prefix.secret}`,"},
+	{"login.py", "password = getpass.getpass()"},
+	{"login.py", `password = getpass.getpass("Password: ")`},
+	{"login.py", `api_key = os.environ["SERVICE_API_KEY"]`},
+	{"login.py", `api_key = os.getenv("SERVICE_API_KEY", default_key())`},
+	{"login.py", `access_token = parser.get(section, "access_token")`},
+	{"login.py", `self.password == getattr(other, "password", None)`},
+	{"login.go", "	Password string `json:\"password\"`"},
+	{"login.go", "	password: options.Password,"},
+	{"conf.yaml", "client_secret: ${CLIENT_SECRET}"},
+	{"conf.yaml", `client_secret: "${CLIENT_SECRET:?must be set}"`},
+	{"conf.yaml", "password: {{ .Values.database.password }}"},
+	{"conf.yaml", "  api_key: ${{ secrets.SERVICE_API_KEY }}"},
+	{"setup.sh", "export DB_PASSWORD=$(pass show database)"},
+	{"setup.sh", "export DB_PASSWORD=$OTHER_PASSWORD"},
+	{"main.tf", "  password = var.database_password"},
+	{"notes.md", "password: string;"},
+	{"notes.md", "api_key: <your-api-key>"},
+	{"schema.yaml", "password:\n  description: What the user types"},
+}
+
+// Lines that hold a value, in the same kinds of file.
+var secretLines = []struct{ file, text string }{
+	{"login.ts", `  password: "hunter2hunter",`},
+	{"login.ts", `  password: string = "hunter2hunter";`},
+	{"login.ts", `  apiKey = process.env.API_KEY || "hunter2hunter";`},
+	{"login.py", `password = 'hunter2hunter'`},
+	{"login.py", `api_key = os.environ.get("SERVICE_API_KEY", "hunter2hunter")`},
+	{"login.go", "	password: `hunter2hunter`,"},
+	{"conf.yaml", "client_secret: hunter2hunter"},
+	{"conf.yaml", `client_secret: "hunter2hunter"`},
+	{"conf.yaml", "client_secret: ${CLIENT_SECRET:-hunter2hunter}"},
+	{"conf.yaml", "client_secret: ${PREFIX}hunter2hunter"},
+	{"settings.ini", "password=hunter2hunter"},
+	{"login.py", `api_key = os.getenv("SERVICE_API_KEY", "hunter2hunter")`},
+	{"settings.ini", "password=$uperS3cret"},
+	{"settings.ini", "password=$2b$10$N9qo8uLOickgx2ZMRZoMye"},
+	{"setup.sh", "export DB_PASSWORD=hunter2hunter"},
+	{"main.py", "x = 'AKIAABCDEFGHIJKLMNOP'"},
+	{"main.py", "x = 'ghp_abcdefghijklmnopqrstuvwxyz'"},
+	// A source file named after credentials is no longer refused by its
+	// name, so its text is held to a stricter rule.
+	{"credentials.ts", `export const dbPassword = "hunter2hunter";`},
+	{"secrets.py", `CONFIG = {"password": "hunter2hunter"}`},
+	{"token.go", `const accessToken string = "hunter2hunter"`},
+	{"token.go", `	token := "hunter2hunter"`},
+	{"secrets.php", `return ['token' => 'hunter2hunter'];`},
+}
+
+func TestSourceNamingACredentialIsReadable(t *testing.T) {
+	for _, c := range harmless {
+		dir, w := project(t)
+		put(t, dir, c.file, "first\n"+c.text+"\n")
+		if got := callPath(t, w, "local_read", Args{Path: c.file}); !strings.Contains(got, c.text) {
+			t.Errorf("read %s with %q: %s", c.file, c.text, got)
+		}
+		text := c.text
+		if got := callPath(t, w, "local_write", Args{Path: "new-" + c.file, Content: &text}); !strings.HasPrefix(got, "Saved") {
+			t.Errorf("write %s with %q: %s", c.file, c.text, got)
+		}
+	}
+}
+
+func TestLiteralSecretsStayRefused(t *testing.T) {
+	for _, c := range secretLines {
+		dir, w := project(t)
+		put(t, dir, c.file, "first\n"+c.text+"\n")
+		put(t, dir, "sub/other", "")
+		got := callPath(t, w, "local_read", Args{Path: c.file})
+		if strings.Contains(got, c.text) || !strings.Contains(got, "line 2") {
+			t.Errorf("read %s with %q: %s", c.file, c.text, got)
+		}
+		text := c.text
+		if got := callPath(t, w, "local_write", Args{Path: "sub/" + c.file, Content: &text}); !strings.Contains(got, "line 1") {
+			t.Errorf("write %s with %q: %s", c.file, c.text, got)
+		}
+	}
+}
+
+func TestCredentialNames(t *testing.T) {
+	dir, w := project(t)
+	source := []string{"token.go", "tokens.css", "password.tsx", "api_key.rb", "src/credentials.ts"}
+	hidden := []string{"token", "token.txt", "tokens.json", "secrets.yaml", "credentials.json", "passwords.kdbx", "server.key", "id_rsa.go", "secrets/a.go", "token.go.bak", ".env.ts"}
+	for _, p := range append(source, hidden...) {
+		put(t, dir, p, "harmless\n")
+	}
+	for _, p := range source {
+		if got := callPath(t, w, "local_read", Args{Path: p}); got != "harmless\n" {
+			t.Errorf("%s: %s", p, got)
+		}
+	}
+	for _, p := range hidden {
+		if got := callPath(t, w, "local_read", Args{Path: p}); !strings.Contains(got, "protected name") {
+			t.Errorf("%s: %s", p, got)
+		}
+	}
+	list := callPath(t, w, "local_list", Args{Path: "."})
+	for _, want := range []string{"token.go\n", "tokens.css\n", "protected name: 11"} {
+		if !strings.Contains(list, want) {
+			t.Errorf("list lacks %q: %s", want, list)
+		}
+	}
+	if strings.Contains(list, "server.key") {
+		t.Errorf("list names a hidden file: %s", list)
+	}
+}
+
+func TestRefusalsNameTheirRule(t *testing.T) {
+	dir, w := project(t)
+	put(t, dir, "binary", "a\x00b")
+	put(t, dir, "big", strings.Repeat("a", maxFile+1))
+	put(t, dir, "key", "x\n-----BEGIN PRIVATE KEY-----")
+	put(t, dir, "one", "text")
+	put(t, dir, "plain", "text")
+	if err := os.Link(filepath.Join(dir, "one"), filepath.Join(dir, "two")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("plain", filepath.Join(dir, "alias")); err != nil {
+		t.Fatal(err)
+	}
+	for p, want := range map[string]string{
+		"binary": "binary", "big": "512 KiB", "key": "line 2", "two": "hard link", "alias": "symlink",
+		"missing": "does not exist", "../up": "relative path", ".env": "protected name", ".": "not a file",
+	} {
+		if got := callPath(t, w, "local_read", Args{Path: p}); !strings.HasPrefix(got, "Unavailable: ") || !strings.Contains(got, want) {
+			t.Errorf("%s: %q lacks %q", p, got, want)
+		}
+	}
+	got := callPath(t, w, "local_search", Args{Path: ".", Query: "text"})
+	for _, want := range []string{"plain:1: text", "binary", "512 KiB", "symlink", "secret"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("search lacks %q: %s", want, got)
+		}
+	}
+	broken := "client_secret:\n  hunter2hunter\n"
+	if got := callPath(t, w, "local_write", Args{Path: "new.yaml", Content: &broken}); !strings.Contains(got, "line 1") {
+		t.Errorf("value on the next line: %s", got)
+	}
+	text := `password = "hunter2hunter"`
+	if got := callPath(t, w, "local_write", Args{Path: "new.py", Content: &text}); !strings.Contains(got, "line 1") || strings.Contains(got, "hunter2") {
+		t.Errorf("write: %s", got)
+	}
+}

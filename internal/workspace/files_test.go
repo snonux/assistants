@@ -69,11 +69,11 @@ func TestWorkspaceLimits(t *testing.T) {
 	}
 	for _, p := range []string{"../outside", "/etc/passwd", "data", "binary", "credentials.json", ".git/hooks/a", ".ssh/config", ".env", "alias", "alias2"} {
 		args, _ := json.Marshal(Args{Path: p})
-		if got := w.Call(t.Context(), "local_read", args); got != denied {
+		if got := w.Call(t.Context(), "local_read", args); !strings.HasPrefix(got, denied) {
 			t.Errorf("%s read: %s", p, got)
 		}
 	}
-	if got := w.Call(t.Context(), "local_search", []byte(`{"query":"private"}`)); got != "(empty)" {
+	if got := w.Call(t.Context(), "local_search", []byte(`{"query":"private"}`)); !strings.HasPrefix(got, "(empty)\n[not searched") {
 		t.Error(got)
 	}
 	for _, p := range []string{"../escape", ".envrc", "/tmp/absolute", ".git", "alias", "foo/../alias"} {
