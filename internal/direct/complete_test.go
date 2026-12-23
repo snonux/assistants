@@ -188,6 +188,17 @@ func TestStepsAreSeparated(t *testing.T) {
 	}
 }
 
+// White space is no answer: kept as a turn it would be empty, which the
+// server refuses to import.
+func TestBlankAnswerIsNone(t *testing.T) {
+	for finish, want := range map[string]string{"stop": "no text", "length": "length limit"} {
+		provider(t, 200, says(" \n", finish))
+		if _, err := complete(nil); err == nil || errors.Is(err, ErrCut) || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v", finish, err)
+		}
+	}
+}
+
 func TestCutAnswer(t *testing.T) {
 	for finish, want := range map[string]string{"length": "length limit", "content_filter": "filter"} {
 		provider(t, 200, says("half", finish))

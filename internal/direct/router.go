@@ -199,9 +199,9 @@ func ending(finish string, reply *message) error {
 		return invalid
 	case len(reply.Calls) > 0:
 		return nil
-	case reply.Content == "" && why != "":
+	case strings.TrimSpace(reply.Content) == "" && why != "":
 		return errors.New("no answer: " + why + " before any text")
-	case reply.Content == "":
+	case strings.TrimSpace(reply.Content) == "":
 		return errors.New("OpenRouter returned no text")
 	case why != "":
 		return fmt.Errorf("%w: %s", ErrCut, why)
