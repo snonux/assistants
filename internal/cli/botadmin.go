@@ -535,7 +535,7 @@ func deleteBot(c *client.Client, p *profileFlags, bot *bots.Bot, stdin io.Reader
 		if err != nil && err != io.EOF {
 			return err
 		}
-		if a := strings.ToLower(answer); a != "y" && a != "yes" {
+		if !saidYes(answer) {
 			fmt.Fprintln(stdout, "not deleted")
 			return nil
 		}

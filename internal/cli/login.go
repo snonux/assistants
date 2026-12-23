@@ -49,6 +49,12 @@ func (p *prompter) line(label, def string) (string, error) {
 	return text, nil
 }
 
+// saidYes reads the answer to a [y/N] question. Anything but a clear yes
+// is a no.
+func saidYes(answer string) bool {
+	return strings.EqualFold(answer, "y") || strings.EqualFold(answer, "yes")
+}
+
 // secret asks for a value without echoing it. An empty answer keeps
 // the old value, which is not shown.
 func (p *prompter) secret(label string, have bool) (string, error) {

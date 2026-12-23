@@ -149,7 +149,7 @@ func offerDirectOnFailure(bot string, cause error, configFailed bool) error {
 	}
 	fmt.Fprintln(os.Stderr, "Assistants unavailable. Direct mode uses OpenRouter without server tools or spending limits.")
 	choice, err := newPrompter(os.Stdin, os.Stderr).line("Start a new direct chat? [y/N]", "")
-	if err != nil || !strings.EqualFold(choice, "y") {
+	if err != nil || !saidYes(choice) {
 		return cause
 	}
 	return directChat(bot, "", "")
@@ -175,7 +175,9 @@ func (s *directSession) workspace(arg string) {
 	}
 	fmt.Println("Laptop workspace ·", client.Printable(dir))
 	choice, err := newPrompter(os.Stdin, os.Stderr).line(workspace.Warning+" [y/N]", "")
-	if err != nil || !strings.EqualFold(choice, "y") {
+	if err != nil || !saidYes(choice) {
+		// Say what holds now: an earlier folder stays open after a no.
+		fmt.Println("Not changed. Laptop workspace ·", client.Printable(s.files.Name()))
 		return
 	}
 	files, err := workspace.Open(dir)
