@@ -12,6 +12,7 @@ import tempfile
 import time
 import unittest
 from urllib.parse import urlparse
+from urllib.request import Request, urlopen
 import uuid
 
 
@@ -89,6 +90,76 @@ class Terminal(unittest.TestCase):
         self.tmux('send-keys', '/quit', 'Enter')
         self.wait_screen(self.name + ' ·')
         self.assertIn('221', self.cli('bots', 'show', self.bot, chat))
+
+    def direct_turn(self, prompt, answer):
+        self.tmux('send-keys', '-l', prompt)
+        self.tmux('send-keys', 'Enter')
+        self.wait_screen(answer, timeout=60)
+
+    def direct_sync(self, command='/sync'):
+        """Sync on an empty screen and return the chat it reports."""
+        self.tmux('send-keys', 'C-l')
+        self.tmux('send-keys', '-l', command)
+        self.tmux('send-keys', 'Enter')
+        self.wait_screen('Saved to server chat')
+        return self.tmux('capture-pane', '-p').split('Saved to server chat ')[-1].split()[0]
+
+    def start_direct(self, *args):
+        self.env['OPENROUTER_API_KEY'] = os.environ['OPENROUTER_API_KEY']
+        self.cli('direct', 'refresh')
+        self.tmux('new-session', '-d', '-x', '120', '-y', '50', CLIENT, 'direct', *args)
+        self.addCleanup(self.tmux, 'kill-server', check=False)
+        self.wait_screen('›')
+
+    def sync_conflict(self, choice):
+        """Continue a synced chat on the server and in Direct mode."""
+        self.start_direct('-b', self.bot)
+        self.direct_turn('Reply with the result of 167 plus 54, digits only.', '221')
+        chat = self.direct_sync()
+        self.cli('ask', '-b', self.bot, '-c', chat, 'Reply with the result of 300 plus 33, digits only.')
+        self.direct_turn('Reply with the result of 400 plus 44, digits only.', '444')
+        self.tmux('send-keys', '/sync', 'Enter')
+        self.wait_screen('/sync branch saves them')
+        self.wait_screen('user: Reply with the result of 300 plus 33')
+        return chat, self.direct_sync('/sync ' + choice)
+
+    @unittest.skipUnless(os.getenv('ASSISTANTS_DIRECT_E2E') == '1', 'uses a local OpenRouter key')
+    def test_direct_sync_merge(self):
+        chat, saved = self.sync_conflict('merge')
+        self.assertEqual(chat, saved)
+        text = self.cli('bots', 'show', self.bot, chat)
+        self.assertLess(text.index('assistant: 333'), text.index('assistant: 444'))
+        # The bot itself reads the merged history.
+        self.assertIn('444', self.cli('ask', '-b', self.bot, '-c', chat, 'Repeat your previous answer, digits only.'))
+
+    @unittest.skipUnless(os.getenv('ASSISTANTS_DIRECT_E2E') == '1', 'uses a local OpenRouter key')
+    def test_direct_sync_branch(self):
+        chat, saved = self.sync_conflict('branch')
+        self.assertNotEqual(chat, saved)
+        self.assertNotIn('444', self.cli('bots', 'show', self.bot, chat))
+        text = self.cli('bots', 'show', self.bot, saved)
+        self.assertIn('221', text)
+        self.assertIn('444', text)
+        self.assertNotIn('333', text)
+
+    @unittest.skipUnless(os.getenv('ASSISTANTS_DIRECT_E2E') == '1', 'uses a local OpenRouter key')
+    def test_direct_sync_recovery(self):
+        # Without -b the bot is named at the first sync.
+        self.start_direct()
+        self.direct_turn('Reply with the result of 167 plus 54, digits only.', '221')
+        self.tmux('send-keys', '/sync', 'Enter')
+        self.wait_screen('/sync <bot>: ')
+        chat = self.direct_sync('/sync ' + self.name)
+        # The terminal client deletes chats only in its chat screen.
+        urlopen(Request(f"{self.env['ASSISTANTS_URL']}/api/bots/{self.bot}/chats/{chat}", method='DELETE',
+                        headers={'X-Assistants-Token': self.env['ASSISTANTS_PASSWORD']}), timeout=10).close()
+        self.direct_turn('Reply with the result of 400 plus 44, digits only.', '444')
+        self.tmux('send-keys', '/sync', 'Enter')
+        self.wait_screen('the server chat is gone')
+        saved = self.direct_sync('/sync new')
+        self.assertNotEqual(chat, saved)
+        text = self.cli('bots', 'show', self.bot, saved)
+        self.assertLess(text.index('221'), text.index('444'))
 
     def test_local_directory(self):
         folder = self.home / 'my folder'

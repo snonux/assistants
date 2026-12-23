@@ -48,7 +48,8 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil {
 			return m, m.setNotify("Direct mode unavailable. Check your key and run assistants direct refresh.", 2*noticeTime)
 		}
-		return m, nil
+		// A /sync in there may have made or extended a chat of any bot.
+		return m, tea.Batch(m.loadChats(m.botID), m.loadBots(false))
 	case tea.WindowSizeMsg:
 		m.width, m.height = msg.Width, msg.Height
 		m.layout()

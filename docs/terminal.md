@@ -95,11 +95,18 @@ cache contains bot names, IDs and personas in a private file under
 `$XDG_STATE_HOME/assistants` (default `~/.local/state/assistants`).
 Refresh it after editing a bot. Logout removes this server's cache.
 
-Direct chat keeps turns in memory. With a cached bot, type `/sync` before
-leaving to save completed turns to a new server chat. Repeat to append
-further turns or retry an interrupted import. The server imports the
-answers without running the prompts again. `/new` starts over and `/quit`
-exits. Both discard unsynced turns.
+Direct chat keeps turns in memory. Type `/sync` before leaving to save
+completed turns to a new server chat. Repeat to append further turns or
+retry an interrupted import. The server imports the answers without
+running the prompts again. Without `-b`, name the bot that gets the chat
+once: `/sync Ada`. `/new` starts over and `/quit` exits. Both discard
+unsynced turns.
+
+If the chat was continued on the server in the meantime, `/sync` shows
+both continuations and saves nothing yet. `/sync merge` then adds your
+turns at the end of that chat, and `/sync branch` saves them as a separate
+chat from the last common answer. If the chat was deleted, `/sync new`
+saves the whole conversation to a new one.
 
 ### Laptop files
 

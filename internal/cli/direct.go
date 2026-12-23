@@ -35,6 +35,10 @@ type directSession struct {
 	turns              []client.Exchange
 	synced             int
 	chat, base         string
+	// What the last /sync ran into and the next one may resolve: the
+	// server's newest entry as shown to the user, or a deleted chat.
+	expected string
+	missing  bool
 }
 
 func directKey(cfg Config) (string, error) {

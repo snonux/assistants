@@ -66,6 +66,8 @@ func directChat(bot, model, dir string) error {
 	fmt.Println("No server tools or spending limits. Chat stays in memory until /quit. /new clears it.")
 	if s.bot.ID != "" {
 		fmt.Println("/sync saves completed turns to a new server chat when connected.")
+	} else {
+		fmt.Println("/sync <bot> saves completed turns to a new chat of that server bot when connected.")
 	}
 	defer func() { s.files.Close() }()
 	if dir != "" {
@@ -125,6 +127,13 @@ func (s *directSession) command(line string) {
 	case "/workspace":
 		s.workspace(strings.TrimSpace(arg))
 		return
+	case "/sync":
+		if err := s.sync(strings.TrimSpace(arg), os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, client.Printable(err.Error()))
+		} else {
+			fmt.Println("Saved to server chat", client.Printable(s.chat))
+		}
+		return
 	}
 	switch line {
 	case "/new":
@@ -133,48 +142,11 @@ func (s *directSession) command(line string) {
 		s.turns = nil
 		s.synced = 0
 		s.chat, s.base, s.shellChat = "", "", ""
+		s.expected, s.missing = "", false
 		fmt.Println("New direct chat.")
-	case "/sync":
-		if err := s.sync(); err != nil {
-			fmt.Fprintln(os.Stderr, client.Printable(err.Error()))
-		} else {
-			fmt.Println("Saved to server chat", client.Printable(s.chat))
-		}
 	default:
-		fmt.Println("Direct mode commands: !command (server with -b), !!command (local shell), /lcd [path|-], /workspace [path|status|off], /new, /sync, /quit")
+		fmt.Println("Direct mode commands: !command (server with -b), !!command (local shell), /lcd [path|-], /workspace [path|status|off], /new, /sync [bot|merge|branch|new], /quit")
 	}
-}
-
-// Only /sync imports the conversation. Keep each turn's
-// original ID so a lost acknowledgement cannot duplicate the prompt.
-func (s *directSession) sync() error {
-	if s.bot.ID == "" {
-		return errors.New("start with -b and a cached bot to enable /sync")
-	}
-	if len(s.turns) == 0 {
-		return errors.New("no completed turns")
-	}
-	c, err := connect()
-	if err != nil {
-		return err
-	}
-	if c.URL != s.server {
-		return errors.New("server changed during this session")
-	}
-	for s.synced < len(s.turns) {
-		x := s.turns[s.synced]
-		x.Chat, x.Base = s.chat, s.base
-		ack, err := c.Import(s.bot.ID, x)
-		if err != nil {
-			return err
-		}
-		if ack.Chat == "" || ack.Revision != x.ID {
-			return errors.New("server did not confirm the import")
-		}
-		s.chat, s.base = ack.Chat, ack.Revision
-		s.synced++
-	}
-	return nil
 }
 
 func offerDirectOnFailure(bot string, cause error, configFailed bool) error {

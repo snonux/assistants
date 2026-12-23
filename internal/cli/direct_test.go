@@ -99,7 +99,7 @@ func TestDirectCacheAndRetry(t *testing.T) {
 		t.Fatal("profile or model")
 	}
 	s.turns = []client.Exchange{{ID: "one"}, {ID: "two"}}
-	if s.sync() == nil || s.sync() != nil || s.sync() != nil {
+	if s.sync("", io.Discard) == nil || s.sync("", io.Discard) != nil || s.sync("", io.Discard) != nil {
 		t.Fatal("retry failed")
 	}
 	if len(turns) != 3 || turns[0].Chat != "" || turns[1].Chat != "new" || turns[1].Base != "one" || turns[2].ID != "two" {
