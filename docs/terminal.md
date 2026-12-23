@@ -113,7 +113,8 @@ leaving the session also ends access. After a lost connection the chat
 says so and asks you to approve the same folder again. Editing a message with Up creates
 a branch. If you had a workspace open, the new branch asks you to
 approve it again. Press `y` to enable it, then Enter to send the draft.
-Run one prompt at a time.
+Run one prompt at a time: messages and commands for the bot wait until
+the run is finished.
 
 Choose a trusted project with no secrets. Hidden and ignored files are
 included. The terminal skips symlinks, Git internals, common credential

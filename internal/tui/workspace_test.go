@@ -2,10 +2,15 @@ package tui
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/gorilla/websocket"
+
+	"git.buetow.org/assistants/internal/client"
 )
 
 func TestWorkspaceApprovalAndRevocation(t *testing.T) {
@@ -189,4 +194,107 @@ func TestWorkspaceOfferEndsWithItsChat(t *testing.T) {
 	d.run(d.m.openChat("b1", "c2"))
 	d.feed(`{"type":"history","running":false,"seq":0,"epoch":"e2","entries":[]}`)
 	d.wantNotView(askAgain, lostNotice)
+}
+
+// laptopStream connects the open chat to a real client.Stream, the only
+// connection that carries laptop runs, and returns what it sends.
+func (d *driver) laptopStream() <-chan map[string]any {
+	d.t.Helper()
+	sent := make(chan map[string]any, 16)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		up := websocket.Upgrader{}
+		conn, err := up.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		for {
+			var frame map[string]any
+			if conn.ReadJSON(&frame) != nil {
+				return
+			}
+			sent <- frame
+		}
+	}))
+	d.t.Cleanup(srv.Close)
+	stream, err := client.New(srv.URL, "").Stream(d.t.Context(), "b1", "c1", 0, "")
+	if err != nil {
+		d.t.Fatal(err)
+	}
+	d.t.Cleanup(func() { stream.Close() })
+	d.m.conn, d.m.laptop.supported = stream, true
+	return sent
+}
+
+// record is feed without the read of the next record that follows it:
+// a real stream allows one reader at a time.
+func (d *driver) record(js string) {
+	d.t.Helper()
+	d.run(d.m.handleRecord(rec(d.t, js)))
+	d.m.refreshView(false)
+}
+
+// A message sent during a laptop run takes the grant of that run away,
+// and the server refuses it as busy anyway. So nothing that would reach
+// the bot goes out, however it was typed.
+func TestCommandsLeaveLaptopRunAlone(t *testing.T) {
+	for _, text := range []string{"/compact", "/effort low", "/remember x", "/later x", "/retry"} {
+		t.Run(text, func(t *testing.T) {
+			d := newDriver(t, 100)
+			d.open()
+			d.enableWorkspace(t.TempDir())
+			sent := d.laptopStream()
+			d.m.tr.AddLocalUser("failed", "earlier", nil)
+			d.m.tr.FailSend("failed", "refused")
+			d.command("list the files")
+			prompt, run := <-sent, d.m.laptop.ctx
+			id := prompt["client_id"].(string)
+			d.record(`{"type":"ack","client_id":"` + id + `","disposition":"started"}`)
+			d.record(`{"seq":6,"event":{"type":"agent_start"}}`)
+
+			d.m.ta.SetValue(text)
+			d.run(d.m.submit(false))
+			if run.Err() != nil || d.m.laptop.prompt != id {
+				t.Error("the run lost its file access")
+			}
+			d.wantView("Wait for the laptop run to finish")
+			if d.m.ta.Value() != text {
+				t.Errorf("composer = %q", d.m.ta.Value())
+			}
+			if d.m.tr.LastFailed() == nil {
+				t.Error("the failed message is gone")
+			}
+			d.record(`{"type":"local_call","client_id":"` + id + `","id":"call","tool":"local_list","args":{"path":"."}}`)
+			if got := <-sent; got["type"] != "local_result" || got["value"] == "Laptop request refused" {
+				t.Errorf("sent %v", got)
+			}
+		})
+	}
+}
+
+// What the client answers itself does not touch the run, and stays.
+func TestLocalCommandsWorkDuringLaptopRun(t *testing.T) {
+	d := newDriver(t, 200)
+	d.open()
+	d.enableWorkspace(t.TempDir())
+	d.event(6, `{"type":"agent_start"}`)
+	d.command("/workspace status")
+	d.wantView("Laptop workspace · ")
+	if d.m.ta.Value() != "" {
+		t.Error("the command stayed in the composer")
+	}
+}
+
+// The model and effort lists send a command too, without the composer.
+func TestPickedCommandLeavesLaptopRunAlone(t *testing.T) {
+	d := newDriver(t, 100)
+	d.open()
+	d.enableWorkspace(t.TempDir())
+	d.event(6, `{"type":"agent_start"}`)
+	d.command("/effort")
+	d.key("enter")
+	d.wantView("Wait for the laptop run to finish")
+	if len(d.m.outbox) != 0 {
+		t.Error("sent a command into the run")
+	}
 }

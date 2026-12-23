@@ -336,8 +336,8 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 	// The composer is emptied first: a command that opens another chat
 	// files what the composer holds as this chat's draft, and that must
 	// not be the command itself.
-	if m.laptop.files != nil && (m.running || m.starting || len(m.outbox) > 0) && !strings.HasPrefix(text, "/") {
-		return m.setNotify("Wait for the laptop run to finish", noticeTime)
+	if m.laptopBusy() && !strings.HasPrefix(text, "/") {
+		return m.waitForLaptop()
 	}
 	if !strings.HasPrefix(text, "/") {
 		if cmd, held := m.askWorkspaceFirst(); held {
@@ -354,6 +354,12 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 		m.setComposer(raw)
 		m.layout()
 		return m.tempRefused()
+	}
+	if !local && m.laptopBusy() {
+		// A command the client does not run itself is a message as well.
+		m.setComposer(raw)
+		m.layout()
+		return m.waitForLaptop()
 	}
 	if !local {
 		cmd = m.sendWith(text, m.takeAttachments(), followUp)
@@ -459,6 +465,10 @@ func (m *Model) outputCommand(name, arg string) tea.Cmd {
 // messageCommand is the commands about one message: send it later,
 // send it again, drop it, copy it.
 func (m *Model) messageCommand(name, arg string) tea.Cmd {
+	if (name == "/later" || name == "/retry") && m.laptopBusy() {
+		m.setComposer(strings.TrimSpace(name + " " + arg)) // to be sent after the run
+		return m.waitForLaptop()
+	}
 	switch name {
 	case "/later":
 		if arg == "" {
@@ -501,6 +511,9 @@ func (m *Model) sendWith(text string, shown []Attachment, followUp bool) tea.Cmd
 	}
 	if m.tempOver() {
 		return m.tempRefused() // r on a message that was not sent, say
+	}
+	if m.laptopBusy() {
+		return m.waitForLaptop() // a choice from a list, say: the model, the effort
 	}
 	clientID := newClientID()
 	m.fatal, m.lastPrompt = "", text
@@ -580,8 +593,13 @@ func (m *Model) retry() tea.Cmd {
 // asks to be tried again. ok is false when nothing does, and the key
 // is typed.
 func (m *Model) retryKey() (cmd tea.Cmd, ok bool) {
+	failed := m.fatal != "" && m.lastPrompt != ""
 	switch {
-	case m.fatal != "" && m.lastPrompt != "":
+	case !failed && m.tr.LastFailed() == nil && m.unanswered() == nil:
+		return nil, false
+	case m.laptopBusy():
+		return m.waitForLaptop(), true // before the failed message is taken off the screen
+	case failed:
 		return m.retry(), true
 	case m.tr.LastFailed() != nil:
 		// A new message with the same words: the old id may have reached
@@ -589,11 +607,9 @@ func (m *Model) retryKey() (cmd tea.Cmd, ok bool) {
 		it := *m.tr.LastFailed()
 		m.tr.RemoveLocal(it.ClientID)
 		return m.sendWith(it.Text, it.Attachments, it.FollowUp), true
-	case m.unanswered() != nil:
-		it := *m.unanswered()
-		return m.sendWith(it.Text, it.Attachments, false), true
 	}
-	return nil, false
+	it := *m.unanswered()
+	return m.sendWith(it.Text, it.Attachments, false), true
 }
 
 // discardFailed is /discard: drop the newest message that was not sent.

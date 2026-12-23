@@ -134,6 +134,17 @@ func (m *Model) confirmWorkspace(path, question string) tea.Cmd {
 	return nil
 }
 
+// laptopBusy reports a run that uses the laptop's files, or a message
+// on its way to start one. Anything sent now would take the grant away
+// from that run (sendLaptop), only to be refused as busy by the server.
+func (m *Model) laptopBusy() bool {
+	return m.laptop.files != nil && (m.running || m.starting || len(m.outbox) > 0)
+}
+
+func (m *Model) waitForLaptop() tea.Cmd {
+	return m.setNotify("Wait for the laptop run to finish", noticeTime)
+}
+
 func (m *Model) workspaceLead() string {
 	if m.laptop.files == nil {
 		return ""
