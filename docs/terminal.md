@@ -248,12 +248,15 @@ Home and End (in an empty box) go to its ends. In a message of several
 lines Up and Down move the cursor first, and scroll from its first and
 last line on; in a list of completions they choose.
 
-Editing a sent message never rewrites a chat: Alt-E (or `/edit`) opens a
-branch, a new chat that ends before your last
-message, with that message and its files in the box; the old chat stays
-and the branch says where it came from. In Ctrl-X, `e` does this for
-any of your messages, `r` asks a question again (an older one in a
-branch), `s` shares the answer and `v` reads it aloud.
+To edit a sent message, press Alt-E (or `/edit`): your last message is
+marked in the conversation. Alt-E again or Up and Down go to the others,
+Enter takes the marked one with its files into the box, and what followed
+it is dimmed. Sending it never rewrites the chat: it goes on in a branch,
+a new chat that ends before the original; the old chat stays, and the
+branch says where it came from. Until you send it nothing is made, and
+Esc gives back what the box held. In Ctrl-X, `e` edits a message in the
+same way, `r` asks a question again (an older one in a branch), `s`
+shares the answer and `v` reads it aloud.
 
 A picture in an answer (an SVG block) is one line, `▣ SVG picture
 240×160 (1.2 kB)`; Ctrl-O shows its source. `/save [n] [path]` writes

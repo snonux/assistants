@@ -8,8 +8,10 @@ import '../../direct/banner.dart';
 import '../../direct/controller.dart';
 import '../../direct/in_chat.dart';
 import '../../direct/sync.dart';
+import '../../editing/modal.dart' show EditorKeys;
 import '../../chat/chat_session.dart';
 import '../../chat/composer_controller.dart';
+import '../../chat/message_edit.dart';
 import '../../chat/messages.dart';
 import '../../chat/outbox.dart';
 import '../../chat/reader.dart';
@@ -46,6 +48,7 @@ import 'command_suggestions.dart';
 import 'commands.dart';
 import 'composer.dart';
 import 'confirm_card.dart';
+import 'edit_bar.dart';
 import 'export_sheet.dart';
 import 'extension_dialogs.dart';
 import 'share_link.dart';
@@ -91,8 +94,7 @@ class ChatScreen extends ConsumerStatefulWidget {
   /// The history entry of a search hit: shown once the history is there.
   final String reveal;
 
-  /// A branched message: what the composer starts with, or what is sent
-  /// at once ("Ask again" on an older answer).
+  /// The message this branch starts with: sent as soon as it opens.
   final Compose? compose;
 
   /// The chat this one was just branched from, until its own history
@@ -132,6 +134,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   late final ScreenPrivacy _privacy = ref.read(screenPrivacyProvider);
   bool _hidden = false;
   late final ComposerController composer = ComposerController(_api, prepare: ref.read(prepareProvider));
+
+  /// Picking and editing a sent message (chat/message_edit.dart).
+  late final MessageEdit edit = MessageEdit(
+      session: session,
+      composer: composer,
+      allowed: () => mounted && _canBranch,
+      locate: (m) async => (await locateEntries(_api, session, m))?.question);
+  bool _branching = false; // a branch is being made: one at a time
 
   /// Direct mode in this chat: takes over while the server is away.
   late final DirectInChat direct = DirectInChat(
@@ -215,6 +225,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
     composer.addListener(_rebuild);
     composer.text.addListener(_rebuild);
+    edit.addListener(_rebuildOnly);
     _signals = session.signals.listen(_signal);
     session.start();
     _initTemporary();
@@ -342,27 +353,28 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         builder: (_) => ChatScreen(botId: c.bot, chatId: c.id, temporary: true, expires: c.expires))));
   }
 
-  /// A branched message goes into the composer with its files (they are
-  /// on the server: attached by id), or straight out again.
+  /// What a branch starts with goes straight out (its files are on the
+  /// server: attached by id).
   void _fillCompose(Compose? c) {
-    if (c == null) return;
-    if (c.send) return unawaited(session.send(c.text, attachments: c.attachments));
-    composer.text.text = c.text;
-    composer.text.selection = TextSelection.collapsed(offset: c.text.length);
-    c.attachments.forEach(composer.addUploaded);
+    if (c != null) unawaited(session.send(c.text, attachments: c.attachments));
   }
 
   /// Esc on a hardware keyboard silences the reader, before the message
-  /// box sees the key (where it would leave insert mode).
+  /// box sees the key (where it would leave insert mode), and leaves an
+  /// edit. With Vi or Helix keys an edit is left with the bar's button:
+  /// there Esc is the way to normal mode.
   bool _escape(KeyEvent event) {
     if (event is! KeyDownEvent || event.logicalKey != LogicalKeyboardKey.escape) return false;
     if (_voice.active) {
       _voice.stop();
       return true;
     }
-    if (_reader.speaking == null) return false;
-    _reader.stop();
-    return true;
+    if (_reader.speaking != null) {
+      _reader.stop();
+      return true;
+    }
+    final keys = ref.read(editorKeysProvider) != EditorKeys.standard;
+    return (edit.picking || !keys) && (ModalRoute.of(context)?.isCurrent ?? true) && edit.end();
   }
 
   /// After every change of the chat: what does not draw. The newest
@@ -501,10 +513,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// chat not created yet (the web UI's keys).
   String get _draftKey => 'draft:${session.chatId ?? 'new:${widget.botId}'}';
 
+  /// Held from the start: dispose() may not ask for it.
+  late final _store = ref.read(storeProvider);
+
   /// What was typed here and not sent comes back, also after the app
   /// was closed; from then on every change is stored.
   void _restoreDraft() {
-    final store = ref.read(storeProvider);
+    final store = _store;
     var key = _draftKey;
     composer.text.text = store.draft(key);
     composer.text.addListener(() {
@@ -513,7 +528,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       // new chat.
       if (key != _draftKey) unawaited(store.setDraft(key, ''));
       key = _draftKey;
-      unawaited(store.setDraft(key, composer.text.text));
+      unawaited(store.setDraft(key, composer.draftText)); // an edit is no draft
     });
   }
 
@@ -546,6 +561,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     direct.dispose(); // before the session and the composer it works on
     if (_hidden) unawaited(_privacy.release());
     unawaited(_signals?.cancel());
+    final words = edit.leftOver;
+    if (words != null) unawaited(_store.setDraft(_draftKey, words));
+    edit.dispose();
     session.dispose();
     composer.dispose();
     super.dispose();
@@ -744,6 +762,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final text = command.isEmpty ? typed : '$command $typed'.trim();
     if (text.isEmpty && composer.attachments.isEmpty) return;
     _reader.stop(); // the reader gives way to the next question
+    if (edit.editing) return _sendEdit(text);
     if (direct.active) return _sendDirect(text);
     if (_offline && !_standsBy) return _enqueue(text, followUp);
     final attachments = await composer.uploads();
@@ -760,6 +779,24 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     composer.clear();
     await session.send(text, attachments: attachments, followUp: followUp);
     unawaited(ref.read(botsProvider.notifier).refresh());
+  }
+
+  /// Sends the changed message in a branch that ends before the original.
+  /// The box keeps it until the branch is there: where that fails (the
+  /// chat is answering, no server) nothing that was written is lost.
+  Future<void> _sendEdit(String text) async {
+    if (_branching) return;
+    _branching = true;
+    try {
+      final attachments = await composer.uploads();
+      final message = edit.current;
+      if (!mounted || !edit.editing || message == null) return;
+      if (attachments == null) return _snack('An attachment did not upload. Retry or remove it.');
+      await branchAt(context, ref, session, message,
+          entry: edit.entry, edited: Compose(text, attachments), onBranched: edit.end);
+    } finally {
+      _branching = false;
+    }
   }
 
   /// What the app's commands need of this chat (chat_commands.dart).
@@ -846,14 +883,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// that is kept: 409 `temporary` otherwise).
   bool get _canShare => session.chatId != null && ref.read(sharesProvider) && !session.temporary;
 
-  /// The last message of the user, for the Up arrow in the empty box.
-  Msg? get _lastUser => session.transcript.messages.where((m) => m.role == 'user').lastOrNull;
-
   MessageHandlers get _handlers => MessageHandlers(
         onRetry: _resend,
         subject: session.transcript.name,
-        onEdit: _canBranch ? (m) => unawaited(branchAt(context, ref, session, m)) : null,
-        onAskAgain: _canBranch ? (m) => unawaited(branchAt(context, ref, session, m, send: true)) : null,
+        onEdit: _canBranch ? edit.begin : null,
+        onAskAgain: _canBranch ? (m) => unawaited(branchAt(context, ref, session, m)) : null,
         onShareLink: _canShare ? _shareAnswer : null,
       );
 
@@ -1035,8 +1069,12 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     // A temporary chat that lives is not left by accident: back asks.
     final asks = session.temporary && ended == null;
     return PopScope(
-      canPop: !asks,
-      onPopInvokedWithResult: (didPop, _) => didPop ? null : unawaited(_leaveTemporary()),
+      // An edit is what is in front: back leaves that first.
+      canPop: !asks && !edit.active,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop || edit.end()) return;
+        unawaited(_leaveTemporary());
+      },
       child: Scaffold(
         key: _scaffold,
         appBar: _appBar(bot, models),
@@ -1101,12 +1139,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         CommandSuggestions(botId: widget.botId, text: composer.text.text, onPick: _pickCommand),
         AttachmentChips(controller: composer, onEstimateCalories: () => _send(command: '/nutrition')),
         if (_voice.active) _voiceControls(),
+        EditBar(edit),
         _composer(),
       ];
 
   /// The conversation, with this chat's waiting messages at its end.
   Widget _transcript(Bot bot, List<ModelInfo> models) => TranscriptList(
       session: session,
+      edit: edit,
       onAction: (a) => showMessageActions(context, ref, a, _handlers),
       header: _header(bot),
       onResend: _resend,
@@ -1153,9 +1193,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           : null,
       listening: _listening,
       keySet: ref.watch(editorKeysProvider),
-      onEditLast: ref.watch(level2Provider) && _canBranch && _lastUser != null
-          ? () => unawaited(branchAt(context, ref, session, _lastUser!))
-          : null,
+      onPickMessage: ref.watch(level2Provider) && edit.choices.isNotEmpty ? edit.pick : null,
+      onKeyFirst: edit.key,
     );
 
   Widget _voiceControls() {

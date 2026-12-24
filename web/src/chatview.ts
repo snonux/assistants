@@ -4,6 +4,7 @@ import { api, ApiError, type Attachment, type Bot, type ChatInfo, type Command, 
 import { Composer } from "./composer.js";
 import { ConfirmDock } from "./confirmcard.js";
 import { add, chooseDialog, clear, confirmDialog, h, icon, iconButton, menuButton, saveBlob, toast, type MenuItem } from "./dom.js";
+import { MessageEdit } from "./edit.js";
 import { find as findCommand, parseCommand, type Server } from "./commands.js";
 import { pickDialog } from "./pick.js";
 import { avatar, carryNodes, dropItem, safeItem, signature, type ItemActions } from "./render.js";
@@ -55,12 +56,16 @@ export interface ChatHost {
 	waiting(chat: string, until: number): void;
 }
 
-// Handover is the message a branch starts with: put into the message
-// box to be changed (Edit), or sent as it is (Ask again).
+// Handover is the message a branch starts with: the edited one, or an
+// older question once more (Ask again).
 export interface Handover {
 	text: string;
 	attachments: Attachment[];
-	send: boolean;
+}
+
+// attached: uploads as a message carries them.
+function attached(uploads: Upload[]): Attachment[] {
+	return uploads.map((u) => ({ id: u.id, name: u.name, kind: u.kind === "image" ? "image" : "file" }));
 }
 
 // NOT_SAVED: a message whose place in the chat's file cannot be found
@@ -116,6 +121,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	private reading: Item | null = null; // the answer the reader is being fed
 	private unseen = false; // an answer arrived while the page was hidden: not read yet
 	private branching = false; // a fork is being asked for: one at a time
+	private editing: MessageEdit; // picking and editing a sent message
 	private pill: HTMLButtonElement;
 	private titleEl = h("b", {});
 	private subEl = h("span", {});
@@ -169,7 +175,22 @@ export class ChatView implements StreamEvents, ItemActions {
 			draftKey: () => this.draftKey(),
 			uploadChat: () => (this.temporary && this.chatID ? this.chatID : ""),
 			uploadFailed: (err) => void this.lost(err),
-			editLast: () => this.editLast(),
+			pickMessage: () => this.editing.pick(),
+			editKey: (name) => this.editing.key(name),
+			endEdit: () => this.editing.end(),
+			sendEdit: (text, uploads) => void this.sendEdit(text, attached(uploads)),
+		});
+		this.editing = new MessageEdit({
+			items: () => this.stream?.transcript.items ?? [],
+			canBranch: (item) => this.canBranch(item),
+			elementOf: (item) => this.drawn.get(item.key)?.el,
+			say: (line) => {
+				this.composer.setBar(line);
+				if (line) this.follow = false; // the view stays on the message
+			},
+			fill: (text, attachments) => this.composer.fill(text, attachments),
+			giveBack: () => this.composer.giveBack(),
+			resolve: (item) => this.entriesOf(item),
 		});
 		this.dock = new ConfirmDock({
 			bot: bot.id,
@@ -497,6 +518,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	// rebuild of the view (see noteRoute in main.ts), so everything that
 	// belonged to the chat that was open is let go of here.
 	private toDraft(carried: Item[] = []): void {
+		this.editing.end();
 		this.stream?.close();
 		this.stream = null;
 		this.chatID = null;
@@ -590,7 +612,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	// send delivers a message. A draft becomes a chat here, with the
 	// first message: a chat nobody wrote in never reaches the list.
 	private send(text: string, uploads: Upload[], followUp: boolean): Promise<void> {
-		return this.post(text, uploads.map((u) => ({ id: u.id, name: u.name, kind: u.kind === "image" ? "image" : "file" })), followUp);
+		return this.post(text, attached(uploads), followUp);
 	}
 
 	// post is send with the attachments as a message carries them.
@@ -606,10 +628,9 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.toBottom();
 	}
 
-	// take is what a branch starts with (see Handover).
+	// take sends what a branch starts with (see Handover).
 	take(hand: Handover): void {
-		if (hand.send) void this.post(hand.text, hand.attachments, false);
-		else this.composer.fill(hand.text, hand.attachments);
+		void this.post(hand.text, hand.attachments, false);
 	}
 
 	// --- ItemActions ---
@@ -646,7 +667,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	// what "Start fresh" left on screen it asks the new model the old
 	// question.
 	askAgain(item: Item): void {
-		if (this.canBranch(item) && item !== this.lastQuestion()) void this.branch(item, true);
+		if (this.canBranch(item) && item !== this.lastQuestion()) void this.branch(item);
 		else void this.post(item.text, item.attachments, false);
 	}
 
@@ -665,22 +686,21 @@ export class ChatView implements StreamEvents, ItemActions {
 		return this.host.api >= 2 && !this.temporary && this.chatID !== null && item.state === undefined && this.stream?.transcript.items.includes(item) === true;
 	}
 
-	// edit opens a branch of the chat that ends before the message, with
-	// the message in the box to be changed. The chat itself stays as it is.
+	// edit takes the message into the box, to be changed (edit.ts).
 	edit(item: Item): void {
-		void this.branch(item, false);
+		this.editing.begin(item);
+	}
+
+	// sendEdit sends the changed message in a branch that ends before
+	// the original. The chat itself stays as it is, and what its box
+	// held before the edit stays its draft.
+	private sendEdit(text: string, attachments: Attachment[]): Promise<void> {
+		const item = this.editing.item;
+		return item ? this.branch(item, { text, attachments }) : Promise.resolve();
 	}
 
 	private lastQuestion(): Item | undefined {
 		return this.stream?.transcript.items.filter((i) => i.role === "user" && i.state === undefined).pop();
-	}
-
-	// editLast is ArrowUp in the empty message box.
-	private editLast(): boolean {
-		const last = this.lastQuestion();
-		if (!last || !this.canBranch(last)) return false;
-		this.edit(last);
-		return true;
 	}
 
 	// entriesOf finds the session entries of an item. The history has
@@ -696,10 +716,10 @@ export class ChatView implements StreamEvents, ItemActions {
 		return item.entries ?? [];
 	}
 
-	// branch forks the chat at a message of the user and opens the new
-	// chat with that message: in the box (Edit) or sent (Ask again).
+	// branch forks the chat at a message of the user, opens the new chat
+	// and sends the message there: as edited, or once more as it was.
 	// While the chat answers the server refuses, and says so.
-	private async branch(item: Item, send: boolean): Promise<void> {
+	private async branch(item: Item, edited?: Handover): Promise<void> {
 		const chat = this.chatID;
 		if (!chat || this.branching) return;
 		this.branching = true;
@@ -708,7 +728,8 @@ export class ChatView implements StreamEvents, ItemActions {
 			if (!entry) return toast(NOT_SAVED);
 			const fork = await api.fork(this.bot.id, chat, entry);
 			if (this.destroyed || this.chatID !== chat) return; // the user moved on: the branch is in the list
-			this.host.openBranch(this.bot.id, fork.chat.id, { text: fork.text, attachments: fork.attachments ?? [], send });
+			this.editing.end();
+			this.host.openBranch(this.bot.id, fork.chat.id, edited ?? { text: fork.text, attachments: fork.attachments ?? [] });
 		} catch (err) {
 			toast((err as Error).message);
 		} finally {
@@ -1107,6 +1128,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.list.querySelector(".welcome")?.remove();
 		this.list.querySelector(".stub")?.remove();
 		this.place(items);
+		this.editing.mark();
 		this.readAloud(t);
 		this.stub(t?.unanswered());
 		if (this.showWanted()) return;
@@ -1236,6 +1258,12 @@ export class ChatView implements StreamEvents, ItemActions {
 	stop(): void {
 		speaker.stop();
 		this.stream?.abort();
+	}
+
+	// escape is Esc outside the message box: it ends an edit first, like
+	// Esc in the box.
+	escape(): void {
+		if (!this.editing.end()) this.stop();
 	}
 
 	focusComposer(): void {

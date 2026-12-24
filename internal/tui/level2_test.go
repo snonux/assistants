@@ -215,30 +215,13 @@ func TestOldServerIsSaidSo(t *testing.T) {
 	}
 }
 
-func TestEditBranchesAtTheLastMessage(t *testing.T) {
-	d := newDriver(t, 100)
-	d.open()
-	d.level2()
-	d.be.fork = &client.Fork{Chat: client.ChatInfo{Info: sessions.Info{ID: "c9"}, ForkedFrom: "c1"}, Text: "hello there",
-		Attachments: []sessions.Attachment{{ID: "up7", Name: "cat.png", Kind: "image"}}}
-	d.key("alt+e")
-	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@1" {
-		t.Fatalf("forked at %v", got)
-	}
-	if d.be.called("messages") {
-		t.Error("the history was loaded although the entry id was known")
-	}
-	if d.m.chatID != "c9" || d.m.ta.Value() != "hello there" {
-		t.Fatalf("chat %q, composer %q", d.m.chatID, d.m.ta.Value())
-	}
-	d.wantView("[cat.png ✓]")
-	d.feed(`{"type":"history","seq":0,"epoch":"e1","running":false,"chat":{"id":"c9","forked_from":"c1"},"entries":[]}`)
-	d.wantView("Branched from Espresso talk")
-	d.key("enter")
-	sent := d.be.conn.prompts
-	if len(sent) != 1 || sent[0].text != "hello there" || len(sent[0].atts) != 1 || sent[0].atts[0] != "up7" {
-		t.Errorf("sent %+v", sent)
-	}
+// openWithFile opens c1 with one message that has a picture.
+func (d *driver) openWithFile() {
+	d.t.Helper()
+	d.send(botsMsg{bots: d.be.bots, first: true})
+	d.feed(`{"type":"history","seq":5,"epoch":"e1","running":false,"entries":[
+		{"id":"1","type":"message","message":{"role":"user","content":"hello there","attachments":[{"id":"up7","name":"cat.png","kind":"image"}]}},
+		{"id":"2","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"Hi"}],"stopReason":"stop"}}]}`)
 }
 
 func TestEditOfALiveMessageLoadsTheHistoryForItsID(t *testing.T) {
@@ -252,12 +235,19 @@ func TestEditOfALiveMessageLoadsTheHistoryForItsID(t *testing.T) {
 	d.event(6, `{"type":"agent_start"}`)
 	d.event(7, `{"type":"message_start","client_id":"`+id+`","message":{"role":"user","content":"second question"}}`)
 	d.event(8, `{"type":"message_end","message":{"role":"user","content":"second question"}}`)
-	d.command("/edit")
-	d.wantView(textWaitAnswer)
-	d.event(9, `{"type":"agent_settled"}`)
 	d.be.history = []sessions.Entry{userEntry("1", "hello there"), assistantEntry("2", "Hi"), userEntry("77", "second question")}
 	d.be.fork = &client.Fork{Chat: client.ChatInfo{Info: sessions.Info{ID: "c9"}}, Text: "second question"}
+	// An edit can begin while the bot answers; it is sent afterwards.
 	d.command("/edit")
+	d.key("enter")
+	d.key("enter")
+	d.wantView(textWaitAnswer)
+	// Another client's message moves the count from the end.
+	d.event(9, `{"type":"message_start","message":{"role":"user","content":"from the phone"}}`)
+	d.event(10, `{"type":"message_end","message":{"role":"user","content":"from the phone"}}`)
+	d.event(11, `{"type":"agent_settled"}`)
+	d.be.history = append(d.be.history, userEntry("78", "from the phone"))
+	d.key("enter")
 	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@77" {
 		t.Fatalf("forked at %v", got)
 	}
@@ -272,7 +262,9 @@ func TestBusyForkIsTheUsualNotice(t *testing.T) {
 	d.level2()
 	d.be.forkErr = &client.Error{Status: 409, Code: "busy", Message: "a run is in flight"}
 	d.command("/edit")
-	d.wantView(textWaitAnswer)
+	d.key("enter")
+	d.key("enter")
+	d.wantView(textWaitAnswer, "Editing a sent message")
 	if d.m.chatID != "c1" {
 		t.Error("left the chat")
 	}
@@ -464,7 +456,7 @@ func TestSelectModeSharesAndReadsTheChosenAnswer(t *testing.T) {
 	for range 3 { // the share's line is not a unit; up from "two": second, Answer one.
 		d.key("up")
 	}
-	d.wantView("e edit in a branch") // on "first"
+	d.wantView("e edit") // on "first"
 	d.key("down")
 	d.key("v")
 	d.m.speaker.Wait()

@@ -1,0 +1,145 @@
+package tui
+
+import (
+	"testing"
+
+	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
+)
+
+// threeQuestions opens c1 with three questions and their answers.
+func threeQuestions(t *testing.T) *driver {
+	d := newDriver(t, 100)
+	d.level2()
+	d.send(botsMsg{bots: d.be.bots, first: true})
+	d.feed(`{"type":"history","seq":5,"epoch":"e1","running":false,"entries":[
+		{"id":"1","type":"message","message":{"role":"user","content":"first"}},
+		{"id":"2","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"one"}],"stopReason":"stop"}},
+		{"id":"3","type":"message","message":{"role":"user","content":"second"}},
+		{"id":"4","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"two"}],"stopReason":"stop"}},
+		{"id":"5","type":"message","message":{"role":"user","content":"third"}},
+		{"id":"6","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"three"}],"stopReason":"stop"}}]}`)
+	d.be.fork = &client.Fork{Chat: client.ChatInfo{Info: sessions.Info{ID: "c9"}, ForkedFrom: "c1"}, Text: "second"}
+	return d
+}
+
+// Alt-E walks through the user's messages, up and round again; the
+// arrows walk too, and stop at the ends.
+func TestPickAMessageToEdit(t *testing.T) {
+	d := threeQuestions(t)
+	d.key("alt+e")
+	for _, step := range []struct{ key, want string }{
+		{"", "3 of 3"}, {"alt+e", "2 of 3"}, {"alt+e", "1 of 3"}, {"alt+e", "3 of 3"},
+		{"down", "3 of 3"}, {"up", "2 of 3"}, {"up", "1 of 3"}, {"up", "1 of 3"}, {"down", "2 of 3"},
+	} {
+		if step.key != "" {
+			d.key(step.key)
+		}
+		d.wantView("Edit your message " + step.want)
+	}
+	d.wantView("▌")
+	d.key("enter")
+	if d.m.ta.Value() != "second" {
+		t.Fatalf("composer %q", d.m.ta.Value())
+	}
+	d.wantView("Editing a sent message", "Esc cancels")
+	if d.be.called("fork") || d.m.chatID != "c1" {
+		t.Errorf("a branch before anything was sent: %v", d.be.calls)
+	}
+}
+
+func TestEditedMessageGoesOutInABranch(t *testing.T) {
+	d := threeQuestions(t)
+	d.typeText("half a thought")
+	d.key("alt+e")
+	d.key("up")
+	d.key("enter")
+	d.typeText(" thoughts")
+	d.key("enter")
+	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@3" {
+		t.Fatalf("forked at %v", got)
+	}
+	d.feed(`{"type":"history","seq":0,"epoch":"e1","running":false,"chat":{"id":"c9","forked_from":"c1"},"entries":[]}`)
+	d.wantView("Branched from Espresso talk")
+	if sent := d.be.conn.prompts; len(sent) != 1 || sent[0].text != "second thoughts" {
+		t.Errorf("sent %+v", sent)
+	}
+	if d.m.chatID != "c9" || d.m.editing != nil {
+		t.Errorf("chat %q, editing %v", d.m.chatID, d.m.editing)
+	}
+}
+
+func TestEditKeepsTheMessagesFiles(t *testing.T) {
+	d := newDriver(t, 100)
+	d.level2()
+	d.openWithFile()
+	d.be.fork = branchOf("c9")
+	d.key("alt+e")
+	d.key("enter")
+	d.wantView("[cat.png ✓]")
+	d.key("enter")
+	d.feed(`{"type":"history","seq":0,"epoch":"e1","running":false,"entries":[]}`)
+	if sent := d.be.conn.prompts; len(sent) != 1 || len(sent[0].atts) != 1 || sent[0].atts[0] != "up7" {
+		t.Errorf("sent %+v", sent)
+	}
+	if d.wantNotView("[cat.png ✓]"); len(d.m.atts) != 0 {
+		t.Errorf("tray %v", d.m.atts)
+	}
+}
+
+// Esc gives back what was being written, and a run goes on.
+func TestEscCancelsTheEdit(t *testing.T) {
+	d := threeQuestions(t)
+	d.typeText("half a thought")
+	d.m.atts = []*attachment{{name: "notes.txt", id: "up9", state: attReady}}
+	d.event(7, `{"type":"agent_start"}`)
+	d.key("alt+e")
+	d.key("enter")
+	d.wantNotView("notes.txt")
+	d.typeText("!!")
+	d.key("esc")
+	if d.m.ta.Value() != "half a thought" || len(d.m.atts) != 1 || d.m.editing != nil {
+		t.Errorf("composer %q, %d files, editing %v", d.m.ta.Value(), len(d.m.atts), d.m.editing)
+	}
+	if !d.m.running || d.m.abortWanted {
+		t.Error("the Esc that cancelled the edit stopped the run")
+	}
+	if d.be.called("fork") {
+		t.Errorf("calls %v", d.be.calls)
+	}
+}
+
+// The draft on disk is the message being written, never the edit; the
+// edit takes its place only where nothing was being written.
+func TestDraftsAndEdits(t *testing.T) {
+	for _, c := range []struct{ written, want string }{{"half a thought", "half a thought"}, {"", "third time"}} {
+		d := threeQuestions(t)
+		saved := map[string]string{}
+		d.m.opts.SaveDraft = func(key, text string) { saved[key] = text }
+		d.m.opts.LoadDraft = func(key string) string { return saved[key] }
+		d.m.draftKey = "c1"
+		d.typeText(c.written)
+		d.key("alt+e")
+		d.key("enter")
+		d.typeText(" time")
+		d.m.saveDraftNow()
+		if saved["c1"] != c.written {
+			t.Errorf("during the edit the draft is %q, want %q", saved["c1"], c.written)
+		}
+		d.key("ctrl+n")
+		if saved["c1"] != c.want || d.m.ta.Value() != "" {
+			t.Errorf("left with %q: draft %q, new chat's box %q", c.written, saved["c1"], d.m.ta.Value())
+		}
+	}
+}
+
+func TestCtrlXEditsInPlaceToo(t *testing.T) {
+	d := threeQuestions(t)
+	d.key("ctrl+x")
+	d.key("up") // "third"
+	d.key("e")
+	d.wantView("Editing a sent message")
+	if d.m.ta.Value() != "third" || d.be.called("fork") {
+		t.Errorf("composer %q, calls %v", d.m.ta.Value(), d.be.calls)
+	}
+}

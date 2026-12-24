@@ -28,8 +28,8 @@ type attachment struct {
 	// noText: a document the server found no text in (usually a scan),
 	// so the bot will get nothing out of it.
 	noText bool
-	// branch is the chat an edited message's file came back for
-	// (branch.go); "" for a file the user attached.
+	// branch is the chat the file stays with (branch.go); "" for one the
+	// user attached, which travels on to the next chat.
 	branch string
 	// scope is the temporary chat the file was uploaded for ("": an
 	// ordinary upload). It goes with a message of that chat only.

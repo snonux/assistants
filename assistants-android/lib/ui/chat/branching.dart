@@ -1,7 +1,8 @@
-/// Edit and branch (docs/API.md, "Branching"): an earlier message is
-/// never rewritten. The server makes a new chat with the history before
-/// it, and the app opens that chat with the message in the composer, or
-/// sends it again at once ("Ask again" on an older answer).
+/// Branches (docs/API.md, "Branching"): a sent message is never
+/// rewritten. The server makes a new chat with the history before it, and
+/// the app opens that chat and sends the message there: as it was edited
+/// (chat/message_edit.dart), or once more ("Ask again" on an older
+/// answer).
 library;
 
 import 'dart:async';
@@ -18,16 +19,13 @@ import '../../net/api.dart';
 import '../../state/providers.dart';
 import 'chat_screen.dart';
 
-/// What a chat screen starts with in its composer: a branched message.
+/// The message a branch starts with: sent as soon as its chat opens.
 class Compose {
-  const Compose(this.text, this.attachments, {this.send = false});
+  const Compose(this.text, this.attachments);
   final String text;
 
   /// On the server already; attached by id.
   final List<Attachment> attachments;
-
-  /// Sent at once instead of waiting in the composer.
-  final bool send;
 }
 
 const _busy = 'The chat is answering. Try again when it is done.';
@@ -42,9 +40,12 @@ Future<Located?> locateEntries(ApiClient api, ChatSession session, Msg question)
 }
 
 /// Branches [session]'s chat at its user message [m] and opens the new
-/// chat in place of this one: with the message in the composer, or
-/// ([send]) sent again as it was.
-Future<void> branchAt(BuildContext context, WidgetRef ref, ChatSession session, Msg m, {bool send = false}) async {
+/// chat in place of this one, where the message is sent: as [edited], or
+/// as it was. [entry] is the message's id where the caller knows it, and
+/// [onBranched] is called when the branch is there and this chat is about
+/// to be left. When there is none, the person is told why and stays.
+Future<void> branchAt(BuildContext context, WidgetRef ref, ChatSession session, Msg m,
+    {String entry = '', Compose? edited, VoidCallback? onBranched}) async {
   final api = ref.read(apiProvider), chat = session.chatId;
   if (api == null || chat == null) return;
   final messenger = ScaffoldMessenger.of(context), nav = Navigator.of(context);
@@ -52,18 +53,23 @@ Future<void> branchAt(BuildContext context, WidgetRef ref, ChatSession session, 
   final Fork fork;
   try {
     // Only the question's id is needed: the screen's, when it has one.
-    final entry = m.entryId.isNotEmpty ? m.entryId : (await locateEntries(api, session, m))?.question;
-    if (entry == null) return say(_moved);
-    fork = await api.fork(session.botId, chat, entry);
+    final id = [entry, m.entryId].firstWhere((e) => e.isNotEmpty, orElse: () => '');
+    final at = id.isNotEmpty ? id : (await locateEntries(api, session, m))?.question;
+    if (at == null) return say(_moved);
+    fork = await api.fork(session.botId, chat, at);
   } on ApiException catch (e) {
     return say(e.kind == ApiFailure.busy ? _busy : e.message);
   }
   unawaited(ref.read(botsProvider.notifier).refresh());
+  // Left while the server worked: nothing is opened over what is there
+  // now. The branch is in the list.
+  if (!context.mounted) return;
+  onBranched?.call();
   unawaited(nav.pushReplacement(MaterialPageRoute<void>(
     builder: (_) => ChatScreen(
       botId: session.botId,
       chatId: fork.chat.id,
-      compose: Compose(fork.text, fork.attachments, send: send),
+      compose: edited ?? Compose(fork.text, fork.attachments),
       forkedFrom: fork.chat.forkedFrom.isNotEmpty ? fork.chat.forkedFrom : chat,
     ),
   )));

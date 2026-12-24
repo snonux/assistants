@@ -365,12 +365,17 @@ chat" as a draft of their own and create the chat when the user sends.
 | `GET /api/bots/{bot}/chats/{chat}/commands` | the commands as the chat's pi reports them (starts it); use the bot's list for autocomplete |
 
 **Branching.** Editing an earlier message never rewrites a chat: the
-client asks for a fork at that message, gets a new chat (named after
+client puts the message into its composer, and when it is sent asks for a
+fork at the original, gets a new chat (named after
 the old one with " (branch)"; a branch of a branch counts up:
-"Boats (branch 2)", "Boats (branch 3)") and the old text and files, opens it with
-them in the composer, and the user sends as usual. The old chat stays
-as it was. Entry ids are in the history only, not in events: a client
-that watched the message arrive loads `…/messages` first. To ask an
+"Boats (branch 2)", "Boats (branch 3)") and the old text and files, opens it
+and sends the changed message there. Asking for the fork only then is the
+client's part: a change of mind leaves no chat behind, and a fork that is
+refused (409 `busy` while the chat answers) leaves the edit in the
+composer. The files of the message go along by the ids the history has.
+The old chat stays as it was. Entry ids are in the history only, not in events: a client
+that watched the message arrive loads `…/messages` first, best when the
+editing begins: another client may write in the chat meanwhile. To ask an
 older question again unchanged, fork at it and send the returned text.
 Forking at the first message of a chat answers a chat that does not
 exist yet as a file: it appears in the list with its first message,

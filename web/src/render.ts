@@ -19,8 +19,8 @@ export interface ItemActions {
 	// canAskAgain: absent, every sent message can be asked again. A
 	// temporary chat cannot be branched, so only its last question can.
 	canAskAgain?(item: Item): boolean;
-	// edit branches the chat at a message of the user and puts it into
-	// the composer. Drawn only where canBranch says the message can be
+	// edit puts a message of the user into the composer again; sent, it
+	// goes on in a branch. Drawn only where canBranch says the message can be
 	// forked at (a chat on a server of API level 2, not what "Start
 	// fresh" left on screen).
 	edit?(item: Item): void;
@@ -110,8 +110,8 @@ function userItem(item: Item, actions: ItemActions): HTMLElement {
 
 // userFoot: what can be done with a message that was sent: ask it
 // again (it goes out once more; the answer may differ, or the first
-// one was lost), edit it (a branch of the chat with the message back
-// in the composer; the chat itself is never rewritten) and copy its
+// one was lost), edit it (it comes back into the composer and goes on in a
+// branch; the chat itself is never rewritten) and copy its
 // text. A bubble still on its way has its own line instead (Retry,
 // Discard).
 function userFoot(col: HTMLElement, item: Item, actions: ItemActions): void {

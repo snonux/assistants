@@ -39,7 +39,7 @@ var commandSpecs = []commandSpec{
 	{name: "help", aliases: nil, args: "[word]", group: "app", does: "All commands, with one line each", level: 1, feature: ""},
 	{name: "end", aliases: nil, args: "", group: "terminal", does: "End this temporary chat now", level: 1, feature: ""},
 	{name: "undo", aliases: nil, args: "", group: "terminal", does: "Bring back the chat that was cleared", level: 1, feature: ""},
-	{name: "edit", aliases: nil, args: "", group: "terminal", does: "Edit your last message in a branch", level: 1, feature: ""},
+	{name: "edit", aliases: nil, args: "", group: "terminal", does: "Edit a message you sent, in a branch", level: 1, feature: ""},
 	{name: "editor", aliases: nil, args: "", group: "terminal", does: "Write the message in $EDITOR", level: 1, feature: ""},
 	{name: "lcd", args: "[path|-]", group: "terminal", does: "Show or change the local working directory", level: 1},
 	{name: "workspace", args: "[path|status|off]", group: "terminal", does: "Manage laptop file access for this chat", level: 1},

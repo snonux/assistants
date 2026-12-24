@@ -676,21 +676,56 @@ def read_while_writing(cdp, bot):
     time.sleep(1)
 
 
+EDIT_BAR = '(e => e.classList.contains("hidden") ? "" : e.innerText)(document.querySelector(".edit-bar"))'
+
+
+def edit_in_place(cdp, chat):
+    """↑ walks through one's messages, Enter takes one into the box, Esc gives the draft back: all without a new chat."""
+    box = 'document.querySelector(".composer textarea")'
+    cdp.js(box + '.focus()')
+    press(cdp, box, key='ArrowUp')
+    check('2 of 2' in cdp.js(EDIT_BAR) and 'hazelnut' in cdp.js('document.querySelector(".msg.picked").innerText'), 'Up in the empty box marks the last message')
+    press(cdp, box, key='ArrowUp')
+    check('1 of 2' in cdp.js(EDIT_BAR) and 'walnut' in cdp.js('document.querySelector(".msg.picked").innerText'), 'Up again marks the one before it')
+    press(cdp, box, key='Escape')
+    check(cdp.js(EDIT_BAR) == '' and not cdp.js('!!document.querySelector(".msg.picked")'), 'Esc leaves the picking')
+    press(cdp, box, key='ArrowUp')
+    press(cdp, box, key='Enter')
+    check('hazelnut' in cdp.js(box + '.value') and 'Editing' in cdp.js(EDIT_BAR), 'Enter takes the message into the box')
+    check(cdp.js('document.querySelectorAll(".msg.after-edit").length') == 1, 'what came after it is faint')
+    press(cdp, box, key='Escape')
+    check(cdp.js(box + '.value') == '' and not cdp.js('!!document.querySelector(".msg.after-edit")'), 'Esc gives the box back')
+    # A draft waits while another message is edited, over a reload too.
+    cdp.type('half a thought')
+    cdp.js('document.querySelector(".msg.user .edit-message").click()')
+    check('walnut' in cdp.js(box + '.value'), 'the pencil edits any message')
+    cdp.js('document.querySelector(".edit-cancel").click()')
+    check(cdp.js(box + '.value') == 'half a thought' and chat_id(cdp) == chat, 'Cancel gives the draft back, and no chat was made')
+    cdp.js('{ const t = %s; t.value = ""; t.dispatchEvent(new Event("input", {bubbles: true})) }' % box)
+
+
 def branch_share_svg(cdp, bot, base):
     """Level 2: edit and branch, export, a public share link, an SVG."""
     new_chat(cdp, bot)
     say(cdp, 'walnut')
     say(cdp, 'hazelnut')
     old = chat_id(cdp)
-    cdp.js('{ document.querySelectorAll(".msg.user")[1].querySelector(".edit-message").click() }')
+    edit_in_place(cdp, old)
+    # Sent, the changed message goes on in a branch.
+    cdp.js('document.querySelectorAll(".msg.user")[1].querySelector(".edit-message").click()')
+    cdp.wait('document.querySelector(".composer textarea").value.includes("hazelnut")', 'the message in the box', 10)
+    cdp.js('{ const t = document.querySelector(".composer textarea"); t.value = "Reply with exactly: chestnut"; t.dispatchEvent(new Event("input", {bubbles: true})) }')
+    cdp.enter()
     # (The line is there from the start, hidden until the name of the old chat is known.)
-    cdp.wait('!!document.querySelector(".branch-line:not(.hidden)") && document.querySelector(".composer textarea").value.includes("hazelnut")',
-             'the branch with the old text in the composer', 30)
-    check(chat_id(cdp) != old, '"Edit" opens a new chat')
+    cdp.wait('!!document.querySelector(".branch-line:not(.hidden)")', 'the branch', 30)
+    cdp.wait('[...document.querySelectorAll(".msg.assistant .md")].some(e => e.innerText.includes("chestnut"))', 'the answer in the branch', 120)
+    settled(cdp)
+    check(chat_id(cdp) != old, 'the edited message goes out in a new chat')
     check('Branched from' in cdp.js('document.querySelector(".branch-line").innerText'), 'the branch says where it came from')
-    cdp.wait('document.querySelector(".messages").innerText.includes("walnut")', 'the history of the branch', 20)
-    check(cdp.js('document.querySelectorAll(".msg.user").length') == 1, 'the branch has the history before the edited message')
-    cdp.js('{ const t = document.querySelector(".composer textarea"); t.value = ""; t.dispatchEvent(new Event("input", {bubbles: true})) }')
+    check('walnut' in answers(cdp) and 'hazelnut' not in cdp.js('document.querySelector(".messages").innerText'),
+          'the branch has the history before the edited message and not what followed')
+    check(cdp.js('document.querySelector(".composer textarea").value') == '' and cdp.js(EDIT_BAR + ' === ""'), 'the box is empty again')
+    check(len(api(cdp, 'GET', '/api/bots/%s/chats/%s/messages' % (bot['id'], old))['entries']) >= 4, 'the old chat has all its messages')
     send(cdp, 'Draw a small red circle as an SVG in an svg code block. Nothing else.')
     settled(cdp)
     cdp.wait('(i => i && i.naturalWidth > 0)(document.querySelector(".svg-figure img.svg-img"))', 'the SVG drawn as a picture', 30)

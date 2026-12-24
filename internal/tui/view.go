@@ -71,11 +71,18 @@ func (m *Model) layout() {
 	if len(m.atts) > 0 {
 		chrome++
 	}
+	if m.editing != nil {
+		chrome++ // editLine
+	}
+	// Asked before the height changes: a view that gets lower (a smaller
+	// window, a list over the box) would say it is not at the end, and
+	// stay on older lines while the answer comes in below.
+	atBottom := m.vp.AtBottom()
 	m.vp.Width, m.vp.Height = w, max(3, m.height-chrome)
 	if m.rend == nil || m.rendWidth != w {
 		m.rend, m.rendWidth = NewRenderer(w-2, m.glamourStyle()), w
 	}
-	m.refreshView(false)
+	m.refreshView(atBottom)
 }
 
 // glamourStyle is the Markdown style for this terminal.
@@ -184,6 +191,9 @@ func (m *Model) content() string {
 	parts = append(parts, m.confirmCardLines()...)
 	if len(m.atts) > 0 {
 		parts = append(parts, m.chipsLine())
+	}
+	if m.editing != nil {
+		parts = append(parts, m.editLine())
 	}
 	parts = append(parts, m.ruleLine(), m.composerView(), m.statusLine())
 	col := strings.Join(parts, "\n")

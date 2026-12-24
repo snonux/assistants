@@ -128,6 +128,9 @@ func (m *Model) onDone(msg tea.Msg) tea.Cmd {
 		return m.onChatCreated(msg)
 	case uploadedMsg:
 		return m.onUploaded(msg)
+	case editResolvedMsg:
+		msg.edit.ref.known = msg.id
+		return nil
 	case editorDoneMsg:
 		return m.onEditorDone(msg)
 	case readMsg:
@@ -250,6 +253,7 @@ func (m *Model) openChat(botID, chatID string) tea.Cmd { return m.open(botID, ch
 // open is openChat, and with temp set the opening of that temporary
 // chat: nothing of it goes into the saved state.
 func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
+	m.leaveEdit()
 	m.saveDraftNow() // the composer's text stays with the chat that is left
 	if temp != nil {
 		if known := m.tempByID(temp.chat); known != nil {
@@ -265,7 +269,7 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	}
 	m.ta.Placeholder = textComposer // a temporary chat that ended had its own
 	m.swapDraft(botID, chatID)
-	m.swapBranchFiles(chatID) // an edited message's files stay with its branch too
+	m.swapBranchFiles(chatID) // files marked with a chat stay with it too
 	m.shellNote = shellDone{} // said in the chat that is left
 	m.stopShell(textShellLeft)
 	m.closeConn()

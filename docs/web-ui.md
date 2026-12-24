@@ -13,11 +13,14 @@ again on its chip. Where the browser has speech recognition (Chrome,
 Edge, Safari), a microphone button dictates into the message box; the
 browser does the recognising, not this server. Under a message of yours
 are its buttons: copy it, ask it again, or edit it. Editing never
-rewrites a chat: it opens a branch that ends before the message, with
-the message back in the box ("Branched from …" at the top links to the
-chat it came from). Asking the last question again sends it once more;
-an older one is asked in a branch. Up in the empty message box edits
-your last message.
+rewrites a chat: the message comes back into the box, what followed it
+is dimmed, and when you send it, it goes on in a branch, a new chat that
+ends before the original ("Branched from …" at the top links to the chat
+it came from). Until then nothing is made, and Esc or Cancel gives back
+what the box held. Up in the empty message box marks your last message;
+Up and Down go through the others, Enter edits the marked one. Asking the
+last question again sends it once more; an older one is asked in a
+branch.
 
 ## Pictures
 

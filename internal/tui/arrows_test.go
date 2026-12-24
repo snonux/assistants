@@ -3,6 +3,8 @@ package tui
 import (
 	"strings"
 	"testing"
+
+	tea "github.com/charmbracelet/bubbletea"
 )
 
 // longChat opens a chat that does not fit on the screen, at its end.
@@ -47,6 +49,7 @@ func TestArrowsMoveInAMessageFirst(t *testing.T) {
 	}
 	d.key("down")
 	d.m.setComposer("one\ntwo") // the cursor is on the second line
+	d.m.layout()                // the box is higher now, the view stays at the end
 	at := d.m.vp.YOffset
 	d.key("up")
 	if d.m.vp.YOffset != at || d.m.ta.Line() != 0 {
@@ -72,12 +75,16 @@ func TestArrowsScrollInNormalMode(t *testing.T) {
 	}
 }
 
-func TestAltEKeepsAMessageBeingWritten(t *testing.T) {
+func TestTheEndStaysInViewWhenTheScreenGetsLower(t *testing.T) {
 	d := longChat(t)
-	d.typeText("half a thought")
-	d.key("alt+e")
-	d.wantView("Send or clear the message in the box first.")
-	if d.be.called("fork") || d.m.ta.Value() != "half a thought" {
-		t.Errorf("composer %q, calls %v", d.m.ta.Value(), d.be.calls)
+	d.send(tea.WindowSizeMsg{Width: d.m.width, Height: 12})
+	if !d.m.vp.AtBottom() {
+		t.Error("a smaller window left the end of the chat")
+	}
+	d.send(tea.WindowSizeMsg{Width: d.m.width, Height: 40})
+	d.key("up")
+	d.send(tea.WindowSizeMsg{Width: d.m.width, Height: 12})
+	if d.m.vp.AtBottom() {
+		t.Error("someone reading older lines was taken to the end")
 	}
 }

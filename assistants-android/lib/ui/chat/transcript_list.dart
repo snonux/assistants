@@ -5,6 +5,7 @@ import 'package:flutter/rendering.dart' show ScrollCacheExtent;
 import 'package:flutter/scheduler.dart';
 
 import '../../chat/chat_session.dart';
+import '../../chat/message_edit.dart';
 import '../../chat/messages.dart';
 import '../../chat/outbox.dart';
 import '../../chat/transcript.dart';
@@ -24,7 +25,7 @@ class MessageAction {
   final String text;
   final Msg? retry;
 
-  /// The user's own message: "Edit" branches the chat at it.
+  /// The user's own message: "Edit" takes it into the message box.
   final bool own;
 
   /// An answer with newer messages after it: asking again branches the
@@ -67,10 +68,15 @@ class TranscriptList extends StatefulWidget {
     this.pending = const [],
     this.onPending,
     this.resetsAt,
+    this.edit,
   });
 
   final ChatSession session;
   final void Function(MessageAction) onAction;
+
+  /// Picking and editing a sent message: which one is framed, and what
+  /// after it is dimmed. Null or nothing allowed: no pencils.
+  final MessageEdit? edit;
 
   /// When the server's day starts again (`/api/info`), for the error
   /// that says the daily budget is used up.
@@ -126,6 +132,12 @@ class _TranscriptListState extends State<TranscriptList> {
   late String _wanted = widget.reveal;
   String _flashing = '';
   final _target = GlobalKey();
+
+  /// The message that is picked or edited, and whether it is still to be
+  /// scrolled to (once for each).
+  Msg? _marking;
+  bool _bringPicked = false;
+  final _pickedKey = GlobalKey();
   Timer? _flash;
 
   /// Holds the reader's place away from the bottom.
@@ -213,6 +225,7 @@ class _TranscriptListState extends State<TranscriptList> {
     }
     if (header != null) children.insert(0, header);
     if (_wanted.isNotEmpty) WidgetsBinding.instance.addPostFrameCallback((_) => _showWanted());
+    if (_bringPicked) WidgetsBinding.instance.addPostFrameCallback((_) => _showPicked());
     _count = children.length;
     _followOwnMessage();
     return Stack(children: [
@@ -230,7 +243,7 @@ class _TranscriptListState extends State<TranscriptList> {
         reverse: true,
         // While a message is wanted every item is laid out, so that it can
         // be scrolled to wherever it is; lazily otherwise.
-        scrollCacheExtent: _wanted.isEmpty ? null : const ScrollCacheExtent.pixels(1e7),
+        scrollCacheExtent: _wanted.isEmpty && !_bringPicked ? null : const ScrollCacheExtent.pixels(1e7),
         slivers: [
           SliverPadding(
             padding: const EdgeInsets.only(top: 8, bottom: 8),
@@ -258,6 +271,24 @@ class _TranscriptListState extends State<TranscriptList> {
     _flash = Timer(revealFlash, () {
       if (mounted) setState(() => _flashing = '');
     });
+  }
+
+  /// Scrolls to the message that was just picked.
+  void _showPicked() {
+    final at = _pickedKey.currentContext;
+    if (!mounted || !_bringPicked || at == null) return;
+    setState(() => _bringPicked = false);
+    unawaited(Scrollable.ensureVisible(at, alignment: 0.5));
+  }
+
+  /// Follows [TranscriptList.edit]; returns the message to frame.
+  Msg? _followEdit() {
+    final now = widget.edit?.current;
+    if (!identical(now, _marking)) {
+      _marking = now;
+      _bringPicked = now != null;
+    }
+    return now;
   }
 
   /// Marks the message of the wanted (or just revealed) entry: the key
@@ -299,20 +330,30 @@ class _TranscriptListState extends State<TranscriptList> {
   /// Adds the widgets for [items] to [out]; returns the last user message.
   Msg? _render(List<ViewItem> items, List<Widget> out, {required bool retry}) {
     Msg? lastUser;
+    final edit = retry ? widget.edit : null;
+    final framed = retry ? _followEdit() : null;
+    final editable = edit?.choices ?? const <Msg>[];
+    var after = false; // the edited message was passed: the branch will not have the rest
+    void add(Widget w) => out.add(after ? Opacity(opacity: 0.35, child: w) : w);
     for (final (index, item) in items.indexed) {
       switch (item) {
         case UserView(:final msg):
           lastUser = msg;
-          out.add(_marked(
+          final picked = identical(msg, framed);
+          add(_marked(
               UserBubble(
+                key: picked ? _pickedKey : null,
+                picked: picked,
+                onEdit: editable.any((m) => identical(m, msg)) ? () => edit!.begin(msg) : null,
                 text: msg.shownText,
                 attachments: msg.attachments,
                 onLongPress: () => widget.onAction(MessageAction(msg.shownText, retry ? msg : null, own: retry)),
               ),
               (entry) => retry && msg.entryId == entry));
+          after = after || (picked && edit!.editing);
         case AnswerView():
           final askedBy = retry ? lastUser : null;
-          out.add(_marked(
+          add(_marked(
               AnswerTile(item,
                   footer: answerFooter(item.model.isEmpty ? '' : modelLabel(widget.models, item.model, name: item.modelName), item.stats),
                   onMemory: widget.onMemory,
@@ -325,8 +366,8 @@ class _TranscriptListState extends State<TranscriptList> {
                       live: item.live))),
               (entry) => retry && item.entries.contains(entry)));
         case NoteView(:final text, :final line, :final output):
-          out.add(line ? _Divider(text) : _Note(text));
-          if (output.isNotEmpty) out.add(_Output(output));
+          add(line ? _Divider(text) : _Note(text));
+          if (output.isNotEmpty) add(_Output(output));
       }
     }
     return lastUser;

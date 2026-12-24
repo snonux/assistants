@@ -40,10 +40,18 @@ export interface ComposerHost {
 	// uploadFailed is told every failed upload after its chip has the
 	// reason: a 404 for a temporary chat is that chat's end.
 	uploadFailed?(err: Error): void;
-	// editLast: ArrowUp in the empty box asks for the user's last
-	// message back, to change it (a branch of the chat). false: there
-	// is none to edit, and the key stays the box's.
-	editLast?(): boolean;
+	// pickMessage: ArrowUp in the empty box marks the user's last
+	// message in the conversation, to choose one to edit (edit.ts).
+	// false: there is none, and the key stays the box's.
+	pickMessage?(): boolean;
+	// editKey: a key while a message is being picked; true: it was
+	// one of the picking.
+	editKey?(name: string): boolean;
+	// endEdit is Esc and the bar's button; false: nothing to end.
+	endEdit?(): boolean;
+	// sendEdit sends the changed message. The box is not emptied: where
+	// that fails, nothing that was written is lost.
+	sendEdit?(text: string, attachments: Upload[]): void;
 }
 
 export interface Suggestion {
@@ -83,6 +91,12 @@ export class Composer {
 	private sendButton: HTMLButtonElement;
 	private stopButton: HTMLButtonElement;
 	private files: Pending[] = [];
+	// The line over the box while a message is picked or edited, and
+	// what the box held before the edit (null: no edit).
+	private barText = h("span", { class: "grow" });
+	private bar = h("div", { class: "edit-bar hidden", role: "status" }, icon("edit"), this.barText,
+		h("button", { class: "link edit-cancel", type: "button", onclick: () => { this.host.endEdit?.(); this.focus(); } }, "Cancel"));
+	private aside: { text: string; files: Pending[]; edited: string } | null = null;
 	private active = 0;
 	private matches: Suggestion[] = [];
 	private modal: ModalBinding; // Vi or Helix keys, if chosen
@@ -109,7 +123,7 @@ export class Composer {
 			this.mic(),
 			this.modal.indicator, h("span", { class: "grow" }), this.stopButton, this.sendButton);
 		this.el = h("div", { class: "composer" }, this.suggest,
-			h("div", { class: "composer-box" }, this.tray, this.text, buttons), picker, camera);
+			h("div", { class: "composer-box" }, this.bar, this.tray, this.text, buttons), picker, camera);
 		this.camera = () => camera.click();
 		queueMicrotask(() => this.grow());
 	}
@@ -124,8 +138,12 @@ export class Composer {
 	}
 
 	// destroy: the view is going away; a microphone must not stay open.
+	// An edit that is left with changes becomes the chat's draft, unless
+	// one waited there: words that were typed are not thrown away.
 	destroy(): void {
 		this.dictation?.cancel();
+		const key = this.host.draftKey();
+		if (key && this.aside && this.aside.text === "" && this.text.value !== this.aside.edited) localStorage.setItem(key, this.text.value);
 	}
 
 	// mic makes the dictation button, or nothing where the browser has
@@ -172,11 +190,29 @@ export class Composer {
 		this.text.setSelectionRange(this.text.value.length, this.text.value.length);
 	}
 
-	// fill replaces what the box holds with a message that was sent
-	// before (Edit): its text, and its files as they are on the server,
-	// so nothing is uploaded again. The cursor goes to the end.
+	// setBar writes the line over the box; "" takes it away.
+	setBar(line: string): void {
+		this.barText.textContent = line;
+		this.bar.classList.toggle("hidden", line === "");
+	}
+
+	// giveBack ends an edit: the box holds again what it held before.
+	giveBack(): void {
+		const was = this.aside;
+		if (!was) return;
+		this.aside = null;
+		this.files = was.files;
+		this.text.value = was.text;
+		this.drawTray();
+		this.changed();
+	}
+
+	// fill puts a message that was sent before into the box (Edit): its
+	// text, and its files as they are on the server, so nothing is
+	// uploaded again. What the box held is put aside (giveBack). The
+	// cursor goes to the end.
 	fill(text: string, attachments: Attachment[]): void {
-		for (const f of this.files) if (f.preview?.startsWith("blob:")) URL.revokeObjectURL(f.preview);
+		this.aside = { text: this.text.value, files: this.files, edited: text };
 		this.files = attachments.map((a) => ({
 			file: new File([], a.name),
 			upload: { id: a.id, name: a.name, kind: a.kind, mime: "", size: 0 },
@@ -192,7 +228,7 @@ export class Composer {
 	private changed(): void {
 		this.grow();
 		const key = this.host.draftKey();
-		if (key) localStorage.setItem(key, this.text.value);
+		if (key && !this.aside) localStorage.setItem(key, this.text.value); // an edit is no draft
 		this.updateSuggest();
 	}
 
@@ -202,6 +238,10 @@ export class Composer {
 	}
 
 	private key(e: KeyboardEvent): void {
+		if (!e.isComposing && this.host.editKey?.(e.key)) {
+			e.preventDefault();
+			return;
+		}
 		if (!this.suggest.classList.contains("hidden")) {
 			if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 				this.active = (this.active + (e.key === "ArrowDown" ? 1 : -1) + this.matches.length) % this.matches.length;
@@ -223,11 +263,11 @@ export class Composer {
 		// The popup's keys came first. Now the modal layer (Vi, Helix)
 		// may take the key: Esc that leaves insert mode must not also
 		// stop the run.
-		// Up in an empty box brings the last message back to edit it,
+		// Up in an empty box marks the last message to pick one to edit,
 		// where keys type (standard keys, or the insert mode of Vi and
 		// Helix): in a command mode Up and k move, as they always do.
 		if (e.key === "ArrowUp" && !e.shiftKey && !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing && !this.modal.commandMode
-			&& this.text.value === "" && this.files.length === 0 && this.host.editLast?.()) {
+			&& this.text.value === "" && this.files.length === 0 && !this.aside && this.host.pickMessage?.()) {
 			e.preventDefault();
 			return;
 		}
@@ -241,7 +281,8 @@ export class Composer {
 			e.preventDefault();
 			this.submit(e.altKey);
 		} else if (e.key === "Escape") {
-			this.host.stop();
+			// The edit first: it is what is in front.
+			if (!this.host.endEdit?.()) this.host.stop();
 		}
 	}
 
@@ -260,6 +301,7 @@ export class Composer {
 			if (this.host.localCommand?.(text)) return;
 			this.text.value = kept;
 		}
+		if (this.aside) return this.host.sendEdit?.(text, uploads);
 		this.host.send(text, uploads, followUp);
 		this.reset();
 	}

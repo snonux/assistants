@@ -109,7 +109,7 @@ func TestBranchOffersWorkspaceWithoutSending(t *testing.T) {
 			t.Fatal("missing initial grant")
 		}
 		d.be.fork = branchOf("c9")
-		d.run(d.m.branchAt(lastQuestion(d.m.tr.Items), true))
+		d.run(d.m.branchAt(d.m.refTo(lastQuestion(d.m.tr.Items)), nil))
 		d.wantView("Enable laptop tools in this branch?")
 		if d.m.laptop.files != nil || len(d.m.outbox) != 0 || len(d.be.conn.prompts) != 0 {
 			t.Fatal("grant or prompt crossed branches")

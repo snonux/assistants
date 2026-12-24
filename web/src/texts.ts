@@ -19,7 +19,7 @@ export const DISCARD = "Discard";
 // --- actions on a message ---
 
 export const ASK_AGAIN = "Ask again"; // send an earlier message once more, as a new one
-export const EDIT_MESSAGE = "Edit"; // branch the chat at a message of the user and change it
+export const EDIT_MESSAGE = "Edit"; // take a message of the user into the box again (edit.ts)
 export const COPY_MESSAGE = "Copy message";
 export const COPY_ANSWER = "Copy answer";
 export const COPY_CODE = "Copy code";
@@ -105,6 +105,11 @@ export const CLEARED = "Conversation cleared"; // the notice after /clear, with 
 export const UNDO = "Undo";
 
 // --- a chat branched from another (Edit, Ask again on an older message) ---
+
+// The line over the message box while one of the user's messages is
+// picked to be edited, and while it is being edited.
+export const PICKING = (n: number, of: number) => `Edit your message ${n} of ${of}: ↑ and ↓ choose, Enter edits it, Esc leaves`;
+export const EDITING = "Editing a sent message. Sent, it goes on in a branch; this chat stays as it is.";
 
 // branchedFrom is the quiet line at the top of a branch; name is the
 // chat it came from, "" when that chat is gone.

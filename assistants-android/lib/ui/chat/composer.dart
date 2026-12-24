@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../../chat/composer_controller.dart';
 import '../../editing/modal.dart';
@@ -21,7 +22,8 @@ class Composer extends StatelessWidget {
     this.onVoice,
     this.listening = false,
     this.keySet = EditorKeys.standard,
-    this.onEditLast,
+    this.onPickMessage,
+    this.onKeyFirst,
   });
 
   final ComposerController controller;
@@ -39,9 +41,12 @@ class Composer extends StatelessWidget {
   final VoidCallback? onVoice;
   final bool listening;
 
-  /// The hardware Up arrow in the empty box: edit the last message
+  /// The hardware Up arrow in the empty box: pick a sent message to edit
   /// (null: there is none, or the server cannot branch).
-  final VoidCallback? onEditLast;
+  final VoidCallback? onPickMessage;
+
+  /// Hardware keys while one is being picked ([ModalBinding.onKeyFirst]).
+  final bool Function(LogicalKeyboardKey key)? onKeyFirst;
 
   /// Vi or Helix keys with a hardware keyboard ("Editor keys").
   final EditorKeys keySet;
@@ -62,7 +67,8 @@ class Composer extends StatelessWidget {
                 controller: controller.text,
                 keySet: keySet,
                 enterSends: true,
-                onUpWhenEmpty: onEditLast,
+                onUpWhenEmpty: onPickMessage,
+                onKeyFirst: onKeyFirst,
                 onSend: ({bool followUp = false}) {
                   if (!controller.isEmpty) followUp ? onSendLater() : onSend();
                 },

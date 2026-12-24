@@ -10,9 +10,9 @@ import (
 	"git.buetow.org/assistants/internal/sessions"
 )
 
-// Edit and branch. A sent message is never rewritten: editing it asks
-// the server for a fork at that message, a new chat with the history
-// before it, and opens that chat with the old text in the composer.
+// Branches. A sent message is never rewritten: sending it changed
+// (edit.go), or an older one again, asks the server for a fork at that
+// message, a new chat with the history before it, and sends it there.
 // The chat that was left stays as it was (docs/API.md, "Branching").
 
 const (
@@ -98,45 +98,47 @@ func (m *Model) trIndex(all int) (int, bool) {
 	return i, i >= 0 && i < len(m.tr.Items)
 }
 
-// editLast is /edit and Alt-E: branch at the user's
-// last message.
-func (m *Model) editLast() tea.Cmd {
-	q := lastQuestion(m.tr.Items)
-	if q < 0 || m.chatID == "" {
-		return m.setNotify("There is no message to edit yet.", noticeTime/2)
-	}
-	return m.branchAt(q, false)
+// rewrite is what a branch begins with instead of the old message: the
+// edited one.
+type rewrite struct {
+	text string
+	atts []Attachment
 }
 
-// branchAt forks the chat at the user's message q and opens the
-// branch: with the message in the composer, or (sendNow) sent again
-// as it was.
-func (m *Model) branchAt(q int, sendNow bool) tea.Cmd {
+// cannotBranch says why the open chat has no branches; nil: it can.
+func (m *Model) cannotBranch() tea.Cmd {
 	if m.temp != nil {
 		// The server would answer 409 with this sentence; it is said
 		// here without asking.
 		return m.setNotify(textTempNoFork, 2*noticeTime)
 	}
-	if cmd := m.needLevel2(); cmd != nil {
+	return m.needLevel2()
+}
+
+// branchAt forks the chat at one of the user's messages, opens the
+// branch and sends the message there: as edited, or (say nil) once
+// more as it was.
+func (m *Model) branchAt(ref questionRef, say *rewrite) tea.Cmd {
+	if cmd := m.cannotBranch(); cmd != nil {
 		return cmd
 	}
 	if m.running || m.starting {
 		return m.setNotify(textWaitAnswer, noticeTime)
 	}
 	if m.branching {
-		// The server takes about a second over a fork. The key pressed twice
-		// in that time made two branches, one of them an orphan in the
-		// list: the second press only says that the first is at work.
+		// The server takes about a second over a fork. Enter pressed
+		// twice in that time would make two branches, one of them an
+		// orphan in the list: the second press only says that the first
+		// is at work.
 		return m.setNotify(textBranching, noticeTime/2)
 	}
 	m.branching = true
-	ref, be := m.refTo(q), m.be
-	return tea.Batch(m.setNotify(textBranching, noticeTime), m.forkAt(ref, be, sendNow))
+	return tea.Batch(m.setNotify(textBranching, noticeTime), m.forkAt(ref, m.be, say))
 }
 
 // forkAt asks the server for the branch and opens it. onAction clears
 // m.branching, whatever the answer.
-func (m *Model) forkAt(ref questionRef, be Backend, sendNow bool) tea.Cmd {
+func (m *Model) forkAt(ref questionRef, be Backend, say *rewrite) tea.Cmd {
 	return m.do(branchAction, func() (func() tea.Cmd, error) {
 		entry, _, err := ref.resolve(be, false)
 		if err != nil {
@@ -146,21 +148,24 @@ func (m *Model) forkAt(ref questionRef, be Backend, sendNow bool) tea.Cmd {
 		if client.IsBusy(err) {
 			return func() tea.Cmd { return m.setNotify(textWaitAnswer, noticeTime) }, nil
 		}
-		return func() tea.Cmd { return m.openBranch(ref, fork, sendNow) }, err
+		return func() tea.Cmd { return m.openBranch(ref, fork, say) }, err
 	})
 }
 
-// openBranch opens the new chat and hands it the old message.
-func (m *Model) openBranch(ref questionRef, fork *client.Fork, sendNow bool) tea.Cmd {
+// openBranch opens the new chat and sends the message in it.
+func (m *Model) openBranch(ref questionRef, fork *client.Fork, say *rewrite) tea.Cmd {
 	if m.botID != ref.bot || m.chatID != ref.chat {
 		// The user went elsewhere while the server worked: nothing is
 		// opened under them. The branch is in the list.
 		return tea.Batch(m.loadChats(ref.bot), m.setNotify("The branch is in the chat list.", noticeTime))
 	}
-	text := client.Printable(fork.Text)
-	atts := append([]Attachment(nil), fork.Attachments...)
-	for i := range atts {
-		atts[i].Name = client.Printable(atts[i].Name)
+	if say == nil {
+		say = &rewrite{text: client.Printable(fork.Text), atts: printable(fork.Attachments)}
+	} else {
+		m.endEdit() // the draft that was put aside stays with this chat
+		for _, a := range m.atts {
+			a.branch = ref.chat // and so do its files
+		}
 	}
 	// A branch is a new chat. Revoke the old grant and let the user
 	// approve the folder again before the question leaves the composer.
@@ -171,30 +176,26 @@ func (m *Model) openBranch(ref questionRef, fork *client.Fork, sendNow bool) tea
 	cmd := m.openChat(ref.bot, fork.Chat.ID)
 	m.forkedFrom = first(fork.Chat.ForkedFrom, ref.chat)
 	m.setBranchNote()
-	if sendNow && folder == "" {
-		return tea.Batch(cmd, m.sendWith(text, atts, false))
+	if folder == "" {
+		return tea.Batch(cmd, m.sendWith(say.text, say.atts, false))
 	}
-	m.setComposer(text)
-	// The files are on the server already: they wait in the tray by
-	// their upload ids and go with the message like fresh uploads. They
-	// are marked as this branch's, so that they stay with it (and its
-	// text) when another chat is opened before the message is sent.
-	for _, a := range atts {
+	m.setComposer(say.text)
+	// The files wait in the tray by their upload ids. They are marked as
+	// this branch's, so that they stay with it (and its text) when
+	// another chat is opened before the message is sent.
+	for _, a := range say.atts {
 		m.atts = append(m.atts, &attachment{name: a.Name, id: a.ID, kind: a.Kind, state: attReady, branch: fork.Chat.ID})
 	}
 	m.layout()
 	m.refreshView(true)
-	if folder != "" {
-		return tea.Batch(cmd, m.confirmWorkspace(folder, "Enable laptop tools in this branch?"))
-	}
-	return cmd
+	return tea.Batch(cmd, m.confirmWorkspace(folder, "Enable laptop tools in this branch?"))
 }
 
-// swapBranchFiles runs when the chat `to` opens. Files that came back
-// with an edited message belong to the branch they came with, like the
+// swapBranchFiles runs when the chat `to` opens. Files marked with a
+// chat (openBranch) belong to the message being written there, like the
 // text in the composer: they are put aside when another chat opens
 // (where they would have gone out with the next message written there)
-// and are back in the tray when their branch is opened again. Files
+// and are back in the tray when theirs is opened again. Files
 // the user attached by hand travel on, as before: attaching first and
 // choosing the chat second is a way of working.
 func (m *Model) swapBranchFiles(to string) {
@@ -250,5 +251,5 @@ func (m *Model) askAgainAt(i int) tea.Cmd {
 		it := m.tr.Items[q]
 		return m.sendWith(it.Text, it.Attachments, false)
 	}
-	return m.branchAt(q, true)
+	return m.branchAt(m.refTo(q), nil)
 }

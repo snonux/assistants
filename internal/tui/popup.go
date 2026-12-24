@@ -25,7 +25,7 @@ var commandNotes = map[string]string{
 	"new":     "Start a new chat (a draft until you send)",
 	"temp":    "A temporary chat: not saved on this server, in no list, gone when it ends (still sent to the model provider)",
 	"end":     "End this temporary chat now; nothing of it is kept",
-	"edit":    "Edit your last message in a branch (same as Alt-E)",
+	"edit":    "Pick one of your messages and edit it (same as Alt-E)",
 	"editor":  "Write the message in $EDITOR (same as Ctrl-E)",
 	"speak":   "Read the last answer aloud; on|off for every new answer",
 	"open":    "Show a picture of this chat in the viewer: /open [n]",

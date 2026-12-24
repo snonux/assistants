@@ -457,8 +457,8 @@ var helpLines = []string{
 	"r (empty composer) or /retry: send again what failed or got no answer · /discard drops it",
 	"Ctrl-E or /editor: write the message in $EDITOR · /attach <path>",
 	// One entry each, however long: helpRows wraps them to the screen.
-	"Alt-E or /edit: edit your last message in a new branch. The old chat stays.",
-	"in Ctrl-X: e edits any of your messages in a branch, r asks again (an older question in a branch), s shares, v reads aloud",
+	"Alt-E or /edit: edit a message you sent. Alt-E again or ↑/↓ goes to earlier ones, Enter takes it into the message box; sent, it goes on in a new branch and the old chat stays",
+	"in Ctrl-X: e edits any of your messages, r asks again (an older question in a branch), s shares, v reads aloud",
 	"/speak reads the last answer aloud · /speak on|off: every new answer · Esc stops the reading (speak_command in config.toml, else spd-say or espeak-ng)",
 	"▣ pictures (a bot with Pictures on makes them when asked): /open [n] shows one (an SVG needs rsvg-convert) · /save [n] [path] writes it; n counts from the top, default the last · Ctrl-O shows an SVG's source",
 	"▤ files an answer wrote (a /deepresearch report): /view [n] reads one here, Markdown rendered (there: s saves, e $EDITOR, Esc closes) · /save file [n] [path] writes it",

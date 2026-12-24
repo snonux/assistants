@@ -203,9 +203,10 @@ type Model struct {
 	speaker    *speech.Speaker // /speak (speak.go)
 	autoSpeak  bool            // /speak on: read every answer when it is complete
 	forkedFrom string          // the chat the open one was branched from (branch.go)
+	editing    *editState      // a sent message is in the box to be changed (edit.go)
 	branching  bool            // a fork request is in flight: a second one waits
-	// parked holds the files of edited messages whose branch is not
-	// the open chat, by branch (swapBranchFiles).
+	// parked holds the files of a message being written in a chat that
+	// is not the open one, by chat (swapBranchFiles).
 	parked map[string][]*attachment
 	tmpDir string // files handed to a picture viewer; removed at the end
 

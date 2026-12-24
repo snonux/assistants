@@ -18,60 +18,58 @@ func branchOf(id string) *client.Fork {
 		Attachments: []sessions.Attachment{{ID: "up7", Name: "cat.png", Kind: "image"}}}
 }
 
-// The server takes a second over a fork: Up pressed twice in that
+// The server takes a second over a fork: Enter pressed twice in that
 // time made two branches.
-func TestSecondEditWhileForkingMakesOneBranch(t *testing.T) {
+func TestSecondEnterWhileForkingMakesOneBranch(t *testing.T) {
 	d := newDriver(t, 100)
 	d.open()
 	d.level2()
 	d.be.fork = branchOf("c9")
-	first := d.m.editLast() // the request is on its way…
+	d.key("alt+e")
+	d.key("enter")
+	first := d.m.submit(false) // the request is on its way…
 	d.wantView(textBranching)
-	second := d.m.editLast() // …and Up is pressed again
+	second := d.m.submit(false) // …and Enter is pressed again
 	d.run(first)
 	d.run(second)
 	if got := d.be.forkedAt; len(got) != 1 {
 		t.Fatalf("forked %d times: %v", len(got), got)
 	}
-	if d.m.chatID != "c9" || d.m.branching {
-		t.Errorf("chat %q, branching %v", d.m.chatID, d.m.branching)
+	if d.m.chatID != "c9" || d.m.branching || d.m.editing != nil {
+		t.Errorf("chat %q, branching %v, editing %v", d.m.chatID, d.m.branching, d.m.editing)
 	}
 }
 
-func TestFailedForkLetsTheNextEditAsk(t *testing.T) {
+func TestFailedForkKeepsTheEdit(t *testing.T) {
 	d := newDriver(t, 100)
 	d.open()
 	d.level2()
 	d.be.fork, d.be.forkErr = nil, errors.New("boom")
 	d.key("alt+e")
-	d.wantView("branch: boom")
+	d.key("enter")
+	d.typeText(" and more")
+	d.key("enter")
+	d.wantView("branch: boom", "hello there and more", "Editing a sent message")
 	d.be.fork, d.be.forkErr = branchOf("c9"), nil
-	d.key("alt+e")
+	d.key("enter")
 	if d.m.chatID != "c9" {
-		t.Errorf("the second edit did not branch: chat %q, calls %v", d.m.chatID, d.be.calls)
+		t.Errorf("the second try did not branch: chat %q, calls %v", d.m.chatID, d.be.calls)
 	}
 }
 
 // The files of an edited message went along into whatever chat was
 // opened next, and out with the next message written there.
-func TestBranchFilesStayWithTheBranch(t *testing.T) {
+func TestFilesOfAnEditDoNotTravel(t *testing.T) {
 	d := newDriver(t, 100)
-	d.open()
 	d.level2()
-	d.be.fork = branchOf("c9")
+	d.openWithFile()
 	d.key("alt+e")
+	d.key("enter")
 	d.wantView("[cat.png ✓]")
 	d.key("ctrl+n")
-	d.wantNotView("cat.png")
-	d.typeText("something else")
-	d.key("enter")
-	if sent := d.be.conn; sent != nil && len(sent.prompts) > 0 && len(sent.prompts[0].atts) > 0 {
-		t.Errorf("the branch's file went with another chat's message: %+v", sent.prompts)
-	}
-	d.run(d.m.openChat("b1", "c9"))
-	d.wantView("[cat.png ✓]")
-	if len(d.m.parked) != 0 {
-		t.Errorf("still parked: %v", d.m.parked)
+	d.wantNotView("cat.png", "Editing a sent message")
+	if d.m.ta.Value() != "" || d.be.called("fork") {
+		t.Errorf("composer %q, calls %v", d.m.ta.Value(), d.be.calls)
 	}
 }
 

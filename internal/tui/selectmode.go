@@ -24,6 +24,7 @@ type selUnit struct {
 type selectState struct {
 	units []selUnit
 	idx   int
+	edit  bool // picking a message to edit (edit.go), not something to copy
 }
 
 // codeBlocks returns the fenced code blocks of a Markdown text with
@@ -103,6 +104,9 @@ func (m *Model) showSelected() {
 
 func (m *Model) selectKey(msg tea.KeyMsg) tea.Cmd {
 	s := &m.sel
+	if s.edit {
+		return m.pickKey(msg.String())
+	}
 	switch msg.String() {
 	case "esc", "q", "ctrl+c", "ctrl+x":
 		return m.leaveSelect()
@@ -131,7 +135,7 @@ func (m *Model) selectKey(msg tea.KeyMsg) tea.Cmd {
 }
 
 // selectAction is what can be done with a chosen message besides
-// copying it: e edits one of the user's own in a branch, r asks its
+// copying it: e edits one of the user's own (edit.go), r asks its
 // question again, s shares the answer with its question, v reads it
 // aloud. A key that does not fit what is chosen does nothing.
 func (m *Model) selectAction(key string, u selUnit) tea.Cmd {
@@ -147,7 +151,7 @@ func (m *Model) selectAction(key string, u selUnit) tea.Cmd {
 	}
 	switch isUser := m.tr.Items[i].Kind == KindUser; {
 	case key == "e" && isUser && delivered(m.tr.Items[i]):
-		return tea.Batch(m.leaveSelect(), m.branchAt(i, false))
+		return tea.Batch(m.leaveSelect(), m.beginEdit(i))
 	case key == "r":
 		return tea.Batch(m.leaveSelect(), m.askAgainAt(i))
 	case key == "s":
@@ -173,6 +177,9 @@ func (m *Model) selectedItem() int {
 
 // selectLines is the overlay: what is chosen, and the start of it.
 func (m *Model) selectLines() []string {
+	if m.sel.edit {
+		return m.pickLines()
+	}
 	u := m.sel.units[m.sel.idx]
 	verb := "Enter copies"
 	if u.kind == "memory" {
@@ -184,7 +191,7 @@ func (m *Model) selectLines() []string {
 	if u.kind == "message" {
 		keys := "  r ask again · s share · v read aloud"
 		if u.what == "your message" {
-			keys = "  e edit in a branch ·" + keys[1:]
+			keys = "  e edit ·" + keys[1:]
 		}
 		if m.temp != nil {
 			// No branch and no share of a chat that is not kept: the

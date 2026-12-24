@@ -655,7 +655,7 @@ function runShortcut(action: Action): void {
 			return state.view?.focusComposer();
 		case "stop":
 			speaker.stop(); // also where no chat is open: a page beside it
-			return state.view?.stop();
+			return state.view?.escape();
 	}
 }
 

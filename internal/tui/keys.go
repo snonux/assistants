@@ -184,14 +184,9 @@ func (m *Model) messageKey(key string) (tea.Cmd, bool) {
 			return m.undoClear(), true
 		}
 	case "alt+e":
-		// Not a plain arrow: a branch is a new chat, and Up is what a
-		// hand (and the mouse wheel, in most terminals) uses to scroll.
-		if m.ta.Value() != "" || len(m.atts) > 0 {
-			// The old message comes back into this box, and files that
-			// wait here would go along into the branch.
-			return m.setNotify("Send or clear the message in the box first.", noticeTime), true
-		}
-		return m.editLast(), true
+		// Not a plain arrow: Up is what a hand (and the mouse wheel, in
+		// most terminals) uses to scroll.
+		return m.pickEdit(), true
 	}
 	return nil, false
 }
@@ -279,12 +274,16 @@ func (m *Model) ctrlC() tea.Cmd {
 		tea.Tick(2*time.Second, func(time.Time) tea.Msg { return disarmQuitMsg{} }))
 }
 
-// escape closes a popup, else stops the run in flight.
+// escape closes a popup, else cancels an edit, else stops the run in
+// flight.
 func (m *Model) escape() tea.Cmd {
 	if len(m.popup) > 0 {
 		m.popup = nil
 		m.layout()
 		return nil
+	}
+	if m.editing != nil {
+		return m.cancelEdit() // before the run: the edit is what is in front
 	}
 	if m.direct.stop() {
 		return nil
@@ -388,6 +387,9 @@ func (m *Model) submit(followUp bool) tea.Cmd {
 			return cmd
 		}
 	}
+	if m.editing != nil && !m.isLocal(text) {
+		return m.sendEdit(text) // the box is emptied when the branch is there
+	}
 	m.ta.Reset()
 	m.resetKeys()
 	m.popup = nil
@@ -425,6 +427,13 @@ func (m *Model) holdMessage() (cmd tea.Cmd, held bool) {
 		return m.setNotify("Wait for the command to finish", noticeTime), true
 	}
 	return m.laptopHold()
+}
+
+// isLocal reports whether the text is a command of this client.
+func (m *Model) isLocal(text string) bool {
+	name, _, _ := strings.Cut(text, " ")
+	_, ok := findCommand(strings.TrimPrefix(name, "/"))
+	return ok && strings.HasPrefix(name, "/")
 }
 
 // localCommand handles the slash commands that never reach the server.
@@ -466,7 +475,7 @@ func (m *Model) localCommand(text string) (tea.Cmd, bool) {
 	case "/keys":
 		return m.keysCommand(arg), true
 	case "/edit":
-		return m.editLast(), true
+		return m.pickEdit(), true
 	case "/editor":
 		return m.editComposer(), true
 	case "/save", "/open", "/view", "/speak", "/export", "/share", "/shares":

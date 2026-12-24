@@ -24,10 +24,10 @@ func draftKeyOf(botID, chatID string) string {
 // saveDraftNow writes the composer's text under the key it belongs to,
 // if it changed since the last write.
 func (m *Model) saveDraftNow() {
-	if m.opts.SaveDraft == nil || m.draftKey == "" || m.ta.Value() == m.draftSaved {
+	if m.opts.SaveDraft == nil || m.draftKey == "" || m.draftText() == m.draftSaved {
 		return
 	}
-	m.draftSaved = m.ta.Value()
+	m.draftSaved = m.draftText()
 	if strings.HasPrefix(strings.TrimSpace(m.draftSaved), "!") {
 		m.draftSaved = ""
 	}
@@ -68,7 +68,7 @@ func (m *Model) draftMoved(botID, chatID string) {
 // draftChanged runs after every key: a second after the last change
 // the text is written. Not per key: the state file is rewritten whole.
 func (m *Model) draftChanged() tea.Cmd {
-	if m.opts.SaveDraft == nil || m.draftKey == "" || m.ta.Value() == m.draftSaved {
+	if m.opts.SaveDraft == nil || m.draftKey == "" || m.draftText() == m.draftSaved {
 		return nil
 	}
 	m.draftID++

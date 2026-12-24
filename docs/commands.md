@@ -77,7 +77,7 @@ a test, and so is this page (`internal/tui/commands_test.go`).
 |---|---|---|
 | `/end` | End this temporary chat now | Terminal |
 | `/undo` | Bring back the chat that was cleared | Terminal |
-| `/edit` | Edit your last message in a branch | Terminal |
+| `/edit` | Edit a message you sent, in a branch | Terminal |
 | `/editor` | Write the message in $EDITOR | Terminal |
 | `/lcd [path\|-]` | Show or change the local working directory | Terminal |
 | `/workspace [path\|status\|off]` | Manage laptop file access for this chat | Terminal |

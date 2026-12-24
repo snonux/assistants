@@ -131,11 +131,15 @@ marks, export, share links and pictures made by tools.
   Leaving the chat or backgrounding the app ends the voice session.
   Recognition and playback use the phone's configured speech services.
   Assistants sends the recognised text as an ordinary chat message.
-- **Edit and branch.** "Edit" on one of your messages (or Up in the empty
-  message box, for the last one) opens a new chat with the history before
-  that message and the message in the composer; "Ask again" on an older
-  answer does the same and sends at once. The old chat stays as it was;
-  the new one says "Branched from …" on top.
+- **Edit and branch.** The pencil beside one of your messages (or "Edit"
+  in its menu) takes it into the message box, with what followed it
+  dimmed; the arrows over the box go to the message before or after it.
+  Sent, it goes on in a new chat with the history before the original.
+  Until then nothing is made, and the cross or Back gives back what the
+  box held. With a hardware keyboard, Up in the empty box marks your last
+  message, the arrows go through the others and Enter edits. "Ask again"
+  on an older answer asks its question in a branch at once. The old chat
+  stays as it was; the new one says "Branched from …" on top.
 - **Share and export.** "Share" on any message hands its text to
   Android's share sheet, "Share picture" its picture. "Share as link…"
   (an answer with its question) and "Share chat as link…" make a public,

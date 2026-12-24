@@ -56,7 +56,11 @@ func (m *Model) lineOfItem(i int) int {
 func (m *Model) renderItems(items []Item, upto, width int) string {
 	var b strings.Builder
 	prev := KindNotice
-	marked := m.selectedItem()
+	marked, edited := m.selectedItem(), -1
+	if e := m.editedItem(); e >= 0 && m.mode != modeSelect {
+		edited = len(m.earlier) + e
+		marked = edited
+	}
 	for i, it := range items {
 		if upto >= 0 && i >= upto {
 			break
@@ -75,8 +79,11 @@ func (m *Model) renderItems(items []Item, upto, width int) string {
 			}
 		}
 		if i == marked && text != "" {
-			// Ctrl-X: a bar down the side of what is chosen.
+			// Ctrl-X, Alt-E: a bar down the side of what is chosen.
 			text = m.st.accent.Render("▌") + strings.ReplaceAll(text, "\n", "\n"+m.st.accent.Render("▌"))
+		}
+		if edited >= 0 && i > edited {
+			text = m.afterEdit(text)
 		}
 		if text == "" {
 			continue

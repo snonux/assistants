@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 
 	"git.buetow.org/assistants/internal/sessions"
@@ -40,14 +41,15 @@ func groupAnswer(sess *sessions.Session) (string, error) {
 			continue
 		}
 		var reply struct {
-			StopReason string `json:"stopReason"`
+			StopReason   string `json:"stopReason"`
+			ErrorMessage string `json:"errorMessage"`
 		}
 		if err := json.Unmarshal(row.Message, &reply); err != nil {
 			break
 		}
 		switch reply.StopReason {
 		case "error", "aborted", "toolUse":
-			return "", errors.New("the assistant's group reply did not complete")
+			return "", fmt.Errorf("the assistant's group reply did not complete (%s) %.200s", reply.StopReason, reply.ErrorMessage)
 		}
 		if text := strings.TrimSpace(sessions.Text(row.Message)); text != "" {
 			return text, nil

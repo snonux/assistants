@@ -170,7 +170,7 @@ class MessageHandlers {
   /// Sends the question again at the end of the chat.
   final void Function(Msg) onRetry;
 
-  /// "Edit": branches the chat at the user's message.
+  /// "Edit": takes the user's message into the message box.
   final void Function(Msg)? onEdit;
 
   /// "Ask again" on an older answer: branches at its question and sends

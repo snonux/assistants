@@ -402,6 +402,7 @@ class Terminal(unittest.TestCase):
         self.wait_screen('Copper')
         self.check_menus()
         self.check_memory()
+        self.check_edit()
         self.check_history()
         self.check_temporary()
         self.quit_screen()
@@ -430,6 +431,33 @@ class Terminal(unittest.TestCase):
         self.tmux('send-keys', 'Escape')
         self.wait_screen('remembers', False)
         self.assertIn('rememberCopper', self.cli('memory', self.bot))
+
+    def check_edit(self):
+        """Alt-E picks a sent message, Esc gives the box back, and only sending makes the branch."""
+        chats = self.cli('chats', self.bot)
+        self.tmux('send-keys', '-l', 'half a thought')
+        self.wait_screen('› half a thought')
+        self.tmux('send-keys', 'M-e')
+        self.wait_screen('Edit your message 1 of 1')
+        self.tmux('send-keys', 'Enter')
+        self.wait_screen('Editing a sent message')
+        self.wait_screen('› Return just the result of 623 plus 51.')
+        self.tmux('send-keys', 'Escape')
+        self.wait_screen('› half a thought')
+        self.assertEqual(chats, self.cli('chats', self.bot))
+        self.tmux('send-keys', 'M-e')
+        self.wait_screen('Edit your message 1 of 1')
+        self.tmux('send-keys', 'Enter')
+        self.wait_screen('Editing a sent message')
+        self.wait_screen('[check.txt ✓]')
+        self.tmux('send-keys', '-l', ' Then add 1000 to it.')
+        self.wait_screen('Then add 1000')
+        self.tmux('send-keys', 'Enter')
+        self.wait_screen('Editing a sent message', False)
+        self.wait_screen('1674', timeout=120)
+        self.wait_screen('tok/s')
+        self.wait_screen('half a thought', False)  # the draft stayed with the old chat
+        self.assertEqual(len(chats.splitlines()) + 1, len(self.cli('chats', self.bot).splitlines()))
 
     def check_history(self):
         self.tmux('send-keys', 'C-k')

@@ -1,0 +1,249 @@
+package tui
+
+import (
+	"strconv"
+	"strings"
+
+	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/x/ansi"
+
+	"git.buetow.org/assistants/internal/client"
+)
+
+// Editing a sent message, in two steps. First one of the user's
+// messages is picked in the conversation itself (Alt-E, then Alt-E or
+// the arrows, Enter). Then its text and files are in the message box,
+// what came after it is dimmed, and a line says what Enter and Esc do.
+//
+// Nothing is asked of the server before the message is sent: only then
+// the branch is made (branch.go). It used to be made when the editing
+// began, and a change of mind left a chat behind that nobody wanted.
+
+const textPickNone = "There is no message to edit yet."
+
+// editState is the edit in progress; Model.editing is nil without one.
+type editState struct {
+	ref questionRef
+	key string // the item's key when the edit began
+	// What was in the message box, given back when the edit ends.
+	draft string
+	atts  []*attachment
+}
+
+// ---- picking ----
+
+// ownMessages lists the messages that can be edited: the user's own of
+// the open chat, not what "Start fresh" left above the divider.
+func (m *Model) ownMessages() []selUnit {
+	var units []selUnit
+	for i, it := range m.tr.Items {
+		if delivered(it) && (strings.TrimSpace(it.Text) != "" || len(it.Attachments) > 0) {
+			units = append(units, selUnit{len(m.earlier) + i, "message", "your message", it.Text})
+		}
+	}
+	return units
+}
+
+// pickEdit is Alt-E and /edit: the last message is marked, and the
+// keys of pickKey go on from there.
+func (m *Model) pickEdit() tea.Cmd {
+	if cmd := m.cannotBranch(); cmd != nil {
+		return cmd
+	}
+	units := m.ownMessages()
+	if len(units) == 0 || m.chatID == "" {
+		return m.setNotify(textPickNone, noticeTime/2)
+	}
+	m.sel = selectState{units: units, idx: len(units) - 1, edit: true}
+	m.mode = modeSelect
+	m.layout()
+	m.showSelected()
+	return nil
+}
+
+// pickKey moves between the messages. Alt-E again goes one up, so that
+// one key is enough to get anywhere; from the first it starts over.
+func (m *Model) pickKey(key string) tea.Cmd {
+	s := &m.sel
+	last := len(s.units) - 1
+	switch key {
+	case "esc", "q", "ctrl+c":
+		return m.leaveSelect()
+	case "alt+e":
+		s.idx = (s.idx + last) % (last + 1)
+	case "up", "k":
+		s.idx = max(0, s.idx-1)
+	case "down", "j":
+		s.idx = min(last, s.idx+1)
+	case "home", "g":
+		s.idx = 0
+	case "end", "G":
+		s.idx = last
+	case "enter", "e":
+		i, ok := m.trIndex(s.units[s.idx].item)
+		leave := m.leaveSelect()
+		if !ok || !delivered(m.tr.Items[i]) {
+			return leave // the history was reloaded under the choice
+		}
+		return tea.Batch(leave, m.beginEdit(i))
+	default:
+		return nil
+	}
+	m.showSelected()
+	return nil
+}
+
+// pickLines is the overlay under the conversation while picking.
+func (m *Model) pickLines() []string {
+	head := m.st.accent.Render("Edit your message "+strconv.Itoa(m.sel.idx+1)+" of "+strconv.Itoa(len(m.sel.units))) +
+		m.st.dim.Render("  Alt-E or ↑/↓ choose · Enter edits it · Esc")
+	return []string{truncate(head, m.mainWidth())}
+}
+
+// ---- editing ----
+
+// beginEdit puts the message at index i into the box. An edit that was
+// going on gives way to it; what was typed before the first one stays
+// put aside.
+func (m *Model) beginEdit(i int) tea.Cmd {
+	if cmd := m.cannotBranch(); cmd != nil {
+		return cmd
+	}
+	if m.editing != nil {
+		m.endEdit()
+	}
+	it := m.tr.Items[i]
+	m.editing = &editState{ref: m.refTo(i), key: it.Key, draft: m.ta.Value(), atts: m.atts}
+	m.atts = nil
+	for _, a := range it.Attachments {
+		// On the server already: they go along by their upload ids.
+		m.atts = append(m.atts, &attachment{name: a.Name, id: a.ID, kind: a.Kind, state: attReady})
+	}
+	m.setComposer(it.Text)
+	m.updatePopup()
+	m.layout()
+	m.vp.SetYOffset(max(0, m.lineOfItem(len(m.earlier)+i)-m.vp.Height/3))
+	if m.editing.ref.known != "" {
+		return nil
+	}
+	return m.resolveEdit(m.editing)
+}
+
+// resolveEdit looks up the entry id of a message that arrived live. At
+// once and not when it is sent: an edit can take minutes, in which
+// another client may write in the chat and the count from the end
+// (questionRef.after) no longer finds the message. Failing is no harm
+// here, sending asks again.
+func (m *Model) resolveEdit(e *editState) tea.Cmd {
+	ref, be := e.ref, m.be
+	return func() tea.Msg {
+		id, _, err := ref.resolve(be, false)
+		if err != nil {
+			return nil
+		}
+		return editResolvedMsg{edit: e, id: id}
+	}
+}
+
+type editResolvedMsg struct {
+	edit *editState
+	id   string
+}
+
+// editedItem is the index in tr.Items of the message being edited, -1
+// without one. A reloaded history shows it under its entry id.
+func (m *Model) editedItem() int {
+	if m.editing == nil {
+		return -1
+	}
+	for i, it := range m.tr.Items {
+		if it.Kind == KindUser && (it.Key == m.editing.key || it.Key == m.editing.ref.known) {
+			return i
+		}
+	}
+	return -1
+}
+
+// endEdit gives the message box back what it held before.
+func (m *Model) endEdit() {
+	e := m.editing
+	if e == nil {
+		return
+	}
+	m.editing = nil
+	m.setComposer(e.draft)
+	m.atts = e.atts
+	m.popup = nil
+}
+
+// cancelEdit is Esc during an edit.
+func (m *Model) cancelEdit() tea.Cmd {
+	m.endEdit()
+	m.layout()
+	m.refreshView(true)
+	return m.setNotify("Edit cancelled.", noticeTime/2)
+}
+
+// leaveEdit runs when another chat opens during an edit. The changed
+// text becomes the draft of the chat that is left, unless one waited
+// there: words that were typed are not thrown away.
+func (m *Model) leaveEdit() {
+	if m.editing == nil {
+		return
+	}
+	if i := m.editedItem(); m.editing.draft == "" && i >= 0 && m.ta.Value() != m.tr.Items[i].Text {
+		m.editing.draft = m.ta.Value()
+	}
+	m.endEdit()
+}
+
+// draftText is what of the message box belongs to the chat as its
+// draft: during an edit, what was put aside.
+func (m *Model) draftText() string {
+	if m.editing != nil {
+		return m.editing.draft
+	}
+	return m.ta.Value()
+}
+
+// sendEdit sends the edited message, in a branch that ends before the
+// original. The box keeps the text until the branch is there: when it
+// cannot be made, nothing is lost.
+func (m *Model) sendEdit(text string) tea.Cmd {
+	e := m.editing
+	if i := m.editedItem(); e.ref.known == "" && i >= 0 {
+		e.ref = m.refTo(i) // the count from the end, as it is now
+	}
+	var atts []Attachment
+	for _, a := range m.atts {
+		if a.state == attReady {
+			atts = append(atts, Attachment{ID: a.id, Name: a.name, Kind: a.kind})
+		}
+	}
+	return m.branchAt(e.ref, &rewrite{text: text, atts: atts})
+}
+
+// editLine stands above the message box during an edit.
+func (m *Model) editLine() string {
+	return truncate(m.st.accent.Render("✎ Editing a sent message")+
+		m.st.dim.Render(" · Enter sends it in a branch · Esc cancels"), m.mainWidth())
+}
+
+// afterEdit draws an item that the branch will not have: dimmed, in
+// one tone whatever colours it had.
+func (m *Model) afterEdit(text string) string {
+	lines := strings.Split(ansi.Strip(text), "\n")
+	for i, l := range lines {
+		lines[i] = m.st.dim.Render(strings.TrimRight(l, " "))
+	}
+	return strings.Join(lines, "\n")
+}
+
+// printable makes the files of a fork safe to show.
+func printable(atts []Attachment) []Attachment {
+	out := append([]Attachment(nil), atts...)
+	for i := range out {
+		out[i].Name = client.Printable(out[i].Name)
+	}
+	return out
+}

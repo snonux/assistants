@@ -4,6 +4,7 @@ package groupchat
 import (
 	"context"
 	"errors"
+	"log"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -181,6 +182,8 @@ func (r *Room) run(ctx context.Context, s State, bots []Participant) {
 		last = ""
 		if err != nil {
 			if ctx.Err() == nil {
+				// The room gets a general sentence; why is for the server's owner.
+				log.Printf("groupchat: %s gave no reply: %v", bot.ID, err)
 				s.Error = "Some bots could not answer this turn."
 			}
 			continue

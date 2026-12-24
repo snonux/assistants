@@ -167,7 +167,7 @@ func TestTempRefusesShareAndBranchInTheServersWords(t *testing.T) {
 	d.wantView("A temporary chat cannot be branched")
 	d.key("ctrl+x")
 	d.wantView("r ask the last question again")
-	d.wantNotView("e edit in a branch", "s share")
+	d.wantNotView("e edit", "s share")
 	d.key("esc")
 	if d.be.called("fork") || d.be.called("share") {
 		t.Errorf("the server was asked: %v", d.be.calls)

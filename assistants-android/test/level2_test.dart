@@ -80,22 +80,30 @@ Finder inDrawer(String text) => find.descendant(of: find.byType(Drawer), matchin
 
 void main() {
   group('edit and branch', () {
-    testWidgets('Edit forks at the message and opens the branch with text and files in the composer', (tester) async {
+    testWidgets('Edit takes a message into the box, and only sending it makes the branch', (tester) async {
       final (app, _) = await openTrip(tester);
       await tester.longPress(find.text('Where to?'));
       await frames(tester);
       await tapAndWait(tester, find.text('Edit'));
+      expect(composerOf(tester).controller!.text, 'Where to?');
+      expect(find.text('Editing a sent message'), findsOneWidget);
+      expect(find.text('map.png'), findsWidgets, reason: 'attached by id, nothing uploaded');
+      expect(find.ancestor(of: richText('To Sofia.'), matching: find.byType(Opacity)), findsWidgets,
+          reason: 'what the branch will not have is dimmed');
+      expect(app.fake.forks, isEmpty, reason: 'nothing is made before it is sent');
+
+      await sendMessage(tester, 'Where to in spring?');
       await frames(tester, 12);
       expect(app.fake.forks, [('c1', 'e0')]);
-      expect(composerOf(tester).controller!.text, 'Where to?');
-      expect(find.text('map.png'), findsOneWidget, reason: 'attached by id, nothing uploaded');
       expect(app.fake.uploads, isEmpty);
+      final prompt = app.fake.prompts.single;
+      expect([prompt['text'], prompt['attachments']], ['Where to in spring?', ['up9']]);
+      expect(app.fake.sockets.last.chat.id, 'c1-b1');
       expect(find.text('To Sofia.'), findsNothing, reason: 'the branch holds the history before the message');
+      expect(find.text('Editing a sent message'), findsNothing);
+      expect(composerOf(tester).controller!.text, isEmpty);
 
       // The quiet line names the old chat and opens it.
-      expect(richText('Branched from Trip'), findsOneWidget);
-      await sendMessage(tester, 'Where to in spring?');
-      expect(app.fake.prompts.single['attachments'], ['up9']);
       await tapAndWait(tester, richText('Branched from Trip'));
       await frames(tester, 12);
       expect(find.text('And then?'), findsOneWidget);
@@ -107,20 +115,69 @@ void main() {
       await tester.longPress(find.text('What about Varna?'));
       await frames(tester);
       await tapAndWait(tester, find.text('Edit'));
-      await frames(tester, 12);
+      await frames(tester);
       expect(app.fake.requests.any((r) => r.$1 == 'GET' && r.$2.path.endsWith('/c1/messages')), isTrue);
+      await sendMessage(tester, 'What about Burgas?');
+      await frames(tester, 12);
       expect(app.fake.forks, [('c1', 'e4')]);
-      expect(composerOf(tester).controller!.text, 'What about Varna?');
+      expect(app.fake.prompts.last['text'], 'What about Burgas?');
     });
 
-    testWidgets('409 while the chat answers is the usual notice', (tester) async {
+    testWidgets('409 while the chat answers is the usual notice, and the edit is kept', (tester) async {
       final (app, chat) = await openTrip(tester, auto: false);
       chat.running = true;
-      await tester.longPress(find.text('And then?'));
-      await frames(tester);
-      await tapAndWait(tester, find.text('Edit'));
+      await tapAndWait(tester, find.byTooltip('Edit this message').first);
+      await sendMessage(tester, 'And after that?');
       expect(find.textContaining('The chat is answering'), findsOneWidget);
       expect(app.fake.forks, isEmpty);
+      expect(app.fake.prompts, isEmpty);
+      expect(composerOf(tester).controller!.text, 'And after that?');
+      expect(find.text('Editing a sent message'), findsOneWidget);
+    });
+
+    testWidgets('the arrows of the bar go through the messages, cancel gives the draft back', (tester) async {
+      final (app, _) = await openTrip(tester);
+      final box = composerOf(tester).controller!;
+      await tester.enterText(find.widgetWithText(TextField, 'Message'), 'half a thought');
+      // (The list is laid out from its end: the newest message comes first.)
+      await tapAndWait(tester, find.byTooltip('Edit this message').first);
+      expect(box.text, 'And then?');
+      await tapAndWait(tester, find.byTooltip('Earlier message'));
+      expect(box.text, 'Where to?');
+      await tapAndWait(tester, find.byTooltip('Later message'));
+      expect(box.text, 'And then?');
+      // Changed words are not walked away from.
+      await tester.enterText(find.widgetWithText(TextField, 'Message'), 'And then what?');
+      await frames(tester);
+      expect(find.byTooltip('Earlier message'), findsNothing);
+      await tapAndWait(tester, find.byTooltip('Cancel edit'));
+      expect(box.text, 'half a thought');
+      expect(find.text('Editing a sent message'), findsNothing);
+      expect(app.fake.forks, isEmpty);
+    });
+
+    testWidgets('back leaves the edit first, then the chat', (tester) async {
+      await openTrip(tester);
+      await tapAndWait(tester, find.byTooltip('Edit this message').first);
+      await tester.binding.handlePopRoute();
+      await frames(tester);
+      expect(find.text('Editing a sent message'), findsNothing);
+      expect(find.text('And then?'), findsOneWidget, reason: 'still in the chat');
+      await tester.binding.handlePopRoute();
+      await frames(tester, 12);
+      expect(find.text('And then?'), findsNothing);
+    });
+
+    testWidgets('an edit that is left with changes waits as the draft of its chat', (tester) async {
+      await openTrip(tester);
+      await tapAndWait(tester, find.byTooltip('Edit this message').first);
+      await tester.enterText(find.widgetWithText(TextField, 'Message'), 'And in autumn?');
+      Navigator.of(tester.element(find.widgetWithText(TextField, 'Message'))).pop();
+      await frames(tester, 12);
+      await tapAndWait(tester, find.text('Ada'));
+      await frames(tester);
+      expect(composerOf(tester).controller!.text, 'And in autumn?');
+      expect(find.text('Editing a sent message'), findsNothing);
     });
 
     testWidgets('Ask again on an older answer forks at its question and sends it at once', (tester) async {
@@ -157,14 +214,31 @@ void main() {
       expect(richText('Branched from a chat that no longer exists'), findsOneWidget);
     });
 
-    testWidgets('Up arrow in the empty message box edits the last message', (tester) async {
+    testWidgets('the arrow keys pick a message, Enter edits it, Escape leaves', (tester) async {
       final (app, _) = await openTrip(tester);
+      final box = composerOf(tester).controller!;
+      Future<void> key(LogicalKeyboardKey k) async {
+        await tester.sendKeyEvent(k);
+        await frames(tester);
+      }
+
       await tester.tap(find.widgetWithText(TextField, 'Message'));
       await tester.pump();
-      await tester.sendKeyEvent(LogicalKeyboardKey.arrowUp);
-      await frames(tester, 12);
-      expect(app.fake.forks, [('c1', 'e2')]);
-      expect(composerOf(tester).controller!.text, 'And then?');
+      await key(LogicalKeyboardKey.arrowUp);
+      expect(find.text('Edit your message 2 of 2?'), findsOneWidget);
+      await key(LogicalKeyboardKey.arrowUp);
+      await key(LogicalKeyboardKey.arrowUp);
+      expect(find.text('Edit your message 1 of 2?'), findsOneWidget);
+      expect(box.text, isEmpty);
+      await key(LogicalKeyboardKey.escape);
+      expect(find.textContaining('Edit your message'), findsNothing);
+      await key(LogicalKeyboardKey.arrowUp);
+      await key(LogicalKeyboardKey.enter);
+      expect(box.text, 'And then?');
+      await key(LogicalKeyboardKey.escape);
+      expect(box.text, isEmpty);
+      expect(app.fake.forks, isEmpty);
+      expect(app.fake.prompts, isEmpty);
     });
 
     test('locate finds the question by count and text, and its answer', () {

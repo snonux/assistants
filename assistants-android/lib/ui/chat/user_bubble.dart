@@ -22,6 +22,8 @@ class UserBubble extends StatelessWidget {
     this.onRetry,
     this.onDelete,
     this.onLongPress,
+    this.onEdit,
+    this.picked = false,
     this.localFiles = const [],
     this.footer,
   });
@@ -37,6 +39,12 @@ class UserBubble extends StatelessWidget {
   final VoidCallback? onDelete;
   final VoidCallback? onLongPress;
 
+  /// The pencil beside the message; null hides it.
+  final VoidCallback? onEdit;
+
+  /// The message is picked or being edited: it gets a frame.
+  final bool picked;
+
   /// The names of files that are still on the phone (a message that
   /// waits in the offline queue): shown as plain chips.
   final List<String> localFiles;
@@ -50,14 +58,15 @@ class UserBubble extends StatelessWidget {
     return Align(
       alignment: Alignment.centerRight,
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(48, 6, 12, 6),
+        padding: const EdgeInsets.fromLTRB(8, 6, 12, 6),
         child: Column(crossAxisAlignment: CrossAxisAlignment.end, children: [
-          GestureDetector(
+          _beside(context, GestureDetector(
             onLongPress: onLongPress,
             child: Container(
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
               decoration: BoxDecoration(
                 color: scheme.primaryContainer,
+                border: picked ? Border.all(color: scheme.primary, width: 2, strokeAlign: BorderSide.strokeAlignOutside) : null,
                 borderRadius: BorderRadius.circular(18),
               ),
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -73,13 +82,30 @@ class UserBubble extends StatelessWidget {
                 if (text.isNotEmpty) Text(text, style: TextStyle(color: scheme.onPrimaryContainer)),
               ]),
             ),
-          ),
+          )),
           if (state != null) _StateLine(state: state!, error: error, onRetry: onRetry, onDelete: onDelete),
           ?footer,
         ]),
       ),
     );
   }
+
+  /// The bubble with the pencil on its left, in the room that is kept
+  /// free there anyway: no message gets higher or narrower by it.
+  Widget _beside(BuildContext context, Widget bubble) => Row(mainAxisSize: MainAxisSize.min, children: [
+        SizedBox(
+          width: 40,
+          child: onEdit == null
+              ? null
+              : IconButton(
+                  tooltip: 'Edit this message',
+                  visualDensity: VisualDensity.compact,
+                  icon: Icon(Icons.edit_outlined, size: 18, color: Theme.of(context).colorScheme.outline),
+                  onPressed: onEdit,
+                ),
+        ),
+        Flexible(child: bubble),
+      ]);
 }
 
 class _StateLine extends StatelessWidget {

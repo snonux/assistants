@@ -492,7 +492,7 @@
    "aliases": [],
    "args": "",
    "group": "terminal",
-   "does": "Edit your last message in a branch",
+   "does": "Edit a message you sent, in a branch",
    "level": 1,
    "feature": "",
    "clients": [

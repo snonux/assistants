@@ -384,6 +384,9 @@ cannot be used without them until its files are chowned back.
   chat's file for that one command and closed again. A branch at a
   chat's first message has nothing to copy and no file (pi writes a
   session with its first answer); it is a draft like any new chat.
+  The clients ask for the branch when the edited message is sent, not
+  when the editing begins: every change of mind used to leave a chat in
+  the list.
 - Which chats are unread is one read mark per chat on the config
   volume (`state/read.json`), set by the clients. The server does not
   guess who is looking at what.

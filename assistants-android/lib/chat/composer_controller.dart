@@ -104,6 +104,36 @@ class ComposerController extends ChangeNotifier {
 
   final text = TextEditingController();
   final attachments = <DraftAttachment>[];
+
+  /// What the box held before a sent message was taken into it to be
+  /// edited (message_edit.dart); null outside an edit.
+  ({String text, List<DraftAttachment> files})? _aside;
+
+  /// The chat's draft: the text of the box, or what an edit put aside.
+  String get draftText => _aside?.text ?? text.text;
+
+  /// Begins an edit: the box holds [message] and its files, which are on
+  /// the server and go along by their ids.
+  void putAside(String message, List<Attachment> files) {
+    _aside = (text: text.text, files: [...attachments]);
+    _hold(message, files.map(DraftAttachment.uploaded));
+  }
+
+  /// Ends an edit: the box holds what it held before.
+  void giveBack() {
+    final was = _aside;
+    if (was == null) return;
+    _aside = null;
+    _hold(was.text, was.files);
+  }
+
+  void _hold(String message, Iterable<DraftAttachment> files) {
+    attachments
+      ..clear()
+      ..addAll(files);
+    text.value = TextEditingValue(text: message, selection: TextSelection.collapsed(offset: message.length));
+    _changed();
+  }
   bool _disposed = false;
 
   bool get hasImage => attachments.any((a) => a.isImage);
