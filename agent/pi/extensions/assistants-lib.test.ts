@@ -88,6 +88,19 @@ test("imageFile: images/<date>-<slug>.<ext>, numbered when taken", () => {
 	assert.deepEqual(IMAGE_TYPES, { "image/png": "png", "image/jpeg": "jpg" });
 });
 
+test("imageFile: named after what is on the picture, not after how it is made", () => {
+	const name = (prompt: string) => imageFile(prompt, "2026-12-24", "jpg", () => false).slice("images/2026-12-24-".length, -".jpg".length);
+	assert.equal(name("A high quality, detailed photograph of a red bicycle leaning on a wall"), "a-red-bicycle-leaning-on-a");
+	assert.equal(name("A photo-realistic close-up shot of Çà, the cat"), "ca-the-cat");
+	assert.equal(name("Watercolor painting showing two boats"), "two-boats");
+	// The words are cut only as an opening, and only before "of".
+	assert.equal(name("A girl holding a picture of her cat"), "a-girl-holding-a-picture-of");
+	assert.equal(name("A clear glass of water"), "a-clear-glass-of-water");
+	assert.equal(name("A picture frame"), "a-picture-frame");
+	assert.equal(name("A beautiful photograph of"), "a-beautiful-photograph-of");
+	assert.equal(name("A photo of …"), "a-photo-of");
+});
+
 test("the image result tells the model what to say next", () => {
 	const text = imageDone("images/2026-12-19-a-red-bicycle.jpg", "");
 	assert.match(text, /^Saved as images\/2026-12-19-a-red-bicycle\.jpg\./);

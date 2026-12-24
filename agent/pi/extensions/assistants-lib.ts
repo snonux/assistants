@@ -12,18 +12,22 @@ import { randomBytes } from "node:crypto";
 import { lstatSync, realpathSync } from "node:fs";
 import { basename, dirname, isAbsolute, relative, resolve } from "node:path";
 
-// slug makes a short file-name part from free text: lower-case ASCII
-// words joined by dashes. Text without any usable letter gives the
-// fallback.
-export function slug(text: string, fallback: string, maxWords = 6, maxLength = 48): string {
-	const words = text
+// asciiWords splits free text into its lower-case ASCII words.
+function asciiWords(text: string): string[] {
+	return text
 		.normalize("NFKD")
 		.replace(/[\u0300-\u036f]/g, "")
 		.toLowerCase()
 		.split(/[^a-z0-9]+/)
 		.filter((w) => w.length > 0);
+}
+
+// slug makes a short file-name part from free text: lower-case ASCII
+// words joined by dashes. Text without any usable letter gives the
+// fallback.
+export function slug(text: string, fallback: string, maxWords = 6, maxLength = 48): string {
 	let out = "";
-	for (const w of words.slice(0, maxWords)) {
+	for (const w of asciiWords(text).slice(0, maxWords)) {
 		const next = out ? `${out}-${w}` : w;
 		if (next.length > maxLength) break;
 		out = next;
@@ -69,11 +73,34 @@ export function aspectOf(input: unknown): { aspect: string; note: string } {
 // The picture types the proxy answers with, and their file endings.
 export const IMAGE_TYPES: Record<string, string> = { "image/png": "png", "image/jpeg": "jpg" };
 
-// imageFile names a new picture, images/<date>-<slug>.<ext>, with a
-// number when that name is taken. ext follows the picture's type: a
+// Words a prompt uses for the picture itself and not for what is on it:
+// how it looks, and what kind of picture it is.
+const LOOK_WORDS = new Set(
+	("a an the and very highly ultra super high quality resolution detailed photo hyper realistic photorealistic hyperrealistic " +
+		"professional beautiful stunning vibrant vivid colorful colourful cinematic sharp crisp clear clean simple minimalist " +
+		"digital oil watercolor watercolour vector pencil studio macro aerial close up wide angle black white 3d 4k 8k hd").split(" "),
+);
+const PICTURE_WORDS = new Set(
+	"photo photograph picture image illustration drawing painting sketch render rendering portrait shot closeup".split(" "),
+);
+
+// pictureSubject is the prompt without an opening such as "A high
+// quality, detailed photograph of". Models like to begin that way, and
+// the few words of a file name then said nothing about the picture. Only
+// an opening made of such words alone is cut: "a girl with a picture of
+// her cat" is about the girl.
+export function pictureSubject(prompt: string): string {
+	const words = asciiWords(prompt);
+	const of = words.findIndex((w) => !LOOK_WORDS.has(w) && !PICTURE_WORDS.has(w));
+	const opening = of > 0 && of < words.length - 1 && PICTURE_WORDS.has(words[of - 1]) && ["of", "showing", "depicting"].includes(words[of]);
+	return opening ? words.slice(of + 1).join(" ") : prompt;
+}
+
+// imageFile names a new picture, images/<date>-<slug>.<ext>, after what
+// is on it, with a number when that name is taken. ext follows the picture's type: a
 // photograph comes as JPEG.
 export function imageFile(prompt: string, today: string, ext: string, taken: (name: string) => boolean): string {
-	const base = `images/${today}-${slug(prompt, "picture")}`;
+	const base = `images/${today}-${slug(pictureSubject(prompt), "picture")}`;
 	if (!taken(`${base}.${ext}`)) return `${base}.${ext}`;
 	for (let n = 2; n < 1000; n++) {
 		if (!taken(`${base}-${n}.${ext}`)) return `${base}-${n}.${ext}`;
