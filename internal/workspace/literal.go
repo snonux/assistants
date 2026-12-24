@@ -22,10 +22,14 @@ var (
 	lookupName = regexp.MustCompile(`^(?:[A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+|(?:[a-z]+[_./:-]+|[./]+)*(?:` + credentialWord + `)s?(?:[_./:-]+[a-z]+)*:?|Password:?|[a-z]+(?:Password|Token|Secret|Key))$`)
 	// conversion is a call that takes the secret itself.
 	conversion = regexp.MustCompile(`(?:\b(?:byte|rune|string|str|bytes|String|Secret(?:Str|Bytes|String)?)|Buffer\.from|::from)$`)
-	typeName   = regexp.MustCompile(`^(?:string|number|integer|boolean|buffer|object)$`)
-	number     = regexp.MustCompile(`^(?:0x[0-9a-fA-F]{6,}|\d{6,})\b`)
-	unquoted   = regexp.MustCompile(`^[^\s"']\S{5,}`)
-	comment    = regexp.MustCompile(`\s(?:#|//).*$`)
+	// withDefault is a call whose further arguments are defaults, whatever
+	// the first one is. Of others that is not known:
+	// get(section, "access_token") has the name second.
+	withDefault = regexp.MustCompile(`(?i)(?:getenv|lookup_?env|\bor|OrDefault|or_default|OrElse|coalesce|\bnvl|if_?null|fallback)$`)
+	typeName    = regexp.MustCompile(`^(?:string|number|integer|boolean|buffer|object)$`)
+	number      = regexp.MustCompile(`^(?:0x[0-9a-fA-F]{6,}|\d{6,})\b`)
+	unquoted    = regexp.MustCompile(`^[^\s"']\S{5,}`)
+	comment     = regexp.MustCompile(`\s(?:#|//).*$`)
 	// call is a call in a file that is not source code. Its arguments are
 	// quoted or missing: Tr0ub4dor(3) is a password.
 	call = regexp.MustCompile("^[\\w.]+\\((?:\\s*[\"'][^\"']*[\"']\\s*,?)*\\)$")
@@ -98,31 +102,37 @@ func (q quotedText) secret() bool {
 // quotedTexts finds the literals of a value. The value ends with the comma,
 // semicolon, bracket or comment that ends its expression.
 func quotedTexts(value string) (found []quotedText) {
-	type bracket struct{ arguments, named bool }
 	var open []bracket
 	for i := 0; i < len(value); i++ {
 		switch c := value[i]; c {
 		case '"', '\'', '`':
 			end := closingQuote(value, i)
 			q := quotedText{text: value[i+1 : end]}
-			if n := len(open) - 1; n >= 0 && open[n].arguments {
-				q.lookup = !open[n].named && !strings.HasSuffix(strings.TrimRight(value[:i], " "), "=")
-				q.fallback = open[n].named
-				open[n].named = true
+			if n := len(open) - 1; n >= 0 {
+				if open[n].arguments {
+					q.fallback = open[n].afterName(value)
+					q.lookup = !q.fallback && !strings.HasSuffix(strings.TrimRight(value[:i], " "), "=")
+				}
+				open[n].named, open[n].quoted = true, true
 			}
 			found = append(found, q)
 			i = end
 		case '(', '[', '{':
-			open = append(open, bracket{arguments: takesArguments(value[:i], c)})
+			open = append(open, bracket{arguments: takesArguments(value[:i], c), opens: i, comma: i})
 		case ')', ']', '}':
 			if len(open) == 0 {
 				return found
 			}
+			quoted := open[len(open)-1].quoted
 			open = open[:len(open)-1]
+			if n := len(open) - 1; n >= 0 && quoted {
+				open[n].quoted = true // or(getenv("NAME"), "...")
+			}
 		case ',', ';':
 			if len(open) == 0 {
 				return found
 			}
+			open[len(open)-1].next(value, i)
 		case '#', '/':
 			if len(open) == 0 && i > 0 && value[i-1] == ' ' && (c == '#' || strings.HasPrefix(value[i:], "//")) {
 				return found
@@ -130,6 +140,36 @@ func quotedTexts(value string) (found []quotedText) {
 		}
 	}
 	return found
+}
+
+// bracket is an open one while the literals of a value are looked for.
+type bracket struct {
+	arguments bool // of a call, an index or an object
+	quoted    bool // a text was seen, maybe in brackets of its own
+	named     bool // the secret has its name: a text that follows is a default
+	opens     int  // where it is
+	comma     int  // where the last comma is, or opens
+}
+
+// next is told of the comma that ends an argument.
+func (b *bracket) next(value string, comma int) {
+	b.named = b.named || b.quoted || constant(strings.TrimSpace(value[b.comma+1:comma]))
+	b.comma = comma
+}
+
+// afterName reports whether a text at this place is a default. The name of
+// the function is only looked at here, since one line can have very many
+// commas without a text.
+func (b *bracket) afterName(value string) bool {
+	return b.named || b.comma > b.opens && value[b.opens] == '(' && withDefault.MatchString(value[max(0, b.opens-32):b.opens])
+}
+
+// constant reports an argument that names the secret without being a text:
+// get(ENV_NAME, "..."), get(names.DB_PASSWORD, "...").
+func constant(argument string) bool {
+	name := argument[strings.LastIndexAny(argument, ".:")+1:]
+	return len(name) >= 3 && name[0] >= 'A' && name[0] <= 'Z' &&
+		strings.Trim(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") == ""
 }
 
 // closingQuote is the index of the quote that ends the text begun at start,

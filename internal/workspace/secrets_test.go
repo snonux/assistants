@@ -42,6 +42,12 @@ var harmless = []struct{ file, text string }{
 	{"login.py", `api_key = os.environ["SERVICE_API_KEY"]`},
 	{"login.py", `api_key = os.getenv("SERVICE_API_KEY", default_key())`},
 	{"login.py", `access_token = parser.get(section, "access_token")`},
+	{"login.go", `	password, err := client.Get(ctx, "service-password")`},
+	{"login.go", `	password := prompt(terminal, "Enter the password")`},
+	{"login.go", `	secret := vault.Read(context.Background(), "service_secret")`},
+	{"login.ts", "  password: options.password, // as typed\n  name: \"administrator\","},
+	{"login.ts", "  password: options.password // as typed\n};\nconst title = \"something\";"},
+	{"login.py", "password = load()  # from the \"keyring\"\nname = \"something\""},
 	{"login.py", `self.password == getattr(other, "password", None)`},
 	{"login.go", "	Password string `json:\"password\"`"},
 	{"login.go", "	password: options.Password,"},
@@ -174,6 +180,22 @@ var secretLines = []struct{ file, text string }{
 	{"a.py", `password = os.getenv("DB_PASSWORD", "correct horse battery staple")`},
 	{"a.py", `password = Field(default="my-secret-password")`},
 	{"a.py", `password = load("key-3ax6xnjp29jd6fds4gc373sgvjxteol0")`},
+	// So is one after a name that is not a quoted text.
+	{"a.py", `password = os.getenv(ENV_NAME, "my-secret-password")`},
+	{"a.py", `password = os.getenv(ENV_NAME, "correct horse battery staple")`},
+	{"a.py", `password = os.getenv(env_name, "my-secret-password")`},
+	{"a.py", `password = settings.get(names.DB_PASSWORD, "my-secret-password")`},
+	{"a.go", `	password := cmp.Or(os.Getenv("DB_PASSWORD"), "correct horse battery staple")`},
+	{"a.go", `	password := pick(os.Getenv("DB_PASSWORD"), "my-secret-password")`},
+	{"a.java", `password = env.getOrDefault(NAME, "my-secret-password");`},
+	{"a.py", "password = os.getenv(\n    ENV_NAME,\n    \"my-secret-password\",\n)"},
+	// A comment does not end an expression that goes on below it.
+	{"a.ts", "  apiKey: process.env.KEY // for tests\n    ?? \"hunter2hunter\","},
+	{"a.ts", "  apiKey: process.env.KEY || // for tests\n    \"hunter2hunter\","},
+	{"a.ts", "  apiKey:\n    // for tests\n    process.env.KEY || \"hunter2hunter\","},
+	{"a.ts", "  apiKey: // for tests\n    \"hunter2hunter\","},
+	{"a.py", "password = load() \\\n    or \"hunter2hunter\"  # for tests"},
+	{"a.kt", "password = System.getenv(\"X\") // it's for tests\n    ?: \"hunter2hunter\""},
 	// Configuration within source code needs no quotes.
 	{"a.ts", "const env = `\nDB_PASSWORD=hunter2hunter\n`;"},
 	{"a.go", "const conf = `\npassword: hunter2hunter\n`"},
@@ -291,7 +313,8 @@ func TestRefusalsNameTheirRule(t *testing.T) {
 
 // One line of a minified file can name a credential very often.
 func TestLongLinesAreJudgedQuickly(t *testing.T) {
-	for _, part := range []string{"token=", "token:(", `token="a",`, "password=$a", "secret: [", "token = f(x) || "} {
+	for _, part := range []string{"token=", "token:(", `token="a",`, "password=$a", "secret: [", "token = f(x) || ",
+		`token=("a",`, "token=f(A,", "``\npassword=x\n", "`\n`password=x;", "token=a //\n"} {
 		start := time.Now()
 		_ = textRefusal("token.js", strings.Repeat(part, maxFile/4/len(part)))
 		// Well below a second, or a few under -race. What this looks for

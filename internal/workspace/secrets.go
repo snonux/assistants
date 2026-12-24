@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"slices"
+	"sort"
 	"strings"
 	"unicode/utf8"
 )
@@ -119,6 +120,9 @@ func assigned(s string, start, limit int, source bool) string {
 		at := start
 		start += len(line) + 1
 		line = strings.TrimSpace(line)
+		if source && value == "" {
+			line = withoutComment(line)
+		}
 		switch {
 		case i == 0 || value == "" && line == "":
 			value = line
@@ -128,11 +132,41 @@ func assigned(s string, start, limit int, source bool) string {
 			return ""
 		case value == "" || unclosed(value) || goesOn.MatchString(value) || joins.MatchString(line):
 			value = strings.TrimSpace(value + " " + line)
+			if source {
+				value = withoutComment(value)
+			}
 		default:
 			return value
 		}
 		if !more {
 			break
+		}
+	}
+	return value
+}
+
+// withoutComment drops the comment that ends a line of source code, or the
+// expression would seem to end there too. One within brackets stays: it is
+// no end, and a secret that was commented out is still one.
+func withoutComment(value string) string {
+	depth := 0
+	for i := 0; i < len(value); i++ {
+		switch c := value[i]; c {
+		case '"', '\'', '`':
+			i = closingQuote(value, i)
+		case '(', '[', '{':
+			depth++
+		case ')', ']', '}', ',', ';':
+			if depth == 0 {
+				return value // the expression ended before
+			}
+			if c == ')' || c == ']' || c == '}' {
+				depth--
+			}
+		case '#', '/':
+			if depth == 0 && (i == 0 || value[i-1] == ' ') && (c == '#' || strings.HasPrefix(value[i:], "//")) {
+				return strings.TrimSpace(value[:i])
+			}
 		}
 	}
 	return value
@@ -189,9 +223,9 @@ var (
 // embedded finds the texts of several lines in source code. A piece of
 // configuration in one needs no quotes for its values.
 func embedded(s string, source bool) func(at int) bool {
-	var spans [][]int
+	var long, spans [][]int
 	if source {
-		spans = longText.FindAllStringIndex(s, -1)
+		long = longText.FindAllStringIndex(s, -1)
 		for _, m := range heredoc.FindAllStringSubmatchIndex(s, 64) {
 			end := regexp.MustCompile(`(?m)^\s*` + s[m[2]:m[3]] + `\b`).FindStringIndex(s[m[1]:])
 			if end != nil {
@@ -199,9 +233,13 @@ func embedded(s string, source bool) func(at int) bool {
 			}
 		}
 	}
+	inside := func(span []int, at int) bool {
+		return span[0] < at && at < span[1] && strings.Contains(s[span[0]:at], "\n")
+	}
 	return func(at int) bool {
-		return slices.ContainsFunc(spans, func(span []int) bool {
-			return span[0] < at && at < span[1] && strings.Contains(s[span[0]:at], "\n")
-		})
+		// The long texts are in order and there can be very many: only the
+		// last one that begins before at can hold it.
+		n := sort.Search(len(long), func(i int) bool { return long[i][0] >= at })
+		return n > 0 && inside(long[n-1], at) || slices.ContainsFunc(spans, func(span []int) bool { return inside(span, at) })
 	}
 }
