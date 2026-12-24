@@ -35,6 +35,7 @@ export interface Bot {
 	last_role?: string;
 	last_chat?: string;
 	unread?: number; // how many of its chats have an unread answer (API level 2)
+	unread_chat?: string; // the most recently active of those; absent from a server that only counts
 }
 
 export interface ChatInfo {
@@ -240,6 +241,7 @@ export interface Entry {
 	timestamp: string;
 	message?: Message;
 	summary?: string;
+	client_id?: string; // of a user message: the id its sender gave it, where the server knows it
 }
 
 export interface Command {

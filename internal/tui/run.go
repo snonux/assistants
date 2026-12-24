@@ -24,7 +24,7 @@ func Run(opts Options) error {
 		opts.Out = os.Stdout
 	}
 	// The mouse stays off so the terminal's own text selection works.
-	p := tea.NewProgram(New(opts), tea.WithAltScreen())
+	p := tea.NewProgram(New(opts), tea.WithAltScreen(), tea.WithReportFocus())
 	final, err := p.Run()
 	if m, ok := final.(*Model); ok {
 		m.stopShell(textShellLeft)

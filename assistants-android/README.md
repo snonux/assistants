@@ -19,8 +19,9 @@ marks, export, share links and pictures made by tools.
   message, the time, and "answering…" while one of their chats runs. The
   list changes at once with what happens on other devices (a server
   before 0.12.0: every 10 s) while the app is in front. A tap
-  continues the bot's last chat if it was active in the last six hours,
-  and starts a new one otherwise. Today's usage against the server's
+  opens the newest chat with an unread answer, however old. Without one
+  it continues the bot's last chat if that was active in the last six
+  hours, and starts a new one otherwise. Today's usage against the server's
   daily caps is shown under the title and turns amber at 80 %.
 - **Streaming chats.** The answer is Markdown, rendered as it arrives
   (code blocks scroll sideways and have a copy button, tables scroll,

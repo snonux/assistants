@@ -56,6 +56,9 @@ type fakePi struct {
 	out    *io.PipeReader
 	outW   *io.PipeWriter
 	queued []string
+	// running: a run is in flight. An idle pi starts one whatever
+	// streamingBehavior says.
+	running bool
 }
 
 func (f *fakePi) Read(p []byte) (int, error)  { return f.out.Read(p) }
@@ -83,18 +86,20 @@ func (f *fakePi) run() {
 			f.queued = nil
 			ok(`{"steering":` + string(q) + `,"followUp":[]}`)
 		case cmd.Type == "abort":
+			f.running = false
 			f.emit(`{"type":"agent_settled","aborted":true}`)
 			ok(`{}`)
 		case cmd.Type != "prompt":
 			ok(`{}`)
-		case cmd.StreamingBehavior != "":
+		case f.running:
 			f.queued = append(f.queued, cmd.Message)
 			ok(`{"disposition":"queued"}`)
 		default:
 			ok(`{"disposition":"started"}`)
 			f.emit(`{"type":"agent_start"}`)
 			f.emit(`{"type":"message_update","assistantMessageEvent":{"type":"text_delta","delta":"re: ` + cmd.Message + `"}}`)
-			if cmd.Message != "hold" {
+			f.running = cmd.Message == "hold"
+			if !f.running {
 				f.emit(`{"type":"agent_settled","aborted":false}`)
 			}
 		}

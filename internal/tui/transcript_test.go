@@ -267,7 +267,7 @@ func TestReducerResetKeepsEveryUnackedMessage(t *testing.T) {
 	tr.AddLocalUser("c1", "never arrived", nil)
 	tr.AddLocalUser("c2", "yes", nil)
 	hist := []sessions.Entry{entry("9", `{"role":"user","content":[{"type":"text","text":"yes"}]}`)}
-	tr.Reset(hist)
+	tr.Reset(hist, false)
 	if out := tr.Outstanding(); len(out) != 2 {
 		t.Fatalf("both unacked messages stay: %+v", out)
 	}
@@ -280,7 +280,7 @@ func TestReducerResetKeepsEveryUnackedMessage(t *testing.T) {
 func TestReducerResetKeepsRepeatedTextWhileRunning(t *testing.T) {
 	tr := NewTranscript()
 	tr.AddLocalUser("c2", "yes", nil)
-	tr.Reset([]sessions.Entry{entry("9", `{"role":"user","content":[{"type":"text","text":"yes"}]}`)})
+	tr.Reset([]sessions.Entry{entry("9", `{"role":"user","content":[{"type":"text","text":"yes"}]}`)}, false)
 	tr.Running = true
 	tr.Ack("c2", "queued")
 	if len(tr.Outstanding()) != 0 || kinds(tr) != "U:yes | U:yes" {

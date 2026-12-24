@@ -146,6 +146,9 @@ class FakeServer implements Transport {
   /// drive a run step by step turn it off.
   bool autoAnswer = true;
 
+  /// When true, a history names the senders of its messages.
+  bool clientIds = false;
+
   /// When true, prompts are recorded but get no answer at all (no ack).
   bool silent = false;
 
@@ -260,7 +263,7 @@ class FakeServer implements Transport {
     final p = url.pathSegments;
     final key = '$method ${p.join('/')}';
     if (key == 'GET api/info') return _json(info);
-    if (key == 'GET api/bots') return _json({'bots': [for (final b in bots) {...b, 'unread': _unreadOf(b['id'] as String).length}]});
+    if (key == 'GET api/bots') return _json({'bots': [for (final b in bots) {...b, 'unread': _unreadOf(b['id'] as String).length, 'unread_chat': ?_unreadOf(b['id'] as String).firstOrNull?.id}]});
     if (key == 'GET api/unread') return _json({'chats': _unreadList()});
     if (key == 'GET api/confirmations') {
       if ((info['api'] as int) < 6 || !allConfirmationsRoute) return _notFound;
@@ -1047,6 +1050,7 @@ class FakeServer implements Transport {
       'type': 'history',
       'chat': _chatInfo(c),
       'entries': c.entries,
+      if (clientIds) 'client_ids': true,
       'model': c.model,
       'running': c.running,
       'seq': c.seq,

@@ -109,7 +109,8 @@ class PendingMessage {
 
   /// The prompt's client_id: the same for every attempt, so a server
   /// that already took the message acks a resend without running it.
-  final String id;
+  /// Only [PendingQueue.renew] changes it.
+  String id;
   final String bot;
 
   /// Empty for a chat that does not exist on the server yet (a new
@@ -447,6 +448,13 @@ class PendingQueue extends ChangeNotifier {
     }
     _items = [];
     await save();
+  }
+
+  /// Gives a message a new id, once its files are uploaded. The server
+  /// remembers that the old one was stopped, and would say so for ever.
+  Future<void> renew(PendingMessage m) async {
+    await files.drop(m.id);
+    m.id = newClientId();
   }
 
   /// "Try again": a refused message waits again.

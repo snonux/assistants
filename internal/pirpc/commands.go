@@ -39,6 +39,13 @@ type State struct {
 // "" when pi is idle; while a run is streaming pi rejects a prompt
 // without one, so the caller passes "steer" or "followUp" then.
 func (c *Client) Prompt(ctx context.Context, message string, images []Image, behavior string) (string, error) {
+	return c.PromptNoting(ctx, message, images, behavior, func(string, error) {})
+}
+
+// PromptNoting is Prompt that also hands the outcome to note, in order
+// with pi's events (see callNoting). note is not called when no response
+// comes.
+func (c *Client) PromptNoting(ctx context.Context, message string, images []Image, behavior string, note func(string, error)) (string, error) {
 	cmd := map[string]any{"type": "prompt", "message": message}
 	if len(images) > 0 {
 		cmd["images"] = images
@@ -46,15 +53,19 @@ func (c *Client) Prompt(ctx context.Context, message string, images []Image, beh
 	if behavior != "" {
 		cmd["streamingBehavior"] = behavior
 	}
-	resp, err := c.Call(ctx, cmd)
+	resp, err := c.callNoting(ctx, cmd, func(resp *Response) { note(disposition(resp), resp.Err()) })
 	if err != nil {
 		return "", err
 	}
+	return disposition(resp), nil
+}
+
+func disposition(resp *Response) string {
 	var data struct {
 		Disposition string `json:"disposition"`
 	}
 	_ = json.Unmarshal(resp.Data, &data)
-	return data.Disposition, nil
+	return data.Disposition
 }
 
 // Abort stops the current run; pi answers once the session is idle.

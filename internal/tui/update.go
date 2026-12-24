@@ -50,6 +50,11 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = msg.Width, msg.Height
 		m.layout()
 		return m, nil
+	case tea.BlurMsg:
+		m.blurred = true
+		return m, nil
+	case tea.FocusMsg:
+		return m, m.focused()
 	case tea.KeyMsg:
 		model, cmd := m.handleKey(msg)
 		return model, tea.Batch(cmd, m.draftChanged())
@@ -274,6 +279,7 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	m.phase, m.thinking, m.unseen, m.forkedFrom, m.scheduledBy, m.scheduledTitle = "", "", false, "", "", ""
 	m.outbox = map[string]outgoing{}
 	m.lastEv, m.epoch, m.attempt, m.abortWanted = 0, "", 0, false
+	m.runID, m.readLater = "", false
 	m.running, m.starting, m.reconnecting, m.fatal = false, false, false, ""
 	m.chatModel, m.draftSent, m.notify, m.reveal = "", false, "", ""
 	m.statuses = map[string]string{}

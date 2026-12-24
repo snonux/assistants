@@ -247,6 +247,9 @@ func (m *Model) escape() tea.Cmd {
 	if (m.running || m.starting) && m.conn != nil {
 		conn := m.conn
 		m.resetLaptopRun()
+		// Kept until the run ends: a connection that died unnoticed
+		// swallows the command, and the next opening sends it again.
+		m.abortWanted = m.running
 		return tea.Batch(func() tea.Msg { return sentMsg{err: conn.Abort()} }, m.setNotify("stopping…", 3*time.Second))
 	}
 	return nil
@@ -616,9 +619,9 @@ func (m *Model) retryKey() (cmd tea.Cmd, ok bool) {
 		return cmd, true // before the failed message is taken off the screen
 	}
 	switch {
-	case failed:
+	case failed && m.tr.LastFailed() == nil:
 		return m.retry(), true
-	case m.tr.LastFailed() != nil:
+	case m.tr.LastFailed() != nil: // first: after a crash the last message itself may be one
 		// A new message with the same words: the old id may have reached
 		// the server, which would only ack it again without running it.
 		it := *m.tr.LastFailed()

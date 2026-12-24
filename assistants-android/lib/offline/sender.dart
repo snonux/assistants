@@ -193,7 +193,9 @@ class QueueSender {
         (r) => (r['type'] == 'ack' || r['type'] == 'error') && r['client_id'] == m.id, ackTimeout);
     if (answer == null) throw const _Unreachable();
     if (answer['type'] == 'error') {
-      // The server did not take it.
+      // The server did not take it, or took it on an earlier attempt and
+      // somebody pressed Stop before the assistant read it.
+      if (str(answer, 'code') == 'stopped') await queue.renew(m);
       await _refuse(m, str(answer, 'message', 'The server refused the message'), report);
       return false;
     }

@@ -123,6 +123,9 @@ func (s *Server) getMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	sess.Info = s.marked(sess.Info)
+	if c, err := s.Chats.Open(r.PathValue("bot"), r.PathValue("chat")); err == nil {
+		nameSenders(sess.Entries, c.Senders())
+	}
 	writeJSON(w, sess)
 }
 

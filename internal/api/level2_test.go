@@ -130,9 +130,14 @@ func TestUnreadMarks(t *testing.T) {
 	if len(list.Chats) != 2 || unread[chatA] || !unread[chatB] {
 		t.Fatalf("unread: %v", unread)
 	}
-	var botList struct{ Bots []struct{ Unread int } }
+	var botList struct {
+		Bots []struct {
+			Unread     int
+			UnreadChat string `json:"unread_chat"`
+		}
+	}
 	e.do("GET", "/api/bots", nil, &botList)
-	if botList.Bots[0].Unread != 1 {
+	if botList.Bots[0].Unread != 1 || botList.Bots[0].UnreadChat != chatB {
 		t.Errorf("the bot's unread count: %+v", botList)
 	}
 	var all struct {

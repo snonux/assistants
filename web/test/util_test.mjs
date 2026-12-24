@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-const { shared, latest, chatThinking, fileRoutes, recentBotFirst } = await import("../dist/util.js");
+const { shared, latest, chatThinking, fileRoutes, recentBotFirst, chatToContinue } = await import("../dist/util.js");
 const memory = await import("../dist/memory.js");
 
 test("home and sidebar sort by the instant of activity across a repeated hour", () => {
@@ -13,6 +13,17 @@ test("home and sidebar sort by the instant of activity across a repeated hour", 
 	const unused = { created: "2026-10-25T01:00:00Z" };
 	assert.deepEqual([old, unused, recent].sort(recentBotFirst), [recent, unused, old]);
 	assert.equal(recentBotFirst(recent, { created: "2026-10-25T01:10:00Z" }), 0);
+});
+
+test("a bot opens its unread answer however old, else a recent chat, else a new one", () => {
+	const now = Date.parse("2026-12-24T10:00:00Z");
+	const recent = "2026-12-24T05:00:00Z", old = "2026-12-23T17:00:00Z";
+	assert.equal(chatToContinue({ last_chat: "c", last_active: recent, unread: 0 }, now), "c");
+	assert.equal(chatToContinue({ last_chat: "c", last_active: old, unread: 0 }, now), "");
+	assert.equal(chatToContinue({ last_chat: "u", last_active: old, unread: 1, unread_chat: "u" }, now), "u");
+	assert.equal(chatToContinue({ last_chat: "c", last_active: recent, unread: 1, unread_chat: "u" }, now), "u");
+	assert.equal(chatToContinue({ last_chat: "c", last_active: old, unread: 1 }, now), "c"); // a server that only counts
+	assert.equal(chatToContinue({}, now), "");
 });
 
 test("two quick calls share one action", async () => {

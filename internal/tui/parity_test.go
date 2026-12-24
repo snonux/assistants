@@ -414,6 +414,26 @@ func TestOpeningABotContinuesOnlyARecentChat(t *testing.T) {
 	}
 }
 
+// The night after an answer the last chat is older than 6 h, but what is
+// unread must open and not an empty chat.
+func TestOpeningABotShowsItsUnreadAnswerHoweverOld(t *testing.T) {
+	m := New(Options{Backend: newBackend(), Now: func() time.Time { return time.Unix(100000, 0) }})
+	recent, old := time.Unix(99000, 0), time.Unix(100000, 0).Add(-20*time.Hour)
+	for name, c := range map[string]struct {
+		bot  client.BotSummary
+		want string
+	}{
+		"old":                 {client.BotSummary{LastChat: "u", LastActive: &old, Unread: 1, UnreadChat: "u"}, "u"},
+		"not the last chat":   {client.BotSummary{LastChat: "c", LastActive: &recent, Unread: 1, UnreadChat: "u"}, "u"},
+		"server only counts":  {client.BotSummary{LastChat: "c", LastActive: &old, Unread: 1}, "c"},
+		"old and all is read": {client.BotSummary{LastChat: "c", LastActive: &old}, ""},
+	} {
+		if got := m.continueChat(c.bot); got != c.want {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
+		}
+	}
+}
+
 // ---- 4: chats ----
 
 func TestSwitcherRenamesAndDeletesAChatThatIsNotOpen(t *testing.T) {

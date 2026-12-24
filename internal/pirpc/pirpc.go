@@ -58,9 +58,16 @@ type Client struct {
 	wmu     sync.Mutex
 	nextID  atomic.Int64
 	mu      sync.Mutex
-	pending map[string]chan *Response
+	pending map[string]call
 	done    chan struct{}
 	err     error
+}
+
+// call is a command that waits for its response. note, when set, hears
+// the response on the reader goroutine, before any later event.
+type call struct {
+	ch   chan *Response
+	note func(*Response)
 }
 
 // New starts reading r. onEvent is called from the single reader
@@ -69,7 +76,7 @@ type Client struct {
 // stdout. onEvent is called a last time with a nil record when the stream
 // ends.
 func New(r io.Reader, w io.Writer, onEvent func(*Record)) *Client {
-	c := &Client{w: w, pending: map[string]chan *Response{}, done: make(chan struct{})}
+	c := &Client{w: w, pending: map[string]call{}, done: make(chan struct{})}
 	go c.read(r, onEvent)
 	return c
 }
@@ -146,12 +153,16 @@ func (c *Client) dispatch(line []byte, onEvent func(*Record)) {
 		return
 	}
 	c.mu.Lock()
-	ch := c.pending[head.ID]
+	waiting, ok := c.pending[head.ID]
 	delete(c.pending, head.ID)
 	c.mu.Unlock()
-	if ch != nil {
-		ch <- &resp
+	if !ok {
+		return
 	}
+	if waiting.note != nil {
+		waiting.note(&resp)
+	}
+	waiting.ch <- &resp
 }
 
 // finish fails every waiting call: pi is gone and will not answer.
@@ -161,8 +172,8 @@ func (c *Client) finish(err error) {
 	}
 	c.mu.Lock()
 	c.err = err
-	for id, ch := range c.pending {
-		close(ch)
+	for id, waiting := range c.pending {
+		close(waiting.ch)
 		delete(c.pending, id)
 	}
 	c.mu.Unlock()
@@ -173,6 +184,13 @@ func (c *Client) finish(err error) {
 // as a map; Call adds the id. An unsuccessful response is returned as an
 // error together with the response.
 func (c *Client) Call(ctx context.Context, cmd map[string]any) (*Response, error) {
+	return c.callNoting(ctx, cmd, nil)
+}
+
+// callNoting is Call for a caller whose state depends on the order of
+// responses and events: a goroutine that waits for a response may run
+// long after the events behind it were handled. note must not block.
+func (c *Client) callNoting(ctx context.Context, cmd map[string]any, note func(*Response)) (*Response, error) {
 	id := "a" + strconv.FormatInt(c.nextID.Add(1), 10)
 	ch := make(chan *Response, 1)
 	c.mu.Lock()
@@ -180,7 +198,7 @@ func (c *Client) Call(ctx context.Context, cmd map[string]any) (*Response, error
 		c.mu.Unlock()
 		return nil, c.err
 	}
-	c.pending[id] = ch
+	c.pending[id] = call{ch, note}
 	c.mu.Unlock()
 
 	out := make(map[string]any, len(cmd)+1)

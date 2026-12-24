@@ -256,7 +256,7 @@ may use. See [Browser and vault](#browser-and-vault).
 
 | Route | |
 |---|---|
-| `GET /api/bots` | `{"bots":[…]}`, oldest first; each with `chats`, `running` (chats answering now), `last_active`, `last_preview`, `last_role`, `last_chat` |
+| `GET /api/bots` | `{"bots":[…]}`, oldest first; each with `chats`, `running` (chats answering now), `last_active`, `last_preview`, `last_role`, `last_chat`, `unread`, `unread_chat` |
 | `GET /api/bots/{bot}/commands` | `{"commands":[{"name","description","argument_hint","source"}]}`: the slash commands, read from files (no process starts) |
 | `POST /api/bots` | create; only `name` is required, and every field `PATCH` takes is taken (a field that is absent gets its default: `web` and `images` false, no skills, the server's default `model`). The picture is not part of it: send it with `PUT …/avatar` once the bot exists, and when that fails say so, the bot stays |
 | `GET /api/bots/{bot}` | one bot |
@@ -393,7 +393,11 @@ nothing, and one in the future counts as now. Deleting a chat drops
 its mark; a restored chat comes back as read. A chat that has no
 answer yet is never unread.
 `GET /api/bots` carries `"unread"` per bot, the number of its unread
-chats.
+chats, and `"unread_chat"`, the id of the most recently active of them
+(absent: none, or a server before this field). Opening a bot leads to
+`unread_chat` when there is one, however old it is; with a count and no
+id, to `last_chat`. Only without unread chats does the clients' rule of
+six hours apply: `last_chat` if it was active since, else a new chat.
 
 ### Temporary chats
 
@@ -631,7 +635,7 @@ upgrades to a websocket. The server sends, in order:
 
    ```json
    {"type":"history","chat":{info},"entries":[…],"model":"provider/id",
-    "running":false,"seq":0,"epoch":"3f9a1c2e"}
+    "running":false,"seq":0,"epoch":"3f9a1c2e","client_ids":true}
    ```
 
    or, when `since` is of this `epoch` and still covered by the run in
@@ -644,6 +648,25 @@ upgrades to a websocket. The server sends, in order:
    have numbers up to and including it, and none of them may be
    skipped. For `since`, keep the `seq` of the last *event* received, or
    the opening's when no event followed it (`running: false`).
+
+   A run too long for the replay is still complete: `entries` then
+   holds its first messages too, and the events begin after them.
+
+   With `client_ids: true` a user message in `entries` has the
+   `client_id` its sender gave it, as its events have (absent for one
+   sent without an id, or longer than 14 days ago; `…/messages` has it
+   as well). So a client knows what became of its own messages: one that
+   is in `entries` has arrived; any other has not been read by the
+   assistant, also when it was acked before the connection was lost.
+   Show it as on its way and send it again under the same id.
+   Temporary chats and older servers do not say `client_ids`: there only
+   a prompt without an ack is sent again.
+
+   After a `history`, and after a `resumed` with `running: false`, close
+   the extension dialogs on screen: those that still wait come again as
+   events. Send a Stop that could not be sent before only if the run is
+   the same one (a `resumed`, or the same `run_started`): another device
+   may have started the next.
 2. **Events**, each `{"seq":N,"event":{…}}`: first those of the run in
    flight the client has not seen, then live ones. `event` is a pi event
    (pi's `docs/json.md`): `agent_start`, `message_start`,
@@ -685,9 +708,9 @@ upgrades to a websocket. The server sends, in order:
    | `{"type":"thinking_changed","thinking":"high"}` | after `/thinking`, `/effort` or `PUT …/thinking`; show it as a quiet note |
    | `{"type":"user_shell","client_id":"…","message":{"role":"bashExecution","command":"ls","output":"…","exitCode":0}}` | a command of the user has ended (`POST …/shell`); `message` is what the history will hold. The client that sent this `client_id` shows the result already. No run follows, so a `starting` before it is over. A command that was cut off has `cancelled: true` and no output |
    | `{"type":"queue_cleared","steering":[…],"followUp":[…]}` | stop removed these queued messages; their author puts them back in the composer |
-   | `{"type":"dialog_closed","id":"…"}` | another client answered this dialog |
+   | `{"type":"dialog_closed","id":"…"}` | this dialog is over: a client answered it, or it was cancelled |
    | `{"type":"expires","expires":"<RFC 3339 time>"}` | in a temporary chat only: the moment it ends has moved (a message, an answer, an upload, a switch); replace what the opening's `chat.expires` said |
-   | `{"type":"error","code":"process_died","fatal":true,"message":"…","detail":"…"}` | the assistant's process died; the chat works again with the next prompt, the answer in flight is lost |
+   | `{"type":"error","code":"process_died","fatal":true,"message":"…","detail":"…"}` | the assistant's process died; the chat works again with the next prompt, the answer in flight is lost, and so are the messages that were queued: offer to send them again (the same `client_id` runs) |
 
 3. **Notices** for this client only, without `seq`. An ack and the
    first events of the run it started may arrive in either order:
@@ -708,7 +731,7 @@ The client sends:
 
 | Message | |
 |---|---|
-| `{"type":"prompt","client_id":"uuid","text":"…","attachments":["id",…],"follow_up":false}` | A message. While a run is in flight it is queued and steers the run (delivered after the current tool calls), or waits for the run's end with `follow_up: true`. The same `client_id` sent again to the same chat (after a lost connection, or hours later by a client that queued it while the server was away) is acked again, not run again: the server remembers delivered ids per chat for 14 days, across restarts. The id is not looked up across chats: the same id in another chat is a new prompt. An `error` with the `client_id` means the prompt was not taken and may be sent again. |
+| `{"type":"prompt","client_id":"uuid","text":"…","attachments":["id",…],"follow_up":false}` | A message. While a run is in flight it is queued and steers the run (delivered after the current tool calls), or waits for the run's end with `follow_up: true`. The same `client_id` sent again to the same chat (after a lost connection, or hours later by a client that queued it while the server was away) is acked again, not run again: the server remembers delivered ids per chat for 14 days, across restarts. The id is not looked up across chats: the same id in another chat is a new prompt. An `error` with the `client_id` means the prompt was not taken and may be sent again. With `code: stopped` it was cancelled by a Stop, whoever pressed it, possibly after it had been queued: put the text back into the composer (sent again, it needs a new id). A prompt that was taken and never read, because the assistant's process or the server ended, is forgotten: its id runs when it is sent again. |
 | `{"type":"local_result","id":"…","value":"…"}` | Terminal reply to its own outstanding laptop call (64 KiB maximum). |
 | `{"type":"local_off"}` | End this connection's active laptop grant. |
 | `{"type":"abort"}` | Stop: the run ends and the queue is cleared. A prompt of this chat that is still on its way is cancelled (`code: stopped`). |
@@ -736,6 +759,13 @@ Pi records the command as a bash execution excluded from model context.
 The clients of the chat get it as the event `user_shell`.
 Clients must never automatically retry it. Laptop shell commands have no
 server endpoint.
+
+Several clients may use a chat at the same time. Their prompts reach the
+assistant in the order in which the server received them; one that comes
+during a `/compact` waits for its end. `/compact`, a model and a thinking
+level are refused (`busy`) or put in order by the server, so that the
+last `model_changed` and `thinking_changed` are what is in effect. All
+clients should show the state from the events, not from what they sent.
 
 Dialogs are cancelled when the last client disconnects; a dialog that
 is no longer open answers with an error notice (without `client_id`:

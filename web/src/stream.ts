@@ -17,6 +17,7 @@ interface Rec {
 	model?: string;
 	chat?: ChatInfo;
 	entries?: Entry[];
+	client_ids?: boolean; // history: the entries name the senders of the user messages
 	event?: PiEvent;
 	client_id?: string;
 	disposition?: string;
@@ -84,6 +85,9 @@ export interface StreamEvents {
 	restore(text: string): void; // queued text that stop took back
 	dialog(d: Dialog): void;
 	dialogClosed(id: string): void;
+	// The questions on screen may be out of date: those that still wait
+	// for an answer come again.
+	dialogsStale?(): void;
 	notify(text: string, kind: string): void;
 	status(key: string, text: string): void;
 	gone(message?: string): void; // the chat was deleted elsewhere, or cannot be opened
@@ -127,6 +131,7 @@ export class ChatStream {
 	private resent = new Set<Item>();
 	private abortWanted = false; // Stop was pressed and the run is not known to have ended
 	private runStart = 0;
+	private runID = ""; // the run_started of the run in flight, from an opening
 	private tokens = 0;
 	isRunning = false;
 
@@ -343,14 +348,20 @@ export class ChatStream {
 		else if (r.type === "history") this.seq = 0;
 		this.epoch = r.epoch ?? "";
 		if (r.type === "history") {
-			// Bubbles the server never confirmed survive the reload.
-			const unsent = this.transcript.items.filter((i) => i.state === "sending" || i.state === "failed");
+			// Bubbles of messages the assistant has not read survive.
+			const own = this.transcript.keepOwn(r.entries ?? [], r.client_ids === true);
 			this.transcript.reset(r.entries ?? []);
-			this.transcript.items.push(...unsent);
+			this.transcript.items.push(...own);
 			if (r.chat?.temporary) this.temporary = true;
 			if (r.chat) this.on.info(r.chat, r.model ?? "");
 		}
+		// A resume with a run is still about the same one. A history is
+		// not, unless it says so: Stop must not hit what another device
+		// has started since.
+		if (r.type === "history" && r.run_started !== this.runID) this.abortWanted = false;
+		this.runID = r.run_started ?? "";
 		this.setRunning(r.running === true, r.run_started ? Date.parse(r.run_started) : undefined);
+		if (r.type === "history" || r.running !== true) this.on.dialogsStale?.();
 		this.on.connection("open");
 		this.on.changed();
 		for (const text of this.outbox.splice(0)) this.ws?.send(text);
@@ -440,7 +451,9 @@ export class ChatStream {
 				break;
 			case "error":
 				if (ev.fatal) {
-					t.fail(typeof ev.message === "string" ? ev.message : PROCESS_DIED);
+					const why = typeof ev.message === "string" ? ev.message : PROCESS_DIED;
+					t.fail(why);
+					t.failTaken(why);
 					this.setRunning(false);
 				}
 				break;

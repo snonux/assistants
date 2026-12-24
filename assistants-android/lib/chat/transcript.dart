@@ -33,6 +33,12 @@ class QueueCleared extends Effect {
   final List<String> texts;
 }
 
+/// The assistant's process died, with what it had not read yet.
+class RunDied extends Effect {
+  const RunDied(this.message);
+  final String message;
+}
+
 class Notice extends Effect {
   const Notice(this.message, {this.level = 'info'});
   final String message;
@@ -367,7 +373,7 @@ class Transcript {
     if (!flag(ev, 'fatal')) return [Notice(_text(ev, 'The assistant reported an error'), level: 'error')];
     _endRun();
     fatal = _text(ev, 'The assistant stopped unexpectedly');
-    return const [];
+    return [RunDied(fatal!)];
   }
 
   String _text(Json ev, String fallback) {

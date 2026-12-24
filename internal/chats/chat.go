@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"git.buetow.org/assistants/internal/pirpc"
@@ -19,6 +21,7 @@ import (
 type Event struct {
 	Seq  int64           `json:"seq"`
 	Data json.RawMessage `json:"event"`
+	kind string          // the event's type, for the ring
 }
 
 // subBuffer is how far a client may fall behind before it is dropped. A
@@ -53,9 +56,15 @@ type Chat struct {
 
 	// An import must wait for RPC commands even between ensure and delivery.
 	commands sync.RWMutex
-	mu       sync.Mutex
-	proc     Proc
-	rpc      *pirpc.Client
+	// settings is held for a change of the model or the thinking level:
+	// with two clients at it, what pi took last must be what all are told
+	// last. Taken before mu.
+	settings sync.Mutex
+	// cancelling counts the withdrawn questions pi has not been told yet.
+	cancelling atomic.Int32
+	mu         sync.Mutex
+	proc       Proc
+	rpc        *pirpc.Client
 	// epoch names this incarnation of the chat's event stream. seq starts
 	// again at zero when the server restarts or a swept chat is opened
 	// again; a client that resumes with a seq of another epoch would be
@@ -65,6 +74,8 @@ type Chat struct {
 	prompted   bool          // a message was sent: the chat is more than a draft
 	aborts     int           // counts Abort calls, so a prompt still on its way can notice one
 	compacting bool          // a manual compaction is in flight
+	compacted  chan struct{} // closed when that one is over
+	lastTurn   chan struct{} // closed when the newest prompt so far is delivered (see Turn)
 	acks       []*ack        // the last prompts by client id, to answer a resend without running it twice
 	starting   chan struct{} // closed when the start in progress is over; nil when none is
 	gone       bool          // the chat was deleted: it must not start a process again
@@ -73,7 +84,11 @@ type Chat struct {
 	echo       string        // client id of the user message between its message_start and message_end
 	seq        int64
 	ring       []Event // events of the run in flight, for clients that reconnect
+	trimmed    int     // messages of the run that ring no longer holds
 	running    bool
+	live       bool      // pi has begun the run in flight (its agent_start was seen)
+	shown      Stamp     // the newest user message pi has shown
+	lateRun    bool      // the run was noticed by its agent_start; its first message dates it
 	shell      bool      // a command of the user (!ls) is in flight: no run, but pi is in use
 	runStart   time.Time // when the run in flight began
 	stale      bool      // the profile changed: restart pi once the run settles
@@ -130,6 +145,10 @@ type Snapshot struct {
 	Seq     int64     // the last event sent so far
 	Since   time.Time // start of the run in flight; history from then on comes as events
 	Replay  []Event   // the run's events so far, after the requested seq
+	// Trimmed is how many messages of the run in flight are not in Replay
+	// any more (see trimRingLocked): the history has them.
+	Trimmed int
+	At      time.Time // the moment of the snapshot
 	Resumed bool      // Replay continues exactly where the client left off
 }
 
@@ -142,7 +161,7 @@ func (c *Chat) Subscribe(since int64, epoch string) (*Sub, Snapshot) {
 	sub := &Sub{C: make(chan Event, subBuffer), chat: c}
 	c.subs[sub] = struct{}{}
 	c.lastUsed = time.Now()
-	snap := Snapshot{Epoch: c.epoch, Model: c.model, Running: c.running, Seq: c.seq, Since: c.runStart}
+	snap := Snapshot{Epoch: c.epoch, Model: c.model, Running: c.running, Seq: c.seq, Since: c.runStart, Trimmed: c.trimmed, At: time.Now()}
 	// A client resumes when nothing it missed has left the ring: either
 	// it is up to date, or the ring still starts at or before its seq.
 	first := c.seq + 1
@@ -164,29 +183,67 @@ func (s *Sub) Unsubscribe() {
 	c := s.chat
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if _, ok := c.subs[s]; !ok {
-		return
+	if _, ok := c.subs[s]; ok {
+		delete(c.subs, s)
+		close(s.C)
 	}
-	delete(c.subs, s)
-	close(s.C)
+	// Also for one that was dropped as too slow before it left.
 	if len(c.subs) == 0 {
 		c.cancelDialogsLocked()
 	}
 }
 
+// StartedAfter returns the start of the newest run if that began after
+// at: whoever read the history since then may hold messages of the run
+// that also come as events.
+func (c *Chat) StartedAfter(at time.Time) (time.Time, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.runStart, c.runStart.After(at)
+}
+
+// Senders are the client ids of the chat's user messages, as far as the
+// server knows them. Nil for a
+// temporary chat, of which nothing is noted.
+func (c *Chat) Senders() map[Stamp]string {
+	if c.Temp {
+		return nil
+	}
+	return c.m.Acks.senders(c.ID)
+}
+
+// cancelDialogsLocked closes the open questions, for pi and on every
+// screen: one that shows the question later (from the replay) must also
+// see that it is closed.
 func (c *Chat) cancelDialogsLocked() {
 	for id := range c.dialogs {
-		if c.rpc != nil {
-			_ = c.rpc.Send(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
-		}
+		c.cancelDialogLocked(id)
 		delete(c.dialogs, id)
+		c.noteLocked(true, "dialog_closed", map[string]any{"id": id})
 	}
 }
 
+// cancelDialogLocked tells pi that nobody answers a question. It does not
+// write under the lock: pi may be busy writing itself, and what it writes
+// is only read by who gets this lock. Both would wait for ever, and every
+// client of the chat with them. A pi that asks and asks and never reads
+// does not get more than maxDialogs of these waiting.
+func (c *Chat) cancelDialogLocked(id string) {
+	if c.rpc == nil || c.cancelling.Load() >= maxDialogs {
+		return
+	}
+	rpc := c.rpc
+	c.cancelling.Add(1)
+	go func() {
+		defer c.cancelling.Add(-1)
+		_ = rpc.Send(map[string]any{"type": "extension_ui_response", "id": id, "cancelled": true})
+	}()
+}
+
 // emitLocked numbers an event and hands it to every subscriber.
-func (c *Chat) emitLocked(data json.RawMessage, keep bool) {
+func (c *Chat) emitLocked(kind string, data json.RawMessage, keep bool) {
 	c.seq++
-	ev := Event{Seq: c.seq, Data: data}
+	ev := Event{Seq: c.seq, Data: data, kind: kind}
 	if keep {
 		c.ring = append(c.ring, ev)
 		c.ringBytes += len(data)
@@ -200,28 +257,6 @@ func (c *Chat) emitLocked(data json.RawMessage, keep bool) {
 			sub.Reason = "lagging"
 			close(sub.C)
 		}
-	}
-}
-
-// maxRing and maxRingBytes bound the replay of a run. pi decides when a
-// run ends, and pi runs in the agent container: without a bound a run
-// that never settles would grow the server until it is killed.
-const (
-	maxRing      = 4096
-	maxRingBytes = 16 << 20
-)
-
-// trimRingLocked drops the oldest events over the bound. A client that
-// reconnects from before them no longer resumes; Subscribe sees that
-// the ring starts after its position and sends it the history instead.
-func (c *Chat) trimRingLocked() {
-	n := 0
-	for len(c.ring)-n > maxRing || (c.ringBytes > maxRingBytes && len(c.ring)-n > 1) {
-		c.ringBytes -= len(c.ring[n].Data)
-		n++
-	}
-	if n > 0 {
-		c.ring = append([]Event(nil), c.ring[n:]...)
 	}
 }
 
@@ -242,7 +277,7 @@ func (c *Chat) noteLocked(keep bool, typ string, fields map[string]any) {
 		rec[k] = v
 	}
 	data, _ := json.Marshal(rec)
-	c.emitLocked(data, keep && c.running)
+	c.emitLocked(typ, data, keep && c.running)
 }
 
 // Notify shows feedback about an owner action that did not start Pi.
@@ -280,6 +315,8 @@ func (c *Chat) onRecord(rpc *pirpc.Client, rec *pirpc.Record) {
 		if c.dialogLocked(rec) {
 			return
 		}
+	case "agent_start":
+		c.runSeenLocked()
 	case "session_info_changed":
 		var info struct{ Name string }
 		_ = json.Unmarshal(rec.Raw, &info)
@@ -294,7 +331,11 @@ func (c *Chat) onRecord(rpc *pirpc.Client, rec *pirpc.Record) {
 		data = sessions.EventWithStats(data, timing)
 	}
 	c.noteAnswerLocked(rec.Type, data)
-	c.emitLocked(c.echoLocked(rec, data), c.running)
+	if rec.Type == "message_start" {
+		c.datedLocked(messageOf(data))
+	}
+	c.foldRingLocked(rec.Type)
+	c.emitLocked(rec.Type, c.echoLocked(rec, data), c.running)
 	if rec.Type == "agent_settled" {
 		c.settledLocked()
 	}
@@ -309,13 +350,13 @@ func (c *Chat) dialogLocked(rec *pirpc.Record) bool {
 		return false
 	}
 	if len(c.subs) == 0 {
-		_ = c.rpc.Send(map[string]any{"type": "extension_ui_response", "id": rec.ID, "cancelled": true})
+		c.cancelDialogLocked(rec.ID)
 		return true
 	}
 	if len(c.dialogs) >= maxDialogs {
 		// More open questions than a person answers: refuse, so the
 		// agent side cannot grow this map without end.
-		_ = c.rpc.Send(map[string]any{"type": "extension_ui_response", "id": rec.ID, "cancelled": true})
+		c.cancelDialogLocked(rec.ID)
 		return true
 	}
 	c.dialogs[rec.ID] = true
@@ -326,14 +367,17 @@ func (c *Chat) dialogLocked(rec *pirpc.Record) bool {
 // the ring is dropped. agent_settled, not agent_end, is the end: after
 // agent_end pi may still retry, compact or take a queued message.
 func (c *Chat) settledLocked() {
-	c.running = false
+	c.running, c.live, c.lateRun = false, false, false
 	c.runOverLocked()
-	c.ring, c.ringBytes = nil, 0
-	c.expecting, c.echo = nil, "" // nothing is queued once pi has settled
+	c.ring, c.ringBytes, c.trimmed = nil, 0, 0
+	// Nothing is queued once pi has settled. What pi has not answered yet
+	// is another matter: it starts the next run (see runSeenLocked).
+	c.expecting = slices.DeleteFunc(c.expecting, func(p *expected) bool { return p.returned })
+	c.echo = ""
 	c.lastUsed = time.Now()
 	c.touchLocked() // a temporary chat's time counts from its last answer
 	c.listedLocked()
-	if c.stale {
+	if c.stale && !c.inUseLocked() {
 		c.stopLocked()
 	}
 }
@@ -348,10 +392,11 @@ func (c *Chat) endedLocked(reason string) {
 		_ = c.proc.Kill()
 	}
 	c.proc, c.rpc = nil, nil
-	c.running, c.ring, c.ringBytes, c.stale = false, nil, 0, false
-	c.expecting, c.echo = nil, ""
-	c.dialogs = map[string]bool{}
-	c.compacting = false
+	c.cancelDialogsLocked()
+	c.running, c.live, c.lateRun, c.stale = false, false, false, false
+	c.ring, c.ringBytes, c.trimmed = nil, 0, 0
+	c.loseLocked()
+	c.compactedLocked()
 	if wasRunning {
 		c.died = strings.TrimSpace("the assistant stopped unexpectedly " + reason)
 		c.listedLocked()
@@ -362,7 +407,7 @@ func (c *Chat) endedLocked(reason string) {
 		// a detail for whoever wants to look.
 		data, _ := json.Marshal(map[string]any{"type": "error", "code": "process_died", "fatal": true,
 			"message": "The assistant stopped unexpectedly. Send your message again to continue.", "detail": reason})
-		c.emitLocked(data, false)
+		c.emitLocked("error", data, false)
 	}
 }
 
@@ -412,6 +457,7 @@ func (c *Chat) stopLocked() {
 	}
 	c.proc, c.rpc, c.stale = nil, nil, false
 	c.cancelDialogsLocked()
+	c.loseLocked()
 }
 
 // ensure returns the chat's pi, starting it when there is none.

@@ -59,6 +59,11 @@ type botInfo struct {
 	LastRole    string     `json:"last_role,omitempty"`
 	LastChat    string     `json:"last_chat,omitempty"` // the chat to continue
 	Unread      int        `json:"unread"`              // chats with an answer nobody has read
+	// UnreadChat is the most recently active of the unread chats. It is
+	// often not LastChat (a scheduled run answered, then the person went
+	// on elsewhere), so a client that shows the count needs the id to
+	// open what it counts.
+	UnreadChat string `json:"unread_chat,omitempty"`
 }
 
 func (s *Server) botInfo(b bots.Bot) botInfo {
@@ -72,6 +77,9 @@ func (s *Server) botInfo(b bots.Bot) botInfo {
 		}
 		if c.Unread {
 			info.Unread++
+			if info.UnreadChat == "" {
+				info.UnreadChat = c.ID // the list is newest first
+			}
 		}
 	}
 	if len(chats) > 0 {

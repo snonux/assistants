@@ -165,6 +165,15 @@ void main() {
       expect(chatToContinue(const Bot(id: 'b', name: 'Ada'), now: now), isNull);
     });
 
+    test('a tap opens an unread answer, however old', () {
+      final now = DateTime.utc(2026, 12, 24, 10);
+      Bot bot(int hours, {String unreadChat = ''}) => Bot(
+          id: 'b', name: 'Ada', lastChat: 'c', lastActive: now.subtract(Duration(hours: hours)), unread: 1, unreadChat: unreadChat);
+      expect(chatToContinue(bot(17, unreadChat: 'u'), now: now), 'u');
+      expect(chatToContinue(bot(1, unreadChat: 'u'), now: now), 'u');
+      expect(chatToContinue(bot(17), now: now), 'c', reason: 'a server that only counts');
+    });
+
     test('bots sort by activity, newest first', () {
       final a = Bot(id: 'a', name: 'A', lastActive: DateTime.utc(2026, 1, 1));
       final b = Bot(id: 'b', name: 'B', lastActive: DateTime.utc(2026, 6, 1));

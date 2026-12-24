@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"path"
+	"slices"
 	"sort"
 	"sync"
 	"time"
@@ -209,10 +210,15 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 		return sp, nil
 	}
 	sp.SessionFile = path.Base(file)
-	// An existing chat keeps the model it was last using; the profile's
-	// model is for new chats.
-	if model := lastModel(store, c); model != "" {
-		sp.Model = model
+	// An existing chat keeps the model and the thinking level it was last
+	// using; the profile's are for new chats. Every client shows the
+	// chat's own, so a pi that is started again must not go back.
+	last := lastInfo(store, c)
+	if validModel(last.Model) {
+		sp.Model = last.Model
+	}
+	if slices.Contains(ThinkingLevels, last.Thinking) {
+		sp.Thinking = last.Thinking
 	}
 	return sp, nil
 }
@@ -226,24 +232,24 @@ func (m *Manager) storeOf(c *Chat) *sessions.Store {
 	return m.sessions
 }
 
-// lastModel is the model a chat's session file names last, "" when it
-// names none. The list is cached per file; the scratch has no list (and
-// no cache: nothing of a temporary chat is kept in memory), so a
-// temporary chat's file is read.
-func lastModel(store *sessions.Store, c *Chat) string {
+// lastInfo is what a chat's session file says the chat was using last.
+// The list is cached per file; the scratch has no list (and no cache:
+// nothing of a temporary chat is kept in memory), so a temporary chat's
+// file is read.
+func lastInfo(store *sessions.Store, c *Chat) sessions.Info {
 	if c.Temp {
-		if sess, err := store.Read(c.BotID, c.ID); err == nil && validModel(sess.Model) {
-			return sess.Model
+		if sess, err := store.Read(c.BotID, c.ID); err == nil {
+			return sess.Info
 		}
-		return ""
+		return sessions.Info{}
 	}
 	infos, _ := store.List(c.BotID)
 	for _, in := range infos {
-		if in.ID == c.ID && validModel(in.Model) {
-			return in.Model
+		if in.ID == c.ID {
+			return in
 		}
 	}
-	return ""
+	return sessions.Info{}
 }
 
 // profileSpawn is the part of a pi invocation that comes from the bot's
@@ -303,8 +309,10 @@ func (m *Manager) evict(starting *Chat) {
 }
 
 // inUseLocked reports work that stopping pi would cut off: a run, a
-// compaction or a command of the user.
-func (c *Chat) inUseLocked() bool { return c.running || c.compacting || c.shell }
+// compaction, a command of the user or a prompt on its way.
+func (c *Chat) inUseLocked() bool {
+	return c.running || c.compacting || c.shell || c.deliveringLocked()
+}
 
 // releasedLocked is called when a compaction or a command is over. A
 // profile that was edited meanwhile takes effect now.
@@ -410,6 +418,12 @@ func (c *Chat) detach(reason, message string) *pirpc.Client {
 			defer cancel()
 			_ = rpc.Abort(ctx)
 		}()
+	}
+	if c.running {
+		// Whoever waits for the run without being a client (a scheduled
+		// task) would wait for its time limit: no event ends it any more.
+		c.running, c.died = false, errGone.Error()
+		c.runOverLocked()
 	}
 	c.stopLocked()
 	for sub := range c.subs {

@@ -93,7 +93,8 @@ choose; "Shared links" in the side panel lists them and revokes them.
 
 A chat with an answer you have not seen has a dot in the
 list, its bot too, and the tab's title starts with their number.
-Opening the chat marks it read, in every client. The usage line under
+Opening the chat marks it read, in every client. Opening a bot with such
+chats opens the most recent of them, however old it is. The usage line under
 the lists shows today's cost where the providers report it.
 
 `/clear` starts the conversation over with an empty context (the old

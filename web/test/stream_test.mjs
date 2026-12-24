@@ -49,10 +49,11 @@ function start(temporary = false) {
 	FakeSocket.all = [];
 	timers = [];
 	chatStatus = 200;
-	const seen = { gone: [], restored: [], phases: [], notes: [], ended: [], expires: [] };
+	const seen = { gone: [], restored: [], phases: [], notes: [], ended: [], expires: [], stale: 0 };
 	const noop = () => {};
 	const stream = new ChatStream("b", "c", {
 		changed: noop, runState: noop, connection: noop, info: noop, modelSet: noop, renamed: noop, dialog: noop, dialogClosed: noop, status: noop, settled: noop,
+		dialogsStale: () => { seen.stale++; },
 		phase: (text) => seen.phases.push(text),
 		restore: (text) => seen.restored.push(text),
 		notify: (text) => seen.notes.push(text),
@@ -324,4 +325,81 @@ test("a !command of another window becomes a note", () => {
 	s.socket().deliver(history());
 	s.socket().deliver({ seq: 1, event: { type: "user_shell", client_id: "x", message: { role: "bashExecution", command: "ls", output: "a\nb\n", exitCode: 0 } } });
 	assert.deepEqual(shape(s.stream), ["note:$ ls\na\nb"]);
+});
+
+// --- several clients in one chat: the history names the senders ---
+
+const sentBy = (text, id) => ({ ...userEntry(text), client_id: id });
+const named = (extra = {}) => history({ client_ids: true, ...extra });
+
+test("the history says which own messages arrived: they show once, repeats of old words stay", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(named({ running: true, seq: 1 }));
+	s.stream.prompt("arrived", [], false, "id-1");
+	s.socket().deliver({ type: "ack", client_id: "id-1", disposition: "queued" });
+	s.stream.prompt("yes", [], false, "id-2");
+	const ws = reconnect(s);
+	// The other "yes" is the phone's, or an earlier one.
+	ws.deliver(named({ epoch: "e2", entries: [userEntry("yes"), sentBy("arrived", "id-1"), answerEntry("ok")] }));
+	assert.deepEqual(shape(s.stream), ["user:yes", "user:arrived", "assistant:ok", "user:yes:sending"]);
+	assert.deepEqual(prompts(ws).map((p) => p.client_id), ["id-2"]);
+	s.stream.close();
+});
+
+test("messages the server had taken and not read are sent again after its restart", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(named({ running: true, seq: 1 }));
+	s.stream.prompt("queued", [], true, "id-1");
+	s.socket().deliver({ type: "ack", client_id: "id-1", disposition: "queued" });
+	s.stream.prompt("started", [], false, "id-2");
+	s.socket().deliver({ type: "ack", client_id: "id-2", disposition: "started" });
+	const ws = reconnect(s);
+	ws.deliver(named({ epoch: "e2" }));
+	assert.deepEqual(prompts(ws).map((p) => [p.client_id, p.follow_up]), [["id-1", true], ["id-2", false]]);
+	assert.deepEqual(shape(s.stream), ["user:queued:sending", "user:started:sending"]);
+	// Stopped by another device meanwhile: the words come back.
+	ws.deliver({ type: "error", client_id: "id-1", code: "stopped", message: "stopped" });
+	assert.deepEqual(s.seen.restored, ["queued"]);
+	s.stream.close();
+});
+
+test("the assistant dies with a queued message: it can be sent again", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(named({ running: true, seq: 1 }));
+	s.stream.prompt("next", [], false, "id-1");
+	s.socket().deliver({ type: "ack", client_id: "id-1", disposition: "queued" });
+	s.socket().deliver({ seq: 2, event: { type: "error", fatal: true, message: "gone" } });
+	assert.ok(shape(s.stream).includes("user:next:failed"), shape(s.stream).join());
+	s.stream.close();
+});
+
+test("a kept Stop does not hit a run that another device started since", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(named({ running: true, seq: 3, run_started: "2026-12-24T10:00:00Z" }));
+	s.stream.abort(); // into a socket that is dead already
+	let ws = reconnect(s);
+	ws.deliver(named({ running: true, seq: 4, run_started: "2026-12-24T10:00:00Z" }));
+	assert.deepEqual(ws.sent, [{ type: "abort" }], "the same run");
+	ws = reconnect(s);
+	ws.deliver(named({ running: true, seq: 9, run_started: "2026-12-24T10:05:00Z" }));
+	assert.deepEqual(ws.sent, [], "another one");
+	s.stream.close();
+});
+
+test("questions on screen are closed when they may have been answered elsewhere", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(named({ running: true, seq: 3 }));
+	const before = s.seen.stale;
+	let ws = reconnect(s);
+	ws.deliver({ type: "resumed", running: true, seq: 3, epoch: "e1" });
+	assert.equal(s.seen.stale, before, "the replay would say so");
+	ws = reconnect(s);
+	ws.deliver({ type: "resumed", running: false, seq: 9, epoch: "e1" });
+	assert.equal(s.seen.stale, before + 1);
+	s.stream.close();
 });

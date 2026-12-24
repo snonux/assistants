@@ -92,7 +92,7 @@ func (m *Model) opened(rec *client.Record) {
 	m.reconnecting, m.attempt = false, 0
 	m.direct.declined = false // the next outage is another one
 	m.laptop.supported = rec.LocalTools
-	m.epoch = rec.Epoch
+	m.epoch, m.runID = rec.Epoch, rec.RunStarted
 	m.setRunning(rec.Running, rec.RunStarted)
 	if !rec.Running {
 		m.starting = false // announced before the outage, and never begun
@@ -106,6 +106,11 @@ func (m *Model) opened(rec *client.Record) {
 		m.thinking = rec.Chat.Thinking
 	}
 	m.adoptTemp(rec.Chat)
+	if m.dlg != nil && (rec.Type == "history" || !rec.Running) {
+		// The question may have been answered elsewhere while this screen
+		// was away. One that still waits is asked again by the replay.
+		m.dlg, m.mode = nil, modeChat
+	}
 }
 
 // reopened draws the client's own lines once the opening has settled
@@ -126,6 +131,10 @@ func (m *Model) reopened() {
 // restarted server (a new epoch). The events of a run in flight follow
 // from their first one, so the event counter starts again.
 func (m *Model) onHistory(rec *client.Record) tea.Cmd {
+	laptop := m.laptop.prompt // before opened: a run that is over forgets it
+	if rec.RunStarted != m.runID {
+		m.abortWanted = false // another run: Stop was not meant for it
+	}
 	m.opened(rec)
 	// The opening's seq is the newest event, not where this screen
 	// stands. With a run in flight its events are replayed from the
@@ -135,7 +144,13 @@ func (m *Model) onHistory(rec *client.Record) tea.Cmd {
 	if !rec.Running {
 		m.lastEv = rec.LastSeq
 	}
-	m.tr.Reset(rec.Entries)
+	m.tr.Reset(rec.Entries, rec.ClientIDs)
+	if it := m.tr.local(laptop); laptop != "" && it != nil && it.State == Sending && rec.ClientIDs {
+		// Its permission was for the connection that is gone. Sent again
+		// by itself it would run without the files it is about.
+		m.tr.FailSend(laptop, textSendFailed)
+		delete(m.outbox, laptop)
+	}
 	m.tr.Running = rec.Running
 	m.reopened()
 	if rec.Chat.ForkedFrom != "" {
@@ -168,7 +183,9 @@ func (m *Model) onResumed(rec *client.Record) tea.Cmd {
 // if the run is still going; a run that ended meanwhile needs none.
 func (m *Model) sendWantedAbort(running bool) tea.Cmd {
 	wanted := m.abortWanted
-	m.abortWanted = false
+	if !running {
+		m.abortWanted = false
+	}
 	if !wanted || !running || m.conn == nil {
 		return nil
 	}
@@ -182,9 +199,15 @@ func (m *Model) sendWantedAbort(running bool) tea.Cmd {
 func (m *Model) flushOutbox() tea.Cmd {
 	var cmds []tea.Cmd
 	for _, it := range m.tr.Outstanding() {
-		if out, ok := m.outbox[it.ClientID]; ok {
-			cmds = append(cmds, m.sendPrompt(it.ClientID, out))
+		out, ok := m.outbox[it.ClientID]
+		if !ok { // acknowledged once, and not in the history: see Reset
+			out = outgoing{text: it.Text, followUp: it.FollowUp}
+			for _, a := range it.Attachments {
+				out.atts = append(out.atts, a.ID)
+			}
+			m.outbox[it.ClientID] = out
 		}
+		cmds = append(cmds, m.sendPrompt(it.ClientID, out))
 	}
 	return tea.Batch(cmds...)
 }
@@ -317,6 +340,7 @@ func (m *Model) setRunning(running bool, since string) {
 	m.running = running
 	m.tr.Running = running
 	if !running {
+		m.abortWanted = false // the run it was meant for is over
 		m.resetLaptopRun()
 		m.phase = ""
 		return
@@ -353,6 +377,7 @@ func (m *Model) onFatal(ev Event) tea.Cmd {
 	m.fatal = text
 	m.starting = false
 	m.setRunning(false, "")
+	m.tr.FailTaken(first(text, textProcessDied))
 	if text == "" {
 		m.tr.Notice("fatal", textProcessDied)
 	} else {

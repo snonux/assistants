@@ -26,7 +26,7 @@ import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, sy
 import { isTextBox, shortcutOf, toggleShortcuts, type Action } from "./shortcuts.js";
 import { canSpeak, initSpeech, speaker, speechDialog, speechPrefs } from "./speak.js";
 import { setUnread, unreadCount } from "./unread.js";
-import { fileRoutes, latest, recentBotFirst } from "./util.js";
+import { chatToContinue, fileRoutes, latest, recentBotFirst } from "./util.js";
 
 const app = document.querySelector<HTMLElement>("#app")!;
 const sidebar = h("aside", { class: "sidebar", id: "sidebar" });
@@ -89,10 +89,6 @@ const host = {
 	refreshLists: () => void refresh(),
 	showSidebar: () => app.classList.remove("show-main"),
 };
-
-// CONTINUE_WITHIN: a bot's last chat is continued when it is this
-// fresh; older than that, a tap on the bot starts a new one.
-const CONTINUE_WITHIN = 6 * 3600 * 1000;
 
 // --- login ---
 
@@ -535,9 +531,9 @@ function route(): void {
 	if (sub === "c" && parts[3] && parts[4] === "files") return pageRoute(bot.id, filesPage(bot, host, parts[5], parts[3]));
 	if (sub === "c" && parts[3]) return chatRoute(bot, parts[3]);
 	if (sub === "new") return chatRoute(bot, null);
-	// The bot itself: continue the conversation if it is recent.
-	const recent = bot.last_chat && bot.last_active && Date.now() - Date.parse(bot.last_active) < CONTINUE_WITHIN;
-	host.navigate(recent ? `#/b/${bot.id}/c/${bot.last_chat}` : `#/b/${bot.id}/new`, true);
+	// The bot itself: what is unread, or the conversation if it is recent.
+	const chat = chatToContinue(bot, Date.now());
+	host.navigate(chat ? `#/b/${bot.id}/c/${chat}` : `#/b/${bot.id}/new`, true);
 	route();
 }
 

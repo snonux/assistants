@@ -9,10 +9,10 @@ func TestLaptopBoundToPromptAndConnection(t *testing.T) {
 	c := &Chat{m: &Manager{}}
 	out := make(chan any, 1)
 	peer := &Laptop{Out: out, Done: make(chan struct{})}
-	if _, _, err := c.beginLocked(0, false, peer, "prompt"); err != nil {
+	if _, err := c.begin(t.Context(), nil, &expected{id: "prompt"}, 0, peer); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := c.beginLocked(0, false, nil, "other"); err != errBusy {
+	if _, err := c.begin(t.Context(), nil, &expected{id: "other"}, 0, nil); err != errBusy {
 		t.Fatal("steering allowed")
 	}
 	run := c.LaptopID()
@@ -51,7 +51,7 @@ func TestLaptopBoundToPromptAndConnection(t *testing.T) {
 
 func TestNoLaptopInUnattendedOrTemporaryChat(t *testing.T) {
 	for _, c := range []*Chat{{unattended: true}, {Temp: true}} {
-		if _, _, err := c.beginLocked(0, false, &Laptop{}, "a"); err == nil {
+		if _, err := c.begin(t.Context(), nil, &expected{id: "a"}, 0, &Laptop{}); err == nil {
 			t.Fatal("unexpected access")
 		}
 	}

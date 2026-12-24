@@ -140,6 +140,29 @@ void main() {
     });
   });
 
+  // Reported 2026-12-24: the server was off overnight, the bots showed
+  // unread answers of the day before, and a tap opened an empty chat.
+  testWidgets('a tap on a bot with an unread answer of yesterday shows it', (tester) async {
+    final now = DateTime.now();
+    final fake = FakeServer()..addBot('a', 'Ada', lastActive: now.subtract(const Duration(hours: 17)), lastChat: 'c2');
+    final trip = fake.addChat('a', 'c1', name: 'Trip planning')..unread = true;
+    trip.entries.add({
+      'id': '1',
+      'type': 'message',
+      'message': {
+        'role': 'assistant',
+        'content': [
+          {'type': 'text', 'text': 'Go to Lisbon.'}
+        ]
+      }
+    });
+    fake.addChat('a', 'c2');
+    await pumpApp(tester, fake: fake);
+    await tapAndWait(tester, find.text('Ada'));
+    expect(find.text('Trip planning'), findsOneWidget);
+    expect(find.textContaining('Go to Lisbon.'), findsOneWidget);
+  });
+
   group('bot editor', () {
     testWidgets('creates a bot with persona, model and skills', (tester) async {
       final app = await pumpApp(tester);

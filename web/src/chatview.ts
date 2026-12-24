@@ -914,6 +914,10 @@ export class ChatView implements StreamEvents, ItemActions {
 		document.querySelector<HTMLDialogElement>(`dialog[data-dialog="${CSS.escape(id)}"]`)?.remove();
 	}
 
+	dialogsStale(): void {
+		for (const d of document.querySelectorAll("dialog[data-dialog]")) d.remove();
+	}
+
 	notify(text: string, kind: string): void {
 		if (!text) return;
 		// The answer to a command the user typed belongs in the chat.

@@ -22,6 +22,14 @@ func (m *Model) markRead() tea.Cmd {
 		// show. A temporary chat is never unread.
 		return nil
 	}
+	if m.blurred {
+		// The terminal stays open in some corner all day. Without this
+		// it would read every answer before its user could, and the
+		// phone would never show one as unread.
+		m.readLater = true
+		return nil
+	}
+	m.readLater = false
 	bot, chat, be := m.botID, m.chatID, m.be
 	for i := range m.chats[bot] {
 		if m.chats[bot][i].ID == chat {
@@ -32,6 +40,16 @@ func (m *Model) markRead() tea.Cmd {
 		_, err := be.MarkRead(bot, chat, time.Time{})
 		return readMsg{err: err}
 	}
+}
+
+// focused: the user is back at this terminal and sees what came. A
+// terminal that does not report its focus never says it lost it.
+func (m *Model) focused() tea.Cmd {
+	m.blurred = false
+	if !m.readLater {
+		return nil
+	}
+	return m.markRead()
 }
 
 // onRead fetches the bots again: their unread counts changed. A mark

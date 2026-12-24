@@ -110,7 +110,10 @@ type Model struct {
 	freshModel    string    // the model a fresh draft chat gets when it is created
 	earlier       []Item    // display-only items above the divider after "start fresh"
 	undo          *undoable // the chat /clear just deleted
-	abortWanted   bool      // Stop pressed while disconnected
+	abortWanted   bool      // Stop was pressed, and the run is not known to have ended
+	runID         string    // when the run in flight began, as the last opening said
+	blurred       bool      // another window has the keyboard: nobody is reading here
+	readLater     bool      // an answer came meanwhile; it is read when the focus is back
 	lastEv        int64
 	epoch         string
 	connected     bool

@@ -434,17 +434,23 @@ class ChatSession extends ChangeNotifier {
     _changed();
   }
 
-  /// Stop: the run ends and the queue is cleared. Without a link the
-  /// wish is kept and sent after the next opening, if a run is still
-  /// going then.
+  /// Stop: the run ends and the queue is cleared. The wish is kept until
+  /// the run is seen to end, and sent again after the next opening: the
+  /// link may be down, or dead without anybody having noticed.
   void abort() {
-    if (isOpen) return _command({'type': 'abort'});
-    stopPending = true;
+    _command({'type': 'abort'});
+    stopPending = transcript.running || !isOpen;
     _changed();
   }
 
-  /// Stop was pressed while the link was down.
+  /// Stop was pressed, and the run is not known to have ended.
   bool stopPending = false;
+
+  /// When the run in flight began, as the last opening said.
+  String _runId = '';
+
+  /// The extension questions on screen.
+  final _dialogs = <String>{};
 
   void answerDialog(String id, {String? value, bool? confirmed, bool cancelled = false}) => _command({
         'type': 'dialog',
@@ -696,8 +702,16 @@ class ChatSession extends ChangeNotifier {
     // flight's events (all at or below it) follow as the replay and
     // raise seq as they are applied. Without a run there is no replay.
     seq = running ? 0 : integer(rec, 'seq');
+    if (flag(rec, 'client_ids')) {
+      _keepUnread(entries);
+    } else {
+      _forgetDelivered();
+    }
+    // A history is about another run than the one Stop was pressed in,
+    // unless it says otherwise: what another device has started since
+    // is not to be stopped.
+    if (str(rec, 'run_started') != _runId) stopPending = false;
     _opening(rec);
-    _forgetDelivered();
     // The replay brings the questions of the run in flight again; the
     // list route says what waits right now, whatever the replay holds.
     confirmations.clear();
@@ -786,14 +800,35 @@ class ChatSession extends ChangeNotifier {
     epoch = str(rec, 'epoch');
     _attempt = 0;
     _opened = true;
-    if (stopPending) {
-      stopPending = false;
-      if (transcript.running) _socket?.send(jsonEncode({'type': 'abort'}));
-    }
+    _runId = str(rec, 'run_started');
+    if (!transcript.running) stopPending = false;
+    if (stopPending) _socket?.send(jsonEncode({'type': 'abort'}));
+    if (str(rec, 'type') == 'history' || !transcript.running) _closeDialogs();
     outbox.where((o) => o.state == SendState.sending).forEach(_write);
   }
 
-  /// After a full history (a new epoch: the server restarted) the
+  /// The questions on screen may have been answered elsewhere while this
+  /// client was away. Those that still wait come again with the replay.
+  void _closeDialogs() {
+    for (final id in _dialogs) {
+      _signals.add(ShowEffect(DialogClosed(id)));
+    }
+    _dialogs.clear();
+  }
+
+  /// After a full history that names the senders ([entries] with
+  /// client_id): a message of this client is in it, or the assistant has
+  /// not read it, whatever its ack said ("queued" in a server that was
+  /// restarted since). Those are sent again, under the same id.
+  void _keepUnread(List<Json> entries) {
+    final shown = {for (final e in entries) str(e, 'client_id')};
+    outbox.removeWhere((o) => shown.contains(o.clientId));
+    for (final o in outbox.where((o) => o.state != SendState.failed)) {
+      o.state = SendState.sending;
+    }
+  }
+
+  /// The same for an older server, whose history has no names: the
   /// messages that were started are in it, or lost with the run.
   void _forgetDelivered() {
     final users = transcript.messages.where((m) => m.role == 'user').map((m) => m.text.trim()).toSet();
@@ -856,8 +891,18 @@ class ChatSession extends ChangeNotifier {
         // Started messages that produced no user message (an extension
         // took them) have nothing left to wait for.
         outbox.removeWhere((o) => o.state == SendState.sent);
+        stopPending = false; // the run it was meant for is over
         _cacheSoon();
+      case RunDied(:final message):
+        // Taken and never read: nothing else will come for them.
+        for (final o in outbox.where((o) => o.state == SendState.sent || o.state == SendState.queued)) {
+          o.state = SendState.failed;
+          o.error = message;
+        }
+        stopPending = false;
       default:
+        if (effect is DialogRequest) _dialogs.add(effect.id);
+        if (effect is DialogClosed) _dialogs.remove(effect.id);
         _signals.add(ShowEffect(effect));
     }
   }

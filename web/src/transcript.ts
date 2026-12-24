@@ -217,6 +217,31 @@ export class Transcript {
 		return queued;
 	}
 
+	// keepOwn is called with the history of a reconnect, before reset,
+	// and returns the bubbles that stay below it. byID: the history names
+	// the senders, so a message of this client is either in it or has not
+	// been read, whatever its ack said ("queued" in a server that was
+	// restarted since). Those are sent again. Without the names only
+	// the bubbles that were never acked are.
+	keepOwn(entries: Entry[], byID: boolean): Item[] {
+		if (!byID) return this.items.filter((i) => i.state === "sending" || i.state === "failed");
+		const shown = new Set(entries.map((e) => e.client_id));
+		const own = this.items.filter((i) => i.role === "user" && i.clientID !== undefined && !shown.has(i.clientID));
+		for (const i of own) if (i.state !== "failed") i.state = "sending";
+		return own;
+	}
+
+	// failTaken: the assistant's process died with messages of this
+	// client that it had taken and not read. They get their Retry.
+	failTaken(message: string): void {
+		for (const i of this.items) {
+			if (i.role !== "user" || i.clientID === undefined || (i.state !== "queued" && i.state !== undefined)) continue;
+			i.state = "failed";
+			i.error = message;
+		}
+		this.version++;
+	}
+
 	// tail is where the user's unconfirmed bubbles begin. They stay at
 	// the end: the answer in flight is written above them, and a queued
 	// message is only part of the conversation once it is delivered.

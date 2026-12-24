@@ -30,6 +30,7 @@ type Record struct {
 	LastSeq    int64            `json:"-"`
 	Chat       ChatInfo         `json:"chat"`
 	Entries    []sessions.Entry `json:"entries"`
+	ClientIDs  bool             `json:"client_ids"` // history: the entries name the senders
 	Message    string           `json:"message"`
 	Epoch      string           `json:"epoch"` // opening: the stream's incarnation
 	// RunStarted is when the run in flight began (opening, running only).

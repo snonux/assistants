@@ -60,6 +60,7 @@ type Item struct {
 	// dupOfHistory marks a kept, unacknowledged message whose text the
 	// reloaded history shows too; see Reset.
 	dupOfHistory bool
+	command      bool // the server ran it as a command: no echo comes
 
 	// assistant
 	Thinking string
@@ -234,17 +235,30 @@ func (m message) text() (text, thinking string) {
 // text does occur among the recent user messages, the kept item is
 // marked, and its ack removes it when no run is in flight (the server
 // had taken the message before the link dropped).
-func (t *Transcript) Reset(entries []sessions.Entry) {
+//
+// byID: the entries name the senders of the user messages. Then nothing
+// is guessed: a message of this client is in the history, or the
+// assistant has not read it, whatever its ack said ("queued" in a server
+// that was restarted since), and it is sent again.
+func (t *Transcript) Reset(entries []sessions.Entry, byID bool) {
+	shown := map[string]bool{}
+	for _, e := range entries {
+		shown[e.ClientID] = byID && e.ClientID != ""
+	}
 	var keep []Item
 	for _, it := range t.Items {
-		if it.Kind == KindUser && it.ClientID != "" && !it.echoed && it.State != Failed {
-			keep = append(keep, it)
+		if it.Kind != KindUser || it.ClientID == "" || it.echoed || shown[it.ClientID] {
+			continue
 		}
+		if byID && it.State != Failed && !it.command {
+			it.State = Sending
+		}
+		keep = append(keep, it)
 	}
 	*t = Transcript{cur: -1, Now: t.Now}
 	t.LoadEntries(entries)
 	for _, it := range keep {
-		it.dupOfHistory = t.recentUser(it.Text)
+		it.dupOfHistory = !byID && it.State != Failed && t.recentUser(it.Text)
 		t.Items = append(t.Items, it)
 	}
 }
@@ -637,6 +651,7 @@ func (t *Transcript) Ack(clientID, disposition string) {
 		t.RemoveLocal(clientID) // the history already shows it
 		return
 	}
+	it.command = disposition == "handled" || disposition == "builtin"
 	if disposition == "queued" {
 		it.State = Queued
 	} else {
@@ -648,6 +663,17 @@ func (t *Transcript) Ack(clientID, disposition string) {
 func (t *Transcript) FailSend(clientID, msg string) {
 	if it := t.local(clientID); it != nil {
 		it.State, it.FailMsg = Failed, client.Printable(msg)
+	}
+}
+
+// FailTaken marks the messages that the assistant had taken and not read
+// when its process died. Nothing else would ever come for them.
+func (t *Transcript) FailTaken(msg string) {
+	for i := range t.Items {
+		it := &t.Items[i]
+		if it.Kind == KindUser && it.ClientID != "" && !it.echoed && !it.command && (it.State == Queued || it.State == Sent) {
+			it.State, it.FailMsg = Failed, client.Printable(msg)
+		}
 	}
 }
 

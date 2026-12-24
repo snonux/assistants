@@ -324,4 +324,74 @@ void main() {
     expect(restored, ['/nutrition']);
     expect(session.outbox, isEmpty);
   });
+
+  /// Restarts the server (a new epoch) and answers the reconnect with a
+  /// history that names the senders, as a current server's does.
+  Future<void> restart(FakeServer fake, FakeChat chat, ChatSession session, List<Map<String, Object?>> entries) async {
+    fake
+      ..epoch = 'e2'
+      ..clientIds = true
+      ..silent = true;
+    chat
+      ..running = false
+      ..log.clear()
+      ..entries.clear()
+      ..entries.addAll(entries.cast());
+    await fake.sockets.last.drop();
+    session.reconnectNow();
+    await settle();
+  }
+
+  Map<String, Object?> user(String text, [String? id]) => {
+        'id': 'e-$text-$id',
+        'type': 'message',
+        'timestamp': '2026-12-24T10:00:00Z',
+        'message': {'role': 'user', 'content': text},
+        'client_id': ?id,
+      };
+
+  test('after a restart the history says which own messages were read; the others go out again', () async {
+    final (fake, chat, session) = open(auto: false);
+    await settle();
+    await session.send('first');
+    await settle();
+    await session.send('read');
+    await session.send('ok');
+    await settle();
+    expect(session.outbox.map((o) => o.state), [SendState.queued, SendState.queued]);
+    final [read, ok] = [...session.outbox];
+    // "ok" was also said before: by the text alone it would be dropped.
+    await restart(fake, chat, session, [user('ok'), user('read', read.clientId)]);
+    expect(session.outbox, [ok]);
+    expect(ok.state, SendState.sending);
+    expect(fake.sockets.last.sent.where((m) => m['type'] == 'prompt').map((m) => m['client_id']), [ok.clientId]);
+  });
+
+  test('the assistant dies with a queued message: it fails, with Retry', () async {
+    final (fake, chat, session) = open(auto: false);
+    await settle();
+    await session.send('first');
+    await settle();
+    await session.send('second');
+    await settle();
+    fake.emit(chat, {'type': 'error', 'fatal': true, 'message': 'The assistant stopped'});
+    await settle();
+    expect(session.outbox.single.state, SendState.failed);
+    expect(session.outbox.single.error, 'The assistant stopped');
+  });
+
+  test('a question answered elsewhere is closed after the reconnect', () async {
+    final (fake, chat, session) = open(auto: false);
+    final closed = <String>[];
+    session.signals.listen((s) {
+      if (s case ShowEffect(effect: DialogClosed(:final id))) closed.add(id);
+    });
+    await settle();
+    await session.send('first');
+    await settle();
+    fake.emit(chat, {'type': 'extension_ui_request', 'id': 'q1', 'method': 'confirm', 'title': 'Sure?'});
+    await settle();
+    await restart(fake, chat, session, const []);
+    expect(closed, ['q1']);
+  });
 }

@@ -23,6 +23,9 @@ type BotSummary struct {
 	LastRole    string     `json:"last_role"`
 	LastChat    string     `json:"last_chat"` // the chat to continue
 	Unread      int        `json:"unread"`    // chats with an answer nobody has seen (level 2)
+	// UnreadChat is the most recently active unread chat; empty when
+	// there is none, and from a server that only counts them.
+	UnreadChat string `json:"unread_chat"`
 }
 
 // BotList lists the bots with their live state, oldest first.

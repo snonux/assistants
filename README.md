@@ -77,6 +77,8 @@ they are listed once, in [docs/commands.md](docs/commands.md).
 this way, [bots, memory, skills and models](docs/bots.md) describe what
 a bot is made of, [the browser daemon](docs/browserd.md) the browser;
 the API all three clients use is in [docs/API.md](docs/API.md).
+[A plan](docs/raspberry-pi-plan.md) for a second install on a Raspberry
+Pi is not built yet.
 
 **Build and test:** the commands below; agents working here read
 [AGENTS.md](AGENTS.md) first.

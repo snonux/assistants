@@ -25,6 +25,30 @@ type laptopRun struct {
 	count      int
 }
 
+func newLaptopRun(peer *Laptop, prompt string) *laptopRun {
+	return &laptopRun{peer: peer, prompt: prompt, id: rand.Text(), done: make(chan struct{})}
+}
+
+// laptopAllowedLocked refuses a prompt that asks for a laptop run where
+// there can be none, and any prompt into a laptop run: the grant is for
+// the one message its owner approved.
+func (c *Chat) laptopAllowedLocked(peer *Laptop, p *expected) error {
+	if peer != nil {
+		select {
+		case <-peer.Done:
+			return errStopped
+		default:
+		}
+		if c.Temp || c.unattended || p.id == "" || p.followUp {
+			return errInvalid
+		}
+	}
+	if c.running && (peer != nil || c.laptop != nil) {
+		return errBusy
+	}
+	return nil
+}
+
 func (c *Chat) stopLaptopLocked() {
 	if c.laptop != nil {
 		close(c.laptop.done)

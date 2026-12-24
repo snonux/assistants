@@ -30,7 +30,8 @@ const maxMessage = 4 << 20
 type clientMessage struct {
 	Local bool `json:"local"`
 	peer  *chats.Laptop
-	Type  string `json:"type"` // prompt, abort, dialog, ping
+	turn  *chats.Turn // of a prompt: its place among those of all clients
+	Type  string      `json:"type"` // prompt, abort, dialog, ping
 	// prompt
 	ClientID    string   `json:"client_id"` // the client's own id for this message, echoed in the ack
 	Text        string   `json:"text"`
@@ -72,7 +73,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go s.readClient(conn, chat, out, done)
 
-	if err := wsWrite(conn, s.opening(botID, chatID, snap)); err != nil {
+	if err := wsWrite(conn, s.opening(chat, snap)); err != nil {
 		return
 	}
 	for _, ev := range snap.Replay {
@@ -84,7 +85,8 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 }
 
 // opening builds the first record of a stream.
-func (s *Server) opening(botID, chatID string, snap chats.Snapshot) map[string]any {
+func (s *Server) opening(chat *chats.Chat, snap chats.Snapshot) map[string]any {
+	botID, chatID := chat.BotID, chat.ID
 	rec := map[string]any{"local_tools": true, "type": "resumed", "running": snap.Running, "seq": snap.Seq, "epoch": snap.Epoch}
 	if snap.Running {
 		rec["run_started"] = snap.Since // for the elapsed timer of a client that joins late
@@ -101,12 +103,18 @@ func (s *Server) opening(botID, chatID string, snap chats.Snapshot) map[string]a
 	}
 	entries := sess.Entries
 	if snap.Running {
-		entries = before(entries, snap.Since)
+		entries = before(entries, snap.Since, snap.Trimmed)
+	} else if began, ok := chat.StartedAfter(snap.At); ok {
+		// Another client's message started a run while the file was
+		// read: its messages come as events after this.
+		entries = before(entries, began, 0)
 	}
 	if entries == nil {
 		entries = []sessions.Entry{}
 	}
+	nameSenders(entries, chat.Senders())
 	rec["type"], rec["chat"], rec["entries"] = "history", s.marked(sess.Info), entries
+	rec["client_ids"] = !chat.Temp
 	rec["model"] = s.modelInEffect(botID, snap.Model, sess.Info.Model)
 	return rec
 }
@@ -126,17 +134,39 @@ func (s *Server) modelInEffect(botID, live, stored string) string {
 	return ""
 }
 
-// before keeps the entries written before the run in flight began. The
-// run's own messages are already in the session file, but the client
-// gets them as events (the replay); without this cut it would see them
-// twice.
-func before(entries []sessions.Entry, runStart time.Time) []sessions.Entry {
+// before keeps the entries written before the run in flight began, and
+// of the run's own messages the first few that its replay no longer has.
+// The others are already in the session file too, but the client gets
+// them as events; without this cut it would see them twice.
+func before(entries []sessions.Entry, runStart time.Time, trimmed int) []sessions.Entry {
 	for i, e := range entries {
-		if t, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil && !t.Before(runStart) {
-			return entries[:i]
+		if t, err := time.Parse(time.RFC3339Nano, e.Timestamp); err != nil || t.Before(runStart) {
+			continue
 		}
+		for ; i < len(entries) && trimmed > 0; i++ {
+			if entries[i].Type == "message" {
+				trimmed--
+			}
+		}
+		return entries[:i]
 	}
 	return entries
+}
+
+// nameSenders puts the client ids on the user messages, as the events
+// carry them. A client that was away finds its own messages by them; by
+// the text it could not tell its "yes" from another device's.
+func nameSenders(entries []sessions.Entry, senders map[chats.Stamp]string) {
+	if len(senders) == 0 {
+		return
+	}
+	var at chats.Stamp
+	for i := range entries {
+		if e := &entries[i]; e.Type == "message" && sessions.Role(e.Message) == "user" {
+			at = at.Next(sessions.Stamp(e.Message))
+			e.ClientID = senders[at]
+		}
+	}
 }
 
 // pump is the connection's only writer.
@@ -205,6 +235,7 @@ func (s *Server) readClient(conn *websocket.Conn, chat *chats.Chat, out chan<- a
 			if msg.Local {
 				msg.peer = peer
 			}
+			msg.turn = chat.TakeTurn() // here, where the order is still known
 		}
 		// Each command runs beside the reader: a prompt's answer from pi
 		// can take a while (a dialog first), and an abort must get
@@ -233,6 +264,10 @@ func (s *Server) clientCommand(chat *chats.Chat, msg *clientMessage) (map[string
 	defer cancel()
 	switch msg.Type {
 	case "prompt":
+		defer msg.turn.Done()
+		if err := msg.turn.Wait(ctx); err != nil {
+			return nil, err
+		}
 		disposition, err := s.prompt(ctx, chat, msg)
 		if err != nil {
 			return nil, err

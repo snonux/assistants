@@ -33,6 +33,7 @@ type fakePi struct {
 	closed    chan struct{}
 	exited    chan struct{} // closed when the process has ended
 	closeOnce sync.Once
+	running   bool     // a run is in flight, as pi sees it
 	queued    []string // steering messages not delivered yet, as pi holds them
 	steering  []string // the same queue by kind, for the order of delivery
 	followUps []string
@@ -100,6 +101,7 @@ func (f *fakePi) run() {
 			f.queued = nil
 			ok(`{"steering":` + string(queued) + `,"followUp":[]}`)
 		case cmd.Type == "abort":
+			f.running = false
 			f.emit(`{"type":"agent_settled","aborted":true}`)
 			ok(`{}`)
 		case cmd.Type == "bash", cmd.Type == "compact" && f.holdCompact:
@@ -108,7 +110,15 @@ func (f *fakePi) run() {
 			ok(`{}`)
 		case strings.HasPrefix(cmd.Message, "/cmd"):
 			ok(`{"disposition":"handled"}`)
-		case cmd.StreamingBehavior != "":
+		case cmd.StreamingBehavior == "" && f.running:
+			f.emit(`{"id":"` + cmd.ID + `","type":"response","command":"prompt","success":false,"error":"Agent is already processing."}`)
+		case f.running && cmd.Message == "late":
+			// It arrives as the run ends: pi starts the next one with it.
+			f.emit(`{"type":"agent_settled","aborted":false}`)
+			ok(`{"disposition":"started"}`)
+			f.emit(`{"type":"agent_start"}`)
+			f.user("late")
+		case f.running:
 			f.queued = append(f.queued, cmd.Message)
 			if cmd.StreamingBehavior == "followUp" {
 				f.followUps = append(f.followUps, cmd.Message)
@@ -124,9 +134,11 @@ func (f *fakePi) run() {
 				f.steering, f.followUps = nil, nil
 			}
 			if cmd.Message == "release" {
+				f.running = false
 				f.emit(`{"type":"agent_settled","aborted":false}`)
 			}
 		default:
+			f.running = true
 			ok(`{"disposition":"started"}`)
 			f.emit(`{"type":"agent_start"}`)
 			f.emit(`{"type":"message_end","message":{"role":"system","content":"big prompt"}}`)
@@ -137,6 +149,7 @@ func (f *fakePi) run() {
 				return
 			}
 			if cmd.Message != "hold" {
+				f.running = false
 				f.emit(`{"type":"agent_settled","aborted":false}`)
 			}
 		}

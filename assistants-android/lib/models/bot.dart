@@ -117,6 +117,7 @@ class Bot {
     this.lastRole = '',
     this.lastChat = '',
     this.unread = 0,
+    this.unreadChat = '',
   });
 
   final String id;
@@ -177,6 +178,10 @@ class Bot {
   /// How many of its chats have an answer not read yet (level 2).
   final int unread;
 
+  /// The most recently active of those chats; empty when there is none,
+  /// and from a server that only counts them.
+  final String unreadChat;
+
   /// The first letter of the name, for a bot without an avatar. Runes, not
   /// UTF-16 units, so a name starting with an emoji is not cut in half.
   String get initial {
@@ -209,6 +214,7 @@ class Bot {
         lastRole: str(j, 'last_role'),
         lastChat: str(j, 'last_chat'),
         unread: integer(j, 'unread'),
+        unreadChat: str(j, 'unread_chat'),
       );
 
   /// The editable fields, as POST and PATCH take them. The role only
@@ -276,6 +282,7 @@ class Bot {
         lastRole: lastRole,
         lastChat: lastChat,
         unread: unread,
+        unreadChat: unreadChat,
       );
 }
 

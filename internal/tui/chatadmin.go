@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"cmp"
 	"strings"
 	"time"
 
@@ -14,13 +15,19 @@ import (
 // two as buttons on each row of its chat list.
 
 // continueWithin: a bot's last chat is continued when it is this
-// fresh; older than that, opening the bot starts a new one (the web
-// UI's rule, web/src/main.ts).
+// fresh; older than that, opening the bot starts a new one (the rule of
+// all clients: chatToContinue in web/src/util.ts and the Android app).
 const continueWithin = 6 * time.Hour
 
-// continueChat is the chat that opening a bot leads to: its last one
-// if that is recent, else "" (a new draft).
+// continueChat is the chat that opening a bot leads to: one with an
+// unread answer, however old, else its last one if that is recent, else
+// "" (a new draft). Unread goes first because the list shows the count:
+// an empty chat behind it looks as if the history were lost.
 func (m *Model) continueChat(b client.BotSummary) string {
+	if b.Unread > 0 {
+		// A server that only counts: the last chat is the best guess.
+		return cmp.Or(b.UnreadChat, b.LastChat)
+	}
 	if b.LastChat != "" && b.LastActive != nil && m.now().Sub(*b.LastActive) < continueWithin {
 		return b.LastChat
 	}

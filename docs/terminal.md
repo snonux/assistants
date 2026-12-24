@@ -274,6 +274,10 @@ copies it; anyone with the link can read it. `/shares` lists the links
 and revokes one with `d`. A dot in the sidebar and in Ctrl-K marks a
 chat with an answer you have not seen (per bot: how many); opening the
 chat, or watching the answer arrive, marks it read for all clients.
+Opening a bot that has such chats opens the most recent of them. An
+answer that arrives while another window has the keyboard counts as seen
+once you come back to the terminal, if the terminal reports its focus
+(in tmux: `set -g focus-events on`).
 `/usage` and the sidebar's usage line show the day's cost where the
 providers report it. All of this needs API level 2 or newer; an older
 one is said to be too old.

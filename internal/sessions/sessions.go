@@ -20,6 +20,7 @@ import (
 	"path"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -80,6 +81,9 @@ type Entry struct {
 	Timestamp string          `json:"timestamp"`
 	Message   json.RawMessage `json:"message,omitempty"`
 	Summary   string          `json:"summary,omitempty"` // compaction
+	// ClientID is the sender's own id of a user message, as on its
+	// events. It is not in the file: the API sets it where it knows it.
+	ClientID string `json:"client_id,omitempty"`
 }
 
 // Session is a chat with its history.
@@ -428,6 +432,18 @@ func Role(msg json.RawMessage) string {
 	}
 	_ = json.Unmarshal(msg, &m)
 	return m.Role
+}
+
+// Stamp is the time pi gave a message, in milliseconds; 0 without one.
+// It is the same in the event and in the session file, which makes it the
+// one thing by which a message can be found in both.
+func Stamp(msg json.RawMessage) int64 {
+	var m struct {
+		Timestamp json.RawMessage `json:"timestamp"`
+	}
+	_ = json.Unmarshal(msg, &m)
+	at, _ := strconv.ParseInt(string(m.Timestamp), 10, 64)
+	return at
 }
 
 // Text returns the plain text of a message: a string content, or the
