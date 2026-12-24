@@ -233,12 +233,12 @@ func newProxy(config, listen string, limits llmproxy.Limits) (*llmproxy.Proxy, e
 	if err := os.MkdirAll(state, 0o755); err != nil {
 		return nil, err
 	}
-	searchURL, err := webSearchEndpoint(os.Getenv("ASSISTANTS_WEB_SEARCH_URL"))
+	searchURLs, err := webSearchEndpoints(os.Getenv("ASSISTANTS_WEB_SEARCH_URL"))
 	if err != nil {
 		return nil, err
 	}
 	cfg := llmproxy.Config{
-		SearchURL:     searchURL,
+		SearchURLs:    searchURLs,
 		OpenRouterKey: os.Getenv("OPENROUTER_API_KEY"),
 		OllamaKey:     os.Getenv("OLLAMA_API_KEY"),
 		StateFile:     filepath.Join(state, "usage.json"),
@@ -256,16 +256,38 @@ func newProxy(config, listen string, limits llmproxy.Limits) (*llmproxy.Proxy, e
 	return llmproxy.New(cfg), nil
 }
 
-func webSearchEndpoint(raw string) (*url.URL, error) {
-	if raw == "" {
-		return nil, nil
+// webSearchEndpoints reads the search services, separated by spaces: the
+// first is used until it fails, then the next (llmproxy/websearch.go).
+func webSearchEndpoints(raw string) ([]*url.URL, error) {
+	var out []*url.URL
+	for _, one := range strings.Fields(raw) {
+		u, err := webSearchEndpoint(one)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, u)
 	}
+	return out, nil
+}
+
+// webSearchEndpoint checks one of them. The only query it may have is
+// SearXNG's "engines", so that one SearXNG serves as several services;
+// a key in the address would end up in the log.
+func webSearchEndpoint(raw string) (*url.URL, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" ||
-		u.User != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
-		return nil, errors.New("ASSISTANTS_WEB_SEARCH_URL must be an HTTP(S) search endpoint without credentials, query, or fragment")
+		u.User != nil || !onlyEngines(u) || u.Fragment != "" {
+		return nil, errors.New("ASSISTANTS_WEB_SEARCH_URL must be HTTP(S) search endpoints, separated by spaces, without credentials, fragment, or a query other than ?engines=")
 	}
 	return u, nil
+}
+
+func onlyEngines(u *url.URL) bool {
+	if u.RawQuery == "" {
+		return !u.ForceQuery
+	}
+	q, err := url.ParseQuery(u.RawQuery)
+	return err == nil && len(q) == 1 && len(q["engines"]) == 1 && q.Get("engines") != ""
 }
 
 func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.Limits, rc *runner.Client) (*api.Server, *chats.Manager, error) {

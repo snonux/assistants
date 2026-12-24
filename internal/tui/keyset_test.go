@@ -126,7 +126,7 @@ func TestModalChordsStayGlobalAndQuestionMarkWorksWhenEmpty(t *testing.T) {
 	if d.m.mode != modeHelp {
 		t.Error("? opens help with an empty composer")
 	}
-	d.key("x")
+	d.esc()
 	d.typeText("ihi")
 	d.esc()
 	d.key("ctrl+o") // a chord is global even in normal mode

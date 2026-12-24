@@ -276,7 +276,12 @@ def shortcuts(cdp, bot):
     check(not cdp.js('!!document.querySelector("dialog.shortcuts")'), '"?" again closes the list')
     menu_pick(cdp, '.shortcuts-link')
     check(cdp.js('!!' + listing), 'the menu has an entry for the list')
-    cdp.js('{ %s.close() }' % listing)
+    cdp.type('sidbar')  # a letter forgotten, and it is a command as well as a key
+    found = '[...document.querySelectorAll("dialog.shortcuts .pick-row b")].map(b => b.textContent)'
+    cdp.wait(found + '.length < 6', 'the help to narrow', 5)
+    check(all(k in cdp.js(found) for k in ('/sidebar', 'Ctrl+\\')), 'the search of the help finds the key and the command, with a typing mistake')
+    cdp.key('Escape', vk=27)
+    check(not cdp.js('!!document.querySelector("dialog.shortcuts")'), 'Escape closes the help')
 
     cdp.js('{ document.activeElement.blur() }')
     press(cdp, 'document.body', key='/')

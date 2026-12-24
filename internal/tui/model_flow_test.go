@@ -530,13 +530,14 @@ func TestHelpWithEmptyComposer(t *testing.T) {
 	d := newDriver(t, 80)
 	d.open()
 	d.key("?")
-	d.wantView("any other key closes", "Ctrl-K") // 30 rows: the help scrolls
-	d.key("x")
+	d.wantView("for the rest", "Ctrl-K") // 30 rows: the help scrolls
+	d.key("esc")
 	d.send(tea.WindowSizeMsg{Width: 140, Height: 50})
 	d.key("?")
-	d.wantView("Keys (any key closes)", "Ctrl-K")
-	d.key("x") // any key closes it
-	d.wantNotView("Keys (any key closes)")
+	d.wantView("type to search all help · Esc closes", "Ctrl-K")
+	d.wantNotView("for the rest")
+	d.key("?") // the key that opened it closes it too
+	d.wantNotView("type to search all help")
 	d.key("x")
 	d.key("?") // with text in the composer a question mark is just text
 	if d.m.ta.Value() != "x?" {

@@ -444,65 +444,6 @@ func (m *Model) dialogLines() []string {
 	return lines
 }
 
-// ---- help ----
-
-var helpLines = []string{
-	"Enter send · Alt-Enter or Ctrl-J new line · Esc stop the run",
-	"Ctrl-L or /later <text>: send for after the answer in flight (Enter during a run steers it)",
-	"Ctrl-N new chat · Ctrl-K switch bot or chat (there: Ctrl-R rename, Ctrl-D delete) · Ctrl-R search",
-	"Ctrl-B sidebar · Alt-↑/↓ previous/next chat · ↑/↓ scroll a few lines, PgUp/PgDn a screen, Home/End to the ends",
-	"!command runs on the server · !!command runs locally · /workspace offers laptop files",
-	"Ctrl-O tool output and links · Ctrl-T thinking · Ctrl-Y copy last answer · F6 Direct mode on or off",
-	"Ctrl-X or /copy: choose a message, code block or link to copy; opens a remembered file",
-	"r (empty composer) or /retry: send again what failed or got no answer · /discard drops it",
-	"Ctrl-E or /editor: write the message in $EDITOR · /attach <path>",
-	// One entry each, however long: helpRows wraps them to the screen.
-	"Alt-E or /edit: edit a message you sent. Alt-E again or ↑/↓ goes to earlier ones, Enter takes it into the message box; sent, it goes on in a new branch and the old chat stays",
-	"in Ctrl-X: e edits any of your messages, r asks again (an older question in a branch), s shares, v reads aloud",
-	"/speak reads the last answer aloud · /speak on|off: every new answer · Esc stops the reading (speak_command in config.toml, else spd-say or espeak-ng)",
-	"▣ pictures (a bot with Pictures on makes them when asked): /open [n] shows one (an SVG needs rsvg-convert) · /save [n] [path] writes it; n counts from the top, default the last · Ctrl-O shows an SVG's source",
-	"▤ files an answer wrote (a /deepresearch report): /view [n] reads one here, Markdown rendered (there: s saves, e $EDITOR, Esc closes) · /save file [n] [path] writes it",
-	"/tasks [all] (or /schedules, /cron): tasks a bot gets at set times (Enter edit, n new, Space on/off, r run now, h past runs, d delete, o last result, a all bots); each run is a new chat, ◷ in the lists",
-	"  when: daily 07:30 · weekdays mon,wed 07:30 · every 6 hours · once 2026-12-24 18:00, in the server's time zone",
-	"/export [--html] [--tools] [path]: save the chat · /share [chat] [--days N] [--photos]: a public link to the last answer and its question, or the whole chat · /shares lists and revokes",
-	"• in the lists: an answer you have not seen",
-	"/temp (in Ctrl-K: Ctrl-T): a temporary chat, not saved on this server (still sent to the model provider), in no list here or anywhere, not in this client's saved state; it ends with /end, after an hour in which nothing is said, or when you quit",
-	"  /temp list: the temporary chats that are open on the server, also those of another device or of a client that died (Enter opens, d ends one, D all) · /temp end-all ends them all",
-	"  in it: /export works, /clear ends it and opens another (no undo); no /share, no editing in a branch (Alt-E, /edit, e); files are attached for it alone",
-	"Alt-M or /model: pick a model · /model <id> · /thinking <off|minimal|low|medium|high> (or /effort)",
-	"/bot [name] switches bots (by name or role; none: the list) · /settings (or /bot edit): this bot's role, Pictures, Generate picture · /bot new [name] | duplicate | delete | avatar <picture>",
-	"/skills · /prompts · /files [path] · /usage (requests, tokens, cost, pictures) · /theme [name]",
-	"/mem [topic]: the bot's memory files (n new topic, d delete); Enter edits one here with the same keys",
-	"  as the message box: Enter is a line break, Ctrl-S saves, Ctrl-E $EDITOR, Esc closes (in normal mode)",
-	"/keys vi|helix|standard: modal editing of the message (Esc leaves insert mode;",
-	"  in normal mode Enter sends, Esc stops the run, U redoes in vi, ? and r as usual when empty);",
-	"  the choice is saved on the server for all your clients (editor_keys in config.toml wins here)",
-	"/ commands (Tab completes) · /new · /clear deletes this chat and starts fresh · /undo or Ctrl-Z",
-	// The rest (/rename, /search, /about, /logout, …) is in /help: this
-	// list must fit a screen of 50 rows without scrolling.
-	"Ctrl-C twice quits · ? shows this (with an empty composer) · /help: every command",
-}
-
-func (m *Model) helpOverlay() []string {
-	rows, room := m.helpRows(), m.helpRoom()
-	if len(rows) <= room {
-		return append([]string{m.st.accent.Render("Keys (any key closes)")}, rows...)
-	}
-	m.helpTop = max(0, min(m.helpTop, len(rows)-room))
-	head := m.st.accent.Render("Keys") + m.st.dim.Render(" · ↑/↓ or PgUp/PgDn for the rest · any other key closes")
-	return append([]string{head}, rows[m.helpTop:m.helpTop+room]...)
-}
-
-// helpRows is the help wrapped to the main column: on a narrow screen
-// the ends of its lines were cut off, and with them half the keys.
-func (m *Model) helpRows() []string {
-	var rows []string
-	for _, line := range helpLines {
-		rows = append(rows, wrapHanging(line, max(20, m.mainWidth()-1))...)
-	}
-	return rows
-}
-
 // wrapHanging wraps a line at its spaces only and indents what runs
 // over by two columns more than the line itself, so that an entry of
 // a list still reads as one. (The library's wrap also broke inside
@@ -525,21 +466,4 @@ func wrapHanging(line string, width int) []string {
 		}
 	}
 	return append(rows, cur)
-}
-
-// helpRoom is how many rows of help fit above the composer while the
-// transcript keeps its minimum of three.
-func (m *Model) helpRoom() int {
-	return max(3, m.height-m.ta.Height()-2-3-1-m.bannerRows)
-}
-
-// helpKey scrolls a help that does not fit; any other key closes it.
-func (m *Model) helpKey(msg tea.KeyMsg) {
-	step := map[string]int{"up": -1, "k": -1, "down": 1, "j": 1, "pgup": -m.helpRoom(), "pgdown": m.helpRoom(), " ": m.helpRoom()}[msg.String()]
-	if step == 0 || len(m.helpRows()) <= m.helpRoom() {
-		m.mode, m.helpTop = modeChat, 0
-		m.layout()
-		return
-	}
-	m.helpTop = max(0, m.helpTop+step)
 }

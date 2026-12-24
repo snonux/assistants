@@ -23,7 +23,7 @@ import { tasksHash } from "./schedules.js";
 import { SCHEDULED_MARK, TEMP_OFF } from "./texts.js";
 import { avatar } from "./render.js";
 import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, syncSettings, themeCommand, toggleSidebar } from "./settings.js";
-import { isTextBox, shortcutOf, toggleShortcuts, type Action } from "./shortcuts.js";
+import { isTextBox, shortcutOf, type Action } from "./shortcuts.js";
 import { canSpeak, initSpeech, speaker, speechDialog, speechPrefs } from "./speak.js";
 import { setUnread, unreadCount } from "./unread.js";
 import { chatToContinue, fileRoutes, latest, recentBotFirst } from "./util.js";
@@ -377,11 +377,16 @@ const APP_COMMANDS: Record<string, (arg: string) => void> = {
 	theme: (arg) => void themeCommand(arg),
 	speak: (arg) => speakCommand(arg),
 	sidebar: () => (matchMedia("(min-width: 761px)").matches ? toggleSidebar() : host.showSidebar()),
-	shortcuts: () => toggleShortcuts(host.api),
+	shortcuts: () => showHelp("", true),
 	logout: () => void api.logout().then(() => location.reload()),
 	about: () => aboutDialog(state.info),
-	help: (arg) => void helpDialog(arg, host.server, state.view?.botCommands() ?? []).then((line) => { if (line) state.view?.fillComposer(line); }),
+	help: (arg) => showHelp(arg),
 };
+
+// showHelp opens the help; a command chosen there goes into the message box.
+function showHelp(word: string, keysFirst = false): void {
+	void helpDialog(word, host.server, state.view?.botCommands() ?? [], keysFirst).then((line) => { if (line) state.view?.fillComposer(line); });
+}
 
 // browserCommand is /browser: the browser part of the bot's settings,
 // or with on or off the switch itself, set at once.
@@ -642,7 +647,7 @@ function focusSearch(words = ""): void {
 function runShortcut(action: Action): void {
 	switch (action) {
 		case "help":
-			return toggleShortcuts(host.api);
+			return showHelp("", true);
 		case "new-chat":
 			if (state.bot) host.navigate(`#/b/${state.bot}/new`);
 			return;
@@ -662,13 +667,12 @@ function runShortcut(action: Action): void {
 // onKey is the page's keyboard: see shortcuts.ts for the keys. It
 // listens before the text boxes do (capture), so that a chord is not
 // first taken for a Vi or Helix command. While a dialog is open the
-// keys are the dialog's; only "?" still closes its own list.
+// keys are the dialog's.
 function onKey(e: KeyboardEvent): void {
 	if (e.isComposing || document.querySelector(".login")) return;
 	const action = shortcutOf(e, isTextBox(e.target as HTMLElement | null));
 	if (!action) return;
-	const dialog = document.querySelector("dialog[open]");
-	if (dialog && !(action === "help" && dialog.classList.contains("shortcuts"))) return;
+	if (document.querySelector("dialog[open]")) return;
 	// Esc with nothing to stop stays the browser's (and a popup's).
 	if (action !== "stop") {
 		e.preventDefault();

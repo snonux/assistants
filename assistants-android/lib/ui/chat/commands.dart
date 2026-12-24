@@ -4,6 +4,7 @@
 /// terminal client.
 library;
 
+import '../../chat/help_search.dart';
 import '../../models/server_info.dart';
 import 'command_table.dart';
 
@@ -56,14 +57,10 @@ class HelpEntry {
   final String unavailable;
 }
 
-/// The commands whose name, other names or line contain [word] (all of
-/// them for an empty one), in the list's order.
-List<HelpEntry> helpEntries(String word, ServerInfo? info) {
-  final q = word.trim().toLowerCase().replaceFirst(RegExp(r'^/'), '');
-  bool has(AppCommand c) =>
-      q.isEmpty || c.name.contains(q) || c.aliases.any((a) => a.contains(q)) || c.does.toLowerCase().contains(q);
-  return [
-    for (final c in appCommands)
-      if (has(c)) HelpEntry(c, commandUnavailable(c, info)),
-  ];
-}
+/// The commands that [word] finds in their names or their line, best
+/// first (chat/help_search.dart); all of them in the list's order for an
+/// empty one.
+List<HelpEntry> helpEntries(String word, ServerInfo? info) => [
+      for (final c in searchHelp(appCommands, word, (c) => ('${c.usage} ${c.aliases.join(' ')}', c.does)))
+        HelpEntry(c, commandUnavailable(c, info)),
+    ];

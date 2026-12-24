@@ -93,8 +93,14 @@ What follows from that:
 - **Web tools.** `web_search` and `web_fetch` use the proxy's own
   `/web/search` and `/web/fetch` routes. Search uses the Mwmbl JSON
   endpoint by default. Operators can set `ASSISTANTS_WEB_SEARCH_URL`
-  to a SearXNG `/search` URL. The server sends only the query and format
-  to that fixed endpoint and refuses redirects. Search has its own
+  to a SearXNG `/search` URL, or to several services separated by
+  spaces; `?engines=yahoo` names the engine of a SearXNG, so that one
+  instance can be several of them. The first is used until it fails (an
+  engine that asks for a CAPTCHA, a service that is down): the same
+  search then goes to the next, which stays the preferred one until the
+  server restarts, and the log says so. A service that finds nothing has
+  not failed, but the others are asked as well. The server sends only
+  the query and format to these fixed endpoints and refuses redirects. Search has its own
   upstream limits and uses no model credits.
   Fetch reads a public page directly. It rejects loopback, private,
   link-local, metadata and reserved addresses, checks redirects,

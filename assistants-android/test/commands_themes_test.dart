@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'dart:io';
 import 'dart:math' as math;
 
+import 'package:assistants/chat/help_search.dart';
 import 'package:assistants/chat/unread.dart';
 import 'package:assistants/models/bot.dart';
 import 'package:assistants/models/catalog.dart';
@@ -91,8 +92,18 @@ void main() {
       expect(helpEntries('', null), hasLength(appCommands.length));
       expect(helpEntries('public link', null).map((e) => e.command.name), ['share', 'shares']);
       expect(helpEntries('/cron', null).single.command.name, 'tasks');
-      final old = helpEntries('temps', const ServerInfo(api: 2)).single;
+      final old = helpEntries('temps', const ServerInfo(api: 2)).first;
+      expect(old.command.name, 'temps');
       expect(old.unavailable, startsWith('The server is too old'));
+    });
+
+    test('the search of the help: the cases shared with the other clients', () {
+      final file = fixture('help_search.json');
+      final topics = (file['topics'] as List).cast<Map<String, dynamic>>();
+      for (final c in (file['cases'] as List).cast<Map<String, dynamic>>()) {
+        final found = searchHelp(topics, c['query'] as String, (t) => (t['strong'] as String, t['weak'] as String));
+        expect([for (final t in found) t['id']], c['want'], reason: '${c['why']}: "${c['query']}"');
+      }
     });
 
     test('/bot finds a bot by its name or its role, and only when one fits', () {
@@ -127,7 +138,7 @@ void main() {
       await sendMessage(tester, '/help');
       expect(find.byType(HelpSheet), findsOneWidget);
       expect(find.text('This chat'), findsOneWidget); // the first heading (the list is long: the others are below)
-      await tester.enterText(find.widgetWithText(TextField, 'Commands'), 'theme');
+      await tester.enterText(find.widgetWithText(TextField, 'Search the help'), 'thmee');
       await frames(tester);
       expect(find.text('/rename [name]'), findsNothing);
       await tapAndWait(tester, find.text('/theme [name]'));

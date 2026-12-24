@@ -1,3 +1,1 @@
-* Edit a message in place: tap the pencil beside it, or use the arrows over the message box to go to an earlier one. What follows it is dimmed while you edit.
-* The new chat (branch) is only made when you send. Cancel or Back gives you back what you were typing.
-* Pictures get names that say what is on them.
+* /help is a real search now: it forgives typing mistakes and missing letters, also finds commands by their other names, and shows the best match first.

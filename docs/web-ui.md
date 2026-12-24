@@ -180,7 +180,9 @@ its top (☰), in three groups (This bot, All bots, App), each entry with
 its slash command and its shortcut; the arrow keys, Home, End and a
 letter move in it, Escape closes it. Every entry is also a command of
 the message box: `/settings`, `/newbot`, `/theme`, `/keys vi`, `/help`
-for all of them ([commands.md](commands.md)).
+for all of them ([commands.md](commands.md)). `?` opens the same help with
+the keyboard shortcuts first; type to search commands and shortcuts
+together.
 
 ## Budget and theme
 

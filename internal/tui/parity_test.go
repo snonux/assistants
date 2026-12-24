@@ -565,7 +565,7 @@ func TestFollowUpIsSentWithCtrlLAndLater(t *testing.T) {
 	d.wantView(textQueuedLater, textQueued)
 	d.key("?")
 	d.wantView("Ctrl-L or /later <text>")
-	d.key("x")
+	d.key("esc")
 	d.command("/later")
 	d.wantView("usage: /later <text>")
 }

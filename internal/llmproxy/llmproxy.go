@@ -108,8 +108,9 @@ type Config struct {
 	// Base URLs, overridden in tests.
 	OpenRouterURL string
 	OllamaURL     string
-	// SearchURL is an optional operator-controlled SearXNG JSON endpoint.
-	SearchURL *url.URL
+	// SearchURLs are the operator's search services (SearXNG's JSON), in
+	// the order they are used. Empty: the public default.
+	SearchURLs []*url.URL
 }
 
 // New builds the proxy. Cloud providers require a server-owned key.
@@ -123,7 +124,7 @@ func New(cfg Config) *Proxy {
 	}
 	p := &Proxy{upstreams: upstreams, limits: cfg.Limits, stateFile: cfg.StateFile, now: time.Now, hosts: cfg.Hosts}
 	p.web = newWebHandler()
-	p.web.setSearchURL(cfg.SearchURL)
+	p.web.searches = newSearchServices(cfg.SearchURLs)
 	if cfg.ModelsFile != "" {
 		p.catalog = &catalog{file: cfg.ModelsFile}
 	}

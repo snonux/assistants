@@ -110,7 +110,7 @@ func TestHelpListsAllCommandsAndFilters(t *testing.T) {
 	d.open()
 	d.level5()
 	d.command("/help")
-	d.wantView("Commands", "/new", "Start a new chat")
+	d.wantView("Help", "/new", "Start a new chat")
 	if got := len(d.m.pick.items); got < len(commandSpecs)+2 {
 		t.Errorf("%d rows for %d commands and the bot's own", got, len(commandSpecs))
 	}
@@ -287,7 +287,7 @@ func TestNewCommands(t *testing.T) {
 	d.wantView("assistants ", "API level 5")
 	d.command("/shortcuts")
 	d.wantView("Keys")
-	d.key("x")
+	d.key("esc")
 	d.command("/effort")
 	d.wantView("Thinking in this chat")
 	d.key("esc")

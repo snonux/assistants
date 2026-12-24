@@ -7,7 +7,14 @@ terminal client and the Android app. The list lives once, in
 a test, and so is this page (`internal/tui/commands_test.go`).
 
 - Typing `/` lists the commands and filters while you type; `/help`
-  lists all of them with one line each (`/help word` filters).
+  lists all of them with one line each (`/help word` searches).
+- The help is searched by typing, and one search covers all of it: the
+  commands with their other names and lines, and in the web UI and the
+  terminal client the bot's own commands and the keyboard shortcuts too.
+  It forgives typing mistakes (`shedule`), missing letters (`kbd`) and
+  words written as one (`newchat`); every word typed has to be found, and
+  the best match comes first. The rules are the same in the three clients
+  and tested against `testdata/help_search.json`.
 - A command without its argument opens the list to pick from: `/model`,
   `/bot`, `/theme`, `/keys`.
 - A command the server cannot serve (too old, or the feature is

@@ -193,8 +193,8 @@ func TestHelpWrapsAndScrollsOnASmallScreen(t *testing.T) {
 		d.key("pgdown")
 	}
 	d.wantView("Ctrl-C twice quits")
-	d.key("x")
+	d.key("esc")
 	if d.m.mode != modeChat {
-		t.Error("any other key closes the help")
+		t.Error("Esc closes the help")
 	}
 }

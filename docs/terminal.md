@@ -217,8 +217,9 @@ Neither shortcut is a model tool. `assistants ask` has no shell shortcuts.
 
 ### Server chat
 
-The chat does what the web UI does, with keys and commands (`?` lists
-them, `/help` lists every command): `/settings` (or `/bot edit`) edits
+The chat does what the web UI does, with keys and commands (`?` shows
+the keys, `/help` lists every command, and typing in either searches both,
+typing mistakes forgiven): `/settings` (or `/bot edit`) edits
 the open bot field by field, `/bot [name]` switches to another bot by
 its name or role (`/bot new [name]`
 opens the same rows for a bot to be, picture included, and makes it

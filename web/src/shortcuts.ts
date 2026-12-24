@@ -1,7 +1,5 @@
-// The keyboard shortcuts of the page: which key means what (without a
-// DOM, for the tests), and the list of them that "?" shows.
-
-import { add, h } from "./dom.js";
+// The keyboard shortcuts of the page: which key means what, and the list
+// of them for the help ("?", appdialogs.ts).
 
 export type Action = "help" | "new-chat" | "new-temp-chat" | "search" | "composer" | "stop";
 
@@ -17,10 +15,10 @@ export const SHORTCUTS: { keys: string; does: string; level?: number }[] = [
 	{ keys: TEMP_KEYS, does: "Start a temporary chat (not saved on the server)", level: 4 },
 	{ keys: "Ctrl+K", does: "Search the chats of this bot" },
 	{ keys: "Ctrl+\\", does: "Hide or show the sidebar" },
-	{ keys: "/", does: "Go to the message box" },
+	{ keys: "/", does: "Go to the message box; in the box, / starts a command" },
 	{ keys: "Esc", does: "Stop the answer, or the reading aloud (an edit is cancelled first)" },
 	{ keys: "↑", does: "Pick one of your messages to edit it (in the empty message box): ↑ and ↓ choose, Enter edits" },
-	{ keys: "?", does: "Show this list" },
+	{ keys: "?", does: "Show or close this help" },
 ];
 
 // shortcutsFor: the keys a server of this API level has something for.
@@ -63,24 +61,4 @@ export function shortcutOf(e: Key, typing: boolean): Action | null {
 export function isTextBox(el: { tagName?: string; isContentEditable?: boolean } | null): boolean {
 	if (!el) return false;
 	return el.isContentEditable === true || ["INPUT", "TEXTAREA", "SELECT"].includes(el.tagName ?? "");
-}
-
-// toggleShortcuts shows the list, or closes it when it is open: "?"
-// asked twice puts it away again, as Esc does. level: the server's API
-// level, for the keys that need a newer one.
-export function toggleShortcuts(level = 1): void {
-	const open = document.querySelector<HTMLDialogElement>("dialog.shortcuts");
-	if (open) {
-		open.remove();
-		return;
-	}
-	const dialog = h("dialog", { class: "shortcuts", "aria-label": "Keyboard shortcuts" });
-	const list = h("dl", {});
-	for (const s of shortcutsFor(level)) add(list, h("dt", {}, h("kbd", {}, s.keys)), h("dd", {}, s.does));
-	add(dialog, h("h2", {}, "Keyboard shortcuts"), list,
-		h("p", { class: "small muted" }, "/, Esc and ? are keys of the page: they work while no text box has the focus. In the message box, Esc stops the answer too, / starts a command, and ↑ in the empty box marks your last message to edit it, or one before it. Sent, it goes on in a branch of the chat."),
-		h("div", { class: "row end" }, h("button", { type: "button", onclick: () => dialog.remove() }, "Close")));
-	dialog.addEventListener("close", () => dialog.remove());
-	document.body.appendChild(dialog);
-	dialog.showModal();
 }

@@ -367,8 +367,6 @@ dialog { border: 1px solid var(--line); border-radius: var(--radius); background
 dialog::backdrop { background: rgb(10 12 20 / 45%); }
 dialog h2 { margin: 0 0 .5rem; font-size: 1.1rem; }
 dialog .options { display: grid; gap: .4rem; margin: .6rem 0; }
-dialog.shortcuts dl { display: grid; grid-template-columns: max-content 1fr; gap: .5rem 1rem; margin: .8rem 0; align-items: baseline; }
-dialog.shortcuts dd { margin: 0; }
 dialog.choose .options button { display: grid; gap: .15rem; text-align: left; padding: .6rem .8rem; }
 #toasts { position: fixed; left: 50%; translate: -50% 0; bottom: calc(5.5rem + env(safe-area-inset-bottom)); display: grid; gap: .4rem; z-index: 200; width: max-content; max-width: calc(100vw - 2rem); }
 .toast { background: var(--text); color: var(--bg); border-radius: 12px; padding: .55rem .9rem; box-shadow: var(--shadow); display: flex; gap: .8rem; align-items: center; font-size: .92rem; }
@@ -550,6 +548,11 @@ dialog.pick { width: min(30rem, calc(100vw - 2rem)); }
 .pick-row.active { box-shadow: inset 3px 0 0 var(--accent); }
 .pick-row.off b { opacity: .5; }
 .pick-help .pick-row b, .pick-model .pick-row span.small { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: .88rem; }
+.pick-help .pick-row { flex-wrap: wrap; column-gap: .8rem; row-gap: .1rem; }
+.pick-help .pick-row b { white-space: normal; }
+.pick-help .pick-row span.small { white-space: normal; }
+.pick-row.note { cursor: default; }
+.pick-group { font-size: .8rem; color: var(--muted); padding: .6rem .6rem .2rem; }
 .pick-current { color: var(--accent); }
 .pick-empty { padding: .6rem; }
 .suggest button.off b { opacity: .5; }

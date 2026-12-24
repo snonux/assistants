@@ -24,7 +24,7 @@ func (f webRoundTripFunc) RoundTrip(r *http.Request) (*http.Response, error) {
 
 func TestWebToolsShareAdmissionAndReleaseOnCancellation(t *testing.T) {
 	p := New(Config{})
-	p.web.searchURL = "https://example.org/search"
+	p.web.searches.list[0].url = "https://example.org/search"
 	p.web.active = make(chan struct{}, 1)
 	started := make(chan struct{})
 	var upstreamCalls atomic.Int32
@@ -136,7 +136,7 @@ func TestWebToolsWorkWithoutProviderKeys(t *testing.T) {
 	defer page.Close()
 
 	p := New(Config{})
-	p.web.searchURL = search.URL
+	p.web.searches.list[0].url = search.URL
 	allowWebHost(t, p, search.URL)
 	allowWebHost(t, p, page.URL)
 
@@ -333,7 +333,7 @@ func TestConfiguredSearchBackendKeepsDirectFetchSeparate(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	p := New(Config{SearchURL: endpoint, OllamaKey: "test-unused", OpenRouterKey: "test-unused"})
+	p := New(Config{SearchURLs: []*url.URL{endpoint}, OllamaKey: "test-unused", OpenRouterKey: "test-unused"})
 	if got := post(p, "/web/search", `{"query":"7UP Zero Sugar състав България"}`).Code; got != 502 {
 		t.Fatalf("search redirect: HTTP %d, want 502", got)
 	}

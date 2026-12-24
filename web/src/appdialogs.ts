@@ -1,6 +1,6 @@
-// The small dialogs behind the app's commands: the list of commands
-// (/help), the bots to switch to (/bot), the editor keys (/keys),
-// today's usage (/usage) and the versions (/about).
+// The small dialogs behind the app's commands: the help (/help
+// and "?"), the bots to switch to (/bot), the editor keys (/keys), today's
+// usage (/usage) and the versions (/about).
 
 import type { Bot, Command, Info } from "./api.js";
 import { budgetText } from "./budget.js";
@@ -8,21 +8,37 @@ import { COMMANDS, usage, unavailable, type Server } from "./commands.js";
 import { add, h } from "./dom.js";
 import type { KeySet } from "./modal.js";
 import { editorKeys } from "./modalbind.js";
+import { searchHelp } from "./helpsearch.js";
 import { pickDialog, type PickItem } from "./pick.js";
+import { shortcutsFor } from "./shortcuts.js";
 
-// helpItems is every command with its line: the page's own, one the
-// server cannot serve with the reason, then the bot's (its prompts
-// and skills).
-export function helpItems(server: Server, bot: Command[]): PickItem[] {
-	const ours = COMMANDS.map((spec) => ({ id: `/${spec.name}${spec.args ? " " : ""}`, label: usage(spec), hint: spec.does + (spec.aliases.length ? ` (also /${spec.aliases.join(", /")})` : ""), off: unavailable(spec, server) }));
-	const theirs = bot.map((c) => ({ id: `/${c.name} `, label: `/${c.name}${c.argument_hint ? ` ${c.argument_hint}` : ""}`, hint: c.description ?? "" }));
-	return [...ours, ...theirs];
+// HelpItem: names are the other names of a command, for the search.
+export interface HelpItem extends PickItem {
+	names?: string;
 }
 
-// helpDialog is /help: the list, narrowed by what is typed. The
-// answer is the command line that was chosen, for the message box.
-export function helpDialog(word: string, server: Server, bot: Command[]): Promise<string | null> {
-	return pickDialog(helpItems(server, bot), { title: "Commands", text: "Typed into the message box. Choose one to put it there.", filter: true, query: word, cls: "pick-help" });
+// helpItems is all the help there is: every command with its line (the
+// page's own, one the server cannot serve with the reason, then the
+// bot's: its prompts and skills) and the keyboard shortcuts. keysFirst:
+// for "?", which asks for those.
+export function helpItems(server: Server, bot: Command[], keysFirst = false): HelpItem[] {
+	const ours = COMMANDS.map((spec) => ({ id: `/${spec.name}${spec.args ? " " : ""}`, label: usage(spec), hint: spec.does + (spec.aliases.length ? ` (also /${spec.aliases.join(", /")})` : ""), off: unavailable(spec, server), names: spec.aliases.join(" "), group: "Commands" }));
+	const theirs = bot.map((c) => ({ id: `/${c.name} `, label: `/${c.name}${c.argument_hint ? ` ${c.argument_hint}` : ""}`, hint: c.description ?? "", group: "Commands of this bot" }));
+	const keys = shortcutsFor(server.api).map((s) => ({ id: s.keys, label: s.keys, hint: s.does, note: true, group: "Keyboard shortcuts" }));
+	return keysFirst ? [...keys, ...ours, ...theirs] : [...ours, ...theirs, ...keys];
+}
+
+// searchHelpItems narrows the help by what was typed.
+export function searchHelpItems(items: HelpItem[], query: string): HelpItem[] {
+	return searchHelp(items, query, (i) => ({ strong: `${i.label} ${i.names ?? ""}`, weak: i.hint ?? "" }));
+}
+
+// helpDialog is /help, and "?" with the keys first: the list, narrowed
+// by what is typed. The answer is the command line that was chosen, for
+// the message box; a key is there to be read.
+export function helpDialog(word: string, server: Server, bot: Command[], keysFirst = false): Promise<string | null> {
+	return pickDialog(helpItems(server, bot, keysFirst), { title: "Help", text: "Commands are typed into the message box: choose one to put it there. / and ? are keys of the page while no text box has the focus.",
+		filter: true, query: word, cls: keysFirst ? "pick-help shortcuts" : "pick-help", placeholder: "Search commands and shortcuts", search: searchHelpItems, closeKey: "?" });
 }
 
 // pickBot is /bot without a name: each bot with its role, which the

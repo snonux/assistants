@@ -15,7 +15,8 @@ const { COMMANDS, find, findBot, matching, menuGroups, parseCommand, unavailable
 const { suggestions } = await import("../dist/composer.js");
 const { letterIndex, nextIndex } = await import("../dist/menu.js");
 const { filterItems, step } = await import("../dist/pick.js");
-const { helpItems } = await import("../dist/appdialogs.js");
+const { searchHelp } = await import("../dist/helpsearch.js");
+const { helpItems, searchHelpItems } = await import("../dist/appdialogs.js");
 
 const fixture = JSON.parse(readFileSync(new URL("../../testdata/commands.json", import.meta.url), "utf8"));
 const NEW = { api: 6, shares: true, temporaryOff: "", browserOff: "", vault: true };
@@ -72,10 +73,26 @@ test("the message box lists the page's commands and the bot's, the unavailable w
 
 test("/help lists every command with its line and its other names", () => {
 	const items = helpItems(OLD, [{ name: "remember", description: "Keep a fact" }]);
-	assert.equal(items.length, COMMANDS.length + 1);
+	assert.equal(items.filter((i) => !i.note).length, COMMANDS.length + 1);
 	assert.match(items.find((i) => i.label === "/clear").hint, /also \/delete/);
 	assert.ok(items.find((i) => i.label.startsWith("/tasks")).off);
-	assert.deepEqual(filterItems(items, "public link").map((i) => i.label), ["/share", "/shares"]);
+	assert.deepEqual(searchHelpItems(items, "public link").map((i) => i.label), ["/share", "/shares"]);
+	assert.deepEqual(filterItems(items, "public link").map((i) => i.label), ["/share", "/shares"], "the plain filter of the other lists");
+});
+
+test("the help holds the shortcuts too, first when they are asked for, and one search finds both", () => {
+	const items = helpItems(NEW, []);
+	assert.ok(items[0].label.startsWith("/") && items.at(-1).note);
+	assert.equal(helpItems(NEW, [], true)[0].label, "Ctrl+Shift+O");
+	const found = searchHelpItems(items, "sidbar").map((i) => i.label);
+	assert.ok(found.includes("/sidebar") && found.includes("Ctrl+\\"), String(found));
+	assert.equal(found[0], "/sidebar", "the command itself before what only mentions it");
+	assert.equal(searchHelpItems(items, "cron")[0].label, "/tasks [all]", "by another name");
+});
+
+test("the search of the help: the cases shared with the other clients", () => {
+	const { topics, cases } = JSON.parse(readFileSync(new URL("../../testdata/help_search.json", import.meta.url), "utf8"));
+	for (const c of cases) assert.deepEqual(searchHelp(topics, c.query, (t) => t).map((t) => t.id), c.want, `${c.why}: "${c.query}"`);
 });
 
 test("the menu has three groups, every entry a command of the table", () => {

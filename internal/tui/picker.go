@@ -20,6 +20,9 @@ type pickItem struct {
 	// shown, so a model without a key is explained and not hidden.
 	disabled string
 	mark     bool // a check mark in front (skills that are on)
+	// Searched but not shown (searchHelp): the row's other names, and
+	// what the reason of a disabled row took the place of.
+	names, about string
 }
 
 // picker is a list overlay. Enter picks; the caller decides what that
@@ -32,6 +35,8 @@ type picker struct {
 	// free for onKey (d delete, n new…).
 	filter bool
 	input  textinput.Model
+	// search, when set, filters instead of the plain "contains".
+	search func(items []pickItem, query string) []pickItem
 	onPick func(it pickItem) tea.Cmd
 	onKey  func(key string, it pickItem) (tea.Cmd, bool)
 	// onEsc, when set, is where Esc leads instead of back to the chat
@@ -39,7 +44,7 @@ type picker struct {
 	onEsc func() tea.Cmd
 	// detail, when set, is a line about the chosen row under the list:
 	// what is too long for a row and must be read whole (a share's
-	// link). It is wrapped, never cut.
+	// link). It is wrapped, never cut. "" for a row that needs none.
 	detail func(it pickItem) string
 	// onMove, when set, hears of the row the cursor moved to: a theme
 	// is tried on while moving through the list of them.
@@ -73,6 +78,9 @@ func (p *picker) visible() []pickItem {
 	want := strings.ToLower(strings.TrimSpace(p.input.Value()))
 	if !p.filter || want == "" {
 		return p.items
+	}
+	if p.search != nil {
+		return p.search(p.items, want)
 	}
 	var out []pickItem
 	for _, it := range p.items {
@@ -157,8 +165,10 @@ func (m *Model) pickerLines() []string {
 		lines = append(lines, m.st.dim.Render("  nothing here"))
 	}
 	if p.detail != nil && len(list) > 0 {
-		for _, row := range strings.Split(ansi.Hardwrap(p.detail(list[sel]), max(1, m.mainWidth()-2), true), "\n") {
-			lines = append(lines, "  "+row)
+		if text := p.detail(list[sel]); text != "" {
+			for _, row := range strings.Split(ansi.Hardwrap(text, max(1, m.mainWidth()-2), true), "\n") {
+				lines = append(lines, "  "+row)
+			}
 		}
 	}
 	if p.hint != "" {

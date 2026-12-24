@@ -409,7 +409,7 @@ class Terminal(unittest.TestCase):
 
     def check_menus(self):
         for command, title in [
-                ('/help', 'Commands'), ('/shortcuts', 'Ctrl-N new chat'),
+                ('/help', 'Help › '), ('/shortcuts', 'Ctrl-N new chat'),
                 ('/theme', 'try a theme'), ('/model', 'Model of this chat'),
                 ('/effort', 'Thinking in this chat'), ('/settings', 'Edit ' + self.name),
                 ('/bot', 'Switch bot'), ('/newbot', 'Create bot makes it'),

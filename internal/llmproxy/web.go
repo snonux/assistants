@@ -22,11 +22,10 @@ import (
 // Ollama cap cannot switch the web off. No provider key is used, and
 // fetched text is wrapped as untrusted by the extension.
 const (
-	defaultWebSearchURL = "https://api.mwmbl.org/api/v2/search/"
-	maxWebBody          = 2 << 20 // bytes of one page or search answer
-	maxWebText          = 48000   // characters returned to the model
-	maxSearchResults    = 10
-	maxActiveWebCalls   = 8
+	maxWebBody        = 2 << 20 // bytes of one page or search answer
+	maxWebText        = 48000   // characters returned to the model
+	maxSearchResults  = 10
+	maxActiveWebCalls = 8
 )
 
 type webResult struct {
@@ -43,21 +42,20 @@ type webPage struct {
 }
 
 type webHandler struct {
-	searchURL       string
-	searchTransport http.RoundTripper
-	allow           map[string]bool // exact host:port, for tests
-	lookup          func(ctx context.Context, host string) ([]netip.Addr, error)
-	dialIP          func(ctx context.Context, network, addr string) (net.Conn, error)
-	client          *http.Client
-	active          chan struct{}
+	searches *searchServices
+	allow    map[string]bool // exact host:port, for tests
+	lookup   func(ctx context.Context, host string) ([]netip.Addr, error)
+	dialIP   func(ctx context.Context, network, addr string) (net.Conn, error)
+	client   *http.Client
+	active   chan struct{}
 }
 
 func newWebHandler() *webHandler {
 	d := &net.Dialer{Timeout: 15 * time.Second}
 	h := &webHandler{
-		searchURL: defaultWebSearchURL,
-		allow:     map[string]bool{},
-		active:    make(chan struct{}, maxActiveWebCalls),
+		searches: newSearchServices(nil),
+		allow:    map[string]bool{},
+		active:   make(chan struct{}, maxActiveWebCalls),
 		lookup: func(ctx context.Context, host string) ([]netip.Addr, error) {
 			return net.DefaultResolver.LookupNetIP(ctx, "ip", host)
 		},
@@ -202,54 +200,6 @@ func webError(err error) string {
 		s = string(r[:300]) + "…"
 	}
 	return s
-}
-
-// setSearchURL allows a private SearXNG instance chosen by the operator.
-func (h *webHandler) setSearchURL(endpoint *url.URL) {
-	if endpoint == nil {
-		return
-	}
-	h.searchURL = endpoint.String()
-	h.searchTransport = &http.Transport{
-		DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
-		ResponseHeaderTimeout: 20 * time.Second,
-	}
-}
-
-func (h *webHandler) search(ctx context.Context, query string, max int) ([]webResult, error) {
-	u, err := url.Parse(h.searchURL)
-	if err != nil {
-		return nil, err
-	}
-	q := u.Query()
-	q.Set("q", query)
-	q.Set("format", "json")
-	u.RawQuery = q.Encode()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, u.String(), nil)
-	if err != nil {
-		return nil, err
-	}
-	req.Header.Set("Accept", "application/json")
-	client := *h.client
-	if h.searchTransport != nil {
-		client.Transport = h.searchTransport
-	}
-	// The configured endpoint is the only private address this tool can
-	// use. An upstream redirect never becomes a second request.
-	client.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
-	resp, err := client.Do(req)
-	if err != nil {
-		return nil, fmt.Errorf("the search service could not be reached")
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("the search service answered HTTP %d", resp.StatusCode)
-	}
-	body, err := readWebBody(resp.Body)
-	if err != nil {
-		return nil, err
-	}
-	return parseSearchAnswer(body, max)
 }
 
 func (h *webHandler) fetch(ctx context.Context, u *url.URL) (webPage, error) {
@@ -449,49 +399,6 @@ func cleanWebText(s string) string {
 		}
 	}
 	return strings.TrimSpace(strings.Join(lines, "\n"))
-}
-
-// parseSearchAnswer accepts the SearXNG JSON shape also used by Mwmbl.
-func parseSearchAnswer(body []byte, max int) ([]webResult, error) {
-	var reply struct {
-		Results      []webResult       `json:"results"`
-		Unresponsive []json.RawMessage `json:"unresponsive_engines"`
-	}
-	if err := json.Unmarshal(body, &reply); err != nil || reply.Results == nil {
-		return nil, fmt.Errorf("the search service did not return JSON results")
-	}
-	results := make([]webResult, 0, min(len(reply.Results), max))
-	seen := map[string]bool{}
-	for _, item := range reply.Results {
-		if len(results) >= max {
-			break
-		}
-		title, target := cleanWebText(item.Title), webResultURL(item.URL)
-		if title == "" || target == "" || seen[target] {
-			continue
-		}
-		seen[target] = true
-		results = append(results, webResult{Title: clipRunes(title, 500), URL: target, Content: clipRunes(cleanWebText(item.Content), 1500)})
-	}
-	if len(results) == 0 && len(reply.Unresponsive) != 0 {
-		return nil, fmt.Errorf("the upstream search engines did not respond")
-	}
-	return results, nil
-}
-
-// webResultURL keeps a search result only if it is an ordinary web
-// address; a search service's links must not carry a file: or
-// javascript: address to the model and the clients.
-func webResultURL(raw string) string {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Host == "" || u.User != nil {
-		return ""
-	}
-	if scheme := strings.ToLower(u.Scheme); scheme != "http" && scheme != "https" {
-		return ""
-	}
-	u.Fragment, u.RawFragment = "", ""
-	return u.String()
 }
 
 func clipRunes(s string, n int) string {

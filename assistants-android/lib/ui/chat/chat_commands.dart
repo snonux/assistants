@@ -295,7 +295,7 @@ Future<void> speakCommand(WidgetRef ref, ChatCommandHost host, String arg) async
 }
 
 /// `/help [word]`: every command of the app with one line, under its
-/// group's heading, the ones this server cannot serve with the reason.
+/// group's heading or, for a word, the best match first; the ones this server cannot serve with the reason.
 /// A tap puts the command into the message box.
 Future<void> showHelp(BuildContext context, WidgetRef ref, ChatCommandHost host, String word) async {
   final picked = await showModalBottomSheet<AppCommand>(
@@ -307,7 +307,7 @@ Future<void> showHelp(BuildContext context, WidgetRef ref, ChatCommandHost host,
   if (picked != null) host.fill(picked.args.isEmpty ? '/${picked.name}' : '/${picked.name} ');
 }
 
-/// The list of /help, with a box to filter it.
+/// The list of /help, with a box to search it.
 class HelpSheet extends StatefulWidget {
   const HelpSheet({super.key, this.word = '', this.info});
   final String word;
@@ -355,17 +355,21 @@ class _HelpSheetState extends State<HelpSheet> {
                 controller: _filter,
                 onChanged: (_) => setState(() {}),
                 decoration: const InputDecoration(
-                    prefixIcon: Icon(Icons.search), hintText: 'Commands', border: OutlineInputBorder(), isDense: true),
+                    prefixIcon: Icon(Icons.search), hintText: 'Search the help', border: OutlineInputBorder(), isDense: true),
               ),
             ),
             Expanded(
               child: ListView(children: [
-                for (final g in commandGroups.entries) ...[
-                  if (entries.any((e) => e.command.group == g.key))
-                    Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: Text(g.value, style: heading)),
-                  for (final e in entries.where((e) => e.command.group == g.key)) _row(e),
-                ],
-                if (entries.isEmpty) const ListTile(title: Text('No command matches.')),
+                // What was searched for comes best first, across the groups.
+                if (_filter.text.trim().isNotEmpty)
+                  for (final e in entries) _row(e)
+                else
+                  for (final g in commandGroups.entries) ...[
+                    if (entries.any((e) => e.command.group == g.key))
+                      Padding(padding: const EdgeInsets.fromLTRB(16, 12, 16, 0), child: Text(g.value, style: heading)),
+                    for (final e in entries.where((e) => e.command.group == g.key)) _row(e),
+                  ],
+                if (entries.isEmpty) const ListTile(title: Text('Nothing matches.')),
               ]),
             ),
           ]),

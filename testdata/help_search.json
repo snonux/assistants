@@ -1,0 +1,35 @@
+{
+ "about": "The search of the help (/help and ?) in the web UI, the terminal client and the Android app: each has its own copy of the few rules (internal/tui/helpsearch.go, web/src/helpsearch.ts, assistants-android/lib/chat/help_search.dart) and is tested against these cases. strong: the command or key itself; weak: what is said about it. want: the ids that are found, best first.",
+ "topics": [
+  {"id": "new", "strong": "/new", "weak": "Start a new chat"},
+  {"id": "temp", "strong": "/temp", "weak": "Start a temporary chat: nothing of it is kept on the server"},
+  {"id": "share", "strong": "/share", "weak": "A public link to this chat"},
+  {"id": "tasks", "strong": "/tasks [all] /schedules /scheduled /cron", "weak": "Scheduled tasks of this bot (all: of every bot)"},
+  {"id": "shares", "strong": "/shares", "weak": "The public links, to open or revoke them"},
+  {"id": "vault", "strong": "/vault /logins", "weak": "Saved logins: the sites the bots may sign in to"},
+  {"id": "theme", "strong": "/theme [name]", "weak": "The colours of this app; without a name, the list with a preview"},
+  {"id": "sidebar", "strong": "/sidebar", "weak": "Hide or show the list of bots and chats"},
+  {"id": "shortcuts", "strong": "/shortcuts", "weak": "The keyboard shortcuts"},
+  {"id": "key-search", "strong": "Ctrl+K", "weak": "Search the chats of this bot"},
+  {"id": "key-up", "strong": "↑", "weak": "Pick one of your messages to edit it"}
+ ],
+ "cases": [
+  {"why": "nothing typed: everything, as listed", "query": " ", "want": ["new", "temp", "share", "tasks", "shares", "vault", "theme", "sidebar", "shortcuts", "key-search", "key-up"]},
+  {"why": "the name itself comes before a longer one", "query": "share", "want": ["share", "shares"]},
+  {"why": "the slash may be typed", "query": "/theme", "want": ["theme"]},
+  {"why": "another name of a command", "query": "cron", "want": ["tasks"]},
+  {"why": "every word has to be found, in any order", "query": "link public", "want": ["share", "shares"]},
+  {"why": "a part of a word", "query": "board", "want": ["shortcuts"]},
+  {"why": "a letter forgotten", "query": "temprary", "want": ["temp"]},
+  {"why": "a letter forgotten at the start of a longer word", "query": "shedule", "want": ["tasks"]},
+  {"why": "two letters exchanged", "query": "thmee", "want": ["theme"]},
+  {"why": "a wrong letter", "query": "kexboard", "want": ["shortcuts"]},
+  {"why": "only some of the letters, in order", "query": "kbd", "want": ["shortcuts"]},
+  {"why": "two words written as one", "query": "newchat", "want": ["new"]},
+  {"why": "one word written as two", "query": "side bar", "want": ["sidebar"]},
+  {"why": "a key, however it is written", "query": "ctrl-k", "want": ["key-search"]},
+  {"why": "a sign that is no letter", "query": "↑", "want": ["key-up"]},
+  {"why": "capitals do not matter", "query": "LOGIN", "want": ["vault"]},
+  {"why": "nothing like it", "query": "zebra", "want": []}
+ ]
+}
