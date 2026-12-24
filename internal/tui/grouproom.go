@@ -158,6 +158,15 @@ func (m *Model) groupKey(typed tea.KeyMsg) tea.Cmd {
 	case "pgdown":
 		g.vp.ScrollDown(max(1, g.vp.Height-1))
 		return nil
+	case "up", "down":
+		if g.ta.Value() == "" { // with text they move in it
+			if msg.String() == "up" {
+				g.vp.ScrollUp(arrowLines)
+			} else {
+				g.vp.ScrollDown(arrowLines)
+			}
+			return nil
+		}
 	case "tab":
 		g.completeHandle()
 		return nil

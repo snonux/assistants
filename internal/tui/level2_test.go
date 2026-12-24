@@ -221,7 +221,7 @@ func TestEditBranchesAtTheLastMessage(t *testing.T) {
 	d.level2()
 	d.be.fork = &client.Fork{Chat: client.ChatInfo{Info: sessions.Info{ID: "c9"}, ForkedFrom: "c1"}, Text: "hello there",
 		Attachments: []sessions.Attachment{{ID: "up7", Name: "cat.png", Kind: "image"}}}
-	d.key("up")
+	d.key("alt+e")
 	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@1" {
 		t.Fatalf("forked at %v", got)
 	}

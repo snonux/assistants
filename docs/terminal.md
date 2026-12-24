@@ -172,7 +172,8 @@ Temporary chats, group chat, scheduled jobs and `ask` have no laptop tools.
 
 `/group` opens the room with all bots. It has a message box of its own;
 what you were writing to a bot stays where it is. Enter sends, Tab
-completes an `@name`, PgUp and PgDn scroll, Esc closes. Ctrl-S opens the
+completes an `@name`, the arrows (in an empty box), PgUp and PgDn scroll,
+Esc closes. Ctrl-S opens the
 settings: the room on or off, how likely an answer and a follow-up are,
 how many bots a message is put to, handing over, the reply length, and
 which bots take part. They are kept on the server and hold for every
@@ -242,8 +243,13 @@ day's requests and tokens against the limits. The text of an unsent
 message stays with its chat and survives a restart. When the server
 refuses the password, the chat asks for it and goes on.
 
-Editing a sent message never rewrites a chat: Up in an empty message
-box (or `/edit`) opens a branch, a new chat that ends before your last
+Up and Down scroll the conversation a few lines, PgUp and PgDn a screen,
+Home and End (in an empty box) go to its ends. In a message of several
+lines Up and Down move the cursor first, and scroll from its first and
+last line on; in a list of completions they choose.
+
+Editing a sent message never rewrites a chat: Alt-E (or `/edit`) opens a
+branch, a new chat that ends before your last
 message, with that message and its files in the box; the old chat stays
 and the branch says where it came from. In Ctrl-X, `e` does this for
 any of your messages, `r` asks a question again (an older one in a

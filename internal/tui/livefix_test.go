@@ -43,10 +43,10 @@ func TestFailedForkLetsTheNextEditAsk(t *testing.T) {
 	d.open()
 	d.level2()
 	d.be.fork, d.be.forkErr = nil, errors.New("boom")
-	d.key("up")
+	d.key("alt+e")
 	d.wantView("branch: boom")
 	d.be.fork, d.be.forkErr = branchOf("c9"), nil
-	d.key("up")
+	d.key("alt+e")
 	if d.m.chatID != "c9" {
 		t.Errorf("the second edit did not branch: chat %q, calls %v", d.m.chatID, d.be.calls)
 	}
@@ -59,7 +59,7 @@ func TestBranchFilesStayWithTheBranch(t *testing.T) {
 	d.open()
 	d.level2()
 	d.be.fork = branchOf("c9")
-	d.key("up")
+	d.key("alt+e")
 	d.wantView("[cat.png ✓]")
 	d.key("ctrl+n")
 	d.wantNotView("cat.png")

@@ -163,7 +163,8 @@ func TestTempRefusesShareAndBranchInTheServersWords(t *testing.T) {
 	d.wantView("A temporary chat cannot be shared: a share is a copy that is kept. Export it as Markdown to keep", "it yourself.")
 	d.command("/edit")
 	d.wantView("A temporary chat cannot be branched: a branch would be a chat that is kept.")
-	d.key("up") // not offered: the key is not taken for an edit
+	d.key("alt+e")
+	d.wantView("A temporary chat cannot be branched")
 	d.key("ctrl+x")
 	d.wantView("r ask the last question again")
 	d.wantNotView("e edit in a branch", "s share")

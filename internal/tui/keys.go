@@ -4,12 +4,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
 
 	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/modal"
 )
 
 // handleKey routes a key press: an open overlay gets it first, then the
@@ -45,6 +47,9 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 	}
 	if cmd, handled := m.confirmCardKey(msg); handled {
 		return m, cmd // the browser's question has the keyboard until it is answered
+	}
+	if m.arrowKey(msg.String()) {
+		return m, nil
 	}
 	if cmd, handled := m.modalKey(typed); handled {
 		return m, cmd
@@ -129,7 +134,7 @@ func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	case "ctrl+r":
 		m.openSearch()
 		return nil, true
-	case "ctrl+e", "ctrl+y", "ctrl+x", "ctrl+l", "alt+m", "ctrl+z", "up":
+	case "ctrl+e", "ctrl+y", "ctrl+x", "ctrl+l", "alt+m", "ctrl+z", "alt+e":
 		return m.messageKey(msg.String())
 	case "ctrl+o":
 		m.showTools = !m.showTools
@@ -178,18 +183,64 @@ func (m *Model) messageKey(key string) (tea.Cmd, bool) {
 		if m.undo != nil { // only right after a delete; otherwise the key is not ours
 			return m.undoClear(), true
 		}
-	case "up":
-		// Up in an empty message box takes the last message back for
-		// editing, as shells and chat programs do. Not in normal mode
-		// (the modal core had the key before this) and not with files
-		// waiting, which belong to a message being written.
-		// Nor in a temporary chat, which cannot be branched: the key is
-		// not offered there (/edit says why).
-		if m.ta.Value() == "" && len(m.atts) == 0 && m.chatID != "" && m.temp == nil && lastQuestion(m.tr.Items) >= 0 {
-			return m.editLast(), true
+	case "alt+e":
+		// Not a plain arrow: a branch is a new chat, and Up is what a
+		// hand (and the mouse wheel, in most terminals) uses to scroll.
+		if m.ta.Value() != "" || len(m.atts) > 0 {
+			// The old message comes back into this box, and files that
+			// wait here would go along into the branch.
+			return m.setNotify("Send or clear the message in the box first.", noticeTime), true
 		}
+		return m.editLast(), true
 	}
 	return nil, false
+}
+
+// arrowLines is how far an arrow key scrolls: a few lines, where PgUp
+// and PgDn move a screen. (Most terminals also send arrows for the mouse
+// wheel, since the program does not take the mouse.)
+const arrowLines = 3
+
+// arrowKey gives Up and Down to the conversation, unless they have
+// something to do in the message box: a completion to choose, or a line
+// of the text to go to.
+func (m *Model) arrowKey(key string) bool {
+	if len(m.popup) > 0 || m.cursorCanMove(key) {
+		return false
+	}
+	switch key {
+	case "up":
+		m.vp.ScrollUp(arrowLines)
+	case "down":
+		m.vp.ScrollDown(arrowLines)
+		m.unseen = m.unseen && !m.vp.AtBottom()
+	default:
+		return false
+	}
+	return true
+}
+
+// cursorCanMove reports whether the text has a row above (up) or below
+// (down) the cursor. A long line that is wrapped is several rows.
+func (m *Model) cursorCanMove(key string) bool {
+	if st := m.keys.st; m.modalNormal() {
+		// The core has the cursor then. A half-typed command ("2") and a
+		// selection are its business altogether.
+		if st.Mode != modal.Normal || st.Pending != "" {
+			return true
+		}
+		cursor := min(st.Cursor, len(st.Text))
+		return key == "up" && slices.Contains(st.Text[:cursor], '\n') ||
+			key == "down" && slices.Contains(st.Text[cursor:], '\n')
+	}
+	at := m.ta.LineInfo()
+	switch key {
+	case "up":
+		return m.ta.Line() > 0 || at.RowOffset > 0
+	case "down":
+		return m.ta.Line() < m.ta.LineCount()-1 || at.RowOffset < at.Height-1
+	}
+	return false
 }
 
 // scrollKey scrolls the transcript and reports whether it took the key.

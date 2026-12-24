@@ -98,7 +98,7 @@ func (m *Model) trIndex(all int) (int, bool) {
 	return i, i >= 0 && i < len(m.tr.Items)
 }
 
-// editLast is /edit and Up in an empty composer: branch at the user's
+// editLast is /edit and Alt-E: branch at the user's
 // last message.
 func (m *Model) editLast() tea.Cmd {
 	q := lastQuestion(m.tr.Items)
@@ -124,7 +124,7 @@ func (m *Model) branchAt(q int, sendNow bool) tea.Cmd {
 		return m.setNotify(textWaitAnswer, noticeTime)
 	}
 	if m.branching {
-		// The server takes about a second over a fork. Up pressed twice
+		// The server takes about a second over a fork. The key pressed twice
 		// in that time made two branches, one of them an orphan in the
 		// list: the second press only says that the first is at work.
 		return m.setNotify(textBranching, noticeTime/2)

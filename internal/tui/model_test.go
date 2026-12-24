@@ -347,6 +347,7 @@ func keyMsg(s string) tea.KeyMsg {
 		"ctrl+e": {Type: tea.KeyCtrlE}, "ctrl+q": {Type: tea.KeyCtrlQ},
 		"ctrl+z": {Type: tea.KeyCtrlZ}, "ctrl+s": {Type: tea.KeyCtrlS}, "ctrl+y": {Type: tea.KeyCtrlY},
 		"alt+m": {Type: tea.KeyRunes, Runes: []rune("m"), Alt: true},
+		"alt+e": {Type: tea.KeyRunes, Runes: []rune("e"), Alt: true},
 	}
 	if k, ok := named[s]; ok {
 		return k
