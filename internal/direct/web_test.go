@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
+	"os"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -53,6 +55,20 @@ func TestWebTools(t *testing.T) {
 	// asked to open from memory, with an address it had made up.
 	if !strings.Contains(system((*requests)[1]), "Never make up what a page says") {
 		t.Errorf("a bot without the web may invent pages: %s", system((*requests)[1]))
+	}
+}
+
+// The app sends the same tools, compared with the same file: what the live
+// test (web_live_test.go) shows of them holds for both clients.
+func TestWebToolsAreTheSharedOnes(t *testing.T) {
+	raw, err := os.ReadFile("../../testdata/direct_web.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var want, got any
+	mine, _ := json.Marshal(webTools())
+	if json.Unmarshal(raw, &want) != nil || json.Unmarshal(mine, &got) != nil || !reflect.DeepEqual(got, want) {
+		t.Errorf("sends %s, testdata/direct_web.json has %s", mine, raw)
 	}
 }
 

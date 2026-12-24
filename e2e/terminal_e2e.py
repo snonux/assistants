@@ -18,6 +18,8 @@ import uuid
 
 CLIENT = str(Path(__file__).resolve().parents[1] / 'bin' / 'assistants')
 MODEL = 'openrouter/google/gemma-4-31b-it'
+# How a model says that it cannot open a page.
+NO_WEB = r"(?i)cannot|can't|can’t|unable|not have|don't have|don’t have|no web access"
 
 
 class Terminal(unittest.TestCase):
@@ -92,7 +94,9 @@ class Terminal(unittest.TestCase):
 
     @unittest.skipUnless(os.getenv('ASSISTANTS_DIRECT_E2E') == '1', 'uses a local OpenRouter key')
     def test_direct_web(self):
-        """The web in Direct mode, with what changes every day and so is in no model's memory."""
+        """The web in Direct mode, with what changes every day and so is in no model's memory.
+
+        That a search really ran cannot be seen in an answer: internal/direct/web_live_test.go."""
         self.env['OPENROUTER_API_KEY'] = os.environ['OPENROUTER_API_KEY']
         day = time.strftime('%Y/%m/%d', time.gmtime())
         feed = Request('https://en.wikipedia.org/api/rest_v1/feed/featured/' + day, headers={'User-Agent': 'direct-mode-test/1.0'})
@@ -101,13 +105,12 @@ class Terminal(unittest.TestCase):
         answer = self.cli('ask', '--direct', 'Open https://en.wikipedia.org/wiki/Main_Page and follow the link to '
                           "today's featured article. Give the address of the article.")
         self.assertIn('en.wikipedia.org/wiki/' + article, unquote(answer))
-        found = self.cli('ask', '--direct', 'Search the web for the release notes of the newest Go version. Give the address of a page you found.')
-        self.assertRegex(found, r'https?://\S+')
         # A bot whose web is off says so and invents no page.
         self.cli('bots', 'edit', self.bot, '--web=false')
         self.cli('direct', 'refresh')
         answer = self.cli('ask', '--direct', '-b', self.bot, 'Open https://books.toscrape.com/ and follow the link to the '
                           'category Travel. Which book is first there? Give its page address.')
+        self.assertRegex(answer, NO_WEB)
         self.assertNotIn('books.toscrape.com/catalogue/', answer)
 
     def direct_turn(self, prompt, answer):

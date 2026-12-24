@@ -33,7 +33,8 @@
 - `testdata/`: what the three clients share and are tested against:
   `commands.json` (the slash commands, see `docs/commands.md`),
   `themes.json` (the themes; `internal/themes` is the Go side),
-  `speech_cases.json`, `help_search.json` (the search of the help).
+  `speech_cases.json`, `help_search.json` (the search of the help),
+  `direct_web.json` (the web tools of Direct mode).
   Change a file and the three clients together.
 
 ## Rules

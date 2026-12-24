@@ -1,4 +1,5 @@
 import 'dart:convert';
+import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -151,6 +152,11 @@ void main() {
     expect(await parseStream(Stream.fromIterable([': keepalive', line, 'data: [DONE]'])).join(), 'hi');
     await expectLater(parseStream(Stream.value(line)).join(), throwsFormatException);
   });
+  test('the web tools are those of the terminal client', () {
+    // Shared, so that its live search test (internal/direct) holds for both.
+    expect(webTools, jsonDecode(File('../testdata/direct_web.json').readAsStringSync()));
+  });
+
   test('text around a web tool call is kept apart, a slow sentence is not', () async {
     String piece(String text) => 'data: ${jsonEncode({'choices': [{'delta': {'content': text}}]})}';
     Future<String> read(List<String> lines) => parseStream(Stream.fromIterable([...lines, 'data: [DONE]'])).join();

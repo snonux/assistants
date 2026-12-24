@@ -193,6 +193,14 @@ e2e-security: runner-test
 e2e-web:
     python3 e2e/web_e2e.py http://127.0.0.1:{{PORT}} {{DEV_TOKEN}}
 
+# Direct mode against the real OpenRouter: the web search itself, then the
+# terminal client with the local pod (`just run` and a build first). Needs
+# OPENROUTER_API_KEY and costs a few cents.
+e2e-direct:
+    go test -count=1 -tags e2e -run Live ./internal/direct
+    ASSISTANTS_DIRECT_E2E=1 ASSISTANTS_URL=http://127.0.0.1:{{PORT}} ASSISTANTS_PASSWORD={{DEV_TOKEN}} \
+        python3 -m unittest -v -k direct e2e/terminal_e2e.py
+
 # Regenerate assets/screenshot.png from the local pod.
 screenshot:
     python3 tools/screenshot.py http://127.0.0.1:{{PORT}} {{DEV_TOKEN}} assets/screenshot.png

@@ -84,6 +84,7 @@ void main() {
     expect(offline.web, isFalse);
     final answer = await say(Conversation(db, offline, 'thread:off', [], ''),
         'Open https://books.toscrape.com/ and follow the link to the category Travel. Which book is first there? Give its page address.');
+    expect(answer, matches(RegExp(r"cannot|can't|can’t|unable|not have|don't have|don’t have|no web access", caseSensitive: false)));
     expect(answer, isNot(contains('books.toscrape.com/catalogue/')));
   }, skip: skip, timeout: const Timeout(Duration(minutes: 2)));
 
