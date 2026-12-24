@@ -4,6 +4,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { cpuMs } from "./cputime.mjs";
 
 const { chunks, guessLang, pickVoice, speechText, voiceGroups } = await import("../dist/speech.js");
 const cases = JSON.parse(readFileSync(new URL("../../testdata/speech_cases.json", import.meta.url), "utf8"));
@@ -13,9 +14,10 @@ for (const c of cases) {
 }
 
 test("hostile text is read in linear time", () => {
-	const started = Date.now();
-	for (const piece of ["[", "<a", "(", "_", "https://", "![", "* "]) speechText(piece.repeat(40000));
-	assert.ok(Date.now() - started < 3000);
+	const took = cpuMs(() => {
+		for (const piece of ["[", "<a", "(", "_", "https://", "![", "* "]) speechText(piece.repeat(40000));
+	});
+	assert.ok(took < 3000, `took ${Math.round(took)} ms`);
 });
 
 test("a long sentence is cut at spaces into pieces Chrome reads to the end", () => {

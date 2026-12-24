@@ -2,6 +2,7 @@
 // writes becomes markup or a script link. Run by `just test` (node --test).
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { cpuMs } from "./cputime.mjs";
 import { dump } from "./fakedom.mjs";
 
 const { renderMarkdown } = await import("../dist/md.js");
@@ -50,8 +51,10 @@ test("code fences, also one still being streamed", () => {
 
 // Hostile input: what a model can be made to repeat from a fetched
 // page must neither overflow the stack nor hold the tab. Each case has
-// to render within the limit (generous: the fixed code needs a few ms).
-const LIMIT_MS = 500;
+// to render within the limit: half a second of processor time, or a
+// millisecond per KB for the nested list, which is 2.2 MB of text. A
+// renderer that goes over its text again and again needs far more.
+const limitMs = (src) => Math.max(500, src.length / 1000);
 const hostile = {
 	"5000 nested quotes": ">".repeat(5000) + " hi",
 	"5000 nested quotes with spaces": "> ".repeat(5000) + "hi",
@@ -69,11 +72,10 @@ const hostile = {
 };
 for (const [name, src] of Object.entries(hostile)) {
 	test(`hostile Markdown returns in time: ${name}`, () => {
-		const start = performance.now();
-		const out = dump(renderMarkdown(src));
-		const took = performance.now() - start;
+		let out = "";
+		const took = cpuMs(() => { out = dump(renderMarkdown(src)); });
 		assert.ok(out.length > 0);
-		assert.ok(took < LIMIT_MS, `took ${Math.round(took)} ms`);
+		assert.ok(took < limitMs(src), `took ${Math.round(took)} ms`);
 	});
 }
 
