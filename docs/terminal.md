@@ -91,7 +91,8 @@ answer, F6 goes back when the answer is finished.
   follow links. OpenRouter runs both, so a page cannot reach into your own
   network. A search costs about a cent, reading a page only the tokens.
   There is no browser: no scripts, forms or sign-ins. A model without tool
-  support answers without the web.
+  support answers without the web, and is told to say so and not to make
+  up what is on a page.
 - **What does not work:** the bot's files, memory, skills, mail, schedules
   and commands, attachments, and temporary chats. A
   [laptop workspace](#laptop-files) does: approve it again when asked.

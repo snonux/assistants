@@ -49,6 +49,11 @@ func TestWebTools(t *testing.T) {
 	if _, err := ask(false); err != nil || (*requests)[1]["tools"] != nil || !strings.Contains(system((*requests)[1]), "no web access") {
 		t.Errorf("a bot without the web: %v %v", (*requests)[1], err)
 	}
+	// Told only that there is no web, a model described the page it was
+	// asked to open from memory, with an address it had made up.
+	if !strings.Contains(system((*requests)[1]), "Never make up what a page says") {
+		t.Errorf("a bot without the web may invent pages: %s", system((*requests)[1]))
+	}
 }
 
 func TestModelWithoutTools(t *testing.T) {

@@ -3,6 +3,7 @@
 /// OPENROUTER_API_KEY; one run costs about a cent.
 library;
 
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:assistants/chat/outbox.dart' show newClientId;
@@ -24,6 +25,19 @@ import 'live_test.dart' show endpointFromEnv;
 
 const _model = 'google/gemma-4-31b-it';
 
+/// The title of Wikipedia's featured article of today, as in its address.
+Future<String> todaysArticle() async {
+  final day = DateTime.now().toUtc().toIso8601String().split('T').first.replaceAll('-', '/');
+  final client = HttpClient()..userAgent = 'direct-mode-test/1.0';
+  try {
+    final reply = await (await client.getUrl(Uri.https('en.wikipedia.org', '/api/rest_v1/feed/featured/$day'))).close();
+    final feed = jsonDecode(await reply.transform(utf8.decoder).join()) as Json;
+    return str(obj(obj(feed, 'tfa'), 'titles'), 'canonical');
+  } finally {
+    client.close();
+  }
+}
+
 void main() {
   final key = Platform.environment['OPENROUTER_API_KEY'] ?? '';
   final skip = key.isEmpty ? 'set OPENROUTER_API_KEY to ask a model' : false;
@@ -39,7 +53,9 @@ void main() {
     final keys = DirectKeys(api, await SharedPreferences.getInstance(), MemorySecrets());
     db = await DirectDatabase.open(keys, factory: databaseFactoryFfi);
     sync = DirectSync(keys, storage: Future.value(db));
-    bot = await api.createBot({'name': 'e2e-direct-${newClientId().substring(0, 8)}'});
+    // The API's default is a bot without the web: with that, this test
+    // passed whenever the model knew the site by heart.
+    bot = await api.createBot({'name': 'e2e-direct-${newClientId().substring(0, 8)}', 'web': true});
   });
   tearDown(() async {
     final path = db.db.path;
@@ -54,6 +70,22 @@ void main() {
   }
 
   Future<String> chatOf(String thread) async => str((await db.read(thread))!, 'chat');
+
+  test('the bot reads a page of today and follows its link', () async {
+    // What changes every day is in no model's memory.
+    final article = await todaysArticle();
+    final answer = await say(Conversation(db, bot, 'thread:today', [], ''),
+        'Open https://en.wikipedia.org/wiki/Main_Page and follow the link to today\'s featured article. Give the address of the article.');
+    expect(Uri.decodeFull(answer), contains('en.wikipedia.org/wiki/$article'));
+  }, skip: skip, timeout: const Timeout(Duration(minutes: 2)));
+
+  test('a bot without the web says so and invents no page', () async {
+    final offline = Bot(id: bot.id, name: bot.name);
+    expect(offline.web, isFalse);
+    final answer = await say(Conversation(db, offline, 'thread:off', [], ''),
+        'Open https://books.toscrape.com/ and follow the link to the category Travel. Which book is first there? Give its page address.');
+    expect(answer, isNot(contains('books.toscrape.com/catalogue/')));
+  }, skip: skip, timeout: const Timeout(Duration(minutes: 2)));
 
   test('the bot follows links, and the chat goes on across the server', () async {
     final convo = Conversation(db, bot, 'thread:one', [], '');

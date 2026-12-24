@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import time
 import unittest
-from urllib.parse import urlparse
+from urllib.parse import unquote, urlparse
 from urllib.request import Request, urlopen
 import uuid
 
@@ -89,6 +89,26 @@ class Terminal(unittest.TestCase):
         self.assertIn('221', self.tmux('capture-pane', '-p'), 'the same chat stays on screen')
         chat = self.cli('chats', self.bot).lstrip('• ').split()[0]
         self.assertIn('221', self.cli('bots', 'show', self.bot, chat))
+
+    @unittest.skipUnless(os.getenv('ASSISTANTS_DIRECT_E2E') == '1', 'uses a local OpenRouter key')
+    def test_direct_web(self):
+        """The web in Direct mode, with what changes every day and so is in no model's memory."""
+        self.env['OPENROUTER_API_KEY'] = os.environ['OPENROUTER_API_KEY']
+        day = time.strftime('%Y/%m/%d', time.gmtime())
+        feed = Request('https://en.wikipedia.org/api/rest_v1/feed/featured/' + day, headers={'User-Agent': 'direct-mode-test/1.0'})
+        with urlopen(feed, timeout=20) as reply:
+            article = json.load(reply)['tfa']['titles']['canonical']
+        answer = self.cli('ask', '--direct', 'Open https://en.wikipedia.org/wiki/Main_Page and follow the link to '
+                          "today's featured article. Give the address of the article.")
+        self.assertIn('en.wikipedia.org/wiki/' + article, unquote(answer))
+        found = self.cli('ask', '--direct', 'Search the web for the release notes of the newest Go version. Give the address of a page you found.')
+        self.assertRegex(found, r'https?://\S+')
+        # A bot whose web is off says so and invents no page.
+        self.cli('bots', 'edit', self.bot, '--web=false')
+        self.cli('direct', 'refresh')
+        answer = self.cli('ask', '--direct', '-b', self.bot, 'Open https://books.toscrape.com/ and follow the link to the '
+                          'category Travel. Which book is first there? Give its page address.')
+        self.assertNotIn('books.toscrape.com/catalogue/', answer)
 
     def direct_turn(self, prompt, answer):
         self.tmux('send-keys', '-l', prompt)

@@ -136,7 +136,7 @@ func (r Request) opening(now time.Time) []message {
 	if r.Web {
 		system += " " + webRule
 	} else {
-		system += " You have no web access either."
+		system += " " + noWebRule
 	}
 	system += " Today is " + now.Format(time.DateOnly) + "."
 	if r.Persona != "" {
