@@ -1,3 +1,4 @@
-* Group chat with all your bots, with settings for how often and how they reply.
-* Direct mode now continues the open chat instead of starting a separate one, and can search the web and read pages. Its answers are saved on the server later.
-* Chats, lists and the group chat change at once with what you do on other devices. Needs server 0.12.0.
+* A bot with unread answers opens the chat they are in, however old it is.
+* Using a chat on several devices: messages keep their order, none is lost or shown twice after a reconnect, and a message the assistant never read can be sent again.
+* Stop pressed without a connection no longer stops a newer answer.
+* Best with server 0.12.3.
