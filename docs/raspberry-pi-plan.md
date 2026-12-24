@@ -94,16 +94,16 @@ data, only one is active, and the clients use one address for both.
 21. The first real sync, then the proxy and the LAN's DNS. Restoring the Pi
     from the other install is tried once before the Pi becomes the usual one.
 
-## Open: how to deploy on the Pi
+## Decided: Quadlet, not Docker Compose
 
-- **Quadlet** (recommended, and assumed above). Podman is part of Rocky Linux
-  9, systemd starts and restarts everything, and pods, secrets and SELinux
-  labels work as in `just run`. A configuration management tool copies the
-  files and restarts the units.
-- **Docker Compose.** One familiar file, but Docker comes from a package
-  source of its own, and it writes firewall rules by itself, which is awkward
-  for the rule that the bots cannot reach the LAN. It has no pods: `server`
-  and `agent` would share a network with `network_mode: service:server`.
+Podman is part of Rocky Linux 9, systemd starts and restarts everything, and
+pods, secrets and SELinux labels work as in `just run`. A configuration
+management tool copies the files and restarts the units. Docker would come
+from a package source of its own, it writes firewall rules by itself, which
+is awkward for the rule that the bots cannot reach the LAN, and it has no
+pods.
 
-Either way the images must come from a registry that is up while the cluster
-is off, or be copied to the Pi over ssh.
+## Open: where the images come from
+
+From a registry that is up while the cluster is off, or copied to the Pi
+over ssh.
