@@ -1,1 +1,1 @@
-* /help is a real search now: it forgives typing mistakes and missing letters, also finds commands by their other names, and shows the best match first.
+* Direct mode: a bot without web access now says that it cannot open pages, instead of describing a page it has not seen.
