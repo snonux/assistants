@@ -17,10 +17,10 @@ import { botWaiting, isWaiting, noteWaiting, pollWaiting } from "./waiting.js";
 import { WAITING_MARK } from "./confirm.js";
 import { NO_BROWSER } from "./commands.js";
 import { schedulesPage } from "./schedpage.js";
-import { isLimitError, noteTemporary, tempOffReason } from "./temp.js";
+import { isLimitError, isTemporary, noteTemporary, onOpenTemporary, openOf, type OpenTemp, tempOffReason } from "./temp.js";
 import { countTemporary, tempListDialog } from "./templist.js";
 import { tasksHash } from "./schedules.js";
-import { SCHEDULED_MARK, TEMP_OFF } from "./texts.js";
+import { KIND_SAVED, SCHEDULED_MARK, TEMP_CHAT, TEMP_LEFT, TEMP_OFF, TEMP_SECTION, tempRowEnds } from "./texts.js";
 import { avatar } from "./render.js";
 import { initSidebar, initTheme, saveSetting, showSidebarHere, sidebarHidden, syncSettings, themeCommand, toggleSidebar } from "./settings.js";
 import { isTextBox, shortcutOf, type Action } from "./shortcuts.js";
@@ -47,6 +47,12 @@ const state = {
 	// The message a branch starts with, for the view of the chat that
 	// was just forked off (chatRoute).
 	handover: null as { chat: string; hand: Handover } | null,
+	// The saved chat that was open last, per bot: where the switch in a
+	// temporary chat's head goes back to.
+	saved: new Map<string, string>(),
+	// What was typed on a new chat's page, for the temporary chat that
+	// is to have it instead (chatRoute).
+	carry: null as { chat: string; text: string } | null,
 };
 
 const host = {
@@ -72,7 +78,8 @@ const host = {
 	// command runs one of the page's slash commands (commands.ts);
 	// false: it is not the page's, or it is the bot's with this argument.
 	command: (name: string, arg: string) => runCommand(name, arg),
-	get server(): Server { return { api: host.api, shares: host.shares, temporaryOff: host.api >= 4 ? host.temporaryOff : "", browserOff: host.browser ? "" : host.browserOff, vault: host.vault, group: state.info?.group_chat === true }; },
+	get server(): Server { return { api: host.api, shares: host.shares, temporaryOff: host.api >= 4 ? host.temporaryOff : "", browserOff: host.browser ? "" : host.browserOff, vault: host.vault, group: state.info?.group_chat === true, branches: host.branchTree }; },
+	get branchTree() { return state.info?.branch_tree === true; },
 	// Level 6: the server has a headless browser (browserOff: its own
 	// sentence while it has none) and keeps saved logins.
 	get browser() { return state.info?.browser === true; },
@@ -84,6 +91,8 @@ const host = {
 		if (noteWaiting(state.bot, chat, until)) redrawSidebar();
 	},
 	newTemporary: (bot: string) => newTemporary(bot),
+	toTemporary: (bot: string, text: string) => void toTemporary(bot, text),
+	toSaved: (bot: string) => toSaved(bot),
 	get temporaryOff() { return tempOffReason(state.info, TEMP_OFF); },
 	temporaryChats: () => tempListDialog(host),
 	refreshLists: () => void refresh(),
@@ -167,6 +176,7 @@ function unreadDot(n: number): HTMLElement | null {
 function drawChats(scroll: HTMLElement, bot: Bot): void {
 	add(scroll, h("div", { class: "side-title" }, `Chats with ${bot.name}`, h("span", { class: "side-actions" },
 		iconButton("plus", "New chat", () => host.navigate(`#/b/${bot.id}/new`)))));
+	drawTemporary(scroll, bot);
 	const search = h("input", { type: "search", placeholder: "Search these chats", "aria-label": "Search these chats", value: state.query });
 	const results = h("div", {});
 	let timer = 0;
@@ -177,6 +187,25 @@ function drawChats(scroll: HTMLElement, bot: Bot): void {
 	});
 	add(scroll, h("div", { style: "padding:0 .25rem .4rem" }, search), results);
 	void drawResults(results, bot);
+}
+
+// drawTemporary lists the bot's open temporary chats, apart from the
+// saved ones and marked as what they are. They are in no list of the
+// server's chats, so without this one that was left could only be found
+// through a menu.
+function drawTemporary(scroll: HTMLElement, bot: Bot): void {
+	const chats = host.api >= 4 ? openOf(bot.id, Date.now()) : [];
+	if (!chats.length) return;
+	add(scroll, h("div", { class: "side-section temp-section" }, TEMP_SECTION), ...chats.map((c) => tempChatRow(bot, c)),
+		h("div", { class: "side-section" }, KIND_SAVED));
+}
+
+function tempChatRow(bot: Bot, chat: OpenTemp): HTMLElement {
+	const open = () => { noteTemporary(chat); openTemp(bot.id, chat.id); };
+	const at = new Date(chat.created).toLocaleTimeString(undefined, { hour: "2-digit", minute: "2-digit" });
+	return h("button", { class: `chat-row temp-chat-row ${chat.id === state.chat ? "current" : ""}`.trim(), type: "button", "data-chat": chat.id, onclick: open },
+		icon("temp"), h("div", { class: "grow" }, h("div", { class: "name" }, chat.name && chat.name !== TEMP_CHAT ? chat.name : `Started at ${at}`),
+			h("div", { class: "snippet" }, tempRowEnds(chat, Date.now()))));
 }
 
 let makingTemporary = false; // one at a time: a second click makes no second chat
@@ -190,7 +219,7 @@ let makingTemporary = false; // one at a time: a second click makes no second ch
 // shown in the server's words; when too many are open (429
 // temporary_limit), in the list of them, where they can be ended.
 // false when none was made.
-async function newTemporary(botID: string): Promise<boolean> {
+async function newTemporary(botID: string, text = ""): Promise<boolean> {
 	if (makingTemporary) return false;
 	if (host.temporaryOff) {
 		toast(host.temporaryOff);
@@ -201,7 +230,7 @@ async function newTemporary(botID: string): Promise<boolean> {
 	try {
 		const chat = await api.createTemporary(botID);
 		noteTemporary(chat);
-		host.navigate(`#/b/${botID}/c/${chat.id}`);
+		openTemp(botID, chat.id, text);
 		void countTemporary();
 		return true;
 	} catch (err) {
@@ -212,6 +241,37 @@ async function newTemporary(botID: string): Promise<boolean> {
 	} finally {
 		makingTemporary = false;
 	}
+}
+
+// openTemp opens a temporary chat, with text for its message box.
+function openTemp(botID: string, chat: string, text = ""): void {
+	if (text) {
+		state.carry = { chat, text };
+		localStorage.removeItem(`draft:new:${botID}`); // it is to be kept nowhere now
+	}
+	host.navigate(`#/b/${botID}/c/${chat}`);
+}
+
+// toTemporary is "Temporary" in a saved chat's head: the bot's open
+// temporary chat, the newest, or a new one. The server is asked which
+// are open: one may have ended, or been opened on another device.
+async function toTemporary(botID: string, text: string): Promise<void> {
+	await countTemporary();
+	const open = openOf(botID, Date.now())[0];
+	if (!open) return void await newTemporary(botID, text);
+	noteTemporary(open);
+	openTemp(botID, open.id, text);
+}
+
+// toSaved is "Saved" in a temporary chat's head, and /saved: the saved
+// chat that was open before, or a new one. The temporary chat is not
+// ended by leaving it, and that is said.
+function toSaved(botID: string): void {
+	const left = isTemporary(state.chat) && openOf(botID, Date.now()).some((c) => c.id === state.chat);
+	const chat = state.saved.get(botID);
+	const there = chat && !isTemporary(chat) && state.chats.some((c) => c.id === chat);
+	host.navigate(there ? `#/b/${botID}/c/${chat}` : `#/b/${botID}/new`);
+	if (left) toast(TEMP_LEFT);
 }
 
 // One search is asked per pause in typing, and the answers may come
@@ -340,7 +400,7 @@ function runCommand(name: string, arg: string): boolean {
 		toast(off);
 		return true;
 	}
-	if (spec.group === "chat" && spec.name !== "search" && spec.name !== "rename" && spec.name !== "temp") {
+	if (spec.group === "chat" && spec.name !== "search" && spec.name !== "rename" && spec.name !== "temp" && spec.name !== "saved") {
 		if (state.view) return state.view.command(spec.name, arg);
 		if (spec.name === "new" && needBot()) host.navigate(`#/b/${state.bot}/new`);
 		else if (spec.name !== "new") toast("Open a chat first.");
@@ -353,6 +413,11 @@ function runCommand(name: string, arg: string): boolean {
 // The commands about the bot in view and its chats.
 const BOT_COMMANDS: Record<string, (arg: string) => void> = {
 	temp: () => { if (needBot()) void newTemporary(state.bot); },
+	saved: () => {
+		if (!needBot()) return;
+		if (state.chat && !isTemporary(state.chat)) toast("This chat is saved already.");
+		else if (state.chat) toSaved(state.bot);
+	},
 	rename: (arg) => void renameCurrent(arg),
 	search: (arg) => focusSearch(arg),
 	settings: () => { if (needBot()) host.navigate(`#/b/${state.bot}/edit`); },
@@ -445,6 +510,7 @@ function speakCommand(arg: string): void {
 // --- data ---
 
 let countedTemporary = false;
+onOpenTemporary(() => redrawSidebar());
 
 async function refresh(): Promise<void> {
 	try {
@@ -504,6 +570,7 @@ function noteRoute(): void {
 	const m = /^#\/b\/([^/]+)(?:\/c\/([^/]+))?/.exec(location.hash);
 	state.bot = m?.[1] ?? "";
 	state.chat = m?.[2] ?? "";
+	if (state.chat && !isTemporary(state.chat)) state.saved.set(state.bot, state.chat);
 	void refresh();
 }
 
@@ -561,6 +628,9 @@ function chatRoute(bot: Bot, chatID: string | null): void {
 	state.reveal = null;
 	if (state.handover && state.handover.chat === chatID) view.take(state.handover.hand);
 	state.handover = null;
+	if (state.carry && state.carry.chat === chatID) view.fillComposer(state.carry.text);
+	state.carry = null;
+	if (chatID && !isTemporary(chatID)) state.saved.set(bot.id, chatID);
 	void refresh();
 }
 

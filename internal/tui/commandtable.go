@@ -8,6 +8,8 @@ package tui
 var commandSpecs = []commandSpec{
 	{name: "new", aliases: nil, args: "", group: "chat", does: "Start a new chat", level: 1, feature: ""},
 	{name: "temp", aliases: nil, args: "", group: "chat", does: "Start a temporary chat: nothing of it is kept on the server", level: 4, feature: "temporary"},
+	{name: "saved", aliases: []string{"kept"}, args: "", group: "chat", does: "Back to this bot's saved chats, out of a temporary one (which stays open)", level: 4, feature: ""},
+	{name: "branches", aliases: []string{"tree"}, args: "", group: "chat", does: "The tree of this chat's branches: go to any of them", level: 2, feature: "branches"},
 	{name: "clear", aliases: []string{"delete"}, args: "", group: "chat", does: "Delete this chat and start a fresh one (it can be brought back)", level: 1, feature: ""},
 	{name: "rename", aliases: nil, args: "[name]", group: "chat", does: "Give this chat another name", level: 1, feature: ""},
 	{name: "model", aliases: nil, args: "[provider/id]", group: "chat", does: "The model of this chat; without one, the list to pick from", level: 1, feature: ""},

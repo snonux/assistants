@@ -57,6 +57,8 @@ type Backend interface {
 	CreateShare(req client.ShareRequest) (*client.Share, error)
 	Shares() ([]client.Share, error)
 	RevokeShare(id string) error
+	// The chat with all it was branched from and all branched off it.
+	Tree(botID, chatID string) ([]client.TreeChat, error)
 	// Level 3 of the API: scheduled tasks (/schedules) …
 	Schedules(botID string) (*client.ScheduleList, error)
 	AllSchedules() (*client.ScheduleList, error)

@@ -28,6 +28,12 @@ type readMarks struct {
 	// before this feature would light up at once.
 	Baseline time.Time            `json:"baseline"`
 	Chats    map[string]time.Time `json:"chats"` // by chat id
+	// Origins says for each branch which chat it was made from. The
+	// branch's file says it too, but not one made at a chat's first
+	// message (nothing was copied, so pi starts an ordinary file), and
+	// not once the branch is deleted, when branches of its own still
+	// lead through it. So it stays when a chat goes to the trash.
+	Origins map[string]string `json:"origins,omitempty"`
 }
 
 // readState is the marks in memory, with the lock that also serialises
@@ -83,8 +89,8 @@ func (s *Server) saveReadLocked() {
 }
 
 // marked returns a chat's info with what is not in its file: Unread,
-// from the marks, and the schedule that made it with its title of
-// then, if one did.
+// from the marks, the schedule that made it with its title of then, if
+// one did, and the origin of a branch whose file does not name it.
 func (s *Server) marked(info sessions.Info) sessions.Info {
 	if c := s.Chats.TemporaryByID(info.ID); c != nil {
 		// Never unread, never a schedule's: it has no read mark, because
@@ -92,6 +98,9 @@ func (s *Server) marked(info sessions.Info) sessions.Info {
 		expires := c.Expires()
 		info.Temporary, info.Expires, info.Unread = true, &expires, false
 		return info
+	}
+	if info.ForkedFrom == "" {
+		info.ForkedFrom = s.origin(info.ID)
 	}
 	if s.Schedules != nil {
 		info.ScheduledBy, info.ScheduledTitle = s.Schedules.Scheduled(info.ID)
@@ -130,6 +139,40 @@ func (s *Server) markRead(chatID string, until time.Time) {
 	}
 	s.read.marks.Chats[chatID] = until.UTC()
 	s.saveReadLocked()
+}
+
+// keepOrigin notes which chat a branch was made from.
+func (s *Server) keepOrigin(branch, from string) {
+	s.LoadReadMarks()
+	s.read.mu.Lock()
+	defer s.read.mu.Unlock()
+	if s.read.marks.Origins == nil {
+		s.read.marks.Origins = map[string]string{}
+	}
+	s.read.marks.Origins[branch] = from
+	s.saveReadLocked()
+}
+
+// origin is the chat a branch was made from as noted by keepOrigin, "".
+func (s *Server) origin(chatID string) string {
+	s.LoadReadMarks()
+	s.read.mu.Lock()
+	defer s.read.mu.Unlock()
+	return s.read.marks.Origins[chatID]
+}
+
+// dropOrigins forgets the origins of a deleted bot's chats.
+func (s *Server) dropOrigins(chatIDs ...string) {
+	s.LoadReadMarks()
+	s.read.mu.Lock()
+	defer s.read.mu.Unlock()
+	before := len(s.read.marks.Origins)
+	for _, id := range chatIDs {
+		delete(s.read.marks.Origins, id)
+	}
+	if len(s.read.marks.Origins) != before {
+		s.saveReadLocked()
+	}
 }
 
 // dropMarks forgets the marks of chats that were deleted.

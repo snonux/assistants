@@ -114,6 +114,29 @@ class BranchedLine extends StatelessWidget {
   }
 }
 
+/// The top of a chat that belongs to a tree of branches: where it came
+/// from ([from], a [BranchedLine]), and a button for the tree. A chat
+/// that was only branched from has the button alone: it used to say
+/// nothing of its branches.
+class BranchHeader extends StatelessWidget {
+  const BranchHeader({super.key, this.from, required this.label, required this.onTree});
+  final Widget? from;
+
+  /// "3 branches"
+  final String label;
+  final VoidCallback onTree;
+
+  @override
+  Widget build(BuildContext context) => Column(mainAxisSize: MainAxisSize.min, children: [
+        ?from,
+        TextButton.icon(
+          icon: const Icon(Icons.account_tree_outlined, size: 16),
+          label: Text(label),
+          onPressed: onTree,
+        ),
+      ]);
+}
+
 /// "From the scheduled task Morning news", at the top of a chat a
 /// scheduled run made; a tap opens the bot's scheduled tasks. Without
 /// the name when the task is gone (or not known yet).

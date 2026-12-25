@@ -709,6 +709,27 @@ def edit_in_place(cdp, chat):
     cdp.js('{ const t = %s; t.value = ""; t.dispatchEvent(new Event("input", {bubbles: true})) }' % box)
 
 
+def branch_tree(cdp, old, branch):
+    """The tree shows the branch below the chat it left, each with its own message, and goes there and back by key and by command."""
+    rows = 'document.querySelectorAll("dialog.tree-dialog[open] .tree-row")'
+    cdp.wait('!!document.querySelector(".branch-line .branch-tree")', 'the button for the tree', 10)
+    cdp.click('.branch-line .branch-tree')
+    cdp.wait('%s.length === 2' % rows, 'the tree', 10)
+    check(cdp.js('[...%s].map(r => r.dataset.chat + r.getAttribute("aria-level")).join()' % rows) == '%s1,%s2' % (old, branch), 'the tree has the branch below its origin')
+    check('chestnut' in cdp.js('%s[1].innerText' % rows) and 'you are here' in cdp.js('%s[1].innerText' % rows), 'the branch is named by its own message, and marked as the open chat')
+    press(cdp, 'document.activeElement', key='ArrowLeft')
+    press(cdp, 'document.activeElement', key='Enter')
+    cdp.wait('location.hash.endsWith("/c/%s") && !document.querySelector("dialog.tree-dialog")' % old, 'the origin, opened from the tree', 10)
+    cdp.wait('/1 branch/.test(document.querySelector(".branch-line:not(.hidden)")?.innerText)', 'the origin says that it has a branch', 10)
+    settled(cdp)
+    send(cdp, '/branches ')
+    cdp.wait('%s.length === 2' % rows, 'the tree, by command', 10)
+    cdp.js('{ %s[1].click() }' % rows)
+    cdp.wait('location.hash.endsWith("/c/%s")' % branch, 'the branch again', 10)
+    cdp.wait('document.querySelector(".messages").innerText.includes("chestnut")', 'its history', 10)
+    settled(cdp)
+
+
 def branch_share_svg(cdp, bot, base):
     """Level 2: edit and branch, export, a public share link, an SVG."""
     new_chat(cdp, bot)
@@ -731,6 +752,7 @@ def branch_share_svg(cdp, bot, base):
           'the branch has the history before the edited message and not what followed')
     check(cdp.js('document.querySelector(".composer textarea").value') == '' and cdp.js(EDIT_BAR + ' === ""'), 'the box is empty again')
     check(len(api(cdp, 'GET', '/api/bots/%s/chats/%s/messages' % (bot['id'], old))['entries']) >= 4, 'the old chat has all its messages')
+    branch_tree(cdp, old, chat_id(cdp))
     send(cdp, 'Draw a small red circle as an SVG in an svg code block. Nothing else.')
     settled(cdp)
     cdp.wait('(i => i && i.naturalWidth > 0)(document.querySelector(".svg-figure img.svg-img"))', 'the SVG drawn as a picture', 30)
@@ -1061,12 +1083,35 @@ def temporary_opened(cdp, before=''):
 
 def temporary_chat(cdp, bot):
     """Level 4: a temporary chat is made at once, marked, kept nowhere in this browser, and ends."""
+    kind_switch(cdp, bot)
     new_chat(cdp, bot)
     first = temporary_made(cdp, bot)
     temporary_talk(cdp, bot, first)
     second = temporary_cleared(cdp, bot, first)
     temporary_ended(cdp, bot, second)
     temporary_list(cdp, bot)
+
+
+def kind_switch(cdp, bot):
+    """Every chat says whether it is saved or temporary, and the switch goes to the other kind and back."""
+    chosen = '[...document.querySelectorAll(".chat-head .kind-switch button")].filter(b => b.getAttribute("aria-pressed") === "true").map(b => b.innerText.trim()).join()'
+    new_chat(cdp, bot)
+    say(cdp, 'saffron')
+    saved = chat_id(cdp)
+    check(cdp.js(chosen) == 'Saved', 'an ordinary chat says that it is saved')
+    cdp.click('.kind-temp')
+    temp = temporary_opened(cdp)
+    check(cdp.js(chosen) == 'Temporary', 'and a temporary one that it is temporary')
+    cdp.click('.kind-saved')
+    cdp.wait('location.hash.endsWith("/c/%s") && document.querySelector(".messages").innerText.includes("saffron")' % saved, 'the saved chat again', 20)
+    check(cdp.js(chosen) == 'Saved' and open_temp_ids(cdp) == [temp], '"Saved" goes back to it and leaves the temporary chat open')
+    check(cdp.js('!!document.querySelector(\'.temp-chat-row[data-chat="%s"]\')' % temp), 'the side panel lists it apart from the saved chats')
+    cdp.click('.kind-temp')
+    cdp.wait('location.hash.endsWith("/c/%s")' % temp, 'the same temporary chat again', 20)
+    send(cdp, '/saved ')
+    cdp.wait('location.hash.endsWith("/c/%s")' % saved, 'the saved chat, by command', 20)
+    check(open_temp_ids(cdp) == [temp], 'and no second one was made')
+    api(cdp, 'DELETE', '/api/bots/%s/chats/%s' % (bot['id'], temp))
 
 
 def temp_rows(cdp):
@@ -1194,7 +1239,8 @@ def temporary_made(cdp, bot):
           'the chat view is marked: a dashed head and an icon')
     info = api(cdp, 'GET', '/api/bots/%s/chats/%s' % (bot['id'], chat))
     check(info.get('temporary') is True and bool(info.get('expires')), 'it was made on the server at once, not as a draft of the page')
-    check(not cdp.js(listed(bot, chat)) and cdp.js('!document.querySelector(".chat-row.current")'), 'it is in no list of chats')
+    check(not cdp.js(listed(bot, chat)) and cdp.js('!document.querySelector(".chat-row.current:not(.temp-chat-row)")'), 'it is not among the saved chats')
+    cdp.wait('!!document.querySelector(\'.temp-chat-row.current[data-chat="%s"]\')' % chat, 'its own row in the side panel', 10)
     cdp.js('document.querySelector(".composer textarea").focus()')
     cdp.type('pistachio draft')
     check(not cdp.js(stored(chat)) and not cdp.js(stored('pistachio draft')), 'neither its id nor its draft text is in the browser\'s storage')
@@ -1646,19 +1692,23 @@ def phone(cdp, bot):
 
 
 def head_fits(cdp, bot):
-    """The head of a chat keeps to the width it has at every size, with the side panel shown and hidden: the chat's name is visible, the chat menu is on the screen, and what the head leaves out on a narrow screen is in its menu."""
+    """The head of a chat keeps to the width it has at every size, with the side panel shown and hidden: the chat's name is visible, the chat menu is on the screen, the kind of the chat is said in words, and what the head leaves out on a narrow screen is in its menu."""
     wide = cdp.js('innerWidth'), cdp.js('innerHeight')
     app = 'document.getElementById("app")'
+    new_chat(cdp, bot)
+    say(cdp, 'cinnamon')  # a chat with an answer: its head has the size of the context too
+    page = '%s/#/b/%s/c/%s' % (cdp.base, bot['id'], chat_id(cdp))
     for width in (360, 390, 760, 800, 900, 1000, 1100, 1280):
         for side in (('shown', 'hidden') if width > 760 else ('hidden',)):
             cdp.viewport(width, 800, width < 500)
-            cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])
-            cdp.wait('!!document.querySelector(".chat-head .title") && !!document.querySelector(".chat-menu-button")', 'the chat')
+            cdp.call('Page.navigate', url=page)
+            cdp.wait('!!document.querySelector(".chat-menu-button") && !!document.querySelector(".chat-head .context-size")?.textContent', 'the chat')
             cdp.js('%s.classList.toggle("side-hidden", %s); %s.classList.toggle("show-main", %s)' % (app, 'true' if side == 'hidden' else 'false', app, 'true' if side == 'hidden' and width <= 760 else 'false'))
             time.sleep(0.4)
             state = cdp.js('''({ head: Math.round(document.querySelector(".chat-head").getBoundingClientRect().width), name: Math.round(document.querySelector(".chat-head .title").getBoundingClientRect().width),
-                menu: Math.round(document.querySelector(".chat-menu-button").getBoundingClientRect().right), screen: document.documentElement.clientWidth, page: document.documentElement.scrollWidth })''')
-            fits = state['page'] <= state['screen'] and state['menu'] <= state['screen'] and state['name'] >= 40
+                menu: Math.round(document.querySelector(".chat-menu-button").getBoundingClientRect().right),
+                kind: document.querySelector('.kind-switch [aria-pressed=true]')?.innerText.trim() ?? "Saved", line: Math.round(document.querySelector(".chat-menu-button").getBoundingClientRect().bottom - document.querySelector(".chat-head").getBoundingClientRect().top), screen: document.documentElement.clientWidth, page: document.documentElement.scrollWidth })''')
+            fits = state['page'] <= state['screen'] and state['menu'] <= state['screen'] and state['name'] >= 40 and state['kind'] == 'Saved' and state['line'] < 70
             check(fits, 'the head fits at a width of %d with the side panel %s (head %d, name %d, menu ends at %d of %d)' % (width, side, state['head'], state['name'], state['menu'], state['screen']))
     cdp.viewport(1280, 800)
     cdp.call('Page.navigate', url=cdp.base + '/#/b/%s/new' % bot['id'])

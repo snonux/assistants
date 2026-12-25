@@ -196,10 +196,30 @@ func forkAtFirst(t *testing.T, c *client.Client, botID, chat string, first sessi
 	list, _ = c.Chats(botID)
 	for _, in := range list {
 		if in.ID == f.Chat.ID && strings.HasSuffix(in.Name, " (branch)") {
+			treeOfFork(t, c, botID, chat, f.Chat.ID)
 			return
 		}
 	}
 	t.Errorf("the branch is not in the list under its name: %+v", list)
+}
+
+// treeOfFork: the branch stands below the chat it left, also one that
+// was made at the first message, whose file does not say where it came from.
+func treeOfFork(t *testing.T, c *client.Client, botID, chat, branch string) {
+	t.Helper()
+	for _, asked := range []string{chat, branch} {
+		tree, err := c.Tree(botID, asked)
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, n := range tree {
+			found = found || (n.ID == branch && n.Parent == chat && n.Depth == 1 && n.At == 1 && n.Question == "Reply with: fine")
+		}
+		if len(tree) < 2 || tree[0].ID != chat || !found {
+			t.Errorf("the tree of %s: %+v", asked, tree)
+		}
+	}
 }
 
 // answerID is the id of an assistant message of the chat.

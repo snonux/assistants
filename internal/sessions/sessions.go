@@ -60,6 +60,13 @@ type Info struct {
 	// ForkedFrom is the chat this one was branched from, from the
 	// header pi's fork writes. That chat may be gone.
 	ForkedFrom string `json:"forked_from,omitempty"`
+	// Own and OwnAt are where a branch goes its own way: the start of
+	// the first message the user wrote in this chat itself, and which of
+	// the user's messages that is, from 1. A chat that is no branch goes
+	// its own way with its first message; 0: nothing was written yet.
+	// For the tree of branches (api/tree.go), not for the lists.
+	Own   string `json:"-"`
+	OwnAt int    `json:"-"`
 	// ScheduledBy is the id of the schedule whose run made this chat.
 	// Like Unread it is not in the file: the API sets it.
 	ScheduledBy string `json:"scheduled_by,omitempty"`
@@ -263,10 +270,29 @@ func (s *Store) parse(file string) (*Session, error) {
 	created, _ := time.Parse(time.RFC3339Nano, header.Timestamp)
 	sess := &Session{Info: Info{ID: header.ID, Created: created, Modified: st.ModTime(), File: path.Base(file),
 		ForkedFrom: parentID(header.ParentSession)}}
+	asked := 0
 	for _, e := range activeBranch(entries) {
 		sess.add(e)
+		if e.Type == "message" && Role(e.Message) == "user" {
+			asked++
+			sess.own(e, asked)
+		}
 	}
 	return sess, nil
+}
+
+// own notes the user's nth message if it is the first written in this
+// chat itself. pi copies a branch's history with the times it had, and
+// the header has the time of the fork: what is not older is the
+// branch's own. No look into the origin is needed, which may be gone.
+func (s *Session) own(e raw, n int) {
+	if s.OwnAt > 0 {
+		return
+	}
+	if at, err := time.Parse(time.RFC3339Nano, e.Timestamp); s.ForkedFrom != "" && err == nil && at.Before(s.Created) {
+		return
+	}
+	s.Own, s.OwnAt = clip(plain(Text(Lean(e.Message))), 120), n
 }
 
 // parentID takes the chat id out of a header's parentSession, a path

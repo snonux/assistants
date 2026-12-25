@@ -41,6 +41,7 @@ String commandUnavailable(AppCommand c, ServerInfo? info) {
   if (c.feature == 'browser') return info.noBrowser;
   if (c.feature == 'vault') return info.noVault;
   if (c.feature == 'group' && !info.groupChat) return 'This server has no group chat.';
+  if (c.feature == 'branches' && !info.branchTree) return 'This server is too old for the tree of branches.';
   if (c.feature == 'shares' && !info.shares) return 'Public links are switched off on this server.';
   if (c.feature == 'temporary' && !info.temporary) {
     return info.temporaryReason.isEmpty ? 'The server makes no temporary chats right now.' : info.temporaryReason;

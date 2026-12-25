@@ -27,6 +27,7 @@ class ServerInfo {
     this.browserReason = '',
     this.vault = false,
     this.groupChat = false,
+    this.branchTree = false,
     this.events = false,
   });
 
@@ -84,6 +85,9 @@ class ServerInfo {
   /// The server keeps saved logins (level 6, `vault`).
   final bool vault;
   final bool groupChat;
+
+  /// The tree of a chat's branches can be asked for (`GET …/tree`).
+  final bool branchTree;
 
   /// It says when a list has changed (`GET /api/events`).
   final bool events;
@@ -165,6 +169,7 @@ class ServerInfo {
       browserReason: str(j, 'browser_reason'),
       vault: flag(j, 'vault'),
       groupChat: flag(j, 'group_chat'),
+      branchTree: flag(j, 'branch_tree'),
       events: flag(j, 'events'),
     );
   }

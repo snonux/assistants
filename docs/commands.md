@@ -32,6 +32,8 @@ a test, and so is this page (`internal/tui/commands_test.go`).
 |---|---|---|
 | `/new` | Start a new chat | all |
 | `/temp` | Start a temporary chat: nothing of it is kept on the server — needs API level 4, temporary chats available | all |
+| `/saved` | Back to this bot's saved chats, out of a temporary one (which stays open) (also `/kept`) — needs API level 4 | all |
+| `/branches` | The tree of this chat's branches: go to any of them (also `/tree`) — needs API level 2, a server that knows the tree | all |
 | `/clear` | Delete this chat and start a fresh one (it can be brought back) (also `/delete`) | all |
 | `/rename [name]` | Give this chat another name | all |
 | `/model [provider/id]` | The model of this chat; without one, the list to pick from | all |

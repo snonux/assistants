@@ -223,6 +223,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	answer["events"] = true // GET /api/events, since 0.12.0
 	// HTML export was added after the API level that introduced Markdown.
 	answer["html_export"] = true
+	answer["branch_tree"] = true // GET …/tree
 	if s.BotUsers != nil {
 		// Whether every bot runs under a Linux user of its own, as the
 		// runner says; left out while the runner has not answered.

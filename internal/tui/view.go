@@ -407,16 +407,34 @@ func (m *Model) phaseText() (text string, folded bool) {
 	return text, folded
 }
 
-// ruleLine is the rule above the composer. Scrolled up while the
-// transcript grows, it says that there is more below.
+// ruleLine is the rule above the composer. It says whether the chat is a
+// saved or a temporary one (kindText); scrolled up while the transcript
+// grows, that there is more below.
 func (m *Model) ruleLine() string {
 	width := m.mainWidth()
 	if !m.unseen || m.vp.AtBottom() {
-		return m.st.rule.Render(strings.Repeat("─", width))
+		return m.kindRule(width)
 	}
 	note := " ↓ New messages below · PgDn "
 	side := max(0, width-lipgloss.Width(note)) / 2
 	return m.st.rule.Render(strings.Repeat("─", side)) + m.st.accent.Render(note) + m.st.rule.Render(strings.Repeat("─", max(0, width-side-lipgloss.Width(note))))
+}
+
+// kindRule is the rule with the kind of the chat in it. Where the line
+// is too short for the way to the other kind, the kind alone.
+func (m *Model) kindRule(width int) string {
+	kind, style := m.kindText(), m.st.dim
+	if m.temp != nil {
+		style = m.st.accent
+	}
+	if lipgloss.Width(kind)+4 > width {
+		kind, _, _ = strings.Cut(kind, " · ")
+	}
+	rest := width - lipgloss.Width(kind) - 3
+	if kind == "" || rest < 1 {
+		return m.st.rule.Render(strings.Repeat("─", width))
+	}
+	return m.st.rule.Render("─") + style.Render(" "+kind+" ") + m.st.rule.Render(strings.Repeat("─", rest))
 }
 
 func (m *Model) queuedCount() int {

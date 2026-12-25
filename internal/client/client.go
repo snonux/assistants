@@ -141,7 +141,8 @@ type Info struct {
 	DevicePairing bool   `json:"device_pairing"`
 	ChatImport    bool   `json:"chat_import"`
 	GroupChat     bool   `json:"group_chat"`
-	Events        bool   `json:"events"` // GET /api/events
+	Events        bool   `json:"events"`      // GET /api/events
+	BranchTree    bool   `json:"branch_tree"` // GET …/tree
 	Name          string `json:"name"`
 	API           int    `json:"api"`
 	Version       string `json:"version"`

@@ -15,9 +15,10 @@ import { sidebarToggle } from "./settings.js";
 // The words of a chat are in texts.ts: the other clients copy them.
 import { scheduleName } from "./schedules.js";
 import { countTemporary } from "./templist.js";
+import { treeDialog } from "./tree.js";
 import { keepOpen } from "./fold.js";
 import { isEndedError, isTemporary, noteTemporary, openTemporary, temporaryExpires } from "./temp.js";
-import { ASK_AGAIN, budgetWithReset, botLabel, hostedAt, hostGroup, modelAndHost, branchedFrom, greeting, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NEW_TEMP_CHAT, NO_ANSWER, TEMP_LIST, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, TEMP_BACK, TEMP_CHAT, TEMP_END_NOW, TEMP_END_TEXT, TEMP_END_TITLE, TEMP_ENDED, TEMP_LINE, tempExpires, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
+import { ASK_AGAIN, budgetWithReset, botLabel, branchCount, BRANCHES, BRANCHES_DRAFT, BRANCHES_TEMP, KIND_SAVED, KIND_SAVED_GO, KIND_SAVED_IS, KIND_SWITCH, KIND_TEMP, KIND_TEMP_GO, KIND_TEMP_IS, hostedAt, hostGroup, modelAndHost, branchedFrom, greeting, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NEW_TEMP_CHAT, NO_ANSWER, TEMP_LIST, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, TEMP_BACK, TEMP_CHAT, TEMP_END_NOW, TEMP_END_TEXT, TEMP_END_TITLE, TEMP_ENDED, TEMP_LINE, tempExpires, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
 import { answerText, carryOver, contextText, modelLabel, modelOf, sameItem, Transcript, type Item } from "./transcript.js";
 import { setTitle } from "./unread.js";
 import { chatThinking, fileRoutes, shared } from "./util.js";
@@ -41,6 +42,13 @@ export interface ChatHost {
 	// opens it (API level 4). false, after telling the user the
 	// server's reason, when none was made.
 	newTemporary(bot: string): Promise<boolean>;
+	// The switch between the two kinds of chat: toTemporary goes to the
+	// bot's open temporary chat or makes one, with text for its message
+	// box; toSaved goes back to the saved chat that was open last.
+	toTemporary(bot: string, text: string): void;
+	toSaved(bot: string): void;
+	// branchTree: the server has the tree of a chat's branches.
+	branchTree: boolean;
 	// temporaryOff: why no temporary chat can be made right now, in the
 	// server's sentence; "" when one can.
 	temporaryOff: string;
@@ -113,6 +121,9 @@ export class ChatView implements StreamEvents, ItemActions {
 	private endsAt = ""; // when it ends unless something is said in it
 	private over = false; // it has ended: what is on screen stays, nothing is sent
 	private tempEl = h("div", { class: "temp-banner hidden", role: "note" });
+	// Which kind this chat is, always in the head, and the way to the other.
+	private savedBtn = h("button", { type: "button", class: "kind-saved", onclick: () => { if (this.temporary) this.host.toSaved(this.bot.id); } }, icon("saved"), h("span", {}, KIND_SAVED));
+	private tempBtn = h("button", { type: "button", class: "kind-temp", onclick: () => this.goTemporary() }, icon("temp"), h("span", {}, KIND_TEMP));
 	private expiresEl = h("span", { class: "temp-expires" });
 	private endedEl = h("div", { class: "temp-ended hidden", role: "status" });
 	// What the bot's browser asks before it sends (API level 6): the
@@ -264,12 +275,42 @@ export class ChatView implements StreamEvents, ItemActions {
 			iconButton("back", "Bots and chats", () => this.host.showSidebar(), "only-phone"),
 			sidebarToggle(),
 			pic, h("div", { class: "title" }, this.titleEl, this.subEl),
+			this.kindSwitch(),
 			this.contextEl,
 			this.modelSelect, this.thinkingSelect,
 			iconButton("plus", "New chat", () => this.newChat()),
 			this.memBtn = iconButton("brain", `What ${b.name} remembers`, () => this.host.navigate(`#/b/${b.id}/memory`), "head-wide"),
 			this.editBtn = iconButton("gear", `Edit ${b.name}`, () => this.host.navigate(`#/b/${b.id}/edit`), "head-wide"),
 			menuButton("Chat menu", "chat-menu-button", () => this.menu(), async () => this.host.api >= 4 && countTemporary()));
+	}
+
+	// kindSwitch says in every chat whether it is kept, in the same
+	// place: a saved chat used to say nothing, and the way into a
+	// temporary one and out again was in menus. Not on a server without
+	// temporary chats, where there is nothing to tell apart.
+	private kindSwitch(): HTMLElement | null {
+		if (this.host.api < 4) return null;
+		this.drawKind();
+		return h("div", { class: "kind-switch", role: "group", "aria-label": KIND_SWITCH }, this.savedBtn, this.tempBtn);
+	}
+
+	private drawKind(): void {
+		const set = (b: HTMLButtonElement, on: boolean, title: string) => {
+			b.setAttribute("aria-pressed", String(on));
+			b.title = title;
+		};
+		set(this.savedBtn, !this.temporary, this.temporary ? KIND_SAVED_GO : KIND_SAVED_IS);
+		set(this.tempBtn, this.temporary, this.temporary ? KIND_TEMP_IS : this.host.temporaryOff || KIND_TEMP_GO);
+		this.tempBtn.classList.toggle("off", !this.temporary && !!this.host.temporaryOff);
+	}
+
+	// goTemporary: what was typed on a new chat's page goes along (it was
+	// written before the person thought of keeping nothing), and is not
+	// left behind in this browser.
+	private goTemporary(): void {
+		if (this.temporary && !this.over) return;
+		const text = this.chatID ? "" : this.composer.typed();
+		this.host.toTemporary(this.bot.id, text);
 	}
 
 	// The head's buttons for the memory and the editor: hidden by the style sheet when the head is narrow ("the head keeps to its width"), and then offered in the menu.
@@ -293,6 +334,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		}
 		items.push({ label: PRINT_CHAT, cls: "print-chat", run: () => this.print() });
 		if (this.chatID && this.host.shares && !this.temporary) items.push({ label: SHARE_CHAT, cls: "share-chat", run: () => this.shareChat() });
+		if (this.chatID && this.host.branchTree && !this.temporary) items.push({ label: BRANCHES, cls: "branches-link", run: () => this.showBranches() });
 		if (this.host.api >= 4) {
 			items.push({ label: NEW_TEMP_CHAT, cls: "new-temp-chat", off: this.host.temporaryOff, run: () => void this.host.newTemporary(this.bot.id) });
 			// Only while any are open: this one, or what the server said
@@ -460,8 +502,17 @@ export class ChatView implements StreamEvents, ItemActions {
 			case "effort": if (arg) return false; void this.chooseThinking(); return true;
 			case "export": this.exportCommand(); return true;
 			case "share": this.shareCommand(); return true;
+			case "branches": this.showBranches(); return true;
 		}
 		return false;
+	}
+
+	// showBranches is /branches, the menu's entry and the button of the
+	// line at the top.
+	private showBranches(): void {
+		if (this.temporary) return toast(BRANCHES_TEMP);
+		if (!this.chatID) return toast(BRANCHES_DRAFT);
+		void treeDialog(this.bot.id, this.chatID, (hash) => this.host.navigate(hash));
 	}
 
 	// chooseModel is /model without one: the list of the models that
@@ -828,18 +879,40 @@ export class ChatView implements StreamEvents, ItemActions {
 	info(chat: ChatInfo, model: string): void {
 		this.subEl.textContent = chat.name || "New chat";
 		setTitle(`${chat.name || this.bot.name} · assistants`);
-		this.drawBranch(chat.forked_from);
 		this.drawScheduled(chat.scheduled_by, chat.scheduled_title);
 		if (chat.temporary) {
 			noteTemporary(chat);
 			this.setTemporary(chat.expires ?? "");
 		}
+		// After that: a temporary chat has no branches to ask for.
+		void this.drawBranches(chat.id, chat.forked_from);
 		// Opening a chat is reading it.
 		if (chat.unread) void this.seen().then(() => this.host.refreshLists());
 		// The level before the model: modelChanged draws both.
 		this.thinking = chatThinking(chat, this.bot);
 		this.drawThinking();
 		if (model) this.modelChanged(model);
+	}
+
+	// drawBranches is the line at the top of a chat that belongs to a tree
+	// of branches: where it came from, and the button that shows the
+	// tree. Also in the chat that was branched: from there the branches
+	// could not be seen at all. An older server only names the origin.
+	private async drawBranches(chat: string, from: string | undefined): Promise<void> {
+		if (!this.host.branchTree || this.temporary) return this.drawBranch(from);
+		const tree = await api.tree(this.bot.id, chat).catch(() => null);
+		if (this.destroyed || this.chatID !== chat) return;
+		if (!tree) return this.drawBranch(from);
+		this.branchEl.classList.toggle("hidden", tree.length < 2);
+		if (tree.length < 2) return;
+		clear(this.branchEl);
+		const parent = tree.find((c) => c.id === tree.find((n) => n.id === chat)?.parent);
+		if (parent) {
+			const name = parent.gone ? "" : parent.name || "a chat";
+			const full = branchedFrom(name);
+			add(this.branchEl, full.slice(0, full.length - name.length), name ? h("a", { class: "branch-link", href: `#/b/${this.bot.id}/c/${parent.id}` }, name) : null, " · ");
+		}
+		add(this.branchEl, h("button", { class: "link branch-tree", type: "button", onclick: () => this.showBranches() }, icon("branch"), branchCount(tree.length)));
 	}
 
 	// drawBranch says where a forked chat came from, with a link to
@@ -993,6 +1066,7 @@ export class ChatView implements StreamEvents, ItemActions {
 				h("button", { class: "link temp-end", type: "button", onclick: () => void this.endNow() }, TEMP_END_NOW));
 		}
 		this.tempEl.classList.toggle("hidden", this.over);
+		this.drawKind();
 		this.drawExpiry();
 	}
 
@@ -1001,6 +1075,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.temporary = this.over = false;
 		this.endsAt = "";
 		this.el.classList.remove("temporary");
+		this.drawKind();
 		this.tempEl.classList.add("hidden");
 		this.endedEl.classList.add("hidden");
 		this.composer.el.classList.remove("hidden");

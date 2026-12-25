@@ -87,6 +87,7 @@ type openCall struct {
 }
 
 type fakeBackend struct {
+	tree              []client.TreeChat // what …/tree answers
 	mu                sync.Mutex
 	bots              []client.BotSummary
 	chats             map[string][]client.ChatInfo
@@ -195,6 +196,7 @@ func (b *fakeBackend) UploadFileFor(chat, p string) (*client.Upload, error) {
 	}
 	return &client.Upload{ID: "tup1", Name: filepath.Base(p), Kind: "text"}, nil
 }
+func (b *fakeBackend) Tree(string, string) ([]client.TreeChat, error) { return b.tree, nil }
 func (b *fakeBackend) CreateTemporaryChat(bot string) (*client.ChatInfo, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()

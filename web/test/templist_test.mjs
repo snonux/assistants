@@ -9,7 +9,7 @@ const { menuButton } = await import("../dist/dom.js");
 const settle = () => new Promise(setImmediate);
 
 test("the open chat menu updates after the temporary count comes back", async (t) => {
-	noteOpenTemporary(0);
+	noteOpenTemporary([]);
 	let answer;
 	t.mock.method(globalThis, "fetch", () => new Promise((resolve) => { answer = resolve; }));
 	const prototype = Object.getPrototypeOf(document.createElement("button"));
@@ -40,7 +40,7 @@ test("the open chat menu updates after the temporary count comes back", async (t
 });
 
 test("a late count cannot put ended temporary chats back in the menu", async (t) => {
-	noteOpenTemporary(1);
+	noteOpenTemporary([{ id: "old" }]);
 	const replies = [];
 	t.mock.method(globalThis, "fetch", () => new Promise((resolve) => replies.push(resolve)));
 	const old = countTemporary();

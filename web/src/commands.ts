@@ -13,7 +13,7 @@ export interface CommandSpec {
 	group: Group;
 	does: string; // one line for /help and the suggestions
 	level: number; // the API level of the server it needs
-	feature: "" | "temporary" | "shares" | "browser" | "vault" | "group"; // what must be on at the server
+	feature: "" | "temporary" | "shares" | "browser" | "vault" | "group" | "branches"; // what must be on at the server
 }
 
 function c(name: string, group: Group, does: string, more: Partial<CommandSpec> = {}): CommandSpec {
@@ -23,6 +23,8 @@ function c(name: string, group: Group, does: string, more: Partial<CommandSpec> 
 export const COMMANDS: CommandSpec[] = [
 	c("new", "chat", "Start a new chat"),
 	c("temp", "chat", "Start a temporary chat: nothing of it is kept on the server", { level: 4, feature: "temporary" }),
+	c("saved", "chat", "Back to this bot's saved chats, out of a temporary one (which stays open)", { aliases: ["kept"], level: 4 }),
+	c("branches", "chat", "The tree of this chat's branches: go to any of them", { aliases: ["tree"], level: 2, feature: "branches" }),
 	c("clear", "chat", "Delete this chat and start a fresh one (it can be brought back)", { aliases: ["delete"] }),
 	c("rename", "chat", "Give this chat another name", { args: "[name]" }),
 	c("model", "chat", "The model of this chat; without one, the list to pick from", { args: "[provider/id]" }),
@@ -65,10 +67,12 @@ export interface Server {
 	browserOff?: string;
 	vault?: boolean;
 	group?: boolean; // whether it has the group chat
+	branches?: boolean; // whether it has the tree of a chat's branches
 }
 
 export const NO_BROWSER = "This server has no browser.";
 export const NO_GROUP = "This server has no group chat.";
+export const NO_BRANCHES = "This server is too old for the tree of branches.";
 export const NO_VAULT = "This server keeps no saved logins.";
 
 // RELEASES names the release an API level came with, for "needs …".
@@ -84,6 +88,7 @@ export function unavailable(spec: CommandSpec, s: Server): string {
 	if (spec.feature === "browser" && s.browserOff) return s.browserOff;
 	if (spec.feature === "vault" && s.vault === false) return NO_VAULT;
 	if (spec.feature === "group" && s.group === false) return NO_GROUP;
+	if (spec.feature === "branches" && s.branches === false) return NO_BRANCHES;
 	return "";
 }
 
@@ -153,6 +158,7 @@ const MENU: { title: string; bot?: boolean; entries: MenuEntry[] }[] = [
 		{ label: "Scheduled tasks", run: "tasks" },
 		{ label: "Browser…", run: "browser", cls: "browser-link" },
 		{ label: "Files", run: "files" },
+		{ label: "Branches of this chat…", run: "branches" },
 		{ label: "Export this chat", run: "export" },
 		{ label: "Share this chat", run: "share" },
 	] },

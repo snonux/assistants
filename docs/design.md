@@ -393,6 +393,13 @@ cannot be used without them until its files are chowned back.
   The clients ask for the branch when the edited message is sent, not
   when the editing begins: every change of mind used to leave a chat in
   the list.
+- Where a branch came from is in the header of its session file, which
+  pi writes. A branch at the first message has no such header, so the
+  server notes its origin itself, beside the read marks
+  (`state/read.json`). The tree of a chat's branches is put together
+  from both whenever it is asked for: nothing about it is stored, so
+  nothing can disagree with the files. A deleted chat stays in it as an
+  empty place while it has branches.
 - Which chats are unread is one read mark per chat on the config
   volume (`state/read.json`), set by the clients. The server does not
   guess who is looking at what.
@@ -488,7 +495,10 @@ What it does not promise, and the clients' line does not claim:
 - The conversation goes to the model provider with every message, and
   queries go to the web search. Usage is counted as always (numbers,
   no text).
-- A temporary chat is hidden from the owner's lists, and from the
+- A temporary chat is not among the owner's saved chats, in no search
+  and not unread; the clients list the open ones apart from them, from
+  memory or from the server's list, and every chat says which kind it
+  is. It is hidden from the
   other bots: its directory in the scratch belongs to its bot's uid
   and no other bot can enter it. Another chat of the same bot can read
   it while it lives, as it can read that bot's sessions. (Without bot

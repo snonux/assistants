@@ -54,6 +54,21 @@ const appCommands = <AppCommand>[
     feature: 'temporary',
   ),
   AppCommand(
+    'saved',
+    'chat',
+    'Back to this bot\'s saved chats, out of a temporary one (which stays open)',
+    aliases: ['kept'],
+    level: 4,
+  ),
+  AppCommand(
+    'branches',
+    'chat',
+    'The tree of this chat\'s branches: go to any of them',
+    aliases: ['tree'],
+    level: 2,
+    feature: 'branches',
+  ),
+  AppCommand(
     'clear',
     'chat',
     'Delete this chat and start a fresh one (it can be brought back)',

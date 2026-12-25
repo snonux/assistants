@@ -24,6 +24,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PUT /api/bots/{bot}/chats/{chat}/thinking", s.putThinking)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/restore", s.restoreChat)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/fork", s.forkChat)
+	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/tree", s.chatTree)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/read", s.readChat)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/shell", s.userShell)
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/export", s.exportChat)

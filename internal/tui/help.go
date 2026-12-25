@@ -23,7 +23,7 @@ var helpLines = []string{
 	"r (empty composer) or /retry: send again what failed or got no answer · /discard drops it",
 	"Ctrl-E or /editor: write the message in $EDITOR · /attach <path>",
 	// One entry each, however long: helpRows wraps them to the screen.
-	"Alt-E or /edit: edit a message you sent. Alt-E again or ↑/↓ goes to earlier ones, Enter takes it into the message box; sent, it goes on in a new branch and the old chat stays",
+	"Alt-E or /edit: edit a message you sent. Alt-E again or ↑/↓ goes to earlier ones, Enter takes it into the message box; sent, it goes on in a new branch and the old chat stays · /branches: their tree",
 	"in Ctrl-X: e edits any of your messages, r asks again (an older question in a branch), s shares, v reads aloud",
 	"/speak reads the last answer aloud · /speak on|off: every new answer · Esc stops the reading (speak_command in config.toml, else spd-say or espeak-ng)",
 	"▣ pictures (a bot with Pictures on makes them when asked): /open [n] shows one (an SVG needs rsvg-convert) · /save [n] [path] writes it; n counts from the top, default the last · Ctrl-O shows an SVG's source",
@@ -32,7 +32,7 @@ var helpLines = []string{
 	"  when: daily 07:30 · weekdays mon,wed 07:30 · every 6 hours · once 2026-12-24 18:00, in the server's time zone",
 	"/export [--html] [--tools] [path]: save the chat · /share [chat] [--days N] [--photos]: a public link to the last answer and its question, or the whole chat · /shares lists and revokes",
 	"• in the lists: an answer you have not seen",
-	"/temp (in Ctrl-K: Ctrl-T): a temporary chat, not saved on this server (still sent to the model provider), in no list here or anywhere, not in this client's saved state; it ends with /end, after an hour in which nothing is said, or when you quit",
+	"/temp (in Ctrl-K: Ctrl-T) · /saved: to a temporary chat and back; the line above the message box says which it is. A temporary one is not saved (still sent to the model provider) and ends with /end, after a silent hour, or when you quit",
 	"  /temp list: the temporary chats that are open on the server, also those of another device or of a client that died (Enter opens, d ends one, D all) · /temp end-all ends them all",
 	"  in it: /export works, /clear ends it and opens another (no undo); no /share, no editing in a branch (Alt-E, /edit, e); files are attached for it alone",
 	"Alt-M or /model: pick a model · /model <id> · /thinking <off|minimal|low|medium|high> (or /effort)",

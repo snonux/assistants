@@ -22,6 +22,7 @@ import '../../chat/view.dart';
 import '../../chat/voice_chat.dart';
 import '../../models/bot.dart';
 import '../../models/catalog.dart';
+import '../../models/chat.dart';
 import '../../net/api.dart';
 import '../../notify/confirm.dart';
 import '../../offline/queue.dart';
@@ -40,6 +41,7 @@ import '../queue_banner.dart';
 import '../schedules_screen.dart';
 import '../vault_screen.dart';
 import 'attachment_chips.dart';
+import 'branch_tree.dart';
 import 'branching.dart';
 import 'chat_actions.dart';
 import 'chat_commands.dart';
@@ -51,6 +53,7 @@ import 'confirm_card.dart';
 import 'edit_bar.dart';
 import 'export_sheet.dart';
 import 'extension_dialogs.dart';
+import 'kind_switch.dart';
 import 'share_link.dart';
 import 'status_line.dart';
 import 'temporary.dart';
@@ -180,6 +183,11 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   String _branchAsked = '';
   String? _branchName = '';
 
+  /// The chats of this chat's tree of branches, itself included, once
+  /// the server was asked ([_treeAsked] is the chat it was asked about).
+  String _treeAsked = '';
+  int _treeSize = 0;
+
   /// The scheduled task whose run made this chat: the id that was asked
   /// about, and the task's name (empty: not known, or the task is gone).
   String _scheduleAsked = '';
@@ -297,10 +305,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   /// The list of open temporary chats follows this one: its end as the
-  /// stream reports it, and its removal once it has ended.
+  /// stream reports it, and its removal once it has ended. A saved chat
+  /// is noted as the one "Saved" comes back to.
   void _followTemporary() {
     final chat = session.chatId;
-    if (!session.temporary || chat == null) return;
+    if (chat == null) return;
+    if (!session.temporary) {
+      _temps.saved[widget.botId] = chat;
+      return;
+    }
     session.ended == null ? _temps.keep(widget.botId, chat, session.expires) : _temps.forget(chat);
   }
 
@@ -345,6 +358,60 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   void _newTemporary() => unawaited(openTemporaryChat(context, ref, widget.botId,
       replace: true, current: session.temporary && session.ended == null ? session.chatId : null));
+
+  /// "Temporary" of the switch, and /temp: the bot's temporary chat that
+  /// is open, the newest, or a new one. The server is asked whether it
+  /// still is: its time may have been up meanwhile.
+  Future<void> _toTemporary() async {
+    if (session.temporary && session.ended == null) return _snack('This is a temporary chat already.');
+    final open = _temps.of(widget.botId).lastOrNull;
+    if (open != null) {
+      try {
+        _temps.reconcile({for (final c in (await _api.temporaryChats()).chats) c.id});
+      } on ApiException {
+        // Opening it says what is wrong.
+      }
+      if (!mounted) return;
+      if (_temps.has(open.id)) return _openTemporary(open);
+    }
+    _newTemporary();
+  }
+
+  /// "Saved" of the switch, and /saved: the saved chat of this bot that
+  /// was open before, or a new one when there was none or it is gone.
+  /// The temporary chat is not ended by leaving it, and that is said.
+  Future<void> _toSaved() async {
+    if (!session.temporary) return _snack('This chat is saved already.');
+    final messenger = ScaffoldMessenger.of(context);
+    var chat = _temps.saved[widget.botId];
+    if (chat != null) {
+      try {
+        if ((await _api.chatInfo(widget.botId, chat)).temporary) chat = null;
+      } on ApiException catch (e) {
+        if (e.kind == ApiFailure.notFound) chat = null;
+      }
+    }
+    if (!mounted) return;
+    if (session.ended == null) messenger.showSnackBar(const SnackBar(content: Text(temporaryLeft)));
+    openChat(context, widget.botId, chatId: chat, replace: true);
+  }
+
+  /// The tree of this chat's branches; a tap opens one.
+  Future<void> _showBranches() async {
+    final chat = session.chatId;
+    if (session.temporary) return _snack(noBranchesTemporary);
+    if (chat == null) return _snack(noBranchesDraft);
+    final List<TreeChat> tree;
+    try {
+      tree = await _api.tree(widget.botId, chat);
+    } on ApiException catch (e) {
+      return _snack(errorText(e));
+    }
+    if (!mounted) return;
+    if (tree.length < 2) return _snack(noBranches);
+    final chosen = await showBranchTree(context, tree, chat);
+    if (chosen != null && mounted) _openOther(chosen, drawer: false);
+  }
 
   /// "Open" on a row of the open temporary chats (the drawer's list).
   void _openTemporary(TempChat c) {
@@ -396,6 +463,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       _readLive();
     }
     _askBranch();
+    _askTree();
     _askSchedule();
   }
 
@@ -507,6 +575,19 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     }, onError: (Object e) {
       if (mounted && e is ApiException && e.kind == ApiFailure.notFound) setState(() => _branchName = null);
     }));
+  }
+
+  /// Whether this chat belongs to a tree of branches: asked once, when
+  /// its history is there. No answer, no button: the menu has the tree
+  /// all the same.
+  void _askTree() {
+    final chat = session.chatId;
+    if (chat == null || chat == _treeAsked || session.temporary || !session.isOpen) return;
+    if (ref.read(infoProvider).value?.branchTree != true) return;
+    _treeAsked = chat;
+    unawaited(_api.tree(widget.botId, chat).then<void>((tree) {
+      if (mounted) setState(() => _treeSize = tree.length);
+    }, onError: (Object _) {}));
   }
 
   /// Where this chat's unsent text is kept: per chat, and per bot for a
@@ -815,7 +896,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         fill: (text) => composer.text.value =
             TextEditingValue(text: text, selection: TextSelection.collapsed(offset: text.length)),
         newChat: _newChat,
-        newTemporary: _newTemporary,
+        temporary: () => unawaited(_toTemporary()),
+        saved: () => unawaited(_toSaved()),
+        branches: () => unawaited(_showBranches()),
         clear: () => unawaited(_clear()),
         pickModel: () => unawaited(_pickModel()),
         pickThinking: () => unawaited(_pickThinking()),
@@ -1101,6 +1184,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             onNewTemporary: _newTemporary,
             onOpenTemporary: _openTemporary),
         body: Column(children: [
+          // Not in Direct mode: its chats are on the phone alone.
+          if (ref.watch(level4Provider) && !direct.active) _kindSwitch(),
           if (asks) TempBanner(session: session, onEnd: () => unawaited(_endNow())),
           // The end of a temporary chat stands where the composer was.
           // In Direct mode its mark in the bar says it all: one sign, not two.
@@ -1113,6 +1198,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       ),
     );
   }
+
+  Widget _kindSwitch() => KindSwitch(
+        temporary: session.temporary,
+        onSaved: () => unawaited(_toSaved()),
+        onTemporary: () => unawaited(_toTemporary()),
+        // One that is open already can be gone back to all the same.
+        off: ref.watch(temporaryProvider) || _temps.of(widget.botId).isNotEmpty ? '' : ref.watch(temporaryReasonProvider),
+      );
 
   /// What stands under the conversation: the inputs, or the end of a
   /// temporary chat. It is the Scaffold's bottom bar and not the end of
@@ -1173,16 +1266,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
 
   /// The quiet line on top of a chat that did not start by hand: where
-  /// it was branched from, or which scheduled task made it.
+  /// it was branched from, or which scheduled task made it; and the way
+  /// to the tree for one that has branches.
   Widget? _header(Bot bot) {
     if (session.scheduledBy.isNotEmpty && ref.watch(level3Provider)) {
       // The title kept with the chat, else the task's name as it is now.
       final name = session.scheduledTitle.isNotEmpty ? session.scheduledTitle : _scheduleName;
       return ScheduledLine(name: name, onOpen: () => openSchedules(context, bot: bot));
     }
-    if (_forkedFrom.isEmpty || _branchName == '') return null;
-    return BranchedLine(
-        name: _branchName ?? '', onOpen: _branchName == null ? null : () => _openOther(_forkedFrom, drawer: false));
+    final from = _forkedFrom.isEmpty || _branchName == ''
+        ? null
+        : BranchedLine(
+            name: _branchName ?? '', onOpen: _branchName == null ? null : () => _openOther(_forkedFrom, drawer: false));
+    if (_treeSize < 2) return from;
+    return BranchHeader(from: from, label: branchCount(_treeSize), onTree: () => unawaited(_showBranches()));
   }
 
   Widget _composer() => Composer(
@@ -1298,6 +1395,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
           'model' => unawaited(_pickModel()),
           'new' => _newChat(),
           'temporary' => _newTemporary(),
+          'branches' => unawaited(_showBranches()),
           'memory' => openMemory(context, bot),
           'clear' => unawaited(_clear()),
           'thinking' => unawaited(_pickThinking()),
@@ -1325,6 +1423,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
             if (ref.read(infoProvider).value?.htmlExport == true)
               const PopupMenuItem(value: 'export-html', child: Text('Export as HTML')),
           ],
+          if (session.chatId != null && !session.temporary && ref.read(infoProvider).value?.branchTree == true)
+            const PopupMenuItem(value: 'branches', child: Text('Branches of this chat…')),
           if (_canShare)
             const PopupMenuItem(value: 'share', child: Text('Share chat as link…')),
           const PopupMenuItem(value: 'memory', child: Text('Memory')),

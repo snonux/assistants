@@ -117,6 +117,49 @@ class Fork {
       );
 }
 
+/// One chat of GET …/tree: the chat asked about, what it was branched
+/// from and what was branched off it, every chat before its branches.
+class TreeChat {
+  const TreeChat({
+    required this.id,
+    this.depth = 0,
+    this.name = '',
+    this.question = '',
+    this.at = 0,
+    this.messages = 0,
+    this.modified,
+    this.running = false,
+    this.gone = false,
+  });
+
+  final String id;
+  final int depth;
+  final String name;
+
+  /// The message with which the chat goes its own way, and which of the
+  /// user's messages that is, from 1 (0: none yet).
+  final String question;
+  final int at;
+  final int messages;
+  final DateTime? modified;
+  final bool running;
+
+  /// Deleted, but there are branches of it.
+  final bool gone;
+
+  factory TreeChat.fromJson(Json j) => TreeChat(
+        id: str(j, 'id'),
+        depth: integer(j, 'depth'),
+        name: str(j, 'name'),
+        question: str(j, 'question'),
+        at: integer(j, 'at'),
+        messages: integer(j, 'messages'),
+        modified: time(j, 'modified'),
+        running: flag(j, 'running'),
+        gone: flag(j, 'gone'),
+      );
+}
+
 /// A file as the server hands it out for keeping: an exported chat.
 class Download {
   const Download(this.name, this.bytes);

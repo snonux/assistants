@@ -222,18 +222,42 @@ func (m *Model) setComposer(text string) {
 	}
 }
 
-// setBranchNote writes the quiet line at the top of a branch. It is
+// setBranchNote writes the quiet line at the top of a branch, and of a
+// chat that has branches: nothing else there says so. It is
 // called again when the chat list arrives: the name of the chat that
 // was branched from is only known from there.
 func (m *Model) setBranchNote() {
-	if m.forkedFrom == "" {
+	var parts []string
+	if m.forkedFrom != "" {
+		name := "another chat"
+		if c, ok := m.chatInfo(m.botID, m.forkedFrom); ok {
+			name = strings.TrimSpace(chatTitle(c))
+		}
+		parts = append(parts, "Branched from "+name)
+	}
+	if n := m.branchesOf(m.chatID); n == 1 {
+		parts = append(parts, "1 branch")
+	} else if n > 1 {
+		parts = append(parts, itoa(n)+" branches")
+	}
+	if len(parts) == 0 {
 		return
 	}
-	name := "another chat"
-	if c, ok := m.chatInfo(m.botID, m.forkedFrom); ok {
-		name = strings.TrimSpace(chatTitle(c))
+	if m.info != nil && m.info.BranchTree {
+		parts = append(parts, "/branches shows the tree")
 	}
-	m.tr.NoticeFirst(forkedKey, "Branched from "+name)
+	m.tr.NoticeFirst(forkedKey, strings.Join(parts, " · "))
+}
+
+// branchesOf counts the chats that were branched off a chat.
+func (m *Model) branchesOf(chat string) int {
+	n := 0
+	for _, c := range m.chats[m.botID] {
+		if chat != "" && c.ForkedFrom == chat {
+			n++
+		}
+	}
+	return n
 }
 
 // askAgainAt is r on a chosen message: ask its question again. The

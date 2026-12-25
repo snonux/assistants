@@ -260,6 +260,11 @@ Esc gives back what the box held. In Ctrl-X, `e` edits a message in the
 same way, `r` asks a question again (an older one in a branch), `s`
 shares the answer and `v` reads it aloud.
 
+A chat that has branches says so at its top. `/branches` (or `/tree`)
+shows the tree: every chat below the one it left, with the message it
+goes its own way with, and the open one marked "you are here". Enter
+goes to a chat; typing filters.
+
 A picture in an answer (an SVG block) is one line, `▣ SVG picture
 240×160 (1.2 kB)`; Ctrl-O shows its source. `/save [n] [path]` writes
 it to a file, `/open [n]` shows it: an SVG is first drawn to a PNG with
@@ -336,13 +341,20 @@ and `/save file [n] [path]` writes it into the directory the client
 runs in. `/shares` names the bot of each link. These need API level 3
 or newer.
 
+The line above the message box says of every chat which kind it is, and
+how to get to the other: `● Saved · /temp: a temporary chat`, or
+`◌ Temporary, not saved · /saved: back to the saved chats`. `/saved`
+opens the saved chat that was open before, and leaves the temporary one
+open.
+
 `/temp` (or Ctrl-T in Ctrl-K, for the bot of the chosen row) opens a
 temporary chat, made on the server at once. A line at the top says so
 for as long as it is open, "Temporary chat · not saved on this server,
 still sent to the model provider · ends in 58 min", with the time kept
 current by the server, and the status line carries `◌ Temporary`. The
-chat is in no list (not in the sidebar, not in Ctrl-K), and the client
-writes nothing of it to its state file: not as the last chat, not the
+chat is not among the saved ones; while it is open, the sidebar and
+Ctrl-K have a row for it (`◌ Temporary · 58 min`). The client writes
+nothing of it to its state file: not as the last chat, not the
 text in the message box (Ctrl-E hands it to the editor from `/dev/shm`
 where the system has one). `/end` ends it after a question (y, or
 anything else for no); `/clear` ends it and opens a new one, without

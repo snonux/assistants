@@ -219,6 +219,7 @@ func (s *Server) deleteBot(w http.ResponseWriter, r *http.Request) {
 		ids = append(ids, c.ID)
 	}
 	s.dropMarks(ids...)
+	s.dropOrigins(ids...)
 	if s.Schedules != nil {
 		// Its tasks go with it: there is nobody left to ask.
 		if err := s.Schedules.DeleteBot(id); err != nil {

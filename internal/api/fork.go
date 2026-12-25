@@ -40,6 +40,7 @@ func (s *Server) forkChat(w http.ResponseWriter, r *http.Request) {
 		fail(w, status, err)
 		return
 	}
+	s.keepOrigin(br.Chat.ID, r.PathValue("chat"))
 	// A branch starts as read: its answers are copies the user has seen.
 	if br.Chat.LastAnswer != nil {
 		s.markRead(br.Chat.ID, *br.Chat.LastAnswer)

@@ -771,6 +771,9 @@ class FakeServer implements Transport {
   /// A memory file's version: changes with its content, as on the server.
   static String memoryVersion(String content) => 'v${content.hashCode}';
 
+  /// What GET …/tree answers by chat; the chat alone when nothing is set.
+  final tree = <String, List<Json>>{};
+
   /// Deleted chats by id, for restore.
   final trash = <String, FakeChat>{};
 
@@ -830,6 +833,8 @@ class FakeServer implements Transport {
         return _json({'ok': true});
       case 'GET messages':
         return _json({..._chatInfo(c), 'entries': c.entries});
+      case 'GET tree':
+        return _json({'chats': tree[c.id] ?? [{'id': c.id, 'depth': 0, 'name': c.name}]});
       case 'GET confirmations':
         if ((info['api'] as int) < 6) return _notFound;
         return _json({'confirmations': confirms[c.id] ?? const <Json>[]});

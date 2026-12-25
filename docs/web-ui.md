@@ -22,6 +22,13 @@ Up and Down go through the others, Enter edits the marked one. Asking the
 last question again sends it once more; an older one is asked in a
 branch.
 
+A chat that has branches says so at the top ("3 branches"). The button,
+"Branches of this chat…" in the chat's menu, and `/branches` open the
+tree: every chat of it below the one it left, each with the message it
+goes its own way with, since their names are alike. A click, or the
+arrows and Enter, go there. A deleted chat keeps its place in the tree
+while it has branches.
+
 ## While it works
 
 While an answer is being written, its worklog stands open: one line per
@@ -120,10 +127,19 @@ three clients do both.
 
 ## Temporary chats
 
-The dashed clock beside the + of a bot's chats (or
-Ctrl+Shift+L, or "New temporary chat" in the chat's menu) starts a chat
-that is not kept: it is in no list and no search, and the server
-removes it, with the files sent in it, when it ends. A line under the
+The head of every chat has the switch "Saved | Temporary". It says what
+the chat is, and goes to the other kind: "Temporary" to the bot's open
+temporary chat, or into a new one (what stands in the message box of a
+new chat goes along), "Saved" back to the saved chat that was open
+before. The temporary chat stays open meanwhile, and the side panel
+lists the open ones above the bot's saved chats, under "Temporary · not
+saved", with the time each has left. `/temp` and `/saved` do the same,
+and Ctrl+Shift+L or "New temporary chat" in the chat's menu always
+start a new one.
+
+A temporary chat is not kept: it is among no saved chats and in no
+search, and the server removes it, with the files sent in it, when it
+ends. A line under the
 dashed head says so for as long as it is open, "Temporary chat · Not
 saved on this server. Still sent to the model provider.", with the time
 it has left (60 minutes after the last thing said, unless the server is
@@ -135,7 +151,7 @@ ended, here or on another device, the message box gives way to the
 server's sentence, "New temporary chat" and "Back to chats". The
 browser keeps nothing of it either: no draft text, and its id only in
 the address, so a reload shows it again while it lives. Where the
-server makes no temporary chats right now, the button is greyed and a
+server makes no temporary chats right now, "Temporary" is greyed and a
 click says why.
 
 ## Who answered, and how fast

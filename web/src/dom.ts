@@ -73,6 +73,9 @@ const ICONS: Record<string, string> = {
 	clock: '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',
 	// A clock in a dashed ring: a chat that is not kept.
 	temp: '<circle cx="12" cy="12" r="9" stroke-dasharray="2.6 3"/><path d="M12 7.5V12l3 2"/>',
+	// A bookmark: a chat that is kept.
+	saved: '<path d="M7 4h10v16l-5-4-5 4z"/>',
+	branch: '<circle cx="6" cy="5" r="2.2"/><circle cx="6" cy="19" r="2.2"/><circle cx="18" cy="9" r="2.2"/><path d="M6 7.2v9.6M18 11.2c0 3-3 3.8-6 4.2-3 .3-6 .8-6 1.4"/>',
 	mic: '<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
 };
 

@@ -140,7 +140,10 @@ marks, export, share links and pictures made by tools.
   box held. With a hardware keyboard, Up in the empty box marks your last
   message, the arrows go through the others and Enter edits. "Ask again"
   on an older answer asks its question in a branch at once. The old chat
-  stays as it was; the new one says "Branched from …" on top.
+  stays as it was; the new one says "Branched from …" on top. A chat that
+  has branches shows how many there; the button, "Branches of this chat…"
+  in the menu, and `/branches` open the tree of them, each with the
+  message it goes its own way with, and a tap opens one.
 - **Share and export.** "Share" on any message hands its text to
   Android's share sheet, "Share picture" its picture. "Share as link…"
   (an answer with its question) and "Share chat as link…" make a public,
@@ -181,6 +184,11 @@ marks, export, share links and pictures made by tools.
   (`details.files`, the report) are chips under it and open in the file
   viewer, which renders Markdown and can show the source, share and
   save.
+- **Saved or temporary.** Under the app bar of every chat stands the
+  switch "Saved | Temporary" (API level 4). It says what the chat is, and
+  goes to the other kind: to the bot's open temporary chat or into a new
+  one, and back to the saved chat that was open before. The temporary
+  chat stays open meanwhile; `/temp` and `/saved` do the same.
 - **Temporary chats.** "New temporary chat" in a chat's menu and in
   the chat list makes a chat that the server does not keep (API level
   4). A banner says so for as long as it is open ("Not saved on this
@@ -193,7 +201,8 @@ marks, export, share links and pictures made by tools.
   and no "Ask again"; sharing a text and "Export as Markdown" stay
   (an export that is shared passes through the app's cache as a file,
   like every shared file). Back asks whether to end it or keep it
-  open. The chat list has the row "N temporary chats open" while the
+  open. The chat list shows this bot's open ones above its saved chats,
+  marked "Not saved", and has the row "N temporary chats open" while the
   server has any (asked for when the list opens, never stored): a
   sheet with all of them, of every bot, with "Open", "End" and "End
   all", so that one left open by an app that was killed is reachable

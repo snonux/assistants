@@ -16,6 +16,7 @@ everywhere.
  "shares":true,
  "html_export":true,
  "events":true,
+ "branch_tree":true,
  "temporary":true,
  "images":{"enabled":true,"model":"google/gemini-3.1-flash-lite-image","used":3,"limit":20},
  "browser":true,"vault":true,
@@ -32,6 +33,9 @@ work; a diagnostics view may show it.
 `html_export: true` advertises standalone HTML chat export. Web and
 Android show the HTML choice when the flag is true. Markdown export
 continues to require only API level 2.
+
+`branch_tree: true` says that `GET …/chats/{chat}/tree` is there; a
+client without it hides or explains its tree of branches.
 
 `GET /healthz` answers `ok` without credentials: the server is up
 (behind a reverse proxy with its own login it is the proxy that answers
@@ -359,6 +363,7 @@ chat" as a draft of their own and create the chat when the user sends.
 | `PUT /api/bots/{bot}/chats/{chat}/model` | `{"model":"provider/id"}`; 409 while answering, 400 for a model not written that way |
 | `PUT /api/bots/{bot}/chats/{chat}/thinking` | `{"thinking":"off|minimal|low|medium|high"}`: how much the model reasons in this chat from the next message on (the bot's profile keeps its own level, which new chats start with); 409 while answering, 400 for another word |
 | `POST /api/bots/{bot}/chats/{chat}/fork` | `{"entry":"<id of a user message>"}` → 201 `{"chat":{…info},"text","attachments":[{"id","name","kind"}]}`: a new chat with the history before that message, and the message itself to put into the composer. 409 `busy` while the chat answers, 404 `not_found` for an unknown entry, 400 for one that is not a user message |
+| `GET /api/bots/{bot}/chats/{chat}/tree` | `{"chats":[{"id","parent","depth","name","question","at","messages","modified","running","unread","gone"}]}`: the tree of branches the chat belongs to (`branch_tree` in `/api/info`), see "The tree" below. 409 `temporary` for a temporary chat |
 | `POST /api/bots/{bot}/chats/{chat}/read` | `{"until":"<RFC 3339 time>"}`: everything up to then is read (`until` absent: now). Answers the chat info |
 | `GET /api/bots/{bot}/chats/{chat}/export` | Downloads the transcript as Markdown (`format=md`, the default) or standalone HTML (`format=html`). HTML displays escaped message text and contains no scripts or external resources. `&tools=1` includes tool calls and results. Photos appear as `[photo: name]` and other attachments as `[file: name]`. Thinking is omitted. The response has `Content-Disposition: attachment` with a filename ending in `.md` or `.html`. An unsupported format returns 400. |
 | `GET /api/unread` | `{"chats":[{"bot","bot_name","bot_role","chat","name","last_answer","last_preview"}]}`: the unread chats of all bots, newest first, for a client that checks in the background |
@@ -380,7 +385,9 @@ older question again unchanged, fork at it and send the returned text.
 Forking at the first message of a chat answers a chat that does not
 exist yet as a file: it appears in the list with its first message,
 like any new chat. It gets its name and the old chat's model with that
-message, and it has no `forked_from` (nothing was copied). Until then
+message. Nothing is copied for it, so the server itself remembers where
+it came from, and `forked_from` names that chat like any other branch's
+(a server without `branch_tree` leaves it out there). Until then
 it is a draft exactly like the answer of `POST …/chats`: its stream
 opens (with an empty history) and `…/messages` answers, no 404.
 The `text` of a message that was sent as a prompt template
@@ -388,6 +395,20 @@ The `text` of a message that was sent as a prompt template
 (see [Prompt templates in the history](#prompt-templates-in-the-history)):
 "edit and branch" gives the person what they typed. A branch starts as
 read.
+
+**The tree.** `GET …/tree` answers all chats that belong together by
+branching: the one asked about, what it was branched from, up to the
+first, and everything branched off any of them. They come in the order
+to draw them: every chat right before its branches, siblings by the
+message they leave at (then by age),
+with `depth` from 0 and the `parent` it left (empty for the first). The
+names of branches are alike, and so is what was said before the branch;
+`question` is therefore the message with which the chat goes its own way
+(cut short), and `at` which of the user's messages that is, from 1 (0
+and an empty `question`: nothing was said in the branch yet). `gone` is
+true for a chat that was deleted while it still has branches: it holds
+them together, has no name and cannot be opened. A chat without branches
+is a tree of one. The tree is asked for when it is shown, not kept.
 
 **Unread.** The server keeps one read mark per chat (there is one
 person). A client that shows a chat's newest answer calls `…/read`;
@@ -438,6 +459,15 @@ renamed with `PATCH`. It is not titled after its first message as
 other chats are: the name is shown where the conversation is not (the
 list below, an app bar, a window title), and a title made from what
 was said would carry the conversation there.
+
+**Which kind it is.** A client says of every open chat whether it is
+saved or temporary, not of the temporary ones alone, and has the way to
+the other kind in the same place: "Temporary" goes to the bot's open
+temporary chat (the newest of `GET /api/temporary`) or makes one, and
+"Saved" goes back to the saved chat that was open before, or to a new
+one. Going there and back ends nothing, and the client says so. In its
+list of chats the open temporary ones stand apart from the saved ones,
+with a mark. In the terminal these are `/temp` and `/saved`.
 
 **The open ones.** A temporary chat is reached by its id only, and a
 client keeps that id in memory; a tab that crashed or an app that was

@@ -24,6 +24,7 @@ const maxPopup = 6
 var commandNotes = map[string]string{
 	"new":     "Start a new chat (a draft until you send)",
 	"temp":    "A temporary chat: not saved on this server, in no list, gone when it ends (still sent to the model provider)",
+	"saved":   "Out of a temporary chat, back to the saved one that was open before",
 	"end":     "End this temporary chat now; nothing of it is kept",
 	"edit":    "Pick one of your messages and edit it (same as Alt-E)",
 	"editor":  "Write the message in $EDITOR (same as Ctrl-E)",

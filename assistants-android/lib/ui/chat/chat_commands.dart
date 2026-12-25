@@ -39,7 +39,9 @@ class ChatCommandHost {
     required this.say,
     required this.fill,
     required this.newChat,
-    required this.newTemporary,
+    required this.temporary,
+    required this.saved,
+    required this.branches,
     required this.clear,
     required this.pickModel,
     required this.pickThinking,
@@ -58,7 +60,14 @@ class ChatCommandHost {
   /// Puts text into the message box (a command chosen in /help).
   final void Function(String text) fill;
   final VoidCallback newChat;
-  final VoidCallback newTemporary;
+
+  /// To the bot's temporary chat, or into a new one; and back to its
+  /// saved chats.
+  final VoidCallback temporary;
+  final VoidCallback saved;
+
+  /// The tree of the open chat's branches.
+  final VoidCallback branches;
   final VoidCallback clear;
   final VoidCallback pickModel;
   final VoidCallback pickThinking;
@@ -97,7 +106,11 @@ bool _chatCommand(ChatCommandHost host, String name, String arg) {
     case 'new':
       host.newChat();
     case 'temp':
-      host.newTemporary();
+      host.temporary();
+    case 'saved':
+      host.saved();
+    case 'branches':
+      host.branches();
     case 'clear':
       host.clear();
     case 'rename':

@@ -354,6 +354,11 @@ class ApiClient {
   Future<Fork> fork(String bot, String chat, String entry) async =>
       Fork.fromJson(_object(await send('POST', '${_chat(bot, chat)}/fork', json: {'entry': entry})));
 
+  /// The chat with all it was branched from and all branched off it,
+  /// every chat before its branches (`branch_tree` of /api/info).
+  Future<List<TreeChat>> tree(String bot, String chat) async =>
+      objects(await getJson('${_chat(bot, chat)}/tree'), 'chats').map(TreeChat.fromJson).toList();
+
   /// Marks everything in the chat up to now as read. Level 2.
   Future<ChatInfo> markRead(String bot, String chat) async =>
       ChatInfo.fromJson(_object(await send('POST', '${_chat(bot, chat)}/read', json: const <String, Object>{})));

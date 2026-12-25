@@ -1,5 +1,5 @@
 {
- "about": "The slash commands the clients run themselves (the bot never sees them). One list for the web UI, the terminal client and the Android app: each client's own table is tested against this file, and docs/commands.md lists it. group: chat, bot, bots, app, or terminal (the terminal client's own). level: the API level of the server the command needs. feature: what must be on at the server (temporary, shares, browser, vault, group), or empty.",
+ "about": "The slash commands the clients run themselves (the bot never sees them). One list for the web UI, the terminal client and the Android app: each client's own table is tested against this file, and docs/commands.md lists it. group: chat, bot, bots, app, or terminal (the terminal client's own). level: the API level of the server the command needs. feature: what must be on at the server (temporary, shares, browser, vault, group, branches), or empty.",
  "groups": {
   "chat": "This chat",
   "bot": "This bot",
@@ -30,6 +30,38 @@
    "does": "Start a temporary chat: nothing of it is kept on the server",
    "level": 4,
    "feature": "temporary",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "saved",
+   "aliases": [
+    "kept"
+   ],
+   "args": "",
+   "group": "chat",
+   "does": "Back to this bot's saved chats, out of a temporary one (which stays open)",
+   "level": 4,
+   "feature": "",
+   "clients": [
+    "web",
+    "tui",
+    "android"
+   ]
+  },
+  {
+   "name": "branches",
+   "aliases": [
+    "tree"
+   ],
+   "args": "",
+   "group": "chat",
+   "does": "The tree of this chat's branches: go to any of them",
+   "level": 2,
+   "feature": "branches",
    "clients": [
     "web",
     "tui",

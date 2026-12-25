@@ -174,6 +174,11 @@ export class Composer {
 		this.stopButton.classList.toggle("hidden", !on);
 	}
 
+	// typed is what the box holds.
+	typed(): string {
+		return this.text.value;
+	}
+
 	// set replaces the text with a command line, ready to be completed.
 	set(text: string): void {
 		this.text.value = text;

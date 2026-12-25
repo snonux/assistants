@@ -85,6 +85,8 @@ func (m *Model) unavailable(c commandSpec) string {
 		return m.info.VaultOff()
 	case c.feature == "group":
 		return m.info.GroupChatOff()
+	case c.feature == "branches":
+		return m.info.BranchTreeOff()
 	}
 	return ""
 }
@@ -108,6 +110,10 @@ func (m *Model) appCommand(name, arg string) (tea.Cmd, bool) {
 	case "newbot":
 		m.newBotForm(arg)
 		return nil, true
+	case "saved":
+		return m.savedCommand(), true
+	case "branches":
+		return m.branchesCommand(), true
 	case "temps":
 		return m.tempArg("list"), true
 	case "theme":

@@ -130,6 +130,22 @@ export interface ScheduleFields {
 	thinking?: string; // API level 7; "" goes back to the bot's default; "off" is a level
 }
 
+// One chat in the tree of a chat's branches, as GET …/tree lists them:
+// every chat before its branches.
+export interface TreeChat {
+	id: string;
+	parent: string; // "" for the first
+	depth: number;
+	name: string;
+	question: string; // the message with which it goes its own way
+	at: number; // which of the user's messages that is, from 1; 0: none yet
+	messages: number;
+	modified: string;
+	running: boolean;
+	unread: boolean;
+	gone?: boolean; // deleted, but there are branches of it
+}
+
 // What a fork answers: the new chat, and the message it was forked at,
 // for the composer.
 export interface Fork {
@@ -301,6 +317,7 @@ export interface Info {
 	ready: boolean;
 	shares?: boolean; // public links can be made (see "Shares" in docs/API.md)
 	html_export?: boolean;
+	branch_tree?: boolean; // GET …/tree
 	device_pairing?: boolean;
 	chat_import?: boolean;
 	group_chat?: boolean;
@@ -519,6 +536,8 @@ export const api = {
 	// of messages this page watched arrive (events carry none).
 	messages: (bot: string, chat: string) => request<ChatInfo & { entries: Entry[] }>("GET", `/api/bots/${bot}/chats/${chat}/messages`),
 	fork: (bot: string, chat: string, entry: string) => request<Fork>("POST", `/api/bots/${bot}/chats/${chat}/fork`, { entry }),
+	// The chat with all it was branched from and all branched off it (info.branch_tree).
+	tree: async (bot: string, chat: string) => (await request<{ chats: TreeChat[] }>("GET", `/api/bots/${bot}/chats/${chat}/tree`)).chats,
 	// Everything up to now is read.
 	markRead: (bot: string, chat: string) => request<ChatInfo>("POST", `/api/bots/${bot}/chats/${chat}/read`, {}),
 	exportChat: (bot: string, chat: string, tools: boolean, format: "md" | "html" = "md") => fetchFile(`/api/bots/${bot}/chats/${chat}/export?format=${format}${tools ? "&tools=1" : ""}`),

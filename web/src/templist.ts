@@ -20,7 +20,7 @@ async function readTemporary(): Promise<TempChat[]> {
 	// A count request started before a list refresh may arrive after it.
 	if (read > lastCount) {
 		lastCount = read;
-		noteOpenTemporary(chats.length);
+		noteOpenTemporary(chats);
 	}
 	return chats;
 }

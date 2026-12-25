@@ -172,22 +172,23 @@ type Model struct {
 	// place a typed password stays, until Save or Esc.
 	vaultNew *vaultDraft
 
-	info       *client.Info // readiness, providers, usage (info.go)
-	saidNoKey  bool         // the "no LLM key" notice was shown once
-	phase      string       // what the bot is doing right now (stream.go)
-	drafting   toolDraft    // the tool call the model is writing (stream.go)
-	unseen     bool         // the transcript grew while the view was scrolled up
-	contentLen int          // the rendered transcript's size at the last refresh
-	sel        selectState  // Ctrl-X: choosing what to copy (selectmode.go)
-	searchID   int          // the search debounce in flight
-	draftID    int          // the draft-save debounce in flight
-	draftKey   string       // which draft the composer holds
-	draftSaved string       // its text as last written
-	thinking   string       // the chat's level after /thinking, "" when not told
-	signingIn  bool         // the password question is open or being checked
-	signedNote string       // what to say once the first chat is open after signing in at start
-	form       *botForm     // /bot: the bot being edited (botform.go)
-	draft      *botDraft    // /bot new: the bot being made, until "Create bot"
+	info       *client.Info      // readiness, providers, usage (info.go)
+	saidNoKey  bool              // the "no LLM key" notice was shown once
+	phase      string            // what the bot is doing right now (stream.go)
+	lastSaved  map[string]string // by bot: the saved chat open last, where /saved goes back to
+	drafting   toolDraft         // the tool call the model is writing (stream.go)
+	unseen     bool              // the transcript grew while the view was scrolled up
+	contentLen int               // the rendered transcript's size at the last refresh
+	sel        selectState       // Ctrl-X: choosing what to copy (selectmode.go)
+	searchID   int               // the search debounce in flight
+	draftID    int               // the draft-save debounce in flight
+	draftKey   string            // which draft the composer holds
+	draftSaved string            // its text as last written
+	thinking   string            // the chat's level after /thinking, "" when not told
+	signingIn  bool              // the password question is open or being checked
+	signedNote string            // what to say once the first chat is open after signing in at start
+	form       *botForm          // /bot: the bot being edited (botform.go)
+	draft      *botDraft         // /bot new: the bot being made, until "Create bot"
 	// execProcess runs the editor; nil means Bubble Tea's own way
 	// (suspend the screen, run, resume). Tests put a fake editor here.
 	execProcess func(c *exec.Cmd, done func(error) tea.Msg) tea.Cmd

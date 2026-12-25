@@ -122,9 +122,9 @@ test("ended or gone, and the limit, are told by the code", () => {
 
 test("how many are open is kept in memory, for the menu's entry", () => {
 	assert.equal(temp.openTemporary(), 0);
-	temp.noteOpenTemporary(2);
+	temp.noteOpenTemporary([{ id: "a" }, { id: "b" }]);
 	assert.equal(temp.openTemporary(), 2);
-	temp.noteOpenTemporary(0);
+	temp.noteOpenTemporary([]);
 	assert.equal(temp.openTemporary(), 0);
 });
 

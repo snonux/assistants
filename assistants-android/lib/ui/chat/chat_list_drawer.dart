@@ -123,6 +123,9 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
   /// limit counts them together); null until it has said.
   int? _tempCount;
 
+  /// Those of this bot, as the server lists them: rows of their own.
+  List<TempOpen> _tempHere = const [];
+
   void _tempsChanged() {
     if (mounted) setState(() {});
     unawaited(_checkTemporary()); // one was made or ended: the number follows
@@ -138,7 +141,10 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
     try {
       final list = await _api.temporaryChats();
       if (!mounted) return;
-      setState(() => _tempCount = list.chats.length);
+      setState(() {
+        _tempCount = list.chats.length;
+        _tempHere = [for (final c in list.chats) if (c.bot == widget.botId) c];
+      });
       _temps.reconcile({for (final c in list.chats) c.id});
     } on ApiException {
       // Offline: the count of what this app holds is shown instead.
@@ -305,6 +311,7 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
                 onTap: widget.onNewTemporary),
           const Divider(height: 1),
           if ((_tempCount ?? _temps.count) > 0) _temporaryTile(_tempCount ?? _temps.count),
+          for (final c in _tempHere) _temporaryRow(c),
           Expanded(child: _hits != null ? _hitList(_hits!) : _chatList()),
         ]),
       ),
@@ -320,6 +327,19 @@ class _ChatListDrawerState extends ConsumerState<ChatListDrawer> {
         title: Text(temporaryOpenLabel(n)),
         subtitle: const Text('Open or end them'),
         onTap: () => unawaited(_showTemporary()),
+      );
+
+  /// An open temporary chat of this bot, above the saved ones and with
+  /// its mark, so the two kinds cannot be taken for each other.
+  Widget _temporaryRow(TempOpen c) => ListTile(
+        key: ValueKey('open-temp-${c.id}'),
+        dense: true,
+        selected: c.id == widget.currentChat,
+        contentPadding: const EdgeInsets.only(left: 40, right: 16),
+        leading: const Icon(temporaryIcon, size: 18),
+        title: Text(c.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+        subtitle: Text('Not saved · ${tempRowEnds(c)}'),
+        onTap: () => widget.onOpenTemporary(TempChat(c.bot, c.id, c.expires)),
       );
 
   Widget _chatList() {

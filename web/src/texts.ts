@@ -127,6 +127,38 @@ export function branchedFrom(name: string): string {
 	return name ? `Branched from ${name}` : "Branched from a chat that no longer exists";
 }
 
+// --- the tree of a chat's branches ---
+
+export const BRANCHES = "Branches…";
+export const BRANCHES_TITLE = "Branches of this chat";
+export const BRANCHES_TEXT = "Editing an earlier message, or asking it again, goes on in a branch. Each row is a chat, with the message it goes its own way with.";
+export const BRANCHES_NONE = "This chat has no branches. Edit one of your earlier messages to make one: this chat stays as it is.";
+export const BRANCHES_DRAFT = "There is nothing to branch from yet. Send a message first.";
+export const BRANCHES_TEMP = "A temporary chat has no branches: a branch would be a chat that is kept.";
+export const BRANCH_HERE = "you are here";
+export const BRANCH_GONE = "A deleted chat";
+
+// branchCount is the button at the top of a chat that has any.
+export function branchCount(chats: number): string {
+	return chats === 2 ? "1 branch" : `${chats - 1} branches`;
+}
+
+// ownName is a chat's name when it says something the row does not say
+// anyway: the server names a chat after its first message, and a branch
+// after its origin with "(branch 2)". Only a name somebody gave is left.
+function ownName(c: { name: string; question: string }, first: string): string {
+	const plain = (s: string) => s.replace(/ \(branch(?: \d+)?\)$/, "").replace(/…$/, "").trim();
+	const name = plain(c.name);
+	return name === plain(first) && c.name !== first || plain(c.question).startsWith(name) ? "" : c.name;
+}
+
+// branchRow is the second line of a row: the chat's own name, and where
+// it left the chat above it. first is the name of the tree's first chat.
+export function branchRow(c: { name: string; question: string; depth: number; at: number; messages: number }, first: string): string {
+	const from = c.depth === 0 ? "the first chat" : c.at > 0 ? `from your message ${c.at}` : "nothing said yet";
+	return [ownName(c, first), from, c.messages === 1 ? "1 message" : `${c.messages} messages`].filter(Boolean).join(" · ");
+}
+
 // --- a chat a scheduled task made ---
 
 export const SCHEDULED_TASKS = "Scheduled tasks";
@@ -145,6 +177,19 @@ export const TEMP_CHAT = "Temporary chat";
 // The line that is shown for as long as such a chat is open: the
 // contract's words (docs/API.md, "Temporary chats").
 export const TEMP_LINE = "Not saved on this server. Still sent to the model provider.";
+
+// The switch in a chat's head: which of the two kinds the chat is, and
+// the way to the other kind.
+export const KIND_SWITCH = "Kind of chat";
+export const KIND_SAVED = "Saved";
+export const KIND_TEMP = "Temporary";
+export const KIND_SAVED_IS = "This chat is saved on the server and stays in the list";
+export const KIND_SAVED_GO = "Go to the saved chats of this bot";
+export const KIND_TEMP_IS = "This chat is temporary: it is not saved, and is removed when it ends";
+export const KIND_TEMP_GO = "Go to the temporary chat of this bot, or start one: it is not saved";
+export const TEMP_LEFT = "The temporary chat stays open until its time is up. \"Temporary\" goes back to it.";
+export const TEMP_SECTION = "Temporary · not saved"; // of the side panel
+
 export const TEMP_END_NOW = "End now";
 export const TEMP_END_TITLE = "End this temporary chat?";
 export const TEMP_END_TEXT = "The conversation and its files are removed from the server at once. There is no undo. Export it as Markdown first to keep it.";

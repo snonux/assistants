@@ -65,7 +65,8 @@ func TestTempOpensAtOnceWithBannerAndMark(t *testing.T) {
 	if st.has("temp-1") {
 		t.Errorf("the temporary chat is in the saved state: %+v", st)
 	}
-	// Not in the sidebar, not in the switcher.
+	// Not among the server's chats: a row of its own, with its mark, in
+	// the sidebar and in the switcher, while it is open.
 	for _, c := range d.m.chats["b1"] {
 		if c.ID == "temp-1" {
 			t.Error("the temporary chat is in the chat list")
@@ -73,11 +74,7 @@ func TestTempOpensAtOnceWithBannerAndMark(t *testing.T) {
 	}
 	d.key("ctrl+k")
 	d.wantView("Ctrl-T new temporary chat")
-	for _, e := range d.m.switchEntries() {
-		if e.chat == "temp-1" {
-			t.Error("the temporary chat is in the switcher")
-		}
-	}
+	d.wantView("Ada / ◌ Temporary · 58 min")
 	d.key("esc")
 	// The moment moves with the stream's event; the banner follows.
 	d.event(1, `{"type":"expires","expires":"1970-01-01T00:26:40Z"}`)
@@ -98,7 +95,8 @@ func TestTempDraftIsNeverWritten(t *testing.T) {
 	d.key("ctrl+k")
 	d.key("down")
 	d.key("down")
-	d.key("enter") // Ada / Espresso talk
+	d.key("down")
+	d.key("enter") // Ada / Espresso talk, after New chat and the temporary one
 	if d.m.chatID != "c1" || d.m.temp != nil || d.m.tempAway == nil {
 		t.Fatalf("open %q, away %v", d.m.chatID, d.m.tempAway)
 	}

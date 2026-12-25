@@ -22,7 +22,8 @@ type switchEntry struct {
 	newChat   bool
 	isBot     bool // the bot's own row: opens its recent chat, or a new one
 	running   bool
-	unread    bool // an answer nobody has seen
+	unread    bool      // an answer nobody has seen
+	temp      *tempChat // the row of an open temporary chat
 }
 
 type switcherState struct {
@@ -57,6 +58,11 @@ func (m *Model) switchEntries() []switchEntry {
 		// With its role, which the filter then matches too.
 		out = append(out, switchEntry{label: botLabel(b.Name, b.Role), bot: b.ID, chat: m.continueChat(b), isBot: true, running: b.Running > 0, unread: b.Unread > 0})
 		out = append(out, switchEntry{label: b.Name + " / New chat", bot: b.ID, newChat: true})
+		for _, t := range m.liveTemps() {
+			if t.bot == b.ID {
+				out = append(out, switchEntry{label: b.Name + " / " + m.tempTitle(t), bot: b.ID, chat: t.chat, temp: t})
+			}
+		}
 		for _, c := range m.chats[b.ID] {
 			label := b.Name + " / " + clockMark(c) + chatTitle(c)
 			if m.waiting[c.ID] && c.ID != m.chatID {
@@ -131,6 +137,9 @@ func (m *Model) switcherKey(msg tea.KeyMsg) tea.Cmd {
 	case "enter":
 		if m.switcher.sel < len(list) {
 			e := list[m.switcher.sel]
+			if e.temp != nil {
+				return m.openTemp(e.temp)
+			}
 			chat := e.chat
 			if e.newChat {
 				chat = ""

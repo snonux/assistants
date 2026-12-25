@@ -25,6 +25,10 @@ const (
 	textTempNoShare = "A temporary chat cannot be shared: a share is a copy that is kept. Export it as Markdown to keep it yourself."
 	textTempNoFork  = "A temporary chat cannot be branched: a branch would be a chat that is kept."
 	textTempLeft    = "The temporary chat stays open until its time is up · /temp goes back to it"
+	textKindSaved   = "● Saved · /temp: a temporary chat"
+	textKindTemp    = "◌ Temporary, not saved · /saved: back to the saved chats"
+	textKindOver    = "◌ Temporary, ended · /saved: back to the saved chats"
+	textSavedHere   = "This chat is saved already · /temp goes to a temporary one"
 	textTempOver    = "The temporary chat has ended: nothing of it is kept."
 	textTempQuit    = "End the temporary chat? It is lost when you quit."
 	textComposer    = "Message… (Enter sends, Alt-Enter new line, ? for keys)"
@@ -186,6 +190,49 @@ func (m *Model) tempCommand(botID string) tea.Cmd {
 		}
 		return func() tea.Cmd { return m.openTemp(newTempChat(botID, info)) }, nil
 	})
+}
+
+// kindText says which of the two kinds the open chat is, and how to get
+// to the other. It stands in the rule above the message box, in every
+// chat: a saved one used to say nothing. "" where there are no two kinds
+// (Direct mode, a server without temporary chats).
+func (m *Model) kindText() string {
+	switch {
+	case m.tempOver():
+		return textKindOver
+	case m.temp != nil:
+		return textKindTemp
+	case m.direct.on || m.info == nil || !m.info.Supports(4):
+		return ""
+	}
+	return textKindSaved
+}
+
+// rememberSaved notes the open chat as the bot's last saved one. One
+// that turns out to be temporary with its stream's opening is found out
+// by savedCommand.
+func (m *Model) rememberSaved() {
+	if m.temp != nil || m.chatID == "" {
+		return
+	}
+	if m.lastSaved == nil {
+		m.lastSaved = map[string]string{}
+	}
+	m.lastSaved[m.botID] = m.chatID
+}
+
+// savedCommand is /saved: out of a temporary chat, back to the saved one
+// that was open before it, or to a new one. The temporary chat is not
+// ended by that (open says so).
+func (m *Model) savedCommand() tea.Cmd {
+	if m.temp == nil {
+		return m.setNotify(textSavedHere, noticeTime)
+	}
+	chat := m.lastSaved[m.botID]
+	if _, listed := m.chatInfo(m.botID, chat); !listed {
+		chat = "" // deleted meanwhile, or no saved chat after all
+	}
+	return m.openChat(m.botID, chat)
 }
 
 func newTempChat(botID string, info *client.ChatInfo) *tempChat {

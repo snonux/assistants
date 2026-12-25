@@ -21,6 +21,10 @@ class TempChat {
 class TempChats extends ChangeNotifier {
   final _open = <TempChat>[];
 
+  /// The saved chat last on screen, by bot: where "Saved" goes back to
+  /// out of a temporary one.
+  final saved = <String, String>{};
+
   /// The open temporary chats of [bot], oldest first.
   List<TempChat> of(String bot) => [for (final c in _open) if (c.bot == bot) c];
 
@@ -59,6 +63,7 @@ class TempChats extends ChangeNotifier {
 
   /// Signed out: the chats were another server's.
   void clear() {
+    saved.clear();
     if (_open.isEmpty) return;
     _open.clear();
     notifyListeners();

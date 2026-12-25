@@ -277,6 +277,7 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	m.undo, m.earlier, m.freshModel = nil, nil, ""
 	m.leaveConfirms() // a question that waits here goes on waiting: the list marks the chat
 	m.botID, m.chatID = botID, chatID
+	m.rememberSaved()
 	m.tr = NewTranscript()
 	m.tr.Now = m.now
 	m.drawShell()

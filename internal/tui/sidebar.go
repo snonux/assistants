@@ -3,6 +3,7 @@ package tui
 import (
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
@@ -122,6 +123,11 @@ func (m *Model) chatRows(botID string) []string {
 	if m.chatID == "" {
 		rows = append(rows, m.st.accent.Render(truncate("   + New chat", sidebarWidth-1)))
 	}
+	for _, t := range m.liveTemps() {
+		if t.bot == botID {
+			rows = append(rows, m.tempRow(t))
+		}
+	}
 	for i, c := range m.chats[botID] {
 		if i >= 15 {
 			rows = append(rows, m.st.dim.Render("   …"))
@@ -133,6 +139,26 @@ func (m *Model) chatRows(botID string) []string {
 		}
 	}
 	return rows
+}
+
+// tempRow is an open temporary chat of this session above the saved
+// chats: with the mark it has everywhere, and when it ends. The server
+// lists it nowhere, so without this it could not be seen that it is open.
+func (m *Model) tempRow(t *tempChat) string {
+	row := truncate("   "+m.tempTitle(t), sidebarWidth-1)
+	if t.chat == m.chatID {
+		return m.st.accent.Render(row)
+	}
+	return m.st.dim.Render(row)
+}
+
+// tempTitle is "◌ Temporary · 58 min".
+func (m *Model) tempTitle(t *tempChat) string {
+	if t.expires.IsZero() {
+		return tempMark
+	}
+	left := max(0, int((t.expires.Sub(m.now())+time.Minute-1)/time.Minute))
+	return tempMark + " · " + itoa(left) + " min"
 }
 
 // waitingRow is the line under a bot or a chat whose browser has asked

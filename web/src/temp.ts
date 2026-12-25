@@ -50,15 +50,45 @@ export function isLimitError(err: { status?: number; code?: string } | null | un
 	return err?.status === 429 && err.code === "temporary_limit";
 }
 
-// How many temporary chats are open on the server, as far as this page
+// OpenTemp is an open temporary chat as the server's list has it.
+export interface OpenTemp {
+	bot: string;
+	id: string;
+	name: string;
+	created: string;
+	expires: string;
+	running: boolean;
+}
+
+// The temporary chats that are open on the server, as far as this page
 // has heard (GET /api/temporary, asked at a few cheap moments and never
-// stored): whether the menu offers the list of them.
-let open = 0;
-export function noteOpenTemporary(n: number): void {
-	open = n;
+// stored): the sidebar shows those of the bot in view, and the menu
+// offers the list of all while there are any.
+let open: OpenTemp[] = [];
+let changed = (): void => {};
+
+// onOpenTemporary: who draws the open ones hears when they change.
+export function onOpenTemporary(fn: () => void): void {
+	changed = fn;
+}
+export function noteOpenTemporary(chats: OpenTemp[]): void {
+	const as = (list: OpenTemp[]) => JSON.stringify(list.map((c) => [c.id, c.name, c.expires, c.running]));
+	const news = as(open) !== as(chats);
+	open = chats;
+	if (news) changed();
 }
 export function openTemporary(): number {
-	return open;
+	return open.length;
+}
+
+// openOf is the open temporary chats of one bot, the newest first. One
+// whose time is up by now is left out without asking the server again;
+// what a chat's own stream said about its time is newer than the list.
+export function openOf(bot: string, now: number): OpenTemp[] {
+	return open.filter((c) => c.bot === bot)
+		.map((c) => ({ ...c, expires: known.get(c.id) || c.expires }))
+		.filter((c) => c.running || !(Date.parse(c.expires) <= now))
+		.sort((a, b) => Date.parse(b.created) - Date.parse(a.created));
 }
 
 // isEnd: does this "closed" notice of a stream say that a temporary
