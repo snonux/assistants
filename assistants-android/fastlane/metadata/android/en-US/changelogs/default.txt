@@ -1,1 +1,3 @@
-* Direct mode: a bot without web access now says that it cannot open pages, instead of describing a page it has not seen.
+* Chats and their history stay when the server restarts, instead of looking deleted.
+* Watch a scheduled task while it works: "Watch it work" in the task list, also for a missed run you start later.
+* Deep research shows its searches, pages and notes as they happen, and how much of the report is written.
