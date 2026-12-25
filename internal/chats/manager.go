@@ -192,6 +192,11 @@ func (m *Manager) spawnFor(c *Chat) (*runner.Spawn, error) {
 	}
 	store := m.storeOf(c)
 	file, err := store.Find(c.BotID, c.ID)
+	if err != nil && !errors.Is(err, sessions.ErrNotFound) {
+		// There may well be a file. A pi started without it would answer
+		// as if nothing had been said, and write a second one.
+		return nil, err
+	}
 	if err != nil {
 		if c.Temp && c.hasAnswer() {
 			// It had a file. The scratch was emptied under it (the agent

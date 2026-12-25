@@ -15,6 +15,7 @@ import { sidebarToggle } from "./settings.js";
 // The words of a chat are in texts.ts: the other clients copy them.
 import { scheduleName } from "./schedules.js";
 import { countTemporary } from "./templist.js";
+import { keepOpen } from "./fold.js";
 import { isEndedError, isTemporary, noteTemporary, openTemporary, temporaryExpires } from "./temp.js";
 import { ASK_AGAIN, budgetWithReset, botLabel, hostedAt, hostGroup, modelAndHost, branchedFrom, greeting, CHAT_DELETED, CLEARED, earlierConversation, EXPORT_MD, EXPORT_MD_TOOLS, NEW_TEMP_CHAT, NO_ANSWER, TEMP_LIST, PRINT_CHAT, readingConversation, RECONNECTING, SCHEDULED_TASKS, scheduledBy, SIM_HINT, switchChoices, switchTitle, TEMP_BACK, TEMP_CHAT, TEMP_END_NOW, TEMP_END_TEXT, TEMP_END_TITLE, TEMP_ENDED, TEMP_LINE, tempExpires, THINKING, THINKING_LEVELS, thinkingLabel, UNDO } from "./texts.js";
 import { answerText, carryOver, contextText, modelLabel, modelOf, sameItem, Transcript, type Item } from "./transcript.js";
@@ -818,6 +819,12 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.dock.closed(id, answer);
 	}
 
+	// runChat (StreamEvents): the missed run approved here is at work in
+	// its own chat. The page goes there, to see it happen.
+	runChat(chat: string): void {
+		this.host.navigate(`#/b/${this.bot.id}/c/${chat}`);
+	}
+
 	info(chat: ChatInfo, model: string): void {
 		this.subEl.textContent = chat.name || "New chat";
 		setTitle(`${chat.name || this.bot.name} · assistants`);
@@ -1040,7 +1047,7 @@ export class ChatView implements StreamEvents, ItemActions {
 			await api.deleteChat(this.bot.id, chat);
 		} catch (err) {
 			// 404: it had ended already, which is what was asked for.
-			if (!(err instanceof ApiError && err.status === 404)) {
+			if (!(err instanceof ApiError && err.gone)) {
 				this.clearing = false;
 				return toast((err as Error).message);
 			}
@@ -1050,11 +1057,11 @@ export class ChatView implements StreamEvents, ItemActions {
 		if (!this.destroyed) this.ended(TEMP_ENDED);
 	}
 
-	// lost: was this failure the end of the temporary chat? Any 404 on
-	// one is (it expired, was ended on another device, or the server
-	// restarted); the view then shows the end and says true.
+	// lost: was this failure the end of the temporary chat? Any 404 of
+	// the server on one is (it expired, was ended on another device, or
+	// the server restarted); the view then shows the end and says true.
 	private lost(err: unknown): boolean {
-		if (!(err instanceof ApiError) || err.status !== 404) return false;
+		if (!(err instanceof ApiError) || !err.gone) return false;
 		// Of a chat not known to be temporary only the server's code says
 		// that it was one.
 		if (!this.temporary && !isEndedError(err)) return false;
@@ -1318,14 +1325,6 @@ export class ChatView implements StreamEvents, ItemActions {
 		window.addEventListener("dragleave", this.dragLeave);
 		window.addEventListener("drop", this.dropped);
 	}
-}
-
-// keepOpen carries the open state of <details> over to a redrawn item,
-// so a tool list the user opened does not snap shut with the next token.
-function keepOpen(old: HTMLElement | undefined, fresh: HTMLElement): void {
-	if (!old) return;
-	const was = [...old.querySelectorAll("details")].map((d) => d.open);
-	fresh.querySelectorAll("details").forEach((d, n) => { if (was[n]) d.open = true; });
 }
 
 // showDialog asks a question an extension put to the user.

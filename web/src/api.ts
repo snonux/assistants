@@ -107,6 +107,7 @@ export interface Schedule {
 	last_run?: ScheduleRun;
 	failures?: number;
 	running?: boolean; // a run is in flight or waits for its turn
+	running_chat?: string; // the chat that run works in, to watch it; absent while it waits
 }
 
 // What a list of schedules answers: the clock times are meant in
@@ -390,6 +391,13 @@ export interface Settings {
 export class ApiError extends Error {
 	constructor(public status: number, message: string, public code = "") {
 		super(message);
+	}
+
+	// gone: the server itself says that the thing is not there. A 404
+	// without its code is a reverse proxy's that has no server behind it
+	// at the moment (one that is restarting), and says nothing about it.
+	get gone(): boolean {
+		return this.status === 404 && this.code !== "";
 	}
 }
 

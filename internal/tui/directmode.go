@@ -131,7 +131,7 @@ func (m *Model) offlineStart() bool {
 // server that says no is there, and its reason is what helps.
 func unreachable(err error) bool {
 	var api *client.Error
-	return err != nil && (!errors.As(err, &api) || api.Status >= 500)
+	return err != nil && (!errors.As(err, &api) || client.ProxyDown(err))
 }
 
 // toggleDirect is F6.

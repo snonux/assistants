@@ -145,7 +145,8 @@ class Transcript {
   /// between tool calls: the server leaves the last line standing until
   /// the next tool or the end of the run, and "Reading source 2 of 25"
   /// would be wrong while the model thinks about what it read.
-  String get toolStatus => phase.kind == PhaseKind.tool ? statuses[toolStatusKey] ?? '' : '';
+  /// Nor is it about the next call while the model still writes that.
+  String get toolStatus => phase.kind == PhaseKind.tool && phase.written == null ? statuses[toolStatusKey] ?? '' : '';
 
   /// Whether the newest answer shows the server's daily cap: then
   /// pi's automatic retry is not a provider being busy. An older one
@@ -330,11 +331,17 @@ class Transcript {
 
   void _toolCallDelta(Msg msg, int index, Json d) {
     final block = _blockAt(msg, index, BlockKind.toolCall);
+    if (str(d, 'type') == 'toolcall_start') _drafted = 0;
+    _drafted += str(d, 'delta').length;
     final call = obj(d, 'toolCall');
     block.toolCallId = str(d, 'id', str(call, 'id', block.toolCallId));
     block.toolName = str(d, 'toolName', str(call, 'name', block.toolName));
     if (call.isNotEmpty) block.args = obj(call, 'arguments');
+    _phase(Phase(PhaseKind.tool, tool: block.toolName, args: block.args, written: _drafted));
   }
+
+  /// Characters of the tool call that the model is writing now.
+  int _drafted = 0;
 
   /// The block at [index], created (and earlier gaps filled) as needed.
   Block _blockAt(Msg msg, int index, BlockKind kind) {

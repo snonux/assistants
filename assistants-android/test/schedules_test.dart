@@ -96,6 +96,18 @@ void main() {
       expect(find.text('Off. It has run.'), findsOneWidget);
     });
 
+    testWidgets('a run in flight can be watched in its chat', (tester) async {
+      final app = await start(tester, setup: (f) {
+        f.addChat('ada', 'r1', name: 'News run').entries.add(entry(0, user('What is new?')));
+        f.addSchedule('ada', 's1', title: 'News')
+          ..['running'] = true
+          ..['running_chat'] = 'r1';
+      });
+      await openTasks(tester);
+      await tapAndWait(tester, find.textContaining('Watch it work'));
+      expect(app.fake.sockets.last.chat.id, 'r1');
+    });
+
     testWidgets('Run now follows the run until it is over', (tester) async {
       final app = await start(tester, setup: (f) => f.addSchedule('ada', 's1', title: 'News'));
       await openTasks(tester);

@@ -44,6 +44,12 @@ class ApiException implements Exception {
   final String code;
   final int status;
 
+  /// The server itself says that the thing is not there. A 404 without
+  /// its code is a reverse proxy's that has no server behind it at the
+  /// moment (one that is restarting), or an older server's that does not
+  /// know the route; it says nothing about the thing.
+  bool get gone => kind == ApiFailure.notFound && code.isNotEmpty;
+
   /// The 404 of an id the server remembers as a temporary chat that is
   /// over (`temporary_ended`): the screen shows the end, not "This chat
   /// no longer exists", also for a chat it did not know to be one.

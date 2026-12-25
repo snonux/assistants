@@ -46,6 +46,9 @@ type Deps struct {
 	// AskMissed publishes an approval question in the bot's chat. Retries
 	// receive the same chat ID so an interrupted publication can be retried.
 	AskMissed func(sch Schedule, chat string, missed, asked time.Time) error
+	// MissedStarted hears that the run approved in the chat question is
+	// made in chat now. Nil: nobody is told.
+	MissedStarted func(bot, question, chat string)
 }
 
 // Scheduler starts the runs. One at a time: a run is a pi process and a
@@ -59,8 +62,9 @@ type Scheduler struct {
 	queue chan job
 
 	qmu          sync.Mutex
-	pending      map[string]bool // schedule ids that wait for the worker or are running
-	missedBefore time.Time       // startup cutoff, cleared after the missed slots are saved
+	pending      map[string]bool   // schedule ids that wait for the worker or are running
+	inChat       map[string]string // schedule id to the chat of its run in flight
+	missedBefore time.Time         // startup cutoff, cleared after the missed slots are saved
 }
 
 // job is one run to make. manual: asked for with "run now", outside the
@@ -76,7 +80,7 @@ func NewScheduler(store *Store, deps Deps, timeout time.Duration) *Scheduler {
 	if timeout <= 0 {
 		timeout = DefaultTimeout
 	}
-	return &Scheduler{Store: store, deps: deps, timeout: timeout, queue: make(chan job, 256), pending: map[string]bool{}}
+	return &Scheduler{Store: store, deps: deps, timeout: timeout, queue: make(chan job, 256), pending: map[string]bool{}, inChat: map[string]string{}}
 }
 
 // Location is the zone the rules' clock times are in.
@@ -206,12 +210,13 @@ func (s *Scheduler) RunNow(bot, id string) error {
 	return s.enqueue(job{id: id, manual: true})
 }
 
-// Shown returns schedules as the API shows them: with Running set.
+// Shown returns schedules as the API shows them: with Running and
+// RunningChat set.
 func (s *Scheduler) Shown(list ...Schedule) []Schedule {
 	s.qmu.Lock()
 	defer s.qmu.Unlock()
 	for i := range list {
-		list[i].Running = s.pending[list[i].ID]
+		list[i].Running, list[i].RunningChat = s.pending[list[i].ID], s.inChat[list[i].ID]
 	}
 	return list
 }
@@ -335,6 +340,7 @@ func (s *Scheduler) run(ctx context.Context, j job) {
 	defer func() {
 		s.qmu.Lock()
 		delete(s.pending, j.id)
+		delete(s.inChat, j.id)
 		s.qmu.Unlock()
 	}()
 	current, err := s.Store.Get("", j.id)
@@ -358,7 +364,7 @@ func (s *Scheduler) run(ctx context.Context, j job) {
 	}
 	runCtx, cancel := context.WithTimeout(ctx, s.timeout)
 	chat, err := s.deps.Run(runCtx, sch.Bot, chatName(sch, started.In(s.loc)), sch.Prompt, sch.Model, sch.Thinking,
-		func(chat string) { s.NoteChat(sch, chat, started) })
+		func(chat string) { s.chatMade(sch, j, chat, started) })
 	cancel()
 	r.Chat = chat
 	switch {
@@ -368,6 +374,20 @@ func (s *Scheduler) run(ctx context.Context, j job) {
 		r.Status, r.Error = Failed, clip(err.Error(), 300)
 	}
 	s.retain(sch.Bot, s.finish(sch.ID, s.ended(r)))
+}
+
+// chatMade notes the chat of a run that is about to work in it: which
+// schedule it belongs to, and where the run can be watched from now on.
+// It comes before the prompt, so nobody has to wait for the result to
+// find it.
+func (s *Scheduler) chatMade(sch Schedule, j job, chat string, started time.Time) {
+	s.NoteChat(sch, chat, started)
+	s.qmu.Lock()
+	s.inChat[sch.ID] = chat
+	s.qmu.Unlock()
+	if j.missed != "" && s.deps.MissedStarted != nil {
+		s.deps.MissedStarted(sch.Bot, j.missed, chat)
+	}
 }
 
 // ended stamps a run with the time it ended.

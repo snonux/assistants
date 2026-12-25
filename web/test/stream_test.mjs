@@ -20,7 +20,8 @@ globalThis.document = {
 };
 globalThis.location = { protocol: "http:", host: "test" };
 let chatStatus = 200; // what GET …/chats/{chat} answers
-globalThis.fetch = async () => ({ status: chatStatus, ok: chatStatus < 300, text: async () => JSON.stringify(chatStatus < 300 ? { id: "c" } : { error: "no such chat", code: "not_found" }) });
+let proxied = false; // … and by whom: a proxy without its server sends no JSON
+globalThis.fetch = async () => ({ status: chatStatus, ok: chatStatus < 300, text: async () => proxied ? "404 page not found" : JSON.stringify(chatStatus < 300 ? { id: "c" } : { error: "no such chat", code: "not_found" }) });
 
 class FakeSocket {
 	static OPEN = 1;
@@ -49,11 +50,12 @@ function start(temporary = false) {
 	FakeSocket.all = [];
 	timers = [];
 	chatStatus = 200;
-	const seen = { gone: [], restored: [], phases: [], notes: [], ended: [], expires: [], stale: 0 };
+	const seen = { gone: [], restored: [], phases: [], notes: [], ended: [], expires: [], runs: [], stale: 0 };
 	const noop = () => {};
 	const stream = new ChatStream("b", "c", {
 		changed: noop, runState: noop, connection: noop, info: noop, modelSet: noop, renamed: noop, dialog: noop, dialogClosed: noop, status: noop, settled: noop,
 		dialogsStale: () => { seen.stale++; },
+		runChat: (chat) => seen.runs.push(chat),
 		phase: (text) => seen.phases.push(text),
 		restore: (text) => seen.restored.push(text),
 		notify: (text) => seen.notes.push(text),
@@ -178,6 +180,44 @@ test("B-09: a connection that merely failed is tried again", async () => {
 	await tick();
 	await tick();
 	assert.deepEqual(s.seen.gone, []);
+	s.stream.close();
+});
+
+test("the 404 of a proxy whose server restarts does not end the chat", async () => {
+	for (const temporary of [false, true]) {
+		const s = start(temporary);
+		[chatStatus, proxied] = [404, true];
+		s.socket().close();
+		await tick();
+		await tick();
+		proxied = false;
+		assert.deepEqual([s.seen.gone, s.seen.ended], [[], []]);
+		runTimers();
+		assert.equal(FakeSocket.all.length, 2, "tried again");
+		s.stream.close();
+	}
+});
+
+test("a call that is being written shows its tool and, when long, its size", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history());
+	s.seen.phases.length = 0;
+	const update = (seq, e) => s.socket().deliver({ seq, event: { type: "message_update", assistantMessageEvent: e } });
+	update(1, { type: "toolcall_start", id: "c1", toolName: "write" });
+	update(2, { type: "toolcall_delta", delta: "x".repeat(250) });
+	update(3, { type: "toolcall_delta", delta: "x".repeat(4000) });
+	update(4, { type: "toolcall_start", id: "c2", toolName: "research_note" });
+	assert.deepEqual(s.seen.phases, ["Writing…", "Writing…", "Writing… 4200 characters", "Taking a note…"]);
+	s.stream.close();
+});
+
+test("the approved missed run leads to its chat", () => {
+	const s = start();
+	s.socket().open();
+	s.socket().deliver(history());
+	s.socket().deliver({ seq: 1, event: { type: "run_chat", chat: "c9" } });
+	assert.deepEqual(s.seen.runs, ["c9"]);
 	s.stream.close();
 });
 

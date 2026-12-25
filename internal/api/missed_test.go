@@ -59,3 +59,34 @@ func TestMissedScheduleAsksInBotChat(t *testing.T) {
 	default:
 	}
 }
+
+// Whoever approved a missed run in its question's chat is led to the
+// chat of the run while it works, and sees its steps as they come.
+func TestApprovedMissedRunCanBeWatched(t *testing.T) {
+	e := newEnv(t)
+	b := e.bot("Ada")
+	question := "11111111-2222-4333-8444-555555555555"
+	if err := e.server.askMissedRun(schedules.Schedule{Bot: b.ID, Title: "Nightly"}, question, time.Now(), time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	asking := e.stream(b.ID, question, "")
+	asking.until("the opening", isType("history"))
+	var work *stream
+	var watched string
+	made := func(chat string) {
+		e.server.missedRunStarted(b.ID, question, chat)
+		rec := asking.until("where the run works", event("run_chat"))
+		if !strings.Contains(string(rec.Event), chat) {
+			t.Errorf("run_chat: %s", rec.Event)
+		}
+		watched = chat
+		work = e.stream(b.ID, chat, "") // opened before the run has a session file
+		work.until("the opening of the run's chat", isType("history"))
+	}
+	// The error is the fake assistant's, which leaves no finished answer.
+	chat, _ := e.server.Chats.RunOnce(t.Context(), b.ID, "Nightly", "look around", "", "", made)
+	if chat == "" || chat != watched {
+		t.Fatalf("run in %q, watched %q", chat, watched)
+	}
+	work.untilAll("the steps of the run", event("agent_start"), event("message_update"), event("agent_settled"))
+}

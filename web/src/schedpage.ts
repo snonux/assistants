@@ -93,12 +93,19 @@ class SchedulePage {
 			s.thinking ? h("div", { class: "small muted schedule-thinking" }, `Thinking: ${s.thinking === "off" ? "Off (fastest)" : s.thinking}`) : null,
 			off ? h("div", { class: "small schedule-off" }, off) : null,
 			s.next_run ? h("div", { class: "small muted schedule-next" }, nextRunText(s.next_run, this.data.timezone)) : null,
+			this.watch(s),
 			this.lastRun(s),
 			h("div", { class: "row end" }, this.runButton(s),
 				// Before level 5 the server keeps the last run only, which the card shows.
 				this.host.api >= 5 ? h("button", { type: "button", class: "schedule-history", onclick: () => void this.history(s) }, "Past runs") : null,
 				h("button", { type: "button", class: "schedule-edit", onclick: () => this.edit(s) }, "Edit"),
 				h("button", { type: "button", class: "danger schedule-delete", onclick: () => void this.remove(s) }, "Delete")));
+	}
+
+	// watch leads to the run in flight: its chat fills while it works.
+	private watch(s: Schedule): HTMLElement | null {
+		if (!s.running_chat) return null;
+		return h("div", { class: "small schedule-now" }, "Running now · ", h("a", { class: "schedule-watch", href: `#/b/${s.bot}/c/${s.running_chat}` }, "Watch it work"));
 	}
 
 	// lastRun: when, how it went, the chat it made and, for a run that

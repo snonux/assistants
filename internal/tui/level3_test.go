@@ -403,7 +403,7 @@ func TestDeepResearchStatusTakesThePhasesPlace(t *testing.T) {
 	d.wantView("Reading source 7 of 25: example.org 0:00")
 	d.wantNotView("Reading a page…")
 	d.event(9, `{"type":"tool_execution_start","toolCallId":"t2","toolName":"research_note","args":{"text":"Heat pumps move heat.\nMore."}}`)
-	d.wantView("Took a note: Heat pumps move heat. …")
+	d.wantView("Took a note", "    Heat pumps move heat.", "    More.") // in full while the run goes on
 }
 
 func TestUsageAndSidebarCountPictures(t *testing.T) {

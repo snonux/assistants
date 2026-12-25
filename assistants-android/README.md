@@ -33,7 +33,8 @@ marks, export, share links and pictures made by tools.
   a pending answer a status line says what happens ("Waking up…", "Reading the
   conversation, about 24 s…", "Thinking…", "Searching the web…", "The
   provider is busy. Retry 1 of 3 in 4 s…"), with the elapsed time after
-  3 s, and Stop. Tool calls fold into one line per answer ("Searched the
+  3 s, and Stop. While the answer is being written its tool calls are
+  listed as they happen; then they fold into one line per answer ("Searched the
   web · read 2 pages ▸"), in the web UI's words; unfolded, each call is a
   row with what it did, how long it took, and its result (or what went
   wrong) behind another tap. Thinking folds into "Thought about it ▸".
@@ -157,7 +158,8 @@ marks, export, share links and pictures made by tools.
 - **Scheduled tasks.** "Scheduled tasks" in a chat's menu (that bot's)
   and in the settings (all bots): each task with its title, the rule in
   the server's words, the next run on the server's clock (the time zone
-  is named), the last run with a link to its chat, a switch, and "Run
+  is named), the last run with a link to its chat ("Watch it work"
+  while one is in flight), a switch, and "Run
   now" (the list is asked every 3 s until the run is over), "Edit" and
   "Delete" in its menu. A task the server switched off says why. The
   editor has a title, the prompt, the rule (daily at, weekdays with day

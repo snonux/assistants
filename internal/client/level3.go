@@ -59,6 +59,9 @@ type Schedule struct {
 	LastRun    *ScheduleRun `json:"last_run,omitempty"` // nil before the first
 	Failures   int          `json:"failures"`
 	Running    bool         `json:"running"` // a run is in flight or waits for its turn
+	// RunningChat is the chat the run in flight works in, where it can
+	// be watched; "" while the run waits, and from an older server.
+	RunningChat string `json:"running_chat,omitempty"`
 }
 
 // ScheduleList is a list answer: the schedules, oldest first, and the
@@ -210,6 +213,21 @@ func (c *Client) UseAvatar(botID, preview string) (*bots.Bot, error) {
 func IsNotFound(err error) bool {
 	var e *Error
 	return errors.As(err, &e) && e.Status == 404
+}
+
+// IsGone reports that the server itself says a thing is not there: a 404
+// with its code. A 404 without one is a reverse proxy's that has no
+// server behind it at the moment (one that is restarting), and says
+// nothing about the thing.
+func IsGone(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && e.Status == 404 && e.Code != ""
+}
+
+// ProxyDown reports an answer that a proxy gave in the server's place.
+func ProxyDown(err error) bool {
+	var e *Error
+	return errors.As(err, &e) && (e.Status >= 500 || e.Status == 404 && e.Code == "")
 }
 
 // PicturesText is the day's pictures for a usage line, "3 of 20

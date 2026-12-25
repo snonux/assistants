@@ -42,10 +42,11 @@ func (s *Server) ScheduleDeps(budget func(botID string) string) schedules.Deps {
 			}
 			return b.Model
 		},
-		Budget:    budget,
-		Trash:     s.trashChat,
-		Continued: s.continued,
-		AskMissed: s.askMissedRun,
+		Budget:        budget,
+		Trash:         s.trashChat,
+		Continued:     s.continued,
+		AskMissed:     s.askMissedRun,
+		MissedStarted: s.missedRunStarted,
 	}
 }
 
@@ -263,10 +264,11 @@ func (s *Server) scheduleRuns(w http.ResponseWriter, r *http.Request) {
 
 // chatExists reports whether a chat of the bot has a session file. A
 // run is in the history only once it is over, so a chat without a file
-// is one that never got an answer or was deleted.
+// is one that never got an answer or was deleted. A home that cannot be
+// read says neither, so the chat is not called deleted for it.
 func (s *Server) chatExists(botID, chatID string) bool {
 	_, err := s.Sessions.Find(botID, chatID)
-	return err == nil
+	return !errors.Is(err, sessions.ErrNotFound)
 }
 
 // trashChat moves a chat's session file to the home's trash, where it

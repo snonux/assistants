@@ -1,13 +1,16 @@
 package tui
 
 import (
-	"github.com/mattn/go-runewidth"
-	"strings"
-
-	"github.com/charmbracelet/x/ansi"
+	"encoding/json"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/charmbracelet/x/ansi"
+	"github.com/mattn/go-runewidth"
+
+	"git.buetow.org/assistants/internal/client"
 )
 
 func itoa(n int) string { return strconv.Itoa(n) }
@@ -61,11 +64,19 @@ func (m *Model) renderItems(items []Item, upto, width int) string {
 		edited = len(m.earlier) + e
 		marked = edited
 	}
+	run := m.runBegins(items)
 	for i, it := range items {
 		if upto >= 0 && i >= upto {
 			break
 		}
+		note := ""
+		if i >= run {
+			it, note = unfoldNote(it, width)
+		}
 		text := m.renderItem(it, width)
+		if note != "" {
+			text += "\n" + m.st.dim.Render(note)
+		}
 		// The live transcript begins after the earlier items; only it
 		// can still be running.
 		if meta := answerMeta(items, i, m.tr.Running && i >= len(m.earlier), m.models); meta != "" {
@@ -206,6 +217,44 @@ const tailMargin = "  "
 func indentTail(tail string, width int) string {
 	wrapped := ansi.Wrap(strings.Trim(tail, "\n"), max(1, width-1-len(tailMargin)), "")
 	return tailMargin + strings.ReplaceAll(wrapped, "\n", "\n"+tailMargin)
+}
+
+// runBegins is the index of the first item of the run in flight, or past
+// the end when there is none.
+func (m *Model) runBegins(items []Item) int {
+	if !m.tr.Running {
+		return len(items)
+	}
+	for i := len(items) - 1; i >= len(m.earlier); i-- {
+		if delivered(items[i]) {
+			return i + 1
+		}
+	}
+	return len(m.earlier)
+}
+
+// maxNote is how much of a research note is shown, in characters.
+const maxNote = 1200
+
+// unfoldNote gives a research note its text under the line of the call,
+// while the research goes on: the notes are what it has found so far,
+// and the answer comes minutes later. After the run they are one line
+// again, like every call.
+func unfoldNote(it Item, width int) (Item, string) {
+	if it.Kind != KindTool || it.ToolName != "research_note" {
+		return it, ""
+	}
+	var args struct {
+		Text string `json:"text"`
+	}
+	_ = json.Unmarshal(it.Args, &args)
+	text := strings.TrimSpace(client.Printable(args.Text))
+	if text == "" {
+		return it, ""
+	}
+	it.Label = "Took a note"
+	wrapped := ansi.Wrap(clip(text, maxNote), max(1, width-5), "")
+	return it, "    " + strings.ReplaceAll(wrapped, "\n", "\n    ")
 }
 
 // renderTool is one dim line per call, and one per picture the call

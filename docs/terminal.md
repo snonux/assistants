@@ -301,7 +301,8 @@ and "From the scheduled task …" at its top. A row has the rule in the
 server's words, the next run in the server's time zone and how the
 last run went; Enter edits the task, `n` makes one, Space switches it
 on or off, `r` runs it now (the list is asked until the run is over),
-`d` deletes it, `o` opens the chat of the last run and `h` lists its
+`d` deletes it, `o` opens the chat of the run in flight, to watch it
+work, or else of the last run, and `h` lists its
 past runs (Enter there opens a run's chat). The editor is a
 form like the bot's: title, prompt (a line, or Ctrl-E for `$EDITOR` and
 several lines), when, the model ("Bot's default (currently …)" first:
@@ -323,8 +324,10 @@ again" makes another and "Use" gives it to the bot. Both rows say so
 where the server makes no pictures.
 
 `/deepresearch <question>` is a command of the bots (it completes like
-the others): the status line follows the run ("Reading source 7 of 25:
-example.org") and the report it writes is a line under the answer,
+the others): each search, page and note is a line as it happens, the
+notes with their text until the run is over, the status line follows
+the run ("Reading source 7 of 25: example.org", "Writing… 4200
+characters") and the report it writes is a line under the answer,
 `▤ research/2026-12-19-heat-pumps.md`, as is every file a bot writes
 for you. `/view [n]` reads one in place of the chat, Markdown rendered
 as the answers are (`s` saves it, `e` opens it in `$EDITOR`, Esc

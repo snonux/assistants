@@ -287,6 +287,14 @@ func (c *Chat) Notify(message string) {
 	c.noteLocked(false, "extension_ui_request", map[string]any{"method": "notify", "message": message})
 }
 
+// RunStartedIn tells the clients of this chat that what was asked for
+// here is being done in another chat of the bot (a missed scheduled run).
+func (c *Chat) RunStartedIn(chatID string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.noteLocked(false, "run_chat", map[string]any{"chat": chatID})
+}
+
 // maxDialogs is how many dialogs of a chat may wait for an answer.
 const maxDialogs = 16
 

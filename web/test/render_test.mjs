@@ -65,3 +65,29 @@ test("a sent message can be asked again and copied; one on its way cannot", () =
 	const photo = { ...mine(undefined), text: "", attachments: [{ id: "f1", name: "meal.jpg", kind: "image" }] };
 	assert.deepEqual(labels(renderItem(photo, bot, asking)), ["Ask again"]);
 });
+
+test("the worklog stands open while the answer is written and folds after it", async () => {
+	const { keepOpen } = await import("../dist/fold.js");
+	const { find } = await import("./fakedom.mjs");
+	const call = (id, name, args, state, output = "") => ({ kind: "tool", call: { id, name, args, state, output } });
+	const answer = (live) => renderItem({ key: "a1", role: "assistant", text: "", attachments: [], live, parts: [
+		call("c1", "web_search", { query: "tides" }, "done", "1. a page"),
+		call("c2", "research_note", { text: "High water at noon." }, live ? "running" : "done"),
+	] }, bot, actions);
+	const tools = (el) => find(el, "details.tools")[0];
+	const live = answer(true);
+	assert.ok(tools(live).open);
+	assert.ok(live.textContent.includes("High water at noon."));
+	assert.equal(find(find(live, ".tool-list")[0], ".spinner").length, 1, "the step that runs is marked");
+	// Nobody touched it: it folds with the end of the answer.
+	const done = answer(false);
+	keepOpen(live, done);
+	assert.ok(!tools(done).open);
+	// What the user closed stays closed, and a result that was opened open.
+	const result = (el) => find(el, "details").find((d) => d.dataset.fold === "result:c1");
+	tools(live).open = false;
+	result(live).open = true;
+	const next = answer(true);
+	keepOpen(live, next);
+	assert.deepEqual([tools(next).open, result(next).open], [false, true]);
+});

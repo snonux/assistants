@@ -3,6 +3,7 @@ package api
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -73,7 +74,14 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	done := make(chan struct{})
 	go s.readClient(conn, chat, out, done)
 
-	if err := wsWrite(conn, s.opening(chat, snap)); err != nil {
+	first, err := s.opening(chat, snap)
+	if err != nil {
+		// Closed without an opening, which clients try again. An empty
+		// history would replace the conversation on their screens.
+		log.Printf("api: reading the history of chat %s: %v", chatID, err)
+		return
+	}
+	if err := wsWrite(conn, first); err != nil {
 		return
 	}
 	for _, ev := range snap.Replay {
@@ -84,8 +92,9 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 	pump(conn, sub, out, done)
 }
 
-// opening builds the first record of a stream.
-func (s *Server) opening(chat *chats.Chat, snap chats.Snapshot) map[string]any {
+// opening builds the first record of a stream. It fails when the chat's
+// history is there and cannot be read now.
+func (s *Server) opening(chat *chats.Chat, snap chats.Snapshot) (map[string]any, error) {
 	botID, chatID := chat.BotID, chat.ID
 	rec := map[string]any{"local_tools": true, "type": "resumed", "running": snap.Running, "seq": snap.Seq, "epoch": snap.Epoch}
 	if snap.Running {
@@ -95,10 +104,15 @@ func (s *Server) opening(chat *chats.Chat, snap chats.Snapshot) map[string]any {
 		// A resuming client keeps its transcript, but the model may
 		// have been changed by another client while it was away.
 		rec["model"] = s.modelInEffect(botID, snap.Model, "")
-		return rec
+		return rec, nil
 	}
 	sess, err := s.history(botID, chatID)
+	if code := errorCode(err, ""); err != nil && code != "not_found" && code != temporaryEnded {
+		return nil, err
+	}
 	if err != nil {
+		// Deleted, or ended, since the stream was asked for: its end
+		// comes as an event.
 		sess = &sessions.Session{Info: sessions.Info{ID: chatID}}
 	}
 	entries := sess.Entries
@@ -116,7 +130,7 @@ func (s *Server) opening(chat *chats.Chat, snap chats.Snapshot) map[string]any {
 	rec["type"], rec["chat"], rec["entries"] = "history", s.marked(sess.Info), entries
 	rec["client_ids"] = !chat.Temp
 	rec["model"] = s.modelInEffect(botID, snap.Model, sess.Info.Model)
-	return rec
+	return rec, nil
 }
 
 // modelInEffect is the model that answers the chat's next message: the

@@ -532,6 +532,11 @@ like any other and no client needs a second inbox.
   subscription. A subscriber is somebody who can answer an extension's
   dialog: with one present, dialogs wait instead of being cancelled,
   and a run nobody watches would hang on the first question.
+- A run can be watched from its start. Its chat is made and noted
+  before the prompt is sent, the lists name it (`running_chat`), and the
+  question a missed run was approved in sends its clients there. The
+  result alone was not enough: a research works for many minutes, and
+  the row said "running" and nothing more.
 - Clock times are in one zone, the server's (`ASSISTANTS_TZ`), computed
   day by day with the zone's rules rather than by adding 24 hours.
 - A schedule may name a model; without one it stores none, and the
@@ -592,6 +597,10 @@ is not left to it:
 
 - a cap on web calls per run, after which the tools answer "Source
   limit reached: write the report now.";
+- the work is shown while it is done: a run writes its first words
+  after minutes, so the clients keep the list of steps open until the
+  answer is complete, with the text of the notes in it, and count the
+  characters of the report while the model writes that;
 - pages cut to 12,000 characters by default, so that many of them fit
   the context of a local model;
 - notes go through one tool, `research_note(text)`, which files them

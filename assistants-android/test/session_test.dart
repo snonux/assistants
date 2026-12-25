@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:assistants/chat/chat_session.dart';
 import 'package:assistants/chat/outbox.dart';
 import 'package:assistants/chat/transcript.dart';
@@ -236,6 +238,36 @@ void main() {
     expect(fake.prompts.map((p) => p['text']), ['hello'], reason: 'the chat works with the default model');
     expect(session.outbox, isEmpty);
     expect(notices.single, contains('model'));
+  });
+
+  test('the 404 of a proxy whose server restarts keeps the chat and tries again', () {
+    fakeAsync((async) {
+      final (fake, _, session) = open();
+      final gone = <String>[];
+      session.signals.listen((s) {
+        if (s is ChatGone) gone.add(s.message);
+      });
+      async.flushMicrotasks();
+      fake.proxied = true;
+      unawaited(fake.sockets.single.drop());
+      async.elapse(const Duration(seconds: 5));
+      expect([session.link, session.chatId, gone], [LinkState.reconnecting, 'c', isEmpty]);
+      fake.proxied = false;
+      async.elapse(const Duration(seconds: 30));
+      expect(session.link, LinkState.live);
+    });
+  });
+
+  test('an approved missed run signals the chat it works in', () async {
+    final (fake, chat, session) = open();
+    final runs = <String>[];
+    session.signals.listen((s) {
+      if (s is RunStartedIn) runs.add(s.chat);
+    });
+    await settle();
+    fake.emit(chat, {'type': 'run_chat', 'chat': 'c9'});
+    await settle();
+    expect(runs, ['c9']);
   });
 
   test('B-09: a chat that does not exist is not retried: the session is gone', () {

@@ -3,6 +3,8 @@ package api
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -51,5 +53,32 @@ func TestHistoryNamesTheSenders(t *testing.T) {
 	nameSenders(entries, map[chats.Stamp]string{{Ms: ms}: "phone-1", {Ms: ms, Nth: 1}: "web-1"})
 	if entries[0].ClientID != "phone-1" || entries[1].ClientID != "" || entries[2].ClientID != "web-1" || entries[3].ClientID != "" {
 		t.Errorf("%q %q %q %q", entries[0].ClientID, entries[1].ClientID, entries[2].ClientID, entries[3].ClientID)
+	}
+}
+
+// A session directory that cannot be read is not a chat without a
+// history: the stream ends without an opening, and the client tries again.
+func TestUnreadableHistoryIsNotAnEmptyOne(t *testing.T) {
+	e := newEnv(t)
+	b := e.bot("Ada")
+	chat, err := e.server.Chats.Create(b.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := e.server.opening(chat, chats.Snapshot{}); err != nil || rec["type"] != "history" {
+		t.Fatalf("a chat without a file: %v, %v", rec, err)
+	}
+	// A file where the directory of the sessions should be: an error that
+	// is not "does not exist", also for a test that runs as root.
+	dir := filepath.Join(e.home, sessions.Dir(b.ID))
+	_ = os.RemoveAll(dir)
+	if err := os.MkdirAll(filepath.Dir(dir), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if rec, err := e.server.opening(chat, chats.Snapshot{}); err == nil {
+		t.Fatalf("an unreadable history opened as %v", rec)
 	}
 }

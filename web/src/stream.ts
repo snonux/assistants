@@ -5,7 +5,7 @@ import { api, ApiError, type ChatInfo, type Entry, type Message } from "./api.js
 import { isEnd, isEndedError } from "./temp.js";
 import { resultText, Transcript, type Item } from "./transcript.js";
 // The status texts are in texts.ts: the other clients copy them.
-import { CHAT_GONE, COMMAND_FAILED, COMPACTED, PROCESS_DIED, providerBusy, SENDING, SEND_FAILED, STOP_PENDING, SUMMARISING, TEMP_ENDED, THINKING, toolPhase, WAKING } from "./texts.js";
+import { CHAT_GONE, COMMAND_FAILED, COMPACTED, draftPhase, PROCESS_DIED, providerBusy, SENDING, SEND_FAILED, STOP_PENDING, SUMMARISING, TEMP_ENDED, THINKING, toolPhase, WAKING } from "./texts.js";
 
 // A record as the server sends it; docs/API.md has the protocol.
 interface Rec {
@@ -30,7 +30,7 @@ interface PiEvent {
 	type: string;
 	message?: Message | string;
 	client_id?: string; // on a user message: the id its sender gave it
-	assistantMessageEvent?: { type: string; delta?: string };
+	assistantMessageEvent?: { type: string; delta?: string; toolName?: string }; // toolName: on toolcall_start
 	toolCallId?: string;
 	toolName?: string;
 	args?: Record<string, unknown>;
@@ -41,6 +41,7 @@ interface PiEvent {
 	detail?: string;
 	model?: string;
 	thinking?: string; // thinking_changed: the chat's new level
+	chat?: string; // run_chat: where the missed run approved here is being done
 	expires?: string; // expires: the new moment a temporary chat ends
 	answer?: string; // browser_confirm_closed: yes, no, expired, aborted
 	steering?: string[];
@@ -101,6 +102,9 @@ export interface StreamEvents {
 	// its end, whoever answered.
 	confirm?(raw: unknown): void;
 	confirmClosed?(id: string, answer: string): void;
+	// The missed run that was approved in this chat has begun, in a chat
+	// of its own: that is where its work can be seen.
+	runChat?(chat: string): void;
 	settled(): void;
 }
 
@@ -133,6 +137,7 @@ export class ChatStream {
 	private runStart = 0;
 	private runID = ""; // the run_started of the run in flight, from an opening
 	private tokens = 0;
+	private drafting = { tool: "", chars: 0 }; // the tool call the model is writing
 	isRunning = false;
 
 	// temporary: the chat is known to be a temporary one (the page made
@@ -201,13 +206,15 @@ export class ChatStream {
 	// websocket handshake no status, so a chat that is gone (deleted on
 	// another device, an old address) looks like a network that is down
 	// and would be retried for ever. The chat's own route tells them
-	// apart: 404 ends it. Anything else keeps trying (a 401 has already
-	// brought the login screen up, and the retry succeeds after it).
+	// apart: the server's 404 ends it. Anything else keeps trying (a 401
+	// has already brought the login screen up, and the retry succeeds
+	// after it), also the 404 of a proxy whose server is restarting: the
+	// chat is there, and leaving it looked as if its history were lost.
 	private async probe(): Promise<void> {
 		try {
 			await api.chat(this.bot, this.chat);
 		} catch (err) {
-			if (this.closed || !(err instanceof ApiError) || err.status !== 404) return;
+			if (this.closed || !(err instanceof ApiError) || !err.gone) return;
 			// A temporary chat that answers 404 has ended; the sentence
 			// is the server's ("This temporary chat has ended."). The
 			// code says so also of a chat this page did not know to be
@@ -514,6 +521,9 @@ export class ChatStream {
 			case "dialog_closed":
 				this.on.dialogClosed(ev.id ?? "");
 				return;
+			case "run_chat":
+				if (ev.chat) this.on.runChat?.(ev.chat);
+				return;
 			case "expires":
 				if (ev.expires) this.on.expires?.(ev.expires);
 				return;
@@ -528,6 +538,10 @@ export class ChatStream {
 
 	private update(ev: PiEvent): void {
 		const d = ev.assistantMessageEvent;
+		if (d?.type === "toolcall_start") {
+			this.drafting = { tool: d.toolName ?? "", chars: 0 };
+			this.on.phase(draftPhase(this.drafting.tool, 0));
+		}
 		if (!d?.delta) return;
 		if (d.type === "text_delta") {
 			this.transcript.delta("text", d.delta);
@@ -536,6 +550,10 @@ export class ChatStream {
 		} else if (d.type === "thinking_delta") {
 			this.transcript.delta("thinking", d.delta);
 			this.on.phase(THINKING);
+		} else if (d.type === "toolcall_delta") {
+			this.drafting.chars += d.delta.length;
+			this.on.phase(draftPhase(this.drafting.tool, this.drafting.chars));
+			return; // the call becomes a step of the worklog once it is made
 		} else {
 			return;
 		}

@@ -371,6 +371,12 @@ func (m *Model) connLost(err error) tea.Cmd {
 			m.cutServerShell()
 			return m.authLost()
 		case 404:
+			if !client.IsGone(err) {
+				// A proxy's own 404: the server behind it is restarting.
+				// The chat is not deleted, and leaving it would look as
+				// if its history were.
+				break
+			}
 			// A temporary chat that ended is shown as ended: no
 			// reconnect, and not a new chat in its place.
 			if cmd, was := m.tempGone(apiErr); was {

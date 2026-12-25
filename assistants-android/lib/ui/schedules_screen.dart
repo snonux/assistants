@@ -19,6 +19,7 @@ import '../net/api.dart';
 import '../state/providers.dart';
 import 'bot_tile.dart';
 import 'format.dart';
+import 'navigation.dart';
 import 'schedule_editor.dart';
 import 'schedule_runs.dart';
 
@@ -230,6 +231,9 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
           onToggle: (on) => unawaited(_change(() => _api.updateSchedule(s.bot, s.id, {'enabled': on}))),
           onAction: (what) => _act(what, s),
           onOpenRun: () => unawaited(openRunChat(context, _api, s.bot, s.lastRun?.chat ?? '')),
+          // Not openRunChat: a run that has just begun has no file yet,
+          // and the server's info would call its chat deleted.
+          onWatch: () => openChat(context, s.bot, chatId: s.runningChat),
         ),
     ]);
   }
@@ -246,6 +250,7 @@ class ScheduleTile extends StatelessWidget {
     required this.onToggle,
     required this.onAction,
     required this.onOpenRun,
+    this.onWatch,
     this.showBot = false,
     this.model = '',
     this.thinking = '',
@@ -271,6 +276,9 @@ class ScheduleTile extends StatelessWidget {
   /// "run", "edit", "runs" or "delete".
   final ValueChanged<String> onAction;
   final VoidCallback onOpenRun;
+
+  /// Opens the chat of the run in flight.
+  final VoidCallback? onWatch;
 
   /// "Next: Sat 20 Dec 07:30", or why there is none.
   String get _next {
@@ -314,20 +322,31 @@ class ScheduleTile extends StatelessWidget {
     );
   }
 
-  /// "Running now…" while a run is in flight; else how the last one
+  /// "Running now…" while a run is in flight, as a link to its chat,
+  /// which fills while it works; else how the last one
   /// went, with the server's reason when it did not go well, as a link
   /// to its chat when it made one.
   Widget _lastRun(ThemeData theme, TextStyle? muted) {
     final s = schedule, run = s.lastRun;
     if (s.running) {
-      return Padding(
+      final row = Padding(
         padding: const EdgeInsets.only(top: 4),
         child: Row(children: [
           const SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 2)),
           const SizedBox(width: 8),
-          Text('Running now…', style: muted),
+          // A narrow phone puts the link under the words.
+          Flexible(
+            child: Wrap(spacing: 8, children: [
+              Text('Running now…', style: muted),
+              if (s.runningChat.isNotEmpty)
+                Text('Watch it work',
+                    style: theme.textTheme.bodySmall
+                        ?.copyWith(color: theme.colorScheme.primary, decoration: TextDecoration.underline)),
+            ]),
+          ),
         ]),
       );
+      return s.runningChat.isEmpty ? row : InkWell(onTap: onWatch, child: row);
     }
     if (run == null) return Text('Has not run yet', style: muted);
     final text = [

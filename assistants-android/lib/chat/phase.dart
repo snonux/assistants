@@ -7,7 +7,7 @@ import '../models/json.dart';
 enum PhaseKind { idle, sending, waking, reading, thinking, tool, streaming, compacting, retrying }
 
 class Phase {
-  const Phase(this.kind, {this.tool = '', this.args = const {}, this.seconds = 0, this.attempt = 1, this.attempts = 3});
+  const Phase(this.kind, {this.tool = '', this.args = const {}, this.written, this.seconds = 0, this.attempt = 1, this.attempts = 3});
 
   static const idle = Phase(PhaseKind.idle);
 
@@ -16,6 +16,10 @@ class Phase {
   /// tool: the tool that runs, and its arguments.
   final String tool;
   final Json args;
+
+  /// tool: how many characters of a call's arguments the model has
+  /// written, while it is still writing them; null once the tool runs.
+  final int? written;
 
   /// reading: the simulated prefill's estimate; retrying: the wait.
   final int seconds;
@@ -33,7 +37,7 @@ class Phase {
         PhaseKind.waking => 'Waking up…',
         PhaseKind.reading => 'Reading the conversation, about $seconds s…',
         PhaseKind.thinking => 'Thinking…',
-        PhaseKind.tool => toolPhase(tool, args),
+        PhaseKind.tool => draftPhase(tool, args, written ?? 0),
         PhaseKind.compacting => 'Summarising earlier messages…',
         PhaseKind.retrying => 'The provider is busy. Retry $attempt of $attempts in $seconds s…',
       };
@@ -69,6 +73,14 @@ String toolPhase(String name, Json args) {
   }
   return 'Working…';
 }
+
+/// The status line while the model still writes the arguments of a call,
+/// [written] characters so far. Those of a report are thousands of
+/// characters and take minutes with a slow model, and nothing else is
+/// heard from it in that time. The size of a short one is not worth
+/// saying; the count goes by the hundred, to be read and not to flicker.
+String draftPhase(String name, Json args, int written) =>
+    written < 300 ? toolPhase(name, args) : '${toolPhase(name, args)} ${written ~/ 100 * 100} characters';
 
 /// Whether [path] is the bot's memory: MEMORY.md or a file under memory/,
 /// relative to the bot's directory or absolute.

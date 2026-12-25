@@ -144,7 +144,7 @@ function assistantItem(item: Item, bot: Bot, actions: ItemActions): HTMLElement 
 	const body = h("div", { class: "body" });
 	let group: ToolCall[] = [];
 	const flush = () => {
-		if (group.length) body.appendChild(toolGroup(group));
+		if (group.length) body.appendChild(toolGroup(group, item.live === true));
 		// The pictures the tools made, under their group and not inside
 		// it: a picture is the answer, not a detail to unfold.
 		const images = group.flatMap((c) => c.images ?? []);
@@ -158,7 +158,7 @@ function assistantItem(item: Item, bot: Bot, actions: ItemActions): HTMLElement 
 			return;
 		}
 		flush();
-		if (part.kind === "thinking") body.appendChild(thinking(part.text, item.live === true && n === item.parts.length - 1));
+		if (part.kind === "thinking") body.appendChild(thinking(part.text, item.live === true && n === item.parts.length - 1, n));
 		else body.appendChild(markdown(part.text, item.live === true && n === lastText && n === item.parts.length - 1));
 	});
 	flush();
@@ -229,40 +229,55 @@ export function copy(text: string): void {
 	navigator.clipboard.writeText(text).then(() => toast(COPIED), () => toast(COPY_REFUSED));
 }
 
-function thinking(text: string, live: boolean): HTMLElement {
+// data-fold names a <details> across the redraws of its item (keepOpen
+// in fold.ts): the calls by their id, the thinking by its place.
+function thinking(text: string, live: boolean, n: number): HTMLElement {
 	const lines = text.trim().split("\n");
 	const summary = h("summary", {}, live ? h("span", { class: "spinner" }) : null, live ? `Thinking: ${lines[lines.length - 1]!.slice(0, 60)}` : "Thought about it");
-	return h("details", { class: "thinking" }, summary, h("div", { class: "thinking-text" }, text.trim()));
+	return h("details", { class: "thinking", "data-fold": `thinking:${n}` }, summary, h("div", { class: "thinking-text" }, text.trim()));
 }
 
-// toolGroup is the quiet line for a run of tool calls, with the calls
-// behind it.
-function toolGroup(calls: ToolCall[]): HTMLElement {
+// toolGroup is the worklog of a run of tool calls: a line that sums
+// them up, with the calls behind it. While the answer is being written
+// (live) the calls stand open, one line each as it happens: a research
+// works for minutes before its first word, and a single closed line
+// looked as if nothing were going on. Afterwards they are a detail.
+function toolGroup(calls: ToolCall[], live: boolean): HTMLElement {
 	const busy = calls.some((c) => c.state === "running");
 	const summary = h("summary", {}, busy ? h("span", { class: "spinner" }) : null, summarise(calls));
 	const list = h("div", { class: "tool-list" });
 	for (const call of calls) list.appendChild(toolRow(call));
-	return h("details", { class: "tools" }, summary, list);
+	const fold = `tools:${calls[0]!.id}`;
+	return live ? h("details", { class: "tools", open: true, "data-live": "1", "data-fold": fold }, summary, list)
+		: h("details", { class: "tools", "data-fold": fold }, summary, list);
 }
 
 const OUTPUT_CAP = 6000;
+const DETAIL_CAP = 300;
+const NOTE_CAP = 1200; // a research note is what was found: it is there to be read
 
 function toolRow(call: ToolCall): HTMLElement {
 	const label = toolLabel(call);
-	const row = h("div", { class: `tool-row ${call.state === "error" ? "error" : ""}` }, h("b", {}, label.verb), " ");
-	if (label.url && label.host) {
+	const row = h("div", { class: `tool-row ${call.state === "error" ? "error" : ""}` }, call.state === "running" ? h("span", { class: "spinner" }) : null, h("b", {}, label.verb), " ");
+	if (label.group === "note") {
+		row.appendChild(h("span", { class: "tool-note" }, cut(label.detail, NOTE_CAP))); // prose, not a command
+	} else if (label.url && label.host) {
 		row.appendChild(h("a", { href: label.url, target: "_blank", rel: "noopener noreferrer nofollow" }, label.detail));
 	} else if (label.detail) {
-		row.appendChild(h("code", {}, label.detail.length > 300 ? `${label.detail.slice(0, 300)}…` : label.detail));
+		row.appendChild(h("code", {}, cut(label.detail, DETAIL_CAP)));
 	}
 	if (call.started && call.ended) add(row, h("span", { class: "muted" }, ` · ${Math.max(1, Math.round((call.ended - call.started) / 1000))} s`));
 	if (call.output.trim()) {
 		// What a tool returns may come from the web: shown as plain text.
 		const text = call.output.replace(/<\/?untrusted-content[^>]*>/g, "").trim();
-		row.appendChild(h("details", {}, h("summary", {}, call.state === "error" ? "What went wrong" : "Result"),
+		row.appendChild(h("details", { "data-fold": `result:${call.id}` }, h("summary", {}, call.state === "error" ? "What went wrong" : "Result"),
 			h("pre", {}, text.length > OUTPUT_CAP ? `${text.slice(0, OUTPUT_CAP)}\n… (${text.length - OUTPUT_CAP} more characters)` : text)));
 	}
 	return row;
+}
+
+function cut(text: string, cap: number): string {
+	return text.length > cap ? `${text.slice(0, cap)}…` : text;
 }
 
 // extras are what follows the answer: memory and source chips, the

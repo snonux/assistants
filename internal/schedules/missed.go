@@ -109,7 +109,7 @@ func (s *Scheduler) AnswerMissed(bot, chat, text string) (string, bool, error) {
 		}
 		decision, status := missedDeclined, "Skipped the missed run."
 		if text == "run missed" {
-			decision, status = missedApproved, "Queued the missed run. Its result will appear in a new chat."
+			decision, status = missedApproved, "Queued the missed run. Its chat opens here when it starts, and is in the chat list."
 		}
 		m.Decision = decision
 		if err := s.saveLocked(); err != nil {

@@ -35,7 +35,7 @@ type schedView struct {
 const schedPollEvery = 2 * time.Second
 
 const (
-	textSchedHint  = "Enter edit · n new · Space on/off · r run now · h past runs · d delete · o open the last result · a all bots/this bot · Esc"
+	textSchedHint  = "Enter edit · n new · Space on/off · r run now · h past runs · d delete · o open its chat · a all bots/this bot · Esc"
 	textSchedEmpty = "Nothing is scheduled. n makes a task: a prompt the bot gets at set times. · Esc"
 	scheduledKey   = "scheduled" // the transcript line of a chat a task made
 	schedulesWork  = "schedules"
@@ -165,6 +165,8 @@ func scheduleDesc(s client.Schedule, zone *time.Location) string {
 		parts = append(parts, "thinking "+oneLine(client.Printable(s.Thinking)))
 	}
 	switch {
+	case s.RunningChat != "":
+		parts = append(parts, "running… (o watches it)")
 	case s.Running:
 		parts = append(parts, "running…")
 	case !s.Enabled && s.DisabledBy == "failures":
@@ -267,7 +269,7 @@ func (m *Model) runSchedule(s client.Schedule) tea.Cmd {
 		}
 		return func() tea.Cmd {
 			v.watching[s.ID] = true
-			return tea.Batch(m.loadSchedules(s.ID), m.setNotify("Started "+schedName(s)+". The result is a new chat.", noticeTime))
+			return tea.Batch(m.loadSchedules(s.ID), m.setNotify("Started "+schedName(s)+". o opens its chat while it works.", noticeTime))
 		}, err
 	})
 }
@@ -340,16 +342,21 @@ func (m *Model) runFinished(s client.Schedule) tea.Cmd {
 	return tea.Batch(m.setNotify(note, 2*noticeTime), m.refreshLists())
 }
 
-// openScheduleResult is o: the chat the last run made.
+// openScheduleResult is o: the chat of the run in flight, to watch it
+// work, else the one the last run made.
 func (m *Model) openScheduleResult(s client.Schedule) tea.Cmd {
-	if s.LastRun == nil || s.LastRun.Chat == "" {
+	chat := s.RunningChat
+	if chat == "" && s.LastRun != nil {
+		chat = s.LastRun.Chat
+	}
+	if chat == "" {
 		return m.setNotify(schedName(s)+" has no result yet: r runs it now.", noticeTime)
 	}
 	m.closeOverlay()
 	if _, known := m.botByID(s.Bot); !known {
 		return m.setNotify("The bot of this task is not in the list (yet).", noticeTime)
 	}
-	return m.openChat(s.Bot, s.LastRun.Chat)
+	return m.openChat(s.Bot, chat)
 }
 
 // ---- chats a task made ----

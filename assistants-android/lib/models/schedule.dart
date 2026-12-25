@@ -240,6 +240,7 @@ class Schedule {
     this.lastRun,
     this.failures = 0,
     this.running = false,
+    this.runningChat = '',
   });
 
   final String id;
@@ -281,6 +282,10 @@ class Schedule {
   /// A run is in flight or waits for its turn.
   final bool running;
 
+  /// The chat that run works in, where it can be watched. Empty while
+  /// the run waits, and from an older server.
+  final String runningChat;
+
   /// What names it in a list: the title, else the start of the prompt.
   String get name {
     if (title.trim().isNotEmpty) return title.trim();
@@ -314,6 +319,7 @@ class Schedule {
         lastRun: j['last_run'] is Json ? LastRun.fromJson(obj(j, 'last_run')) : null,
         failures: integer(j, 'failures'),
         running: flag(j, 'running'),
+        runningChat: str(j, 'running_chat'),
       );
 
   /// What the editor sends: POST takes all of it, PUT the same names.
@@ -340,6 +346,7 @@ class Schedule {
         lastRun: lastRun,
         failures: failures,
         running: running,
+        runningChat: runningChat,
       );
 }
 

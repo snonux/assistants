@@ -46,6 +46,8 @@ class Node_ {
 			set: (_, k, v) => { attrs[`data-${String(k)}`] = String(v); return true; },
 		});
 	}
+	get open() { return this.attrs.open !== undefined; } // of a <details>
+	set open(v) { if (v) this.attrs.open = ""; else delete this.attrs.open; }
 	set title(v) { this.attrs.title = v; }
 	get title() { return this.attrs.title ?? ""; }
 	querySelectorAll(selector) {

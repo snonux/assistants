@@ -372,6 +372,9 @@ func scheduleRow(s client.Schedule, zone *time.Location) string {
 	}
 	row := fmt.Sprintf("%s  %s  %s  %s  next %s  last %s  %s", oneLine(s.ID), oneLine(bots.Label(s.BotName, s.BotRole)), state, oneLine(s.Summary),
 		next, lastRunText(s, zone), oneLine(first(s.Title, clipWords(s.Prompt, 60))))
+	if s.RunningChat != "" {
+		row += "  chat " + oneLine(s.RunningChat) // where it can be watched
+	}
 	if s.Model != "" {
 		row += "  model " + oneLine(s.Model)
 	}

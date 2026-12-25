@@ -25,6 +25,8 @@ type Event struct {
 		Type    string `json:"type"`
 		Delta   string `json:"delta"`
 		Content string `json:"content"`
+		// ToolName is on toolcall_start: the call the model writes now.
+		ToolName string `json:"toolName"`
 	} `json:"assistantMessageEvent"`
 
 	ToolCallID    string          `json:"toolCallId"`
@@ -62,6 +64,10 @@ type Event struct {
 
 	Thinking string `json:"thinking"` // thinking_changed: the chat's new level
 
+	// Chat: the "run_chat" event, the chat in which the missed run that
+	// was approved here is being done.
+	Chat string `json:"chat"`
+
 	// Expires: the "expires" event of a temporary chat, the new moment
 	// at which it ends.
 	Expires *time.Time `json:"expires"`
@@ -82,7 +88,7 @@ func DecodeEvent(raw json.RawMessage) Event {
 // receive escape sequences that a model or a web page put into an event.
 func DecodeEventSafe(raw json.RawMessage) Event {
 	e := DecodeEvent(raw)
-	for _, p := range []*string{&e.AME.Delta, &e.AME.Content, &e.ToolName, &e.Code, &e.Detail, &e.Name,
+	for _, p := range []*string{&e.AME.Delta, &e.AME.Content, &e.AME.ToolName, &e.ToolName, &e.Code, &e.Detail, &e.Name,
 		&e.Model, &e.Thinking, &e.Title, &e.Prefill, &e.StatusKey, &e.StatusText, &e.NotifyType, &e.Method} {
 		*p = client.Printable(*p)
 	}

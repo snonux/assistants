@@ -175,6 +175,7 @@ type Model struct {
 	info       *client.Info // readiness, providers, usage (info.go)
 	saidNoKey  bool         // the "no LLM key" notice was shown once
 	phase      string       // what the bot is doing right now (stream.go)
+	drafting   toolDraft    // the tool call the model is writing (stream.go)
 	unseen     bool         // the transcript grew while the view was scrolled up
 	contentLen int          // the rendered transcript's size at the last refresh
 	sel        selectState  // Ctrl-X: choosing what to copy (selectmode.go)

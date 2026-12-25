@@ -101,10 +101,12 @@ type Schedule struct {
 	// "failures" (three in a row) or "done" (a once rule has run).
 	DisabledBy string `json:"disabled_by,omitempty"`
 	// Summary is the rule in words; Running is true while a run of the
-	// schedule is in flight or waiting for its turn. Both are filled in
-	// for the API and not stored.
-	Summary string `json:"summary"`
-	Running bool   `json:"running"`
+	// schedule is in flight or waiting for its turn. RunningChat is the
+	// chat of the run in flight, where its work can be watched; empty
+	// while the run waits. All are filled in for the API and not stored.
+	Summary     string `json:"summary"`
+	Running     bool   `json:"running"`
+	RunningChat string `json:"running_chat,omitempty"`
 }
 
 // entry is a schedule as it is stored: with what only the server needs.

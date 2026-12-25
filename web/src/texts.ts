@@ -75,6 +75,16 @@ export function toolPhase(name: string): string {
 	return "Working…";
 }
 
+// draftPhase is the status while the model still writes the arguments
+// of a call to that tool, chars of them so far. Those of a report are
+// thousands of characters and take minutes with a slow model, and
+// nothing else is heard from it in that time. The size of a short one (a
+// query, an address) is not worth saying; the count goes by the
+// hundred, to be read and not to flicker.
+export function draftPhase(name: string, chars: number): string {
+	return chars < 300 ? toolPhase(name) : `${toolPhase(name)} ${Math.floor(chars / 100) * 100} characters`;
+}
+
 // --- how much the model reasons (the bot's profile, /thinking, the chat's head) ---
 
 export const THINKING_LEVELS = ["off", "minimal", "low", "medium", "high"];

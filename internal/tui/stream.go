@@ -3,6 +3,7 @@ package tui
 import (
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	tea "github.com/charmbracelet/bubbletea"
 
@@ -273,6 +274,11 @@ func (m *Model) onSeqEvent(rec *client.Record) tea.Cmd {
 	if cmd, ours := m.confirmEvent(ev.Type, rec.Event); ours {
 		return cmd // the browser's question, or its end: the card's business
 	}
+	if ev.Type == "run_chat" && ev.Chat != "" {
+		// The missed run approved here has begun: its work is in a chat
+		// of its own, and that is what one wants to see now.
+		return m.openChat(m.botID, ev.Chat)
+	}
 	return m.onEvent(ev)
 }
 
@@ -397,6 +403,12 @@ func (m *Model) phaseAfter(ev Event) string {
 			return "" // the answer is being written: the text says enough
 		case "thinking_delta":
 			return textThinking
+		case "toolcall_start":
+			m.drafting = toolDraft{tool: ev.AME.ToolName}
+			return m.drafting.phase()
+		case "toolcall_delta":
+			m.drafting.chars += utf8.RuneCountInString(ev.AME.Delta)
+			return m.drafting.phase()
 		}
 		return m.phase
 	case "tool_execution_start":
@@ -418,6 +430,27 @@ func (m *Model) phaseAfter(ev Event) string {
 		return textThinking // a tool or a retry is over: the model goes on
 	}
 	return ""
+}
+
+// toolDraft is a tool call while the model still writes its arguments.
+// Those of a report are thousands of characters and take minutes with a
+// slow model, and nothing else is heard from it in that time.
+type toolDraft struct {
+	tool  string
+	chars int
+}
+
+// draftShown is the length from which a call's size is said: a query or
+// an address is written in a blink.
+const draftShown = 300
+
+// phase is the status line meanwhile: "Writing… 4200 characters". The
+// count goes by the hundred, to be read and not to flicker.
+func (d toolDraft) phase() string {
+	if d.chars < draftShown {
+		return ToolPhase(d.tool)
+	}
+	return ToolPhase(d.tool) + " " + itoa(d.chars/100*100) + " characters"
 }
 
 func orInt(n, def int) int {

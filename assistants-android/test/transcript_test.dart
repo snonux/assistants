@@ -196,6 +196,23 @@ void main() {
     expect(answer.text, 'Sunny.');
   });
 
+  test('a call that is being written shows its tool and, when long, its size', () {
+    final t = Transcript();
+    Json call(String type, Json more) =>
+        {'type': 'message_update', 'assistantMessageEvent': {'type': type, 'contentIndex': 0, ...more}};
+    run(t, [
+      {'type': 'agent_start'},
+      {'type': 'extension_ui_request', 'method': 'setStatus', 'statusKey': toolStatusKey, 'statusText': 'Reading source 2 of 25'},
+      call('toolcall_start', {'id': '1', 'toolName': 'write'}),
+      call('toolcall_delta', {'delta': 'x' * 250}),
+    ]);
+    expect([t.phase.label('Ada'), t.toolStatus], ['Writing…', '']);
+    run(t, [call('toolcall_delta', {'delta': 'x' * 4000})]);
+    expect(t.phase.label('Ada'), 'Writing… 4200 characters');
+    run(t, [toolStart('1', 'write', {'path': 'report.md'})]);
+    expect(t.phase.label('Ada'), 'Writing…');
+  });
+
   test('the simulated model\'s prefill estimate becomes a phase until text flows', () {
     final t = Transcript();
     run(t, [

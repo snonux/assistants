@@ -94,6 +94,10 @@ class FakeChat {
 }
 
 class FakeServer implements Transport {
+  /// The server is restarting, and the reverse proxy before it answers
+  /// everything with its own 404, which is not JSON.
+  bool proxied = false;
+
   String token = 'tok';
 
   /// The library: skills and prompts by name.
@@ -243,6 +247,7 @@ class FakeServer implements Transport {
     if (proxyUser != null && headers['Authorization'] != basicAuth(proxyUser!, proxyPassword)) {
       return const HttpReply(401, [], {'www-authenticate': 'Basic realm="proxy"'});
     }
+    if (proxied) return HttpReply(404, utf8.encode('404 page not found\n'));
     if (url.path == '/healthz') return HttpReply(200, utf8.encode('ok\n'));
     if (headers['X-Assistants-Token'] != token) {
       return HttpReply(401, utf8.encode('{"error":"wrong password, or too many wrong tries: wait a minute","code":"auth"}'),
@@ -1017,6 +1022,7 @@ class FakeServer implements Transport {
     if (proxyUser != null && headers['Authorization'] != basicAuth(proxyUser!, proxyPassword)) {
       throw const TransportException('The chat stream was refused by the proxy');
     }
+    if (proxied) throw const TransportException('The chat stream was refused (404)');
     if (headers['X-Assistants-Token'] != token) throw const TransportException('The chat stream was refused');
     final p = url.pathSegments;
     if (url.path.endsWith('/api/events')) {

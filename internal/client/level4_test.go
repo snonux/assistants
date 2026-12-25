@@ -191,3 +191,12 @@ func TestTemporaryListEndAllAndReason(t *testing.T) {
 		t.Error("a refused password is not one")
 	}
 }
+
+// Only the server's own 404 says that a thing is gone.
+func TestProxys404IsNotTheServers(t *testing.T) {
+	proxy := errorFrom(404, []byte("404 page not found\n"))
+	server := errorFrom(404, []byte(`{"error":"Not found.","code":"not_found"}`))
+	if IsGone(proxy) || !ProxyDown(proxy) || !IsGone(server) || ProxyDown(server) {
+		t.Errorf("proxy: gone %v down %v; server: gone %v down %v", IsGone(proxy), ProxyDown(proxy), IsGone(server), ProxyDown(server))
+	}
+}

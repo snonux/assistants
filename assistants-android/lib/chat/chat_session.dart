@@ -71,6 +71,13 @@ class ConfirmArrived extends SessionSignal {
   final Confirmation confirmation;
 }
 
+/// The missed run that was approved in this chat has begun, in [chat]:
+/// that is where its work can be seen.
+class RunStartedIn extends SessionSignal {
+  const RunStartedIn(this.chat);
+  final String chat;
+}
+
 class ChatGone extends SessionSignal {
   const ChatGone(this.message);
   final String message;
@@ -552,7 +559,9 @@ class ChatSession extends ChangeNotifier {
 
   /// A stream that cannot be opened: the handshake carries no status, so
   /// the chat's info says why. A chat that is gone, or credentials the
-  /// server refuses, end the session; anything else is retried.
+  /// server refuses, end the session; anything else is retried, also the
+  /// 404 of a proxy whose server is restarting: the chat is there, and
+  /// taking it for deleted would drop its saved history too.
   Future<void> _refused(ApiException e, int generation) async {
     ApiException? why;
     try {
@@ -566,8 +575,8 @@ class ChatSession extends ChangeNotifier {
     // its code (`temporary_ended`) also for a chat this app did not
     // know to be one: reopened by its id after the app was restarted.
     if (why != null && why.temporaryEnded) temporary = true;
-    if (kind == ApiFailure.notFound && temporary) return end(why!.message);
-    if (kind == ApiFailure.notFound) return _gone('This chat no longer exists.');
+    if (why != null && why.gone && temporary) return end(why.message);
+    if (why != null && why.gone) return _gone('This chat no longer exists.');
     // Keep history readable offline while the credentials are being fixed.
     if (kind == ApiFailure.tokenAuth || kind == ApiFailure.proxyAuth) return _endUnavailable(why!.message);
     _lost(e.message);
@@ -848,6 +857,11 @@ class ChatSession extends ChangeNotifier {
     if (str(event, 'type') == 'expires') {
       expires = time(event, 'expires') ?? expires;
       return _changed();
+    }
+    if (str(event, 'type') == 'run_chat') {
+      final chat = str(event, 'chat');
+      if (chat.isNotEmpty) _signals.add(RunStartedIn(chat));
+      return;
     }
     // The browser's questions are the session's too: they are no part
     // of the conversation and are gone when answered.

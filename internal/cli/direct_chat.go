@@ -144,8 +144,7 @@ func (s *directSession) command(line string) {
 
 // serverDown: nobody answered, or a proxy in front of the server did.
 func serverDown(err error) bool {
-	var api *client.Error
-	return exitCode(err) == exitUnreachable || exitCode(err) == exitTimeout || errors.As(err, &api) && api.Status >= 500
+	return exitCode(err) == exitUnreachable || exitCode(err) == exitTimeout || client.ProxyDown(err)
 }
 
 // offerDirectOnFailure asks before a chat without the server begins. It is

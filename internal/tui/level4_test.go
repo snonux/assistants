@@ -241,7 +241,7 @@ func TestTempClosedShowsTheMessageAndDoesNotReconnect(t *testing.T) {
 func TestTemp404IsItsEnd(t *testing.T) {
 	d, _ := openTemp(t)
 	opens := len(d.be.opens)
-	d.send(recMsg{gen: d.m.gen, err: &client.Error{Status: 404, Message: "Not found. It may have been deleted."}})
+	d.send(recMsg{gen: d.m.gen, err: &client.Error{Status: 404, Message: "Not found. It may have been deleted.", Code: "not_found"}})
 	if !d.m.tempOver() || len(d.be.opens) != opens || d.m.chatID != "temp-1" {
 		t.Fatalf("over %v, opens %d→%d, chat %q", d.m.tempOver(), opens, len(d.be.opens), d.m.chatID)
 	}

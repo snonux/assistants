@@ -22,6 +22,15 @@ Up and Down go through the others, Enter edits the marked one. Asking the
 last question again sends it once more; an older one is asked in a
 branch.
 
+## While it works
+
+While an answer is being written, its worklog stands open: one line per
+step (what it searched, which page it read, the notes it took), each as
+it happens. When the answer is complete the steps fold into one line,
+"Searched the web 4 times · read 9 pages · took 9 notes", which a click
+opens again. Under them a line says what goes on right now, with the
+size of a long file while it is written ("Writing… 4200 characters").
+
 ## Pictures
 
 An SVG document in an answer's code block is shown as a
@@ -47,8 +56,8 @@ bot's tasks, with a switch to those of all bots (`/tasks all`, or the
 link in the side panel's foot). A task is a message the bot is sent daily at a
 time, on chosen days of the week, every N hours or once; clock times
 are in the server's time zone, which the page names. Each task shows
-its rule, the next run, how the last run went with a link to its chat,
-a switch, "Run now", Edit and Delete; one the server switched off says
+its rule, the next run, "Watch it work" while it runs, how the last run
+went with a link to its chat, a switch, "Run now", Edit and Delete; one the server switched off says
 why ("Switched off after three failures", "Done"). Every run is a new
 chat: it has a small clock in the chat list and "From the scheduled
 task …" under its head. A task runs with the model its bot has at that
@@ -56,7 +65,9 @@ time, unless its editor names one ("Bot's default (currently …)" is the
 first entry); when that model is gone from the server the run fails
 and says so, rather than answering with another. "Past runs" lists the
 last 50 runs of a task: when, how it went, the model, how long it
-took, and the chat.
+took, and the chat. A run that was missed while the server was off is
+asked about in the bot's chats; reply `run missed` there, and the page
+goes to the chat of the run when it starts.
 
 In the task editor, turn on **Deep research** for a report with sources.
 The bot needs web access. **Thinking** sets a separate level for this

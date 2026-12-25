@@ -550,8 +550,8 @@ the body of a refused upgrade has the sentence, and one that cannot (a
 browser's `WebSocket`) asks `GET …/chats/{chat}` for it. On
 `temporary_ended` a client shows the ended state, not "this chat no
 longer exists", also when it comes back to the id after a reload; for
-a chat it knows to be temporary it treats a plain 404 as the end as
-well. A prompt that was on its way gets an `error` notice with that
+a chat it knows to be temporary it treats any 404 with a `code` as the
+end as well. A prompt that was on its way gets an `error` notice with that
 sentence and the code `temporary_ended`.
 
 **`/clear` and `/new`.** `/clear` in a temporary chat is the client's,
@@ -695,6 +695,13 @@ upgrades to a websocket. The server sends, in order:
      it, not by text: attachments are moved out of the text into
      `attachments`, and a prompt template comes back as the command
      only as far as the server can recognise it (below).
+   - Show the work while it is done. A run may use tools for minutes
+     before its first word of text: list its tool calls as they start,
+     and fold them once the run has ended. `toolcall_start` names the
+     tool (`toolName`) of the call the model begins to write and
+     `toolcall_delta` brings its arguments: with a long one (the
+     `write` of a report) nothing else comes for a minute or more, so
+     say how much there is ("Writing… 4200 characters").
    - `queue_update` is `{"steering":["text",…],"followUp":["text",…]}`:
      the messages still waiting.
    - `extension_ui_request` is `{"id","method",…}`. Dialogs (`select`
@@ -714,6 +721,7 @@ upgrades to a websocket. The server sends, in order:
    | `{"type":"user_shell","client_id":"…","message":{"role":"bashExecution","command":"ls","output":"…","exitCode":0}}` | a command of the user has ended (`POST …/shell`); `message` is what the history will hold. The client that sent this `client_id` shows the result already. No run follows, so a `starting` before it is over. A command that was cut off has `cancelled: true` and no output |
    | `{"type":"queue_cleared","steering":[…],"followUp":[…]}` | stop removed these queued messages; their author puts them back in the composer |
    | `{"type":"dialog_closed","id":"…"}` | this dialog is over: a client answered it, or it was cancelled |
+   | `{"type":"run_chat","chat":"<chat id>"}` | in the chat of a missed-run question only: the run that was approved here has begun, and works in that chat. Open it, so that the work can be seen. It is said once and not replayed: a client that comes later finds the run in the lists |
    | `{"type":"expires","expires":"<RFC 3339 time>"}` | in a temporary chat only: the moment it ends has moved (a message, an answer, an upload, a switch); replace what the opening's `chat.expires` said |
    | `{"type":"error","code":"process_died","fatal":true,"message":"…","detail":"…"}` | the assistant's process died; the chat works again with the next prompt, the answer in flight is lost, and so are the messages that were queued: offer to send them again (the same `client_id` runs) |
 
@@ -731,6 +739,14 @@ upgrades to a websocket. The server sends, in order:
    | `{"type":"closed","reason":"expired","message":"This temporary chat has ended: …"}` | a temporary chat ended: `expired` (nothing was said for its time to live), `lost` (its scratch space is gone), or `deleted`, which then has a `message` too. Show the `message`; the chat answers 404 from now on |
 
 Remember the last `seq` and the `epoch` and pass both to reconnect.
+
+**A chat is gone only when the server says so**: a 404 whose body is the
+server's JSON with a `code`. While the server restarts, a reverse proxy
+in front of it may answer 404 on its own, as text or as a page. That
+says nothing about the chat: keep it on the screen, keep what is stored
+of its history, and go on reconnecting. A stream that is closed before
+its opening came is to be tried again too: the server does that when it
+cannot read the history at the moment, instead of sending an empty one.
 
 The client sends:
 
@@ -899,6 +915,7 @@ tool for it.
 | `last_run` | absent before the first. `status` is `ok`, `failed` (the prompt was not taken, the assistant's process died, the model's request failed, or the server restarted during the run), `timeout` (no answer within the run timeout, 15 minutes by default: the run was stopped) or `skipped` (not started: a daily cap of the server was reached, or the time was missed by a day or more). `chat` is the chat the run made (absent when it did not get that far; the chat may have been deleted since). `error` says why, in words, for every status but `ok`. From level 5 on also `finished`, when the run ended (absent for `skipped` and for a run the server died in), and `model`, the model its chat was started with: the schedule's, or the bot's at that moment (absent for a run that was not started) |
 | `failures` | failed and timed-out runs in a row; an `ok` run sets it to 0, a `skipped` one leaves it |
 | `running` | a run of this schedule is in flight or waits for its turn (runs are made one at a time, over all bots) |
+| `running_chat` | the chat of the run in flight, from before its prompt is sent until the run is over: link to it, its stream shows the work live. Absent while the run waits for its turn. The chat may have no answer yet, so `GET` on it can be a 404: open its stream |
 
 The **Deep research** switch in the schedule editors represents the
 leading `/deepresearch` command in `prompt`. For example, send
@@ -960,6 +977,8 @@ and advances its regular plan. The owner gets one unread question in
 the bot's chats for the missed slots. Reply `run missed` in that chat
 to queue one manual run, or `skip missed` to dismiss it. The server
 acknowledges either reply as `builtin` and sends a notice in the chat.
+When the approved run starts, the chat gets the event `run_chat`, which
+leads to the chat it works in.
 Deleting an unanswered question dismisses it. An answered question
 cannot queue a second run. An approved run counts against the day's
 caps like any chat, and at a cap it is `skipped`.
@@ -1224,7 +1243,8 @@ names the report. It can take many minutes. What a client sees:
 
 - tool calls: `web_search` (`{"query"}`), `web_fetch` (`{"url"}`, and
   optionally `"max_chars"`), `research_note` (`{"text"}`: the bot's own
-  note on the page it just read; show it like any tool call), and at
+  note on the page it just read. The notes are the findings as they
+  come up: show their text while the run goes on), and at
   the end `write` (`{"path","content"}`) for the report;
 - the status line `assistants`: `Searching source 3 of 25: …` and
   `Reading source 7 of 25: example.org`, each for as long as that

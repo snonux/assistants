@@ -269,6 +269,44 @@ func TestMissedRunApprovalSurvivesRestartAndRunsOnce(t *testing.T) {
 	}
 }
 
+// A run says where it works from its start on, and one that was approved
+// in a question's chat says so there, before the model is asked.
+func TestRunInFlightNamesItsChat(t *testing.T) {
+	w := newWorld(t)
+	sch := w.create(daily("morning", "07:00"))
+	w.now = w.now.Add(26 * time.Hour)
+	w.open()
+	w.s.Recover()
+	var question string
+	var told []string
+	w.s.deps.AskMissed = func(_ Schedule, id string, _, _ time.Time) error { question = id; return nil }
+	w.s.deps.MissedStarted = func(bot, from, chat string) { told = append(told, bot+" "+from+" "+chat) }
+	shown := func() Schedule { return w.s.Shown(w.get(sch.ID))[0] }
+	w.inRun = func() {
+		if got := shown(); !got.Running || got.RunningChat != fmt.Sprintf("chat-%d", len(w.runs)) {
+			t.Errorf("during run %d: running %v in %q", len(w.runs), got.Running, got.RunningChat)
+		}
+		if want := "bot-1 " + question + " chat-1"; len(told) != 1 || told[0] != want {
+			t.Errorf("told %q, want %q", told, want)
+		}
+	}
+	w.pass(0)
+	if _, _, err := w.s.AnswerMissed("bot-1", question, "run missed"); err != nil {
+		t.Fatal(err)
+	}
+	if got := shown(); got.RunningChat != "" {
+		t.Errorf("a waiting run names the chat %q", got.RunningChat)
+	}
+	w.pass(0)
+	if err := w.s.RunNow("bot-1", sch.ID); err != nil { // nobody was asked about this one
+		t.Fatal(err)
+	}
+	w.pass(0)
+	if got := shown(); len(w.runs) != 2 || got.Running || got.RunningChat != "" {
+		t.Errorf("after %d runs: running %v in %q", len(w.runs), got.Running, got.RunningChat)
+	}
+}
+
 func TestDeletingMissedRunQuestionDismissesItAcrossRestart(t *testing.T) {
 	w := newWorld(t)
 	w.create(daily("morning", "07:00"))

@@ -11,7 +11,8 @@ import '../auth_image.dart';
 import '../file_viewer.dart';
 import 'markdown_view.dart';
 
-/// One answer: the tool line and the thinking, both folded, the
+/// One answer: the tool line (open while the answer is being written) and
+/// the thinking, both folded, the
 /// pictures its tools made, then the text, the memory, source and file chips,
 /// and a quiet line with the model that wrote it, its speed and the
 /// speaker button.
@@ -47,7 +48,7 @@ class AnswerTile extends ConsumerWidget {
       child: Padding(
         padding: const EdgeInsets.fromLTRB(16, 6, 32, 6),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          if (a.summary.isNotEmpty) ToolLine(a.summary, a.tools),
+          if (a.summary.isNotEmpty) ToolLine(a.summary, a.tools, live: a.live),
           // Outside the folded tool line: a picture the bot made is the
           // answer, not a detail of how it was made.
           if (images.isNotEmpty && ref.watch(level2Provider)) ToolPictures(images),
@@ -115,14 +116,20 @@ class AnswerTile extends ConsumerWidget {
 }
 
 /// "Searched the web · read 2 pages ▸", unfolding to one row per call.
+/// While the answer is being written ([live]) the rows stand open, one
+/// more with every step: a research works for minutes before its first
+/// word, and a single closed line looked as if nothing were going on.
+/// Afterwards they are a detail.
 class ToolLine extends StatelessWidget {
-  const ToolLine(this.summary, this.rows, {super.key});
+  const ToolLine(this.summary, this.rows, {super.key, this.live = false});
   final String summary;
+  final bool live;
   final List<ToolRow> rows;
 
   @override
   Widget build(BuildContext context) => Folded(
         label: summary,
+        open: live,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [for (final r in rows) ToolRowView(r)],
@@ -132,6 +139,9 @@ class ToolLine extends StatelessWidget {
 
 /// Longest tool detail and output shown, as in the web UI.
 const toolDetailCap = 300;
+
+/// A research note is what was found: it is there to be read.
+const toolNoteCap = 1200;
 const toolOutputCap = 6000;
 
 /// A tool's output for display. What a tool returns may come from the
@@ -185,7 +195,9 @@ class ToolRowView extends StatelessWidget {
   /// page's address as a link), and how long it took when that is known.
   Widget _line(ThemeData theme, bool linked) {
     final l = row.label;
-    final detail = l.detail.length > toolDetailCap ? '${l.detail.substring(0, toolDetailCap)}…' : l.detail;
+    final note = l.group == 'note';
+    final cap = note ? toolNoteCap : toolDetailCap;
+    final detail = l.detail.length > cap ? '${l.detail.substring(0, cap)}…' : l.detail;
     return Text.rich(
       TextSpan(style: theme.textTheme.bodySmall, children: [
         TextSpan(text: l.verb, style: const TextStyle(fontWeight: FontWeight.w600)),
@@ -194,7 +206,9 @@ class ToolRowView extends StatelessWidget {
             text: ' $detail',
             style: linked
                 ? TextStyle(color: theme.colorScheme.primary, decoration: TextDecoration.underline)
-                : const TextStyle(fontFamily: 'monospace'),
+                : note // prose, not a command
+                    ? null
+                    : const TextStyle(fontFamily: 'monospace'),
           ),
         if (row.seconds != null) TextSpan(text: ' · ${row.seconds} s', style: TextStyle(color: theme.colorScheme.outline)),
       ]),
@@ -202,9 +216,11 @@ class ToolRowView extends StatelessWidget {
   }
 }
 
-/// A small line that unfolds its [child] on tap.
+/// A small line that unfolds its [child] on tap. [open] is how it
+/// stands until it is tapped; after that the tap decides.
 class Folded extends StatefulWidget {
-  const Folded({super.key, required this.label, required this.child});
+  const Folded({super.key, required this.label, required this.child, this.open = false});
+  final bool open;
   final String label;
   final Widget child;
 
@@ -213,7 +229,8 @@ class Folded extends StatefulWidget {
 }
 
 class _FoldedState extends State<Folded> {
-  bool _open = false;
+  bool? _chosen;
+  bool get _open => _chosen ?? widget.open;
 
   @override
   Widget build(BuildContext context) {
@@ -223,7 +240,7 @@ class _FoldedState extends State<Folded> {
         button: true,
         expanded: _open,
         child: InkWell(
-          onTap: () => setState(() => _open = !_open),
+          onTap: () => setState(() => _chosen = !_open),
           child: Padding(
             padding: const EdgeInsets.symmetric(vertical: 4),
             child: Text('${widget.label} ${_open ? '▾' : '▸'}', style: style),

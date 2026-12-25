@@ -5,6 +5,8 @@ library;
 
 import 'dart:convert';
 
+import 'package:assistants/chat/tool_labels.dart';
+import 'package:assistants/chat/view.dart';
 import 'package:assistants/offline/queue.dart';
 import 'package:assistants/state/providers.dart';
 import 'package:assistants/ui/auth_image.dart';
@@ -115,6 +117,22 @@ void main() {
       expect(find.byType(InteractiveViewer), findsOneWidget);
       expect(find.byTooltip('Save'), findsOneWidget);
       expect(find.byTooltip('Share'), findsOneWidget);
+    });
+
+    testWidgets('the worklog stands open while the answer is written, and folds after it', (tester) async {
+      const label = ToolLabel('Took a note', 'High water at noon.', 'note');
+      Future<void> show(bool live) => tester.pumpWidget(MaterialApp(
+          home: Material(child: ToolLine('Took 1 note', const [ToolRow(label, ToolState.done)], live: live))));
+      final row = find.textContaining('High water at noon.', findRichText: true);
+      await show(true);
+      expect(row, findsOneWidget);
+      await show(false);
+      expect(row, findsNothing);
+      // What was closed by hand stays closed while the work goes on.
+      await show(true);
+      await tester.tap(find.text('Took 1 note ▾'));
+      await show(true);
+      expect(row, findsNothing);
     });
 
     testWidgets('the usage line counts the day\'s pictures', (tester) async {

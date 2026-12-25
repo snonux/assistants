@@ -251,6 +251,8 @@ details.tools > summary::after, details.thinking > summary::after { content: "â–
 details[open].tools > summary::after, details[open].thinking > summary::after { content: "â–¾"; }
 .tool-list { margin: .4rem 0 0 .3rem; padding-left: .7rem; border-left: 2px solid var(--line); display: grid; gap: .3rem; }
 .tool-row { overflow-wrap: anywhere; }
+.tool-row > .spinner { display: inline-block; margin-right: .4rem; vertical-align: -.1em; }
+.tool-note { white-space: pre-wrap; }
 .tool-row b { color: var(--text); font-weight: 600; }
 .tool-row.error b { color: var(--bad); }
 .tool-row code { font: .85em ui-monospace, Menlo, Consolas, monospace; }

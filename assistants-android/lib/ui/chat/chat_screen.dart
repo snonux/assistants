@@ -285,13 +285,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     unawaited(_privacy.acquire());
   }
 
-  /// A 404 on any route of a temporary chat is its end: true when [e]
+  /// The server's 404 on any route of a temporary chat is its end: true when [e]
   /// was that, and the screen now shows the end.
   bool _tempGone(ApiException e) {
     // By its code also where this screen did not know the chat to be
     // a temporary one.
     if (e.temporaryEnded) session.temporary = true;
-    if (!session.temporary || e.kind != ApiFailure.notFound) return false;
+    if (!session.temporary || !e.gone) return false;
     session.end(e.message);
     return true;
   }
@@ -317,7 +317,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     try {
       await _api.deleteChat(widget.botId, session.chatId!);
     } on ApiException catch (e) {
-      if (e.kind == ApiFailure.notFound) return true;
+      if (e.gone) return true;
       if (mounted) _snack(errorText(e));
       return false;
     }
@@ -711,6 +711,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         composer.restore(text);
       case ConfirmArrived():
         _confirmArrived();
+      case RunStartedIn(:final chat):
+        // Only from the front: a screen over this one (settings, a file)
+        // must not be the one that is replaced.
+        if (ModalRoute.of(context)?.isCurrent ?? false) openChat(context, widget.botId, chatId: chat, replace: true);
       case ChatGone(:final message):
         // A temporary chat's end is on the screen itself.
         // Nor is a deletion asked for on this screen news to it.

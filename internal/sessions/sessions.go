@@ -189,15 +189,22 @@ func (s *Store) info(file string) (Info, error) {
 	return sess.Info, nil
 }
 
-// Find returns the session file of a chat, relative to the home.
+// Find returns the session file of a chat, relative to the home. Only a
+// directory that was read and does not hold the chat is ErrNotFound. A
+// home that cannot be read (a network volume that is just coming back
+// after a restart) is that error: clients let go of a chat they are told
+// does not exist, and its history would be gone from their screens.
 func (s *Store) Find(botID, chatID string) (string, error) {
 	if !ValidID(botID) || !ValidID(chatID) {
 		return "", ErrNotFound
 	}
 	dir := s.dirOf(botID, chatID)
 	entries, err := fs.ReadDir(s.root.FS(), dir)
-	if err != nil {
+	if errors.Is(err, fs.ErrNotExist) {
 		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", err
 	}
 	// pi names files <timestamp>_<session id>.jsonl.
 	suffix := "_" + chatID + ".jsonl"
