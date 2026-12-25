@@ -49,8 +49,9 @@ final pickerProvider = Provider<AttachmentPicker>((ref) => const DevicePicker())
 /// Fingerprint / device-credential lock of the cached chats.
 final biometricProvider = Provider<Biometric>((ref) => DeviceBiometric());
 
-/// Whether this phone can offer the lock.
-final biometricAvailableProvider = FutureProvider<bool>((ref) => ref.watch(biometricProvider).available());
+/// Whether this phone can offer the lock. Asked again each time the
+/// settings open: a screen lock can be set or removed at any time.
+final biometricAvailableProvider = FutureProvider.autoDispose<bool>((ref) => ref.watch(biometricProvider).available());
 
 class BiometricLockNotifier extends Notifier<bool> {
   @override

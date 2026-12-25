@@ -19,6 +19,7 @@ class UserBubble extends StatelessWidget {
     this.attachments = const [],
     this.state,
     this.error = '',
+    this.followUp = false,
     this.onRetry,
     this.onDelete,
     this.onLongPress,
@@ -32,6 +33,10 @@ class UserBubble extends StatelessWidget {
   final List<Attachment> attachments;
   final SendState? state;
   final String error;
+
+  /// Sent with "Send after this answer": what the line of a queued
+  /// message says depends on it.
+  final bool followUp;
   final VoidCallback? onRetry;
 
   /// "Delete" beside Retry under a message that failed: for one that
@@ -83,7 +88,7 @@ class UserBubble extends StatelessWidget {
               ]),
             ),
           )),
-          if (state != null) _StateLine(state: state!, error: error, onRetry: onRetry, onDelete: onDelete),
+          if (state != null) _StateLine(state: state!, error: error, followUp: followUp, onRetry: onRetry, onDelete: onDelete),
           ?footer,
         ]),
       ),
@@ -109,9 +114,10 @@ class UserBubble extends StatelessWidget {
 }
 
 class _StateLine extends StatelessWidget {
-  const _StateLine({required this.state, required this.error, this.onRetry, this.onDelete});
+  const _StateLine({required this.state, required this.error, required this.followUp, this.onRetry, this.onDelete});
   final SendState state;
   final String error;
+  final bool followUp;
   final VoidCallback? onRetry;
   final VoidCallback? onDelete;
 
@@ -122,7 +128,7 @@ class _StateLine extends StatelessWidget {
       case SendState.sending:
         return Text('Sending…', style: style);
       case SendState.queued:
-        return Text('Queued: read after the current step', style: style);
+        return Text(followUp ? 'Queued: read after this answer' : 'Queued: read after the current step', style: style);
       case SendState.sent:
         return const SizedBox.shrink();
       case SendState.failed:

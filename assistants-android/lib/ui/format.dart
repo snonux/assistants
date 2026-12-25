@@ -62,6 +62,13 @@ String answerFooter(String model, AnswerStats? stats) {
   ].join(' · ');
 }
 
+/// [footer] with each figure held to its unit: a line may end anywhere
+/// but inside "42 tok/s", whose slash too Android takes for a place to
+/// break.
+String keepUnits(String footer) => footer
+    .replaceAllMapped(RegExp(r'(\d[\d.kM]*) (tok/s|s)(?= ·|$)'), (m) => '${m[1]}\u00a0${m[2]}')
+    .replaceAll('tok/s', 'tok/\u2060s');
+
 /// The chat's context size against the model's window: "12.3k / 128k
 /// (10%)"; without a known window just "12.3k tokens"; empty when the
 /// size is not known.

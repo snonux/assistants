@@ -626,7 +626,7 @@ messages, each with its own):
 | `duration_ms` | from the request's start to the end of the message |
 | `input_tokens` | the whole prompt: pi's `usage.input + cacheRead + cacheWrite` |
 | `output_tokens` | pi's `usage.output` |
-| `tokens_per_second` | `output_tokens` over `duration_ms - ttft_ms`. Without `ttft_ms` it is over the whole `duration_ms`, the prompt's reading included, and so lower |
+| `tokens_per_second` | `output_tokens` over `duration_ms - ttft_ms`. Without `ttft_ms` it is over the whole `duration_ms`, the prompt's reading included, and so lower. Absent when less than 250 ms lie between the first token and the end: the provider then handed the answer over in one burst, and the time says nothing about the model |
 | `prefill_tokens_per_second` | the prompt tokens the model had to read, `usage.input + cacheWrite` (what came from the provider's cache is not counted), over `ttft_ms` |
 | `context_tokens` | `input_tokens + output_tokens`: the size of the context after this message. The newest one is the chat's context size; show it against the model's `context_window` |
 

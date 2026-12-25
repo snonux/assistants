@@ -50,6 +50,11 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
   String _error = '';
   Timer? _poll;
 
+  /// This is the screen on top. Coming back to it asks for the list
+  /// again: from a run's chat the same tasks can be opened once more and
+  /// changed there, and a deleted one stood here still.
+  bool _onTop = true;
+
   /// The scope switch: all bots instead of the screen's own.
   late bool _all = widget.all || widget.bot == null;
 
@@ -62,6 +67,14 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
   void initState() {
     super.initState();
     unawaited(_load());
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final was = _onTop;
+    _onTop = ModalRoute.isCurrentOf(context) ?? true;
+    if (_onTop && !was) unawaited(_load());
   }
 
   @override

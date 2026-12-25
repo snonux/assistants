@@ -9,6 +9,7 @@ import '../models/bot.dart';
 import '../models/catalog.dart';
 import '../state/providers.dart';
 import 'format.dart';
+import 'unsaved_guard.dart' show closeKeyboard;
 
 class AccentPicker extends StatelessWidget {
   const AccentPicker({super.key, required this.value, required this.onChanged});
@@ -83,6 +84,7 @@ class ThinkingPicker extends StatelessWidget {
         title: const Text('Thinking'),
         subtitle: const Text('More thinking gives better answers to hard questions and longer waits.'),
         trailing: DropdownButton<String>(
+          onTap: closeKeyboard,
           value: thinkingLevels.contains(value) ? value : 'off',
           items: [for (final l in thinkingLevels) DropdownMenuItem(value: l, child: Text(thinkingLabel(l)))],
           onChanged: (v) => onChanged(v ?? 'off'),
@@ -106,6 +108,7 @@ class ToolsPicker extends StatelessWidget {
       title: const Text('Tools'),
       subtitle: Text('$help $toolsNote'),
       trailing: DropdownButton<String>(
+        onTap: closeKeyboard,
         value: preset?.id ?? 'custom',
         items: [
           for (final p in toolPresets) DropdownMenuItem(value: p.id, child: Text(p.label)),

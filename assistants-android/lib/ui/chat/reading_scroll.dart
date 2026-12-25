@@ -9,6 +9,8 @@
 /// drag or fling in progress keeps its activity (no `jumpTo`).
 library;
 
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:flutter/rendering.dart';
 
@@ -37,8 +39,25 @@ class ReadingScrollController extends ScrollController {
   /// Back to the newest text, which resumes following.
   void toNewest({bool animate = true}) {
     if (!hasClients) return;
-    if (!animate) return jumpTo(0);
-    animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut);
+    if (!animate) {
+      jumpTo(0);
+      return _settle();
+    }
+    unawaited(animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOut).then((_) {
+      // Not when a finger stopped it on the way.
+      if (hasClients && position.pixels <= 0) _settle();
+    }));
+  }
+
+  /// The next layout ends at the bottom ([_ReadingPosition._settling]).
+  void _settle() {
+    final at = position;
+    if (at is! _ReadingPosition) return;
+    at._settling = true;
+    // For that one layout: the reader may scroll away right after it.
+    WidgetsBinding.instance
+      ..addPostFrameCallback((_) => at._settling = false)
+      ..ensureVisualUpdate();
   }
 
   @override
@@ -75,6 +94,14 @@ class _ReadingPosition extends ScrollPositionWithSingleContext {
   double _fromList = 0;
   bool _correcting = false;
 
+  /// The list was just sent to the bottom and has to end there. The lazy
+  /// list places the messages that lead down to it from the offset of
+  /// the last one it kept; that offset is of before, and a new message
+  /// at the bottom moves each message to its neighbour's place. Where the
+  /// heights differ the list corrects the position by the difference,
+  /// which left it that far above the bottom, and no longer following.
+  bool _settling = false;
+
   @override
   void correctBy(double correction) {
     if (!_correcting) _fromList += correction;
@@ -88,8 +115,8 @@ class _ReadingPosition extends ScrollPositionWithSingleContext {
     final list = _list;
     final shift = list == null ? 0.0 : _shift(list);
     _fromList = 0;
-    if (pixels > followThreshold) {
-      final to = (pixels + shift).clamp(minScrollExtent, maxScrollExtent);
+    if (_settling ? pixels > 0 : pixels > followThreshold) {
+      final to = _settling ? 0.0 : (pixels + shift).clamp(minScrollExtent, maxScrollExtent);
       if ((to - pixels).abs() > _noise) {
         _correcting = true;
         correctBy(to - pixels);

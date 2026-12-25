@@ -5,6 +5,7 @@ import 'dart:convert';
 import 'package:assistants/platform/biometric.dart';
 import 'package:assistants/platform/notification_gate.dart';
 import 'package:assistants/platform/share_intake.dart';
+import 'package:assistants/state/providers.dart';
 import 'package:assistants/storage/store.dart';
 import 'package:assistants/ui/chat/chat_screen.dart';
 import 'package:flutter/material.dart';
@@ -28,6 +29,14 @@ class FakeBiometric implements Biometric {
   }
 }
 
+/// A phone whose screen lock was removed.
+class LostBiometric extends FakeBiometric {
+  LostBiometric() : super(ok: false);
+
+  @override
+  Future<bool> available() async => false;
+}
+
 class PendingBiometric extends FakeBiometric {
   PendingBiometric(this.result);
   final Future<bool> result;
@@ -37,6 +46,21 @@ class PendingBiometric extends FakeBiometric {
 }
 
 void main() {
+  testWidgets('without a screen lock the switch is not offered, but one that is on can be switched off', (tester) async {
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    final app = await pumpApp(tester, fake: fake, biometric: LostBiometric(), prefs: {'biometric_lock': true});
+    await tapAndWait(tester, find.text('Use the server password'));
+    await tester.enterText(find.byType(TextField), testServer.token);
+    await tapAndWait(tester, find.text('Unlock'));
+    await tapAndWait(tester, find.byTooltip('Settings'));
+    final lock = find.widgetWithText(SwitchListTile, 'Unlock with fingerprint');
+    await tester.scrollUntilVisible(lock, 300, scrollable: find.byType(Scrollable).first);
+    expect(find.textContaining('This phone has no screen lock now'), findsOneWidget);
+    await tapAndWait(tester, lock);
+    expect(app.container.read(storeProvider).biometricLock(), isFalse);
+    expect(lock, findsNothing, reason: 'nothing to offer on this phone');
+  });
+
   testWidgets('a cold notification waits for authentication and warm taps still open chats', (tester) async {
     final auth = Completer<bool>();
     final gate = FakeGate(FakeNotes())..start = const ChatTarget('ada', 'cold');

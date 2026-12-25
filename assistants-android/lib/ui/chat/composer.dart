@@ -96,6 +96,7 @@ class Composer extends StatelessWidget {
   /// (see [ModalBinding.enterSends]).
   Widget _field(BuildContext context) => TextField(
     controller: controller.text,
+    focusNode: controller.focus,
     minLines: 1,
     maxLines: 6,
     textCapitalization: TextCapitalization.sentences,

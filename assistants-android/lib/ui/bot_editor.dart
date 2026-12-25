@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -16,6 +17,7 @@ import 'bot_editor_fields.dart';
 import 'files_screen.dart';
 import 'model_picker.dart';
 import 'persona_editor.dart';
+import 'unsaved_guard.dart';
 
 /// Opens the editor; without [bot] it creates one.
 /// Opens the form: of [bot], or of a new one, which may come with a
@@ -55,6 +57,9 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   bool _avatarStored = false;
   bool _busy = false;
 
+  /// What the form began with, to know whether leaving loses something.
+  late final String _before = _form();
+
   bool get _isNew => widget.bot == null;
   ApiClient get _api => ref.read(apiProvider)!;
 
@@ -64,6 +69,7 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   @override
   void initState() {
     super.initState();
+    _before; // taken now, before anything is typed
     if (!widget.atBrowser) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       final at = _browserKey.currentContext;
@@ -77,6 +83,14 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
     _role.dispose();
     super.dispose();
   }
+
+  /// Everything Save would send, to compare. Not with the model a new
+  /// bot is given by itself: nobody chose that one.
+  String _form() =>
+      jsonEncode(_draft.copyWith(name: _name.text, role: _role.text).toProfile(withRole: true, withBrowser: true));
+
+  /// A picture that is on the server already is not lost.
+  bool get _changed => _form() != _before || (_avatar != null && !_avatarStored);
 
   void _set(Bot b) => setState(() => _draft = b);
 
@@ -172,6 +186,7 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   void _snack(String text) => ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _pickAvatar() async {
+    closeKeyboard();
     final picked = await ref.read(pickerProvider).avatar();
     if (picked == null || !mounted) return;
     final png = await cropAvatar(context, picked.bytes);
@@ -189,6 +204,7 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   /// and persona typed so far and only hands the picture back: it is
   /// sent when the bot is created.
   Future<void> _generateAvatar() async {
+    closeKeyboard();
     final made = await generateAvatar(context, _draft.copyWith(name: _name.text.trim(), role: _role.text.trim()),
         exists: !_isNew);
     if (made == null || !mounted) return;
@@ -202,11 +218,13 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   }
 
   Future<void> _pickModel() async {
+    closeKeyboard();
     final m = await pickModel(context, current: _model);
     if (m != null) _set(_draft.copyWith(model: m.id, thinking: m.reasoning ? _draft.thinking : 'off'));
   }
 
   Future<void> _editPersona() async {
+    closeKeyboard();
     final text = await editPersona(context, _draft.persona);
     if (text != null) _set(_draft.copyWith(persona: text));
   }
@@ -215,7 +233,10 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
   Widget build(BuildContext context) {
     final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
     final model = findModel(models, _model);
-    return Scaffold(
+    return UnsavedGuard(changed: () => _changed, fields: [_name, _role], child: _scaffold(model));
+  }
+
+  Widget _scaffold(ModelInfo? model) => Scaffold(
       appBar: AppBar(title: Text(_isNew ? 'New bot' : 'Edit ${_draft.name}'), actions: [
         if (!_isNew)
           IconButton(
@@ -258,8 +279,7 @@ class _BotEditorScreenState extends ConsumerState<BotEditorScreen> {
         ),
         const SizedBox(height: 24),
       ])),
-    );
-  }
+      );
 
   /// Who the bot is, and which model answers for it.
   List<Widget> _personaAndModel(ModelInfo? model) {

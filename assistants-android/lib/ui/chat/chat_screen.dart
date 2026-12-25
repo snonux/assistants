@@ -613,9 +613,17 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
   }
 
+  /// What another app shared, behind an unsent draft of this chat: it
+  /// used to replace the draft, which was lost. A very long text becomes
+  /// a file, as when it is pasted.
   void _fillShared(SharedContent? shared) {
     if (shared == null) return;
-    if (shared.text.isNotEmpty) composer.text.text = shared.text;
+    final draft = composer.text.text.trimRight();
+    if (shared.text.length > longPaste) {
+      composer.addPasted(shared.text);
+    } else if (shared.text.isNotEmpty) {
+      composer.text.text = draft.isEmpty ? shared.text : '$draft\n\n${shared.text}';
+    }
     for (final f in shared.files) {
       composer.add(f);
     }
@@ -1133,8 +1141,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     );
   }
 
-  bool _canVoiceListen() =>
-      mounted && _voiceVisible && !direct.active && ref.read(foregroundProvider) && !_listening && !_offline &&
+  bool _canVoiceListen() => _voiceVisible && ref.read(foregroundProvider) && _canVoiceChat();
+
+  /// Whether voice chat is offered. Not a matter of what lies on top of
+  /// the chat: the button went away under every menu and sheet, and the
+  /// message box changed its width with it.
+  bool _canVoiceChat() =>
+      mounted && !direct.active && !_listening && !_offline &&
       session.ended == null && (session.isOpen || session.link == LinkState.draft) &&
       !session.busy && session.confirmations.isEmpty && _reader.speaking == null;
 
@@ -1289,7 +1302,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       onAttach: _attach,
       onCamera: _camera,
       onMic: _speech && !_voice.active ? _mic : null,
-      onVoice: _speech && !_voice.active && (ref.watch(ttsAvailableProvider).value ?? false) && _canVoiceListen()
+      onVoice: _speech && !_voice.active && (ref.watch(ttsAvailableProvider).value ?? false) && _canVoiceChat()
           ? () => unawaited(_voice.listen())
           : null,
       listening: _listening,
@@ -1320,7 +1333,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// a meal opens the camera too.
   void _starter(Starter s) {
     composer.restore(s.text);
-    if (s.photo) unawaited(_camera());
+    s.photo ? unawaited(_camera()) : composer.focus.requestFocus();
   }
 
   void _pickCommand(Suggestion s) {
@@ -1340,10 +1353,15 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final scheme = Theme.of(context).colorScheme;
     return AppBar(
       // A temporary chat's bar is one quiet block with its banner, in
-      // the light and the dark theme alike, and names itself.
-      backgroundColor: temporary ? scheme.surfaceContainerHighest : null,
-      surfaceTintColor: temporary ? Colors.transparent : null,
-      bottom: context_.isEmpty ? null : ContextLine(context_),
+      // the light and the dark theme alike, and names itself. Another
+      // chat's keeps the colour of the page also while the conversation
+      // is scrolled under it: the switch of saved and temporary stands
+      // below the bar and belongs to it, and the bar's own darker colour
+      // ended in a hard edge between the two.
+      backgroundColor: temporary ? scheme.surfaceContainerHighest : scheme.surface,
+      surfaceTintColor: Colors.transparent,
+      scrolledUnderElevation: 0,
+      bottom: context_.isEmpty ? null : ContextLine(context_, height: ContextLine.heightFor(context)),
       titleSpacing: 0,
       title: _barTitle(bot, name.isNotEmpty ? name : (model?.labelWithHost ?? _modelId)),
       actions: [
@@ -1444,17 +1462,28 @@ const narrowChatBar = 360.0;
 /// each answer ("Context 12.3k / 128k (10%)"). Its own line, since the
 /// title's row is too narrow for it beside four buttons.
 class ContextLine extends StatelessWidget implements PreferredSizeWidget {
-  const ContextLine(this.text, {super.key});
+  const ContextLine(this.text, {required this.height, super.key});
   final String text;
+  final double height;
+
+  /// The app bar asks for the height before anything is laid out, so it
+  /// is worked out here: the line of text at the phone's text size and
+  /// 4 pixels of air. A fixed 20 cut the text in half at the largest
+  /// size.
+  static double heightFor(BuildContext context) {
+    final style = Theme.of(context).textTheme.labelSmall;
+    final size = style?.fontSize ?? 11;
+    return (MediaQuery.textScalerOf(context).scale(size) * (style?.height ?? 1.45)).ceilToDouble() + 4;
+  }
 
   @override
-  Size get preferredSize => const Size.fromHeight(20);
+  Size get preferredSize => Size.fromHeight(height);
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Container(
-      height: 20,
+      height: height,
       alignment: Alignment.centerLeft,
       padding: const EdgeInsets.symmetric(horizontal: 16),
       child: Text('Context $text',

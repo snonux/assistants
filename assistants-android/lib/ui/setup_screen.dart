@@ -198,6 +198,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             if (!widget.firstRun) const ThemeSetting(),
             if (!widget.firstRun)
               ListTile(
+                contentPadding: EdgeInsets.zero,
+                leading: const Icon(Icons.bolt_outlined),
+                trailing: const Icon(Icons.chevron_right),
                 title: const Text('Direct mode'),
                 subtitle: const Text('OpenRouter key, model and device pairing'),
                 onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const DirectSettings())),
@@ -285,15 +288,22 @@ class BiometricSetting extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    if (!(ref.watch(biometricAvailableProvider).value ?? false)) return const SizedBox.shrink();
+    final can = ref.watch(biometricAvailableProvider).value;
     final on = ref.watch(biometricLockProvider);
+    // Not offered without a screen lock on the phone; but one that is on
+    // can always be switched off. When the phone's lock was removed, the
+    // app asked for the server's password at every start, and the switch
+    // that ends it was hidden.
+    if (!on && can != true) return const SizedBox.shrink();
     return Padding(
       padding: const EdgeInsets.only(top: 24),
       child: SwitchListTile(
         contentPadding: EdgeInsets.zero,
         title: const Text('Unlock with fingerprint'),
-        subtitle: const Text(
-            "Ask for your fingerprint or the phone's screen lock before showing the chats kept on this phone."),
+        subtitle: Text(can == false
+            ? 'This phone has no screen lock now, so each start asks for the server password. '
+                'Switch this off, or set a screen lock again.'
+            : "Ask for your fingerprint or the phone's screen lock before showing the chats kept on this phone."),
         value: on,
         onChanged: (v) async {
           final messenger = ScaffoldMessenger.of(context);

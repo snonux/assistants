@@ -25,4 +25,26 @@ void main() {
     expect(find.textContaining('4321'), findsOneWidget);
     expect(find.textContaining('fixture-server'), findsNothing);
   });
+
+  testWidgets('the outcome is on the screen, and says what to check', (tester) async {
+    await pumpApp(tester);
+    await tapAndWait(tester, find.byTooltip('Settings'));
+    await frames(tester);
+    final tile = find.text('Direct mode');
+    await tester.scrollUntilVisible(tile, 300, scrollable: find.byType(Scrollable).first);
+    await tapAndWait(tester, tile);
+    await frames(tester);
+    // hitTestable: a line below the screen's edge is "found" as well.
+    await tester.enterText(find.widgetWithText(TextField, 'Pairing code'), '123456');
+    await tapAndWait(tester, find.text('Pair phone'));
+    await frames(tester);
+    expect(find.textContaining('Not paired. Check the code').hitTestable(), findsOneWidget);
+
+    final save = find.text('Save model');
+    await tester.scrollUntilVisible(save, 200, scrollable: find.byType(Scrollable).first);
+    await tester.enterText(find.widgetWithText(TextField, 'Fallback OpenRouter model'), 'no model');
+    await tapAndWait(tester, save);
+    await frames(tester);
+    expect(find.textContaining('It looks like provider/model').hitTestable(), findsOneWidget);
+  });
 }

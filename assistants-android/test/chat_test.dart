@@ -243,12 +243,16 @@ void main() {
     expect(find.text('health.md'), findsOneWidget);
     expect(find.textContaining('Not in the index'), findsNothing);
 
-    // An invalid name is refused, not rewritten.
+    // An invalid name is refused, not rewritten, and what was typed stays.
     await tapAndWait(tester, find.byTooltip('New topic file'));
     await tester.enterText(find.widgetWithText(TextField, 'File name'), 'my notes');
     await tapAndWait(tester, find.text('Create'));
     expect(find.text('Use letters, digits and dashes.'), findsOneWidget);
+    expect(find.widgetWithText(TextField, 'my notes'), findsOneWidget);
     expect(files.keys, ['MEMORY.md', 'memory/health.md']);
+    await tester.enterText(find.widgetWithText(TextField, 'File name'), 'my-notes');
+    await tapAndWait(tester, find.text('Create'));
+    expect(files.keys, ['MEMORY.md', 'memory/health.md', 'memory/my-notes.md']);
   });
 
   testWidgets('switching the model mid-chat: Start fresh keeps the old messages above a divider', (tester) async {

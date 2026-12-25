@@ -103,6 +103,12 @@ class ComposerController extends ChangeNotifier {
   void Function(ApiException e)? onRefused;
 
   final text = TextEditingController();
+
+  /// The message box's focus. Taken when the app itself puts something
+  /// into the box that is there to be typed on: a sent message to edit,
+  /// a starter ("/research "). Without it the keyboard stayed away and
+  /// keys of a hardware keyboard went nowhere.
+  final focus = FocusNode();
   final attachments = <DraftAttachment>[];
 
   /// What the box held before a sent message was taken into it to be
@@ -274,6 +280,7 @@ class ComposerController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     text.dispose();
+    focus.dispose();
     super.dispose();
   }
 }

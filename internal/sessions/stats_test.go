@@ -57,6 +57,8 @@ func TestStatsLeaveOutWhatCannotBeComputed(t *testing.T) {
 			&Stats{InputTokens: 10, OutputTokens: 4, ContextTokens: 14}},
 		"the first token at the very end": {`{"role":"assistant","usage":{"input":10,"output":4}}`, Timing{TTFT: time.Second, Duration: time.Second},
 			&Stats{TTFTMs: 1000, DurationMs: 1000, InputTokens: 10, OutputTokens: 4, PrefillTokensPerSecond: 10, ContextTokens: 14}},
+		"an answer in one burst": {`{"role":"assistant","usage":{"input":10,"output":19}}`, Timing{TTFT: time.Second, Duration: 1001 * time.Millisecond},
+			&Stats{TTFTMs: 1000, DurationMs: 1001, InputTokens: 10, OutputTokens: 19, PrefillTokensPerSecond: 10, ContextTokens: 29}},
 		"a first token after the end": {`{"role":"assistant","usage":{"input":10,"output":4}}`, Timing{TTFT: 3 * time.Second, Duration: time.Second},
 			&Stats{DurationMs: 1000, InputTokens: 10, OutputTokens: 4, TokensPerSecond: 4, ContextTokens: 14}},
 		"all from the cache": {`{"role":"assistant","usage":{"input":0,"output":8,"cacheRead":50}}`, Timing{TTFT: time.Second, Duration: 2 * time.Second},

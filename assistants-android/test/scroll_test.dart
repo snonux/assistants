@@ -11,6 +11,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'chat_test.dart' show openChat;
 import 'fakes.dart';
 import 'harness.dart';
+import 'level2_test.dart' show assistant, entry, user;
 import 'transcript_test.dart' show toolStart;
 
 String sentence(int i) => 'Sentence $i of the long answer.';
@@ -171,6 +172,28 @@ void main() {
     expect(position(tester).pixels, 0);
     expect(button, findsNothing);
     expect(onScreen(tester, find.text('And one more thing')), isTrue);
+  });
+
+  testWidgets('sending a tall message from far up in a chat of short ones ends at the very bottom', (tester) async {
+    // The lazy list keeps the offsets of the messages on the screen, but
+    // the new one moves each of them on by one place: jumping down, they
+    // no longer fit, and Flutter puts the list off by the difference.
+    final fake = FakeServer();
+    fake.addBot('ada', 'Ada', lastActive: DateTime.now(), lastChat: 'c1');
+    fake.addChat('ada', 'c1', name: 'Short').entries.addAll([
+      for (var i = 0; i < 60; i++) ...[entry(2 * i, user('Q$i')), entry(2 * i + 1, assistant('A$i'))],
+    ]);
+    await pumpApp(tester, fake: fake);
+    await tapAndWait(tester, find.text('Ada'));
+    await frames(tester, 20);
+    for (final up in [300.0, 900.0, 2400.0]) {
+      await scrollUp(tester, up);
+      expect(button, findsOneWidget);
+      await sendMessage(tester, List.filled(12, 'A tall message from ${up.round()}.').join('\n'));
+      await frames(tester, 20);
+      expect(position(tester).pixels, 0, reason: 'sent from $up above the bottom');
+      expect(button, findsNothing);
+    }
   });
 
   testWidgets('a fling away from the bottom keeps its way while text arrives', (tester) async {

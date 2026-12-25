@@ -96,13 +96,24 @@ class DevicePicker implements AttachmentPicker {
   Future<PickedFile> _read(String name, Future<Uint8List> bytes, String? path) async {
     final data = await bytes;
     if (path != null) await dropPickerCopy(path);
-    return PickedFile(name, data, mimeOf(name, data));
+    return PickedFile(pickedName(name), data, mimeOf(name, data));
   }
 }
 
 /// image_picker's name for the downscaled copy it writes beside the
 /// original's own copy.
 const _scaled = 'scaled_';
+
+/// A name made of nothing but a random id, as the camera's files have.
+final _random = RegExp(r'^[0-9a-f]{8}-[0-9a-f-]{20,}\.', caseSensitive: false);
+
+/// The name a picked file is shown and sent with: without the mark of
+/// the downscaled copy, and "photo.jpg" for a camera picture, whose own
+/// name is a random id.
+String pickedName(String name) {
+  final own = name.startsWith(_scaled) ? name.substring(_scaled.length) : name;
+  return _random.hasMatch(own) ? 'photo.${own.split('.').last}' : own;
+}
 
 /// Whether [path] is a copy in this app's own cache directory (the
 /// internal one, or the one under `Android/data` on shared storage):

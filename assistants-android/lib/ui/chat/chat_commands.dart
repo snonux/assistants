@@ -157,7 +157,7 @@ bool _botCommand(BuildContext context, WidgetRef ref, ChatCommandHost host, Stri
     case 'newbot':
       openBotEditor(context, named: arg);
     case 'skills' || 'prompts':
-      openLibrary(context);
+      openLibrary(context, prompts: name == 'prompts');
     case 'shares':
       openShares(context);
     case 'usage':

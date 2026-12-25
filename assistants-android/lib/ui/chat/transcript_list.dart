@@ -150,7 +150,11 @@ class _TranscriptListState extends State<TranscriptList> {
   /// Something arrived while they were away.
   bool _unseen = false;
   String _content = '';
-  Set<String> _sending = {};
+
+  /// What [_followOwnMessage] saw last: the count of messages sent, and
+  /// the ones that wait on the phone.
+  int _sends = 0;
+  Set<String> _waiting = {};
 
   ChatSession get session => widget.session;
 
@@ -158,7 +162,8 @@ class _TranscriptListState extends State<TranscriptList> {
   void initState() {
     super.initState();
     _scroll.addListener(_scrolled);
-    _sending = _outgoingIds();
+    _sends = session.sends;
+    _waiting = _waitingIds();
   }
 
   @override
@@ -186,15 +191,16 @@ class _TranscriptListState extends State<TranscriptList> {
     if (mounted) setState(() => _away = _scroll.away);
   }
 
-  Set<String> _outgoingIds() => {for (final o in session.outbox) o.clientId, for (final m in widget.pending) m.id};
+  Set<String> _waitingIds() => {for (final m in widget.pending) m.id};
 
   /// A message of one's own on its way is what one wants to see: the
   /// list goes to the bottom and follows again. After the frame, since
   /// the bubble is only laid out by then.
   void _followOwnMessage() {
-    final now = _outgoingIds();
-    final sent = now.difference(_sending).isNotEmpty;
-    _sending = now;
+    final now = _waitingIds();
+    final sent = session.sends != _sends || now.difference(_waiting).isNotEmpty;
+    _sends = session.sends;
+    _waiting = now;
     if (!sent) return;
     WidgetsBinding.instance.addPostFrameCallback((_) {
       // Not while a search hit is still to be shown: that one wins.
@@ -379,6 +385,7 @@ class _TranscriptListState extends State<TranscriptList> {
         attachments: o.attachments,
         state: o.state,
         error: o.error,
+        followUp: o.followUp,
         onRetry: () => session.retry(o),
         // A temporary chat's failed message cannot wait in the queue:
         // it is sent again or dropped here.

@@ -18,7 +18,7 @@ class _Settings extends ConsumerState<DirectSettings> {
   final manual = TextEditingController(), code = TextEditingController();
   late final model = TextEditingController(text: c.keys.model);
   bool busy = false;
-  String note = '';
+
   @override
   void dispose() {
     manual.dispose();
@@ -27,20 +27,25 @@ class _Settings extends ConsumerState<DirectSettings> {
     super.dispose();
   }
 
-  Future<void> act(Future<void> Function() task) async {
+  /// Runs [task] and says how it went in a snack bar: a line at the end
+  /// of this long page was below the screen, and a refused code or key
+  /// looked as if the button did nothing. [failed] names what to check.
+  Future<void> act(Future<void> Function() task, {String failed = 'Could not save.'}) async {
     if (busy) return;
-    setState(() {
-      busy = true;
-      note = '';
-    });
+    final messenger = ScaffoldMessenger.of(context);
+    setState(() => busy = true);
+    var note = 'Saved';
     try {
       await task();
-      note = 'Saved';
       c.changed();
     } on Object {
-      note = 'Could not save. Check the key, pairing code and HTTPS connection.';
+      note = failed;
     }
-    if (mounted) setState(() => busy = false);
+    if (!mounted) return;
+    setState(() => busy = false);
+    messenger
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(note)));
   }
 
   Future<void> useManual() async {
@@ -62,7 +67,11 @@ class _Settings extends ConsumerState<DirectSettings> {
     final k = c.keys;
     final models = ref.watch(modelsProvider).value ?? [];
     return Scaffold(
-      appBar: AppBar(title: const Text('Direct mode')),
+      appBar: AppBar(
+        title: const Text('Direct mode'),
+        // Under the title, where it is seen from anywhere on the page.
+        bottom: busy ? const PreferredSize(preferredSize: Size.fromHeight(4), child: LinearProgressIndicator()) : null,
+      ),
       body: ListenableBuilder(
         listenable: c,
         builder: (_, _) => ListView(
@@ -92,8 +101,6 @@ class _Settings extends ConsumerState<DirectSettings> {
             const Text(
               'Signing out or changing servers clears this phone’s Direct mode history and keys, including unsynced conversations.',
             ),
-            if (busy) const LinearProgressIndicator(),
-            Text(note),
           ],
         ),
       ),
@@ -119,15 +126,15 @@ class _Settings extends ConsumerState<DirectSettings> {
           await k.pair(code.text.trim());
           if (!k.enabled) await c.enable(true);
           code.clear();
-        }),
+        }, failed: 'Not paired. Check the code (it is valid for five minutes) and that the server address is https.'),
         child: const Text('Pair phone'),
       ),
     ] else ...[
       Text('Last key sync · ${k.updated}'),
       Wrap(
         children: [
-          TextButton(onPressed: () => act(k.refresh), child: const Text('Refresh key')),
-          TextButton(onPressed: () => act(k.unpair), child: const Text('Unpair device')),
+          TextButton(onPressed: () => act(k.refresh, failed: 'The key could not be fetched from the server.'), child: const Text('Refresh key')),
+          TextButton(onPressed: () => act(k.unpair, failed: 'Could not unpair. Is the server reachable?'), child: const Text('Unpair device')),
         ],
       ),
     ],
@@ -150,7 +157,7 @@ class _Settings extends ConsumerState<DirectSettings> {
       autocorrect: false,
       decoration: const InputDecoration(labelText: 'Custom OpenRouter key'),
     ),
-    OutlinedButton(onPressed: () => act(useManual), child: const Text('Validate and use custom key')),
+    OutlinedButton(onPressed: () => act(useManual, failed: 'OpenRouter did not accept the key, or could not be reached.'), child: const Text('Validate and use custom key')),
   ];
 
   List<Widget> modelSelection(DirectKeys k, Iterable<String> models) => [
@@ -167,7 +174,7 @@ class _Settings extends ConsumerState<DirectSettings> {
           throw const FormatException();
         }
         await k.prefs.setString('${k.prefix}model', value);
-      }),
+      }, failed: 'That is not a model name. It looks like provider/model.'),
       child: const Text('Save model'),
     ),
   ];

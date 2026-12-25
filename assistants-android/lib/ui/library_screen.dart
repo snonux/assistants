@@ -9,9 +9,12 @@ import '../state/providers.dart';
 import 'auth_image.dart';
 import 'bot_editor_fields.dart';
 import 'modal_area.dart';
+import 'unsaved_guard.dart';
 
-void openLibrary(BuildContext context) =>
-    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const LibraryScreen())));
+/// Opens the library; with [prompts] scrolled to the prompts, which are
+/// below all the skills (`/prompts`).
+void openLibrary(BuildContext context, {bool prompts = false}) =>
+    unawaited(Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => LibraryScreen(atPrompts: prompts))));
 
 /// A name of a skill, a prompt or a memory topic: lower-case letters,
 /// digits and dashes, as the web UI asks. Invalid names are refused, not
@@ -27,7 +30,10 @@ String resourceTemplate(String kind, String name) => kind == 'skills'
 /// The library: the skills (turned on per bot) and the prompts (the
 /// slash commands), to read, change, add and delete.
 class LibraryScreen extends ConsumerStatefulWidget {
-  const LibraryScreen({super.key});
+  const LibraryScreen({super.key, this.atPrompts = false});
+
+  /// Open scrolled to the prompts.
+  final bool atPrompts;
 
   @override
   ConsumerState<LibraryScreen> createState() => _LibraryScreenState();
@@ -36,6 +42,10 @@ class LibraryScreen extends ConsumerStatefulWidget {
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Map<String, List<NamedText>>? _lists;
   String? _error;
+  final _promptsKey = GlobalKey();
+
+  /// Scrolled to the prompts already: only the first time.
+  late bool _scrolled = !widget.atPrompts;
 
   @override
   void initState() {
@@ -47,10 +57,19 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     final api = ref.read(apiProvider)!;
     try {
       final lists = {'skills': await api.resources('skills'), 'prompts': await api.resources('prompts')};
-      if (mounted) setState(() => _lists = lists);
+      if (!mounted) return;
+      setState(() => _lists = lists);
+      WidgetsBinding.instance.addPostFrameCallback((_) => _toPrompts());
     } on ApiException catch (e) {
       if (mounted) setState(() => _error = e.message);
     }
+  }
+
+  void _toPrompts() {
+    final at = _promptsKey.currentContext;
+    if (_scrolled || at == null) return;
+    _scrolled = true;
+    unawaited(Scrollable.ensureVisible(at));
   }
 
   Future<void> _edit(String kind, NamedText r) async {
@@ -92,6 +111,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   List<Widget> _section(String kind, List<NamedText> list) => [
         Padding(
+          key: kind == 'prompts' ? _promptsKey : null,
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 0),
           child: Text(kind == 'skills' ? 'Skills' : 'Prompts', style: Theme.of(context).textTheme.titleMedium),
         ),
@@ -118,14 +138,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       appBar: AppBar(title: const Text('Skills and prompts')),
       body: lists == null
           ? Center(child: _error == null ? const CircularProgressIndicator() : Text(_error!))
-          : ListView(padding: const EdgeInsets.only(bottom: 24), children: [
+          // Not a lazy list: the prompts have to be there to be scrolled to.
+          : SingleChildScrollView(
+              padding: const EdgeInsets.only(bottom: 24),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               const Padding(
                 padding: EdgeInsets.fromLTRB(16, 12, 16, 0),
                 child: Text('Skills teach a bot how to do something; turn them on per bot. Prompts are the slash '
                     'commands. Saving restarts idle assistants, so save when you are done.'),
               ),
               for (final kind in const ['skills', 'prompts']) ..._section(kind, lists[kind]!),
-            ]),
+              ])),
     );
   }
 }
@@ -184,7 +207,10 @@ class _ResourceEditorState extends ConsumerState<ResourceEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      UnsavedGuard(changed: () => _text.text != widget.resource.content, fields: [_text], child: _scaffold());
+
+  Widget _scaffold() => Scaffold(
         appBar: AppBar(title: Text(widget.kind == 'prompts' ? '/$_name' : _name), actions: [
           IconButton(tooltip: 'Delete', icon: const Icon(Icons.delete_outline), onPressed: _busy ? null : _delete),
           TextButton(

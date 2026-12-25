@@ -9,6 +9,7 @@ import '../../net/api.dart';
 import '../../state/providers.dart';
 import '../auth_image.dart';
 import '../file_viewer.dart';
+import '../format.dart' show keepUnits;
 import 'markdown_view.dart';
 
 /// One answer: the tool line (open while the answer is being written) and
@@ -62,7 +63,7 @@ class AnswerTile extends ConsumerWidget {
               Flexible(
                 child: Padding(
                   padding: const EdgeInsets.only(top: 2),
-                  child: Text(footer,
+                  child: Text(keepUnits(footer),
                       key: footerKey, style: theme.textTheme.labelSmall?.copyWith(color: theme.colorScheme.outline)),
                 ),
               ),

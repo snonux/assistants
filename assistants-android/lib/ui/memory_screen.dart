@@ -12,6 +12,7 @@ import '../state/providers.dart';
 import 'auth_image.dart';
 import 'format.dart';
 import 'modal_area.dart';
+import 'unsaved_guard.dart';
 
 /// Opens the bot's memory; with [open] ("family.md", "MEMORY.md") at
 /// that file's editor, as a "Remembered" chip asks.
@@ -72,7 +73,6 @@ class _MemoryScreenState extends ConsumerState<MemoryScreen> {
     final asked = await askTopic(context);
     if (asked == null || !mounted) return;
     final (name, about) = asked;
-    if (!topicName.hasMatch(name)) return _snack('Use letters, digits and dashes.');
     try {
       await _api.putMemory(_bot.id, 'memory/$name.md', '# $name\n\n', ifVersion: 'new');
       await updateIndex(_api, _bot.id, (index) => withIndexLine(index, indexLine(name, about)));
@@ -174,43 +174,63 @@ class IndexCard extends StatelessWidget {
   }
 }
 
-/// Asks for a new topic's name and its line in the index; null when
-/// cancelled. The name comes back as typed (trimmed, lower case, without
-/// ".md"): the caller refuses an invalid one.
-Future<(String, String)?> askTopic(BuildContext context) {
-  final name = TextEditingController();
-  final about = TextEditingController();
-  return showDialog<(String, String)>(
-    context: context,
-    builder: (context) => AlertDialog(
-      title: const Text('New topic file'),
-      content: Column(mainAxisSize: MainAxisSize.min, children: [
-        TextField(
-          controller: name,
-          autofocus: true,
-          autocorrect: false,
-          decoration: const InputDecoration(
-              labelText: 'File name', helperText: 'Letters, digits, dashes, for example: family'),
-        ),
-        TextField(
-          controller: about,
-          decoration: const InputDecoration(labelText: 'One line for the index', helperText: 'What is in this file?'),
-        ),
-      ]),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
-        FilledButton(
-          onPressed: () {
-            final typed = typedTopic(name.text);
-            Navigator.pop(context, typed.isEmpty ? null : (typed, about.text.trim()));
-          },
-          child: const Text('Create'),
-        ),
-      ],
-    ),
-  );
-  // The controllers are not disposed: the closing animation still shows
-  // the fields.
+/// Asks for a new topic's name (without ".md", and one that is valid)
+/// and its line in the index; null when cancelled.
+Future<(String, String)?> askTopic(BuildContext context) =>
+    showDialog<(String, String)>(context: context, builder: (_) => const _TopicDialog());
+
+/// An invalid name is said under its field and keeps the dialog open:
+/// it used to close, and what was typed was gone.
+class _TopicDialog extends StatefulWidget {
+  const _TopicDialog();
+
+  @override
+  State<_TopicDialog> createState() => _TopicDialogState();
+}
+
+class _TopicDialogState extends State<_TopicDialog> {
+  final _name = TextEditingController();
+  final _about = TextEditingController();
+  String? _wrong;
+
+  @override
+  void dispose() {
+    _name.dispose();
+    _about.dispose();
+    super.dispose();
+  }
+
+  void _create() {
+    final typed = typedTopic(_name.text);
+    if (!topicName.hasMatch(typed)) return setState(() => _wrong = 'Use letters, digits and dashes.');
+    Navigator.pop(context, (typed, _about.text.trim()));
+  }
+
+  @override
+  Widget build(BuildContext context) => AlertDialog(
+        title: const Text('New topic file'),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: _name,
+            autofocus: true,
+            autocorrect: false,
+            onChanged: (_) => _wrong == null ? null : setState(() => _wrong = null),
+            decoration: InputDecoration(
+                labelText: 'File name',
+                helperText: 'Letters, digits, dashes, for example: family',
+                helperMaxLines: 2,
+                errorText: _wrong),
+          ),
+          TextField(
+            controller: _about,
+            decoration: const InputDecoration(labelText: 'One line for the index', helperText: 'What is in this file?'),
+          ),
+        ]),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(context), child: const Text('Cancel')),
+          FilledButton(onPressed: _create, child: const Text('Create')),
+        ],
+      );
 }
 
 /// One memory file as text, saved only on Save. The bot writes these
@@ -327,7 +347,14 @@ class _MemoryEditorState extends ConsumerState<MemoryEditor> {
   }
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context) => UnsavedGuard(
+      // Text that is the file's own again (taken over in a conflict) is
+      // nothing to lose.
+      changed: () => _text.text != (_theirs ?? widget.file).content,
+      fields: [_text],
+      child: _scaffold());
+
+  Widget _scaffold() {
     final theirs = _theirs;
     return Scaffold(
       appBar: AppBar(title: Text(_name), actions: [

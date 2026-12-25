@@ -27,6 +27,7 @@ class GroupServer extends FakeServer {
   List<Json> messages = [
     {'id': 'a', 'bot_id': 'ada', 'name': 'Ada', 'text': 'Welcome to the room.'},
   ];
+  List<Json> others = [];
   int groupReads = 0;
   bool running = false;
   bool failSend = false;
@@ -66,6 +67,7 @@ class GroupServer extends FakeServer {
         jsonEncode({
           'participants': [
             {'id': 'ada', 'name': 'Ada', 'handle': 'ada'},
+            ...others,
           ],
           'messages': messages,
           'settings': ?roomSettings,
@@ -110,6 +112,27 @@ void main() {
     await frames(tester);
     expect(server.groupReads, greaterThan(groupReads));
     expect(find.text('Waiting for replies…'), findsNothing);
+  });
+
+  testWidgets('a name that is being typed narrows the row and is completed', (tester) async {
+    final server = GroupServer()
+      ..others = [
+        {'id': 'bob', 'name': 'Bob', 'handle': 'bob'},
+        {'id': 'cy', 'name': 'Cyber', 'handle': 'cy'},
+      ];
+    await pumpApp(tester, fake: server);
+    await tapAndWait(tester, find.byTooltip('Group chat'));
+    final field = find.byType(TextField);
+    await tester.enterText(field, 'Hello @cYb');
+    await tester.pump();
+    expect(find.text('@ada'), findsNothing);
+    await tapAndWait(tester, find.text('@cy'));
+    expect(tester.widget<TextField>(field).controller!.text, 'Hello @cy ');
+    expect(find.text('@bob'), findsOneWidget, reason: 'the name is finished: all are offered again');
+    // An address is not a name.
+    await tester.enterText(field, 'ada@x');
+    await tester.pump();
+    expect(find.text('@bob'), findsOneWidget);
   });
 
   testWidgets('one sender\'s messages stand under one name', (tester) async {

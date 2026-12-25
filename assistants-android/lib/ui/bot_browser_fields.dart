@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../models/bot.dart';
 import '../models/vault.dart';
 import '../state/providers.dart';
+import 'unsaved_guard.dart' show closeKeyboard;
 import 'vault_screen.dart';
 
 class BrowserSection extends ConsumerWidget {
@@ -67,6 +68,7 @@ class SubmitPolicyPicker extends StatelessWidget {
       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
         Text('Sending forms', style: theme.textTheme.bodyLarge),
         DropdownButton<String>(
+          onTap: closeKeyboard,
           isExpanded: true,
           value: known,
           items: [for (final e in submitLabels.entries) DropdownMenuItem(value: e.key, child: Text(e.value))],

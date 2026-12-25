@@ -121,6 +121,7 @@ class MessageEdit extends ChangeNotifier {
     _edited = m;
     entry = m.entryId;
     composer.putAside(m.shownText, m.attachments);
+    composer.focus.requestFocus();
     notifyListeners();
     if (entry.isEmpty) _resolve(m);
   }

@@ -11,6 +11,7 @@ import '../models/catalog.dart';
 import '../state/providers.dart';
 import 'auth_image.dart' show errorText;
 import 'model_picker.dart';
+import 'unsaved_guard.dart' show closeKeyboard;
 
 /// Said in place of the picker on a server before level 5, which would
 /// drop the model without a word.
@@ -42,6 +43,7 @@ class TaskModelField extends ConsumerWidget {
     final models = ref.watch(modelsProvider).value ?? const <ModelInfo>[];
     final byDefault = botDefaultLabel(models, botById(ref.watch(botsProvider).value, botId)?.model ?? '');
     Future<void> pick() async {
+      closeKeyboard();
       final picked = await pickTaskModel(context, current: value, defaultLabel: byDefault);
       if (picked != null) onChanged(picked);
     }

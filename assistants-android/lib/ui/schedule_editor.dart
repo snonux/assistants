@@ -15,6 +15,7 @@ import '../net/api.dart';
 import '../state/providers.dart';
 import 'schedule_model.dart';
 import 'schedule_thinking.dart';
+import 'unsaved_guard.dart';
 
 /// Opens the editor for a new task of the bot [botId], or for
 /// [schedule]. [list] is the answer the task came from: the server's
@@ -56,13 +57,40 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
   bool _busy = false;
   String _error = '';
 
+  /// What the form began with, to know whether leaving loses something.
+  late final String _before = _contents();
+
   bool get _isNew => widget.schedule == null;
+
+  List<TextEditingController> get _texts => [_title, _prompt, _keep];
+
+  @override
+  void initState() {
+    super.initState();
+    _before; // taken now, before anything is typed
+    for (final c in _texts) {
+      c.addListener(_edited);
+    }
+  }
+
+  String _contents() => jsonEncode([_title.text, _message, _keep.text, _rule.toJson(), _model, _thinking]);
+
+  /// A change of the form: the sentence about what was wrong with it
+  /// goes, or it stood there still after the field was filled in.
+  /// The next Save looks again.
+  void _edited([VoidCallback? change]) {
+    if (change == null && _error.isEmpty) return;
+    setState(() {
+      change?.call();
+      _error = '';
+    });
+  }
 
   bool get _sendRule => _isNew || jsonEncode(_rule.toJson()) != jsonEncode(_old.rule.toJson());
 
   @override
   void dispose() {
-    for (final c in [_title, _prompt, _keep]) {
+    for (final c in _texts) {
       c.dispose();
     }
     super.dispose();
@@ -125,6 +153,10 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    return UnsavedGuard(changed: () => _contents() != _before, fields: _texts, child: _scaffold(theme));
+  }
+
+  Widget _scaffold(ThemeData theme) {
     return Scaffold(
       appBar: AppBar(title: Text(_isNew ? 'New scheduled task' : 'Edit scheduled task'), actions: [
         TextButton(onPressed: _busy ? null : _save, child: const Text('Save')),
@@ -168,17 +200,17 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
         ),
         const SizedBox(height: 16),
         Text('Model', style: theme.textTheme.titleSmall),
-        TaskModelField(botId: widget.botId, value: _model, onChanged: (m) => setState(() => _model = m)),
+        TaskModelField(botId: widget.botId, value: _model, onChanged: (m) => _edited(() => _model = m)),
         const SizedBox(height: 8),
         Text('Thinking', style: theme.textTheme.titleSmall),
-        TaskThinkingField(botId: widget.botId, value: _thinking, onChanged: (t) => setState(() => _thinking = t)),
+        TaskThinkingField(botId: widget.botId, value: _thinking, onChanged: (t) => _edited(() => _thinking = t)),
         const SizedBox(height: 8),
         SwitchListTile(
           contentPadding: EdgeInsets.zero,
           title: const Text('Deep research'),
           subtitle: const Text('Write a report with sources. Requires web access.'),
           value: _deepResearch,
-          onChanged: (value) => setState(() => _deepResearch = value),
+          onChanged: (value) => _edited(() => _deepResearch = value),
         ),
         Text('When', style: theme.textTheme.titleSmall),
         const SizedBox(height: 4),
@@ -186,7 +218,7 @@ class _ScheduleEditorScreenState extends ConsumerState<ScheduleEditorScreen> {
             rule: _rule,
             timezone: widget.list.timezone,
             clockNow: widget.list.clockNow,
-            onChanged: (r) => setState(() => _rule = r)),
+            onChanged: (r) => _edited(() => _rule = r)),
         const SizedBox(height: 16),
         TextField(
           controller: _keep,
@@ -229,12 +261,15 @@ class _RuleBuilderState extends State<RuleBuilder> {
   }
 
   /// The clock as the rules write it: 24 hours, whatever the phone uses.
-  Future<TimeOfDay?> _askTime(TimeOfDay initial) => showTimePicker(
-        context: context,
-        initialTime: initial,
-        builder: (context, child) =>
-            MediaQuery(data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!),
-      );
+  Future<TimeOfDay?> _askTime(TimeOfDay initial) {
+    closeKeyboard();
+    return showTimePicker(
+      context: context,
+      initialTime: initial,
+      builder: (context, child) =>
+          MediaQuery(data: MediaQuery.of(context).copyWith(alwaysUse24HourFormat: true), child: child!),
+    );
+  }
 
   Future<void> _pickTime() async {
     final t = await _askTime(TimeOfDay(hour: _rule.hour, minute: _rule.minute));
@@ -247,6 +282,7 @@ class _RuleBuilderState extends State<RuleBuilder> {
   void _setAt(DateTime t) => widget.onChanged(_rule.copyWith(at: ScheduleRule.clockAt(t)));
 
   Future<void> _pickDate() async {
+    closeKeyboard();
     final at = _at, today = widget.clockNow;
     final first = DateTime(today.year, today.month, today.day);
     final d = await showDatePicker(

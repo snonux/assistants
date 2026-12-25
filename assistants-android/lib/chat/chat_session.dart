@@ -312,6 +312,11 @@ class ChatSession extends ChangeNotifier {
     }
   }
 
+  /// How many messages were sent from here. The transcript scrolls to
+  /// the newest one when it goes up: the outbox does not tell, since the
+  /// server's echo can take a message out of it before the next redraw.
+  int sends = 0;
+
   /// Sends a message; a draft first becomes a chat on the server.
   /// [followUp]: if the bot is answering, the message waits for the end
   /// of that answer instead of steering it.
@@ -319,6 +324,7 @@ class ChatSession extends ChangeNotifier {
     final o = Outgoing(text, attachments: attachments, followUp: followUp, clientId: clientId, at: _now());
     confirmNote = null; // the next message: the last question's outcome has been read
     outbox.add(o);
+    sends++;
     _changed();
     if (chatId == null) return _createChat();
     _transmit(o);

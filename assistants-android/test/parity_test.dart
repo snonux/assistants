@@ -140,7 +140,7 @@ void main() {
       final prompts = app.fake.prompts;
       expect([for (final p in prompts) p['follow_up']], [false, true]);
       expect(prompts.last['text'], 'and then this');
-      expect(find.text('Queued: read after the current step'), findsOneWidget);
+      expect(find.text('Queued: read after this answer'), findsOneWidget);
       app.fake.settleRun(chat);
     });
 

@@ -9,6 +9,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../models/bot.dart';
 import '../state/providers.dart';
+import 'unsaved_guard.dart' show closeKeyboard;
 
 /// Said in place of the picker on a server before level 7, which would
 /// drop the level without a word.
@@ -35,6 +36,7 @@ class TaskThinkingField extends ConsumerWidget {
     final can = ref.watch(level7Provider);
     final byDefault = botDefaultThinkingLabel(botById(ref.watch(botsProvider).value, botId)?.thinking ?? '');
     Future<void> pick() async {
+      closeKeyboard();
       final picked = await pickTaskThinking(context, current: value, defaultLabel: byDefault);
       if (picked != null) onChanged(picked);
     }

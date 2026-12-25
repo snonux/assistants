@@ -171,7 +171,7 @@ void main() {
     await openDraft(tester, fake: fake);
     expect(find.byType(ContextLine), findsNothing, reason: 'nothing known in a new chat');
     await sendMessage(tester, 'Hi there');
-    expect(find.text('Vision Model · 42 tok/s · first token 0.8 s'), findsOneWidget);
+    expect(find.text(keepUnits('Vision Model · 42 tok/s · first token 0.8 s')), findsOneWidget);
     expect(find.text('Context 12.3k / 128k (10%)'), findsOneWidget);
     (fake.answerFields['stats'] as Json)['context_tokens'] = 25600;
     // The bot list learns of the chat with the refresh after a send, so
@@ -186,7 +186,7 @@ void main() {
     await frames(tester, 12); // the route's way out
     await tapAndWait(tester, find.text('Ada'));
     expect(find.text('Context 25.6k / 128k (20%)'), findsOneWidget);
-    expect(find.text('Vision Model · 42 tok/s · first token 0.8 s'), findsNWidgets(2));
+    expect(find.text(keepUnits('Vision Model · 42 tok/s · first token 0.8 s')), findsNWidgets(2));
   });
 
   testWidgets('a server that does not say the model gets no label', (tester) async {

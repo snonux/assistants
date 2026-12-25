@@ -1,6 +1,6 @@
 ---
 name: nutrition
-description: Estimate calories and nutrients of food from a photo or a description, and keep the food log. Read this BEFORE you answer whenever the user says or shows that they eat or drink something ("having this", "I had two of these", a photo of a meal, snack, drink or package), however small: what they had must be written to memory/food-log*.md in the same turn, or it is lost to their other chats. Also for what something contains and how many calories remain.
+description: Estimate calories and nutrients of food from a photo or a description, and keep the food log. Read this BEFORE you answer whenever the user says or shows that they eat or drink something ("having this", "I had two of these", a photo of a meal, snack, drink or package), however small. What they had must be written to memory/food-log*.md in the same turn, or it is lost to their other chats. Also for what something contains and how many calories remain.
 ---
 
 # Nutrition estimates

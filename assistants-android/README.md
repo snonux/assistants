@@ -67,11 +67,18 @@ marks, export, share links and pictures made by tools.
   the word, those that start with it first; the model ids after `/model `
   and the levels after `/thinking ` (or `/effort `).
 - **An empty chat** offers four starters and the camera.
+- **Nothing typed is lost by Back.** The editors (a bot, its persona, a
+  memory file, a skill or prompt, a scheduled task, a saved login) ask
+  "Discard your changes?" before they close with something unsaved.
+- **Group chat.** While you type a name after an `@`, the row of bots
+  shows only those it can become; a tap completes it.
 - **Search** in the chat list; a hit opens its chat at that message and
   marks it for a moment.
 - **Share into a chat** from any app: text, links, pictures, PDFs, several
   files. Pick the bot and "New chat" or "Continue last"; the content lands
-  in the composer and is only sent when you send it.
+  in the composer, behind an unsent text if there is one, and is only sent
+  when you send it. A text of more than 20000 characters is attached as
+  `pasted.txt`.
 - **Dictation** with the phone's own speech recogniser. Phones without one
   (common without Google's apps) get no mic button.
 - **A fresh start.** `/new` (or the + button) opens a new chat with the

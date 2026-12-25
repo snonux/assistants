@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 
 import '../models/bot.dart';
 import 'modal_area.dart';
+import 'unsaved_guard.dart';
 
 /// The persona, full screen, with a x/8000 counter. Returns the text on
-/// Done, null on back.
+/// Done, null on back (asked first when it was changed).
 Future<String?> editPersona(BuildContext context, String persona) =>
     Navigator.of(context)
         .push(MaterialPageRoute<String>(builder: (_) => PersonaEditor(persona: persona), fullscreenDialog: true));
@@ -27,7 +28,10 @@ class _PersonaEditorState extends State<PersonaEditor> {
   }
 
   @override
-  Widget build(BuildContext context) => Scaffold(
+  Widget build(BuildContext context) =>
+      UnsavedGuard(changed: () => _text.text != widget.persona, fields: [_text], child: _scaffold(context));
+
+  Widget _scaffold(BuildContext context) => Scaffold(
     appBar: AppBar(
       title: const Text('Persona'),
       actions: [TextButton(onPressed: () => Navigator.of(context).pop(_text.text), child: const Text('Done'))],

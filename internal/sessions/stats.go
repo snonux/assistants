@@ -23,7 +23,8 @@ type Stats struct {
 	OutputTokens int64 `json:"output_tokens,omitempty"`
 	// TokensPerSecond: output over the time after the first token.
 	// Without TTFTMs (history) it is output over the whole request,
-	// which is lower.
+	// which is lower. Left out for an answer that came in one burst
+	// (minWriting).
 	TokensPerSecond float64 `json:"tokens_per_second,omitempty"`
 	// PrefillTokensPerSecond: the prompt tokens the model had to read
 	// (not those from the cache) over TTFTMs: a lower bound.
@@ -31,6 +32,12 @@ type Stats struct {
 	// ContextTokens: prompt plus answer, the context after this message.
 	ContextTokens int64 `json:"context_tokens,omitempty"`
 }
+
+// minWriting is the shortest time between the first token and the end
+// of a message that says how fast the model wrote. Many providers hand
+// a short answer over in one piece: the few milliseconds left are those
+// of the network, and the "speed" they gave was 19000 tokens a second.
+const minWriting = 250 // milliseconds
 
 // Timing is what a clock measured of one request. Zero: not measured.
 type Timing struct {
@@ -73,7 +80,9 @@ func MessageStats(msg json.RawMessage, t Timing) *Stats {
 		}
 		// The generation ran from the first token to the end; without
 		// a first token, the whole request is all there is to divide by.
-		s.TokensPerSecond = rate(s.OutputTokens, s.DurationMs-s.TTFTMs)
+		if writing := s.DurationMs - s.TTFTMs; s.TTFTMs == 0 || writing >= minWriting {
+			s.TokensPerSecond = rate(s.OutputTokens, writing)
+		}
 		s.PrefillTokensPerSecond = rate(positive(u.Input)+positive(u.CacheWrite), s.TTFTMs)
 	}
 	if s == (Stats{}) {

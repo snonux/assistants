@@ -103,10 +103,22 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
     if (mounted) await _refresh(); // who takes part and "off" follow from them
   }
 
+  /// What stands between an "@" and the cursor, while a name is being
+  /// typed; null when none is.
+  String? get _typedHandle {
+    final draft = _draft.text, at = _draft.selection;
+    final before = at.isValid && at.isCollapsed ? draft.substring(0, at.start) : draft;
+    return RegExp(r'(?:^|\s)@([^\s@]*)$').firstMatch(before)?.group(1)?.toLowerCase();
+  }
+
+  /// Puts the mention in at the cursor, in place of the part of a name
+  /// that was typed there.
   void _mention(GroupParticipant participant) {
     final draft = _draft.text;
     final selection = _draft.selection;
-    final start = selection.isValid ? selection.start : draft.length;
+    final typed = _typedHandle;
+    var start = selection.isValid ? selection.start : draft.length;
+    if (typed != null) start -= typed.length + 1;
     final end = selection.isValid ? selection.end : draft.length;
     final separator = start > 0 && draft[start - 1].trim().isNotEmpty ? ' ' : '';
     final mention = '$separator@${participant.handle} ';
@@ -145,32 +157,44 @@ class _GroupChatScreenState extends ConsumerState<GroupChatScreen> {
                 title: Text(_loadError),
                 trailing: TextButton(onPressed: _refresh, child: const Text('Retry')),
               ),
-            if (room != null) ...[_status(room), _participants(room.participants), _composer()],
+            if (room != null) ...[_status(room), _mentions(room.participants), _composer()],
           ],
         ),
       ),
     );
   }
 
-  Widget _participants(List<GroupParticipant> participants) {
+  /// Follows the message box, which does not rebuild the screen.
+  Widget _mentions(List<GroupParticipant> all) =>
+      ListenableBuilder(listenable: _draft, builder: (_, _) => _participants(all));
+
+  /// Those a message can name: all of them, or while a name is being
+  /// typed the ones it can become (their handle or name has the typed
+  /// part in it). A muted one would not answer.
+  Widget _participants(List<GroupParticipant> all) {
+    final typed = _typedHandle ?? '';
+    final participants = [
+      for (final p in all)
+        if (p.handle.isNotEmpty && !p.muted)
+          if (p.handle.toLowerCase().contains(typed) || p.name.toLowerCase().contains(typed)) p,
+    ];
     return SingleChildScrollView(
       scrollDirection: Axis.horizontal,
       padding: const EdgeInsets.symmetric(horizontal: 12),
       child: Row(
         children: [
           for (final participant in participants)
-            if (participant.handle.isNotEmpty && !participant.muted) // a muted one would not answer
-              Padding(
-                key: ValueKey(participant.id),
-                padding: const EdgeInsets.only(right: 6),
-                child: ActionChip(
-                  label: Text('@${participant.handle}'),
-                  visualDensity: VisualDensity.compact,
-                  materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                  tooltip: 'Mention ${participant.name}',
-                  onPressed: () => _mention(participant),
-                ),
+            Padding(
+              key: ValueKey(participant.id),
+              padding: const EdgeInsets.only(right: 6),
+              child: ActionChip(
+                label: Text('@${participant.handle}'),
+                visualDensity: VisualDensity.compact,
+                materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                tooltip: 'Mention ${participant.name}',
+                onPressed: () => _mention(participant),
               ),
+            ),
         ],
       ),
     );

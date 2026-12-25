@@ -147,6 +147,9 @@ class IoTransport implements Transport {
 String describeIoError(IOException e) {
   if (e is SocketException) return 'Cannot reach the server (${e.message})';
   if (e is TlsException) return 'TLS error (${e.message})';
+  // Not the exception as it is: it carries the whole address, which
+  // filled four lines above the chat and says nothing to a person.
+  if (e is HttpException) return 'The server closed the connection';
   return 'Connection error ($e)';
 }
 

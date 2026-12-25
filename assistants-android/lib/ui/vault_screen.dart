@@ -18,6 +18,7 @@ import '../platform/screen_privacy.dart';
 import '../state/providers.dart';
 import 'auth_image.dart';
 import 'format.dart';
+import 'unsaved_guard.dart';
 
 /// Opens the list; on a server that keeps no logins it says why
 /// instead (an older server, or one without a vault).
@@ -204,6 +205,18 @@ class _VaultEditorScreenState extends ConsumerState<VaultEditorScreen> with _Hid
     super.dispose();
   }
 
+  /// Something was typed that Back would lose.
+  bool get _changed {
+    final e = widget.entry;
+    return _label.text != (e?.label ?? '') ||
+        _origins.text != (e?.origins ?? const []).join('\n') ||
+        _username.text != (e?.username ?? '') ||
+        _notes.text != (e?.notes ?? '') ||
+        _password.text.isNotEmpty ||
+        _totp.text.isNotEmpty ||
+        _removeTotp;
+  }
+
   /// What can be said before the server is asked; empty when the form
   /// may go. The server checks everything again and has the last word.
   String _problem() {
@@ -262,6 +275,13 @@ class _VaultEditorScreenState extends ConsumerState<VaultEditorScreen> with _Hid
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    return UnsavedGuard(
+        changed: () => _changed,
+        fields: [_label, _origins, _username, _notes, _password, _totp],
+        child: _scaffold(theme));
+  }
+
+  Widget _scaffold(ThemeData theme) {
     return Scaffold(
       appBar: AppBar(title: Text(_isNew ? 'New saved login' : 'Edit saved login'), actions: [
         TextButton(onPressed: _busy ? null : _save, child: const Text('Save')),

@@ -1,3 +1,6 @@
-* Every chat now says whether it is saved or temporary, and a switch at the top takes you from one kind to the other.
-* Open temporary chats are listed apart from the saved ones, with their own mark.
-* A chat with branches can show them as a tree: tap the branches at the top, or type /branches, and pick one to open it.
+* Back asks before it throws away what you typed in an editor, and sharing into a chat keeps its unsent text.
+* Sending a message always goes to the newest one.
+* Editing a message or tapping a suggestion opens the keyboard.
+* The app lock can be switched off after the phone's own lock was removed.
+* Direct mode says why a pairing code or key was refused.
+* Very large text sizes, long pastes and many small things.
