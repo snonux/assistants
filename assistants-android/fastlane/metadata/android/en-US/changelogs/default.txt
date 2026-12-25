@@ -1,3 +1,3 @@
-* Chats and their history stay when the server restarts, instead of looking deleted.
-* Watch a scheduled task while it works: "Watch it work" in the task list, also for a missed run you start later.
-* Deep research shows its searches, pages and notes as they happen, and how much of the report is written.
+* Every chat now says whether it is saved or temporary, and a switch at the top takes you from one kind to the other.
+* Open temporary chats are listed apart from the saved ones, with their own mark.
+* A chat with branches can show them as a tree: tap the branches at the top, or type /branches, and pick one to open it.
