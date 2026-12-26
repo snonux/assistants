@@ -302,6 +302,11 @@ class PendingQueue extends ChangeNotifier {
   final QueueFiles files;
   var _items = <PendingMessage>[];
 
+  /// A clear (sign-out or a new server pair) also abandons uploads and
+  /// file copies still on their way into this queue.
+  int _generation = 0;
+  int get generation => _generation;
+
   /// The last try to send found no server. Not stored: a fresh start
   /// finds out for itself.
   bool unreachable = false;
@@ -451,6 +456,7 @@ class PendingQueue extends ChangeNotifier {
     String model = '',
     String thinking = '',
   }) async {
+    final started = generation;
     var m = PendingMessage(
         awaitingAck: transmitted ? source : '',
         id: id, bot: bot, chat: chat, text: text, followUp: followUp, model: model, thinking: thinking);
@@ -460,6 +466,10 @@ class PendingQueue extends ChangeNotifier {
             ? PendingFile(name: f.name, mime: f.mime, uploadHost: source, uploaded: f.uploaded)
             : PendingFile(name: f.name, mime: f.mime, path: await files.put(m.id, f.name, f.bytes!)),
     ];
+    if (started != generation) {
+      await files.drop(m.id);
+      return m;
+    }
     await _change(() {
       // The chat may already be holding this same client_id.
       final known = _items.where((item) => item.id == m.id).firstOrNull;
@@ -568,6 +578,7 @@ class PendingQueue extends ChangeNotifier {
   }
 
   Future<void> clear() async {
+    _generation++;
     late List<PendingMessage> removed;
     await _change(() {
       removed = _items;

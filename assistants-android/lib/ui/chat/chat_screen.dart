@@ -268,7 +268,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
     // The server may say only now that it knows read marks.
     ref.listenManual(level2Provider, (_, _) => _sessionChanged());
-    session.onChatCreated = (chat) => unawaited(_queue.bindHeld(widget.botId, chat));
+    session.onChatCreated = (chat) {
+      if (mounted) unawaited(_queue.bindHeld(widget.botId, chat));
+    };
     if (widget.showChats) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _scaffold.currentState?.openEndDrawer());
     }
@@ -655,6 +657,14 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     direct.dispose(); // before the session and the composer it works on
     if (_hidden) unawaited(_privacy.release());
     unawaited(_signals?.cancel());
+    // The upload will go to the queue. Leave only what was typed after
+    // Send in the draft, before another screen can open it.
+    final sending = _uploading;
+    if (sending != null && !session.temporary && _queue.generation == sending.generation) {
+      composer.removeListener(_rebuild);
+      composer.text.removeListener(_rebuild);
+      composer.sent(sending.box);
+    }
     final words = edit.leftOver;
     if (words != null) unawaited(_store.setDraft(_draftKey, words));
     edit.dispose();
@@ -752,19 +762,23 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   Future<void> _enqueue(String text, bool followUp, BoxContent box) async {
-    final files = composer.forQueue(box.files);
     composer.sent(box);
+    await _queueMessage(text, followUp, box);
+    _queue.setUnreachable(true);
+  }
+
+  /// A completed upload can outlive the screen even with a healthy link.
+  Future<void> _queueMessage(String text, bool followUp, BoxContent box) async {
     await _queue.add(
       source: _api.endpoint.base.toString(),
-      bot: widget.botId,
+      bot: session.botId,
       chat: session.chatId ?? '',
       text: text,
       followUp: followUp,
-      attachments: files,
+      attachments: composer.forQueue(box.files),
       model: session.draftModel ?? '',
       thinking: session.draftThinking ?? '',
     );
-    _queue.setUnreachable(true);
   }
 
   /// The buttons under a waiting message.
@@ -847,7 +861,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   }
 
   /// A message waits for its uploads: a second tap on Send is the same one.
-  bool _uploading = false;
+  ({BoxContent box, int generation})? _uploading;
 
   /// Sends the composer's content, after its uploads; [command] goes in
   /// front ("/nutrition" for the calories quick action). [followUp]: it
@@ -869,7 +883,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _reader.stop(); // the reader gives way to the next question
     if (edit.editing) return _sendEdit(text);
     // Before the other ways out: the message in the box is on its way.
-    if (_uploading) return _snack('It is sent as soon as its attachments are uploaded.');
+    if (_uploading != null) return _snack('It is sent as soon as its attachments are uploaded.');
     final box = composer.content;
     if (direct.active) return _sendDirect(text, box);
     if (_offline && !_standsBy) return _enqueue(text, followUp, box);
@@ -879,17 +893,22 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// The rest of [_send], once the uploads of [box] have ended: they decide
   /// who gets the message. The box may hold the next one by then.
   Future<void> _sendUploaded(String text, bool followUp, BoxContent box) async {
-    _uploading = true;
+    final bots = ref.read(botsProvider.notifier);
+    final generation = _queue.generation;
+    _uploading = (box: box, generation: generation);
     final List<Attachment>? attachments;
     try {
       attachments = await composer.uploads(box.files);
+      // Direct mode can take over while the upload hangs.
+      if (mounted && attachments == null && composer.stranded && _standsBy) await direct.start();
     } finally {
-      _uploading = false;
+      _uploading = null;
     }
-    if (!mounted) return;
-    // It took over while the upload hung, or has to: the files go along.
-    if (attachments == null && composer.stranded && _standsBy) await direct.start();
-    if (!mounted) return;
+    if (_queue.generation != generation) return;
+    if (!mounted) {
+      if (!session.temporary) await _queueMessage(text, followUp, box);
+      return;
+    }
     if (direct.active) return _sendDirect(text, box);
     // No server for the upload: the message waits, with its files.
     // Not a temporary chat's: it has no queue, and its files stay off the phone.
@@ -898,7 +917,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (attachments == null) return _snack('An attachment did not upload. Retry or remove it.');
     composer.sent(box);
     await session.send(text, attachments: attachments, followUp: followUp);
-    unawaited(ref.read(botsProvider.notifier).refresh());
+    unawaited(bots.refresh());
   }
 
   /// Sends the changed message in a branch that ends before the original.
