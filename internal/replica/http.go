@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"strconv"
 	"time"
 
 	"git.buetow.org/assistants/internal/sessions"
@@ -140,6 +141,13 @@ func (n *Node) Handler(ready func() bool) http.Handler {
 		var out any
 		var err error
 		switch r.URL.Path {
+		case "/replica/v1/notice":
+			count, parseErr := strconv.Atoi(in.Key)
+			if parseErr != nil {
+				w.WriteHeader(400)
+				return
+			}
+			out, err = true, n.notify(r.Context(), count)
 		case "/replica/v1/list":
 			out, err = n.List(r.Context())
 		case "/replica/v1/fetch":

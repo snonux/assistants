@@ -405,6 +405,11 @@ func connect() (*client.Client, error) {
 	}
 	c := client.New(cfg.URL, cfg.Token)
 	c.BasicUser, c.BasicPass = cfg.BasicUser, cfg.BasicPass
+	if isTTY(os.Stderr) {
+		c.OnConflict = func(n int) {
+			fmt.Fprintf(os.Stderr, "\033[1;97;41m SYNC PAUSED for conflicting items (%d) \033[0m Run assistants sync on the coordinator.\n", n)
+		}
+	}
 	return c, nil
 }
 

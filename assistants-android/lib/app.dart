@@ -14,6 +14,7 @@ import 'ui/home_screen.dart';
 import 'ui/setup_screen.dart';
 import 'ui/share_sheet.dart';
 import 'ui/themes.dart';
+import 'ui/sync_warning.dart';
 
 class AssistantsApp extends ConsumerStatefulWidget {
   const AssistantsApp({super.key});
@@ -176,7 +177,7 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
         final content = _resetting ? const Scaffold(body: Center(child: CircularProgressIndicator())) : (child ?? const SizedBox.shrink());
         return AnnotatedRegion<SystemUiOverlayStyle>(
             value: systemBars(Theme.of(context)),
-            child: configured ? BiometricGate(onUnlocked: _onUnlocked, child: content) : content);
+            child: configured ? BiometricGate(onUnlocked: _onUnlocked, child: SyncWarning(navigator: _navigator, child: content)) : content);
       },
       home: configured ? const HomeScreen() : const SetupScreen(firstRun: true),
     );

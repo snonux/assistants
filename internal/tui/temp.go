@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "github.com/charmbracelet/bubbletea"
+	"github.com/charmbracelet/lipgloss"
 
 	"git.buetow.org/assistants/internal/client"
 )
@@ -476,10 +477,25 @@ func (m *Model) tempEnds() string {
 	return " · ends in " + strconv.Itoa(int((left+time.Minute-1)/time.Minute)) + " min"
 }
 
-// bannerLines is the line under the head of a temporary chat, for as
+// Persistent warnings share layout space with the temporary chat notice.
+// The latter stays under the head of a temporary chat, for as
 // long as it is open: what "temporary" promises, and when it ends.
 // After its end: why, and where to go.
 func (m *Model) bannerLines() []string {
+	rows := m.tempBannerLines()
+	if m.info == nil || m.info.SyncConflicts <= 0 {
+		return rows
+	}
+	text := " SYNC PAUSED for conflicting items (" + strconv.Itoa(m.info.SyncConflicts) + ") · F8 · Resolve on coordinator"
+	style := lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("160")).Foreground(lipgloss.Color("231"))
+	warning := wrapHanging(text, max(20, m.mainWidth()-1))
+	for i, line := range warning {
+		warning[i] = style.Width(m.mainWidth() - 1).Render(line)
+	}
+	return append(warning, rows...)
+}
+
+func (m *Model) tempBannerLines() []string {
 	if m.temp == nil {
 		return nil
 	}

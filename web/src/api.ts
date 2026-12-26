@@ -307,6 +307,8 @@ export interface FileEntry {
 }
 
 export interface Info {
+	sync_conflicts?: number;
+	sync_peer?: boolean;
 	name: string;
 	api: number;
 	version: string;
@@ -491,6 +493,7 @@ export async function fetchFile(path: string): Promise<{ blob: Blob; name: strin
 const enc = encodeURIComponent;
 
 export interface SyncStatus {
+ conflict_count?: number;
  role: "off" | "peer" | "coordinator";
  origin: string;
  last_contact: string;

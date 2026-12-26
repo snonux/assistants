@@ -446,3 +446,8 @@ Local means coordinator and remote means peer. An edit replaces memory
 or the persona, or appends a note to a chat. A profile choice keeps
 the whole portable profile even though review shows only its persona.
 See [synchronization](synchronization.md) for scope and recovery.
+
+A persistent **SYNC PAUSED** banner in the TUI shows the number of
+conflicting items. Press **F8** for details. Interactive CLI commands
+also warn on stderr. Other items keep syncing. A disconnected peer
+shows the most recently reported count until the next successful pass.

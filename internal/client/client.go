@@ -11,6 +11,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -21,8 +22,10 @@ import (
 
 // Client talks to one server.
 type Client struct {
-	URL   string // e.g. https://assistants.example.org
-	Token string // the app token
+	OnConflict func(int)
+	warned     sync.Once
+	URL        string // e.g. https://assistants.example.org
+	Token      string // the app token
 	// BasicUser and BasicPass are for a reverse proxy that asks for
 	// basic auth in front of the server.
 	BasicUser, BasicPass string
@@ -84,11 +87,19 @@ func (c *Client) doContext(ctx context.Context, method, path string, body io.Rea
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)
 	}
+	if c.OnConflict != nil {
+		req.Header.Set("X-Assistants-Sync-Notice", "1")
+	}
 	resp, err := c.HTTP.Do(req)
 	if err != nil {
 		return err
 	}
 	defer resp.Body.Close()
+	if c.OnConflict != nil {
+		if n, _ := strconv.Atoi(resp.Header.Get("X-Assistants-Sync-Conflicts")); n > 0 {
+			c.warned.Do(func() { c.OnConflict(n) })
+		}
+	}
 	data, err := io.ReadAll(resp.Body)
 	if err != nil {
 		return err
@@ -138,6 +149,8 @@ func (c *Client) jsonContext(ctx context.Context, method, path string, in, out a
 // Info is the server's identity, whether it can work, and today's LLM
 // usage against its limits.
 type Info struct {
+	SyncConflicts int    `json:"sync_conflicts"`
+	SyncPeer      bool   `json:"sync_peer"`
 	DevicePairing bool   `json:"device_pairing"`
 	ChatImport    bool   `json:"chat_import"`
 	GroupChat     bool   `json:"group_chat"`

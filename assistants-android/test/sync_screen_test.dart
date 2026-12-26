@@ -5,6 +5,26 @@ import 'package:flutter_test/flutter_test.dart';
 import 'harness.dart';
 
 void main() {
+  testWidgets(
+    'a conflict stays visible across routes until the next clear count',
+    (tester) async {
+      final app = await pumpApp(tester);
+      app.fake.info['sync_conflicts'] = 2;
+      await tester.pump(const Duration(seconds: 16));
+      await frames(tester);
+      final warning = find.textContaining('Sync paused for 2 conflicts');
+      expect(warning, findsOneWidget);
+      await tester.tap(warning);
+      await frames(tester);
+      expect(find.byType(SyncScreen), findsOneWidget);
+      expect(warning, findsOneWidget);
+      app.fake.info['sync_conflicts'] = 0;
+      await tester.pump(const Duration(seconds: 16));
+      await frames(tester);
+      expect(warning, findsNothing);
+    },
+  );
+
   testWidgets('sync status and timestamped activity load on demand', (
     tester,
   ) async {

@@ -1495,3 +1495,19 @@ include a send-time `recorded_at`. Historical Pi timestamps remain intact.
   an absent side. Both POSTs return `{"ok":true}` on success. A 409
   calls for a status refresh and a fresh review. Objects can already have
   moved when a pass or resolution is interrupted.
+
+### Persistent sync warnings
+
+Since 0.14.1, authenticated `GET /api/info` also returns
+`sync_conflicts` (number of unresolved objects) and `sync_peer` (boolean).
+`GET /api/sync` returns the same total as `conflict_count`, including
+objects beyond the review list limit. The peer persists the last count
+received over private replication. Its count may be stale while offline.
+Older servers omit these fields.
+
+An interactive terminal command can request the count on a normal API
+response with `X-Assistants-Sync-Notice: 1`. A server with synchronization
+enabled can then send `X-Assistants-Sync-Conflicts` as a decimal integer.
+Keep warnings visible until a successful refresh reports zero. Reviewing
+a conflict, switching views or losing connectivity does not resolve it.
+Other objects continue syncing.

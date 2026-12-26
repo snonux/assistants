@@ -50,3 +50,25 @@ func TestSyncAndTimeline(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestConflictWarningOncePerCommand(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Assistants-Sync-Notice") != "1" {
+			t.Error("missing opt-in")
+		}
+		w.Header().Set("X-Assistants-Sync-Conflicts", "3")
+		fmt.Fprint(w, "{}")
+	}))
+	defer server.Close()
+	c := New(server.URL, "test")
+	warned := 0
+	c.OnConflict = func(n int) { warned += n }
+	for range 2 {
+		if _, err := c.Info(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if warned != 3 {
+		t.Fatal(warned)
+	}
+}

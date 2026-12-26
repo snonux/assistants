@@ -6,6 +6,8 @@ class ServerInfo {
     this.name = 'assistants',
     this.api = 0,
     this.version = '',
+    this.syncConflicts = 0,
+    this.syncPeer = false,
     this.ready = true,
     this.providers = const {},
     this.requests = 0,
@@ -34,6 +36,8 @@ class ServerInfo {
   final String name;
   final int api;
   final String version;
+  final int syncConflicts;
+  final bool syncPeer;
 
   /// False until the starter bot exists (a fresh install needs seconds).
   final bool ready;
@@ -145,6 +149,8 @@ class ServerInfo {
       name: str(j, 'name', 'assistants'),
       api: integer(j, 'api'),
       version: str(j, 'version'),
+      syncConflicts: integer(j, 'sync_conflicts'),
+      syncPeer: flag(j, 'sync_peer'),
       ready: flag(j, 'ready', true),
       providers: {
         for (final e in obj(j, 'providers').entries)

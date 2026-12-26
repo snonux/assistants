@@ -5,6 +5,7 @@ import { budgetLevel, budgetShare, budgetText } from "./budget.js";
 import { api, ApiError, setUnauthorizedHandler, type Bot, type ChatInfo, type Info, type Model, type SearchHit } from "./api.js";
 import { ChatView, type Handover } from "./chatview.js";
 import { aboutDialog, helpDialog, pickBot, pickKeys, usageDialog } from "./appdialogs.js";
+import { showSyncWarning } from "./timeline.js";
 import { backendButton, showServers } from "./backend.js";
 import { find, findBot, menuGroups, parseCommand, unavailable, type Server } from "./commands.js";
 import { add, clear, h, icon, iconButton, relativeTime, toast } from "./dom.js";
@@ -103,6 +104,7 @@ const host = {
 // --- login ---
 
 function showLogin(message = ""): void {
+	showSyncWarning(0, false);
 	if (document.querySelector(".login")) return;
 	const password = h("input", { type: "password", name: "password", autocomplete: "current-password", placeholder: "Password", required: true, "aria-label": "Password" });
 	const error = h("div", { class: "error", role: "alert" }, message);
@@ -516,6 +518,7 @@ onOpenTemporary(() => redrawSidebar());
 async function refresh(): Promise<void> {
 	try {
 		[state.bots, state.info] = await Promise.all([api.bots(), api.info()]);
+		showSyncWarning(state.info.sync_conflicts ?? 0, !!state.info.sync_peer);
 		state.chats = state.bot && state.bots.some((b) => b.id === state.bot) ? await api.chats(state.bot) : [];
 	} catch {
 		return; // offline or signed out: the next round tries again
@@ -664,6 +667,7 @@ async function start(): Promise<void> {
 		// The settings with the rest, so that the first drawing after
 		// sign-in already has the server's editor keys and side panel.
 		[state.info, state.bots, state.models] = await Promise.all([api.info(), api.bots(), api.models(), syncSettings()]);
+		showSyncWarning(state.info.sync_conflicts ?? 0, !!state.info.sync_peer);
 	} catch (err) {
 		if (!(err instanceof ApiError && err.status === 401)) showFatal((err as Error).message);
 		return;

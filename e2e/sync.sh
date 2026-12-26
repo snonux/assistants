@@ -112,15 +112,25 @@ assert read('main') == 'updated'
 write('main', 'left')
 write('peer', 'right')
 path = 'sync/' + run()[0]['id']
+for side in ('main', 'peer'):
+    assert api(side, 'info')['sync_conflicts'] == 1
+    assert api(side, 'sync')['conflict_count'] == 1
 versions = api('main', path)
+subprocess.run(['podman', 'restart', os.environ['PAIR_NAME'] + '-peer-server'], check=True)
+ready('peer')
+assert api('peer', 'info')['sync_conflicts'] == 1
 assert versions['local_text'] == 'left' and versions['remote_text'] == 'right'
 api('main', path, {'choose': 'edit', 'text': 'both'})
 assert read('main') == read('peer') == 'both'
+assert all(api(s, 'info')['sync_conflicts'] == 0 for s in ('main', 'peer'))
 assert not run()
 
 for side in ('main', 'peer'):
     exchange(side, side + ' answer', chat=base['chat'], base=base['revision'])
 path = 'sync/' + run()[0]['id']
+for side in ('main', 'peer'):
+    assert api(side, 'info')['sync_conflicts'] == 1
+    assert api(side, 'sync')['conflict_count'] == 1
 versions = api('main', path)
 assert 'main answer' in versions['local_text'] and 'peer answer' in versions['remote_text']
 api('main', path, {'choose': 'edit', 'text': 'Reviewed both answers'})
@@ -138,6 +148,7 @@ assert ready('main') == origin
 time.sleep(2)
 assert not run()
 assert read('main') == read('peer') == 'both'
+assert all(api(s, 'info')['sync_conflicts'] == 0 for s in ('main', 'peer'))
 assert any(e['kind'] == 'sync.resolved' for e in api('main', 'timeline')['events'])
 
 

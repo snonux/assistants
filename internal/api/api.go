@@ -208,7 +208,17 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	if s.Schedules != nil {
 		zone = s.Schedules.Location().String()
 	}
+	count := 0
+	if s.Journal != nil && (s.Sync != nil || s.Passive) {
+		var err error
+		count, err = replica.ConflictCount(s.Journal, s.Passive)
+		if err != nil {
+			fail(w, 503, replica.ErrOffline)
+			return
+		}
+	}
 	answer := map[string]any{
+		"sync_conflicts": count, "sync_peer": s.Passive,
 		"device_pairing": s.Config != "" && s.deviceTLS(r), "chat_import": s.Config != "",
 		"name": "assistants", "api": version.API, "version": version.Version,
 		"usage": s.Usage(),

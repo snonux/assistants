@@ -36,6 +36,12 @@ func (s *Server) syncRoutes(mux *http.ServeMux) {
 		}
 		if s.Passive {
 			st.Role = "peer"
+			count, err := replica.ConflictCount(s.Journal, true)
+			if err != nil {
+				fail(w, 503, replica.ErrOffline)
+				return
+			}
+			st.ConflictCount = count
 		}
 		if s.Sync != nil {
 			var err error

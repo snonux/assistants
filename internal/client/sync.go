@@ -9,6 +9,7 @@ import (
 )
 
 type SyncStatus struct {
+	ConflictCount            int `json:"conflict_count"`
 	Role, Origin, Peer       string
 	LastContact              time.Time `json:"last_contact"`
 	LastSync                 time.Time `json:"last_sync"`
@@ -71,6 +72,9 @@ func (c *Client) Resolve(id, choose, text string) error {
 
 func (s SyncStatus) String() string {
 	var b strings.Builder
+	if n := max(s.ConflictCount, len(s.Conflicts)); n > 0 {
+		fmt.Fprintf(&b, "SYNC PAUSED for conflicting items (%d). Resolve on the coordinator.\n", n)
+	}
 	fmt.Fprintf(&b, "Sync role  %s\n", Printable(s.Role))
 	if s.Origin != "" {
 		fmt.Fprintf(&b, "Server     %s\n", Printable(s.Origin))

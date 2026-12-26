@@ -62,6 +62,7 @@ export function showTimeline(): void {
 	};
 	async function load(): Promise<void> {
 		const s = await api.syncStatus();
+		showSyncWarning(s.conflict_count ?? s.conflicts?.length ?? 0, s.role === "peer");
 		clear(body);
 		add(body, h("pre", {}, syncSummary(s)), h("button", {onclick: () => run(load)}, "Refresh"));
 		if (s.role === "coordinator") {
@@ -86,4 +87,24 @@ export function showTimeline(): void {
 	document.body.appendChild(dialog);
 	dialog.showModal();
 	run(load);
+}
+
+// A successful count of zero is the only dismissal while signed in.
+// Keep the warning outside both panes so mobile navigation cannot hide it.
+export function syncWarning(count: number, peer: boolean): string {
+	if (!(count > 0)) return "";
+	const label = count === 1 ? "1 conflict" : count + " conflicts";
+	return "Sync paused for " + label + " · " +
+		(peer ? "Resolve on the coordinator" : "Review now");
+}
+
+export function showSyncWarning(count: number, peer: boolean): void {
+	const text = syncWarning(count, peer);
+	const current = document.querySelector(".sync-warning");
+	if (!text) { current?.remove(); return; }
+	if (current?.textContent === text) return;
+	const button = h("button", {type: "button", onclick: () => showTimeline()}, text);
+	const alert = h("div", {role: "alert", class: "sync-warning"}, button);
+	if (current) current.replaceWith(alert);
+	else document.body.prepend(alert);
 }

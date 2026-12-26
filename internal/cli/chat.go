@@ -64,6 +64,7 @@ func openServerChat(cfg Config, dir, bot, chat string) error {
 	if err != nil {
 		return offerDirectOnFailure(bot, err, true)
 	}
+	c.OnConflict = nil // The full-screen client draws its own persistent warning.
 	direct, err := directOptions(cfg, c.URL)
 	if err != nil {
 		return err

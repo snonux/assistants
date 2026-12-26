@@ -23,17 +23,18 @@ type Conflict struct {
 }
 
 type Status struct {
-	Role        string     `json:"role"`
-	Origin      string     `json:"origin"`
-	Peer        string     `json:"peer,omitempty"`
-	LastContact time.Time  `json:"last_contact"`
-	LastSync    time.Time  `json:"last_sync"`
-	Sent        int        `json:"sent"`
-	Received    int        `json:"received"`
-	Deferred    int        `json:"deferred"`
-	Running     bool       `json:"running"`
-	Offline     bool       `json:"offline"`
-	Conflicts   []Conflict `json:"conflicts"`
+	ConflictCount int        `json:"conflict_count"`
+	Role          string     `json:"role"`
+	Origin        string     `json:"origin"`
+	Peer          string     `json:"peer,omitempty"`
+	LastContact   time.Time  `json:"last_contact"`
+	LastSync      time.Time  `json:"last_sync"`
+	Sent          int        `json:"sent"`
+	Received      int        `json:"received"`
+	Deferred      int        `json:"deferred"`
+	Running       bool       `json:"running"`
+	Offline       bool       `json:"offline"`
+	Conflicts     []Conflict `json:"conflicts"`
 }
 
 type Review func(context.Context, string, []byte, []byte, []byte) (string, error)
@@ -53,6 +54,11 @@ func (s *Sync) Status() (Status, error) {
 	s.state.RUnlock()
 	st.Role = "coordinator"
 	st.Origin = s.Local.j.Origin
+	count, err := ConflictCount(s.Local.j, false)
+	if err != nil {
+		return st, err
+	}
+	st.ConflictCount = count
 	rows, err := s.Local.j.DB.Query("SELECT id,name,local,remote,proposal FROM conflicts WHERE closed=0 ORDER BY name LIMIT 101")
 	if err != nil {
 		return st, err
@@ -84,6 +90,9 @@ func (s *Sync) Run(ctx context.Context) error {
 	s.state.Unlock()
 	st.Sent, st.Received, st.Deferred = 0, 0, 0
 	err := s.round(ctx, &st)
+	if err == nil {
+		s.publishCount(ctx)
+	}
 	st.Running, st.Offline = false, err != nil
 	if err == nil && st.Deferred == 0 {
 		st.LastSync = time.Now().UTC()
@@ -259,6 +268,7 @@ func (s *Sync) conflict(ctx context.Context, k string, a, b Head) error {
 	if s.Review == nil || x == nil || y == nil || !eligible(k) {
 		return nil
 	}
+	s.publishCount(ctx)
 	return s.draft(ctx, k, id, x, y)
 }
 

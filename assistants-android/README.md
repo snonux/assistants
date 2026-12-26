@@ -583,3 +583,7 @@ In **Settings**, open **Sync and timeline** to see recent activity on
 the selected server. On the coordinator you can request a pass and
 review conflicting versions. Check any suggested draft before applying
 it. [Synchronization](../docs/synchronization.md) is optional.
+
+A red warning above the active screen stays visible while there are
+unresolved conflicts. Tap it for details. Use the coordinator for review.
+The peer retains the last known count while disconnected.

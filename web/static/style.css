@@ -665,3 +665,12 @@ dialog.sync-timeline { width: min(45rem, calc(100vw - 2rem)); overflow-wrap: any
 .sync-timeline time { font-variant-numeric: tabular-nums; min-width: 15rem; }
 .sync-timeline textarea { width: 100%; }
 .sync-timeline button { max-width: 100%; overflow-wrap: anywhere; }
+
+@media screen {
+	body:has(> .sync-warning) { display: flex; flex-direction: column; height: 100dvh; }
+	body:has(> .sync-warning) #app { flex: 1; height: auto; min-height: 0; }
+	.sync-warning { flex: none; background: #991b1b; padding-top: env(safe-area-inset-top); }
+	.sync-warning button { display: block; width: 100%; padding: .8rem 1rem; border: 0; border-radius: 0;
+		background: #991b1b; color: white; font-size: 1.1rem; font-weight: 800; white-space: normal; }
+	.sync-warning button:hover, .sync-warning button:focus-visible { background: #751313; text-decoration: underline; }
+}

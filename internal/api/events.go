@@ -2,12 +2,14 @@ package api
 
 import (
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/gorilla/websocket"
 
 	"git.buetow.org/assistants/internal/changes"
+	"git.buetow.org/assistants/internal/replica"
 )
 
 // changesEvery is the least time between two notices to one client. A
@@ -76,6 +78,11 @@ func pumpChanges(conn *websocket.Conn, sub *changes.Sub, done <-chan struct{}) {
 // the chats (chats.Manager.OnChange).
 func (s *Server) publishing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Journal != nil && (s.Sync != nil || s.Passive) && r.Header.Get("X-Assistants-Sync-Notice") == "1" {
+			if count, err := replica.ConflictCount(s.Journal, s.Passive); err == nil {
+				w.Header().Set("X-Assistants-Sync-Conflicts", strconv.Itoa(count))
+			}
+		}
 		if s.Journal != nil && r.Method != "GET" {
 			defer s.observeRequest(r, time.Now())
 		}

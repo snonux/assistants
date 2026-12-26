@@ -148,7 +148,11 @@ func (s *Sync) Resolve(ctx context.Context, r Resolution) error {
 			return err
 		}
 	}
-	return s.finish(ctx, c, data)
+	err = s.finish(ctx, c, data)
+	if err == nil {
+		s.publishCount(ctx)
+	}
+	return err
 }
 
 func resolved(c Conflict, x, y []byte, r Resolution) ([]byte, error) {

@@ -1,3 +1,2 @@
-* Save a fallback server in Settings and switch back whenever you choose.
-* See recent activity with timestamps on servers that have history enabled.
-* Check sync status and review conflicting edits. You decide which changes to keep.
+* A red warning stays visible across screens while sync is paused for conflicting items.
+* Tap the warning to review the conflict. On the fallback server, the warning directs you to the coordinator.

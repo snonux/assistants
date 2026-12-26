@@ -260,3 +260,7 @@ After signing in, open **Switch server** and choose **Sync and timeline**.
 Inspect recent local events. On the coordinator, choose **Sync now** or
 review a conflict. Read both versions and any draft before confirming
 a choice. [Synchronization](synchronization.md) is optional.
+
+A red banner above both panes stays visible while conflicting items are
+paused. Select it to open the sync screen. Resolve conflicts on the
+coordinator. The banner clears after a successful refresh reports none.
