@@ -205,9 +205,19 @@ export class Composer {
 	}
 
 	// restore puts a message back that did not go out: its text, and its
-	// files, which are on the server already.
+	// files, which are on the server already. During an edit the draft
+	// waits aside, so Stop must return queued messages there too.
 	restore(text: string, attachments: Attachment[]): void {
-		this.files.push(...attachments.map(uploaded));
+		const files = attachments.map(uploaded);
+		if (this.aside) {
+			this.aside.files.push(...files);
+			if (text) {
+				this.aside.text = this.aside.text ? `${this.aside.text}\n\n${text}` : text;
+				this.saveDraft(this.aside.text);
+			}
+			return;
+		}
+		this.files.push(...files);
 		this.drawTray();
 		if (text) this.insert(text);
 	}
@@ -245,9 +255,13 @@ export class Composer {
 
 	private changed(): void {
 		this.grow();
-		const key = this.host.draftKey();
-		if (key && !this.aside) localStorage.setItem(key, this.text.value); // an edit is no draft
+		if (!this.aside) this.saveDraft(this.text.value); // an edit is no draft
 		this.updateSuggest();
+	}
+
+	private saveDraft(text: string): void {
+		const key = this.host.draftKey();
+		if (key) localStorage.setItem(key, text);
 	}
 
 	private grow(): void {
