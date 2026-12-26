@@ -44,6 +44,26 @@ func syncNow(t *testing.T, s *replica.Sync) replica.Status {
 	return st
 }
 
+func TestInfoWithUnavailableJournal(t *testing.T) {
+	e := newEnv(t)
+	testReplica(t, e)
+	e.server.Passive = true
+	var healthy map[string]any
+	if code := e.do("GET", "/api/info", nil, &healthy); code != 200 || healthy["sync_conflicts"] != float64(0) {
+		t.Fatalf("healthy journal: status %d, info %v", code, healthy)
+	}
+	if err := e.server.Journal.DB.Close(); err != nil {
+		t.Fatal(err)
+	}
+	var info map[string]any
+	if code := e.do("GET", "/api/info", nil, &info); code != 200 {
+		t.Fatalf("unavailable journal: status %d, want 200", code)
+	}
+	if _, ok := info["sync_conflicts"]; ok || info["sync_peer"] != true || info["ready"] != true {
+		t.Fatalf("want ready peer without sync_conflicts, got %v", info)
+	}
+}
+
 func TestReplicaRoundTrip(t *testing.T) {
 	a, b := newEnv(t), newEnv(t)
 	s := &replica.Sync{Local: testReplica(t, a), Remote: testReplica(t, b)}

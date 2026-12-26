@@ -483,10 +483,10 @@ func (m *Model) tempEnds() string {
 // After its end: why, and where to go.
 func (m *Model) bannerLines() []string {
 	rows := m.tempBannerLines()
-	if m.info == nil || m.info.SyncConflicts <= 0 {
+	if m.conflicts <= 0 {
 		return rows
 	}
-	text := " SYNC PAUSED for conflicting items (" + strconv.Itoa(m.info.SyncConflicts) + ") · F8 · Resolve on coordinator"
+	text := " SYNC PAUSED for conflicting items (" + strconv.Itoa(m.conflicts) + ") · F8 · Resolve on coordinator"
 	style := lipgloss.NewStyle().Bold(true).Background(lipgloss.Color("160")).Foreground(lipgloss.Color("231"))
 	warning := wrapHanging(text, max(20, m.mainWidth()-1))
 	for i, line := range warning {

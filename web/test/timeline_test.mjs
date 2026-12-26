@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 import "./fakedom.mjs";
 import { api } from "../dist/api.js";
-import { displayTime, showTimeline, syncSummary, syncWarning } from "../dist/timeline.js";
+import { displayTime, showSyncWarning, showTimeline, syncSummary, syncWarning } from "../dist/timeline.js";
 
 test("timeline distinguishes missing time and unfinished work", () => {
  assert.equal(displayTime("0001-01-01T00:00:00Z"), "Never");
@@ -16,6 +16,18 @@ test("conflict warning directs both servers to review until cleared", () => {
  assert.equal(syncWarning(0, false), "");
  assert.match(syncWarning(1, false), /Sync paused for 1 conflict · Review now/);
  assert.match(syncWarning(2, true), /2 conflicts · Resolve on the coordinator/);
+});
+
+test("a missing count keeps the last sync warning until an explicit zero", t => {
+	const body = document.body = document.createElement("body");
+	body.prepend = body.append;
+	document.querySelector = query => body.querySelector(query);
+	t.after(() => { delete document.querySelector; delete document.body; });
+	showSyncWarning(2, true);
+	showSyncWarning(undefined, true);
+	assert.match(body.textContent, /2 conflicts/);
+	showSyncWarning(0, true);
+	assert.equal(body.textContent, "");
 });
 
 for (const [key, choices, expected] of [

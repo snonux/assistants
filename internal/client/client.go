@@ -149,7 +149,7 @@ func (c *Client) jsonContext(ctx context.Context, method, path string, in, out a
 // Info is the server's identity, whether it can work, and today's LLM
 // usage against its limits.
 type Info struct {
-	SyncConflicts int    `json:"sync_conflicts"`
+	SyncConflicts *int   `json:"sync_conflicts"`
 	SyncPeer      bool   `json:"sync_peer"`
 	DevicePairing bool   `json:"device_pairing"`
 	ChatImport    bool   `json:"chat_import"`

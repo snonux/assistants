@@ -7,6 +7,7 @@ import (
 	"errors"
 	"io"
 	"io/fs"
+	"log"
 	"net/http"
 	"os"
 	"strings"
@@ -194,6 +195,21 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+func (s *Server) syncInfo(answer map[string]any) {
+	answer["sync_peer"] = s.Passive
+	count := 0
+	if s.Journal != nil && (s.Sync != nil || s.Passive) {
+		var err error
+		count, err = replica.ConflictCount(s.Journal, s.Passive)
+		if err != nil {
+			// A zero would clear the client's last conflict warning.
+			log.Printf("api: counting sync conflicts: %v", err)
+			return
+		}
+	}
+	answer["sync_conflicts"] = count
+}
+
 // info tells a client what it talks to and whether the server can
 // work: without a provider key no bot answers, and until ready there is
 // no bot to talk to. Usage, limits and the reset time draw the budget
@@ -208,17 +224,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 	if s.Schedules != nil {
 		zone = s.Schedules.Location().String()
 	}
-	count := 0
-	if s.Journal != nil && (s.Sync != nil || s.Passive) {
-		var err error
-		count, err = replica.ConflictCount(s.Journal, s.Passive)
-		if err != nil {
-			fail(w, 503, replica.ErrOffline)
-			return
-		}
-	}
 	answer := map[string]any{
-		"sync_conflicts": count, "sync_peer": s.Passive,
 		"device_pairing": s.Config != "" && s.deviceTLS(r), "chat_import": s.Config != "",
 		"name": "assistants", "api": version.API, "version": version.Version,
 		"usage": s.Usage(),
@@ -236,6 +242,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		// Whether a temporary chat can be made right now.
 		"temporary": s.Chats.TempOff() == "",
 	}
+	s.syncInfo(answer)
 	s.browserInfo(answer)
 	s.ouraInfo(answer)
 	answer["group_chat"] = s.GroupChat != nil

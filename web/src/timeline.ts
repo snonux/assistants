@@ -111,7 +111,8 @@ export function syncWarning(count: number, peer: boolean): string {
 		(peer ? "Resolve on the coordinator" : "Review now");
 }
 
-export function showSyncWarning(count: number, peer: boolean): void {
+export function showSyncWarning(count: number | undefined, peer: boolean): void {
+	if (count === undefined) return;
 	const text = syncWarning(count, peer);
 	const current = document.querySelector(".sync-warning");
 	if (!text) { current?.remove(); return; }

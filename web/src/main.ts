@@ -518,7 +518,7 @@ onOpenTemporary(() => redrawSidebar());
 async function refresh(): Promise<void> {
 	try {
 		[state.bots, state.info] = await Promise.all([api.bots(), api.info()]);
-		showSyncWarning(state.info.sync_conflicts ?? 0, !!state.info.sync_peer);
+		showSyncWarning(state.info.sync_conflicts, !!state.info.sync_peer);
 		const bot = state.bot;
 		const chats = bot && state.bots.some((b) => b.id === bot) ? await api.chats(bot) : [];
 		// Another bot was opened meanwhile: its own round lists its chats.
@@ -671,7 +671,7 @@ async function start(): Promise<void> {
 		// The settings with the rest, so that the first drawing after
 		// sign-in already has the server's editor keys and side panel.
 		[state.info, state.bots, state.models] = await Promise.all([api.info(), api.bots(), api.models(), syncSettings()]);
-		showSyncWarning(state.info.sync_conflicts ?? 0, !!state.info.sync_peer);
+		showSyncWarning(state.info.sync_conflicts, !!state.info.sync_peer);
 	} catch (err) {
 		if (!(err instanceof ApiError && err.status === 401)) showFatal((err as Error).message);
 		return;

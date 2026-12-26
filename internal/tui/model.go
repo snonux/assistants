@@ -176,6 +176,7 @@ type Model struct {
 	vaultNew *vaultDraft
 
 	info       *client.Info      // readiness, providers, usage (info.go)
+	conflicts  int               // last known count, even if the latest info omitted it
 	saidNoKey  bool              // the "no LLM key" notice was shown once
 	phase      string            // what the bot is doing right now (stream.go)
 	lastSaved  map[string]string // by bot: the saved chat open last, where /saved goes back to

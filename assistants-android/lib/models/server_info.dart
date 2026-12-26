@@ -6,7 +6,7 @@ class ServerInfo {
     this.name = 'assistants',
     this.api = 0,
     this.version = '',
-    this.syncConflicts = 0,
+    this.syncConflicts,
     this.syncPeer = false,
     this.ready = true,
     this.providers = const {},
@@ -36,7 +36,7 @@ class ServerInfo {
   final String name;
   final int api;
   final String version;
-  final int syncConflicts;
+  final int? syncConflicts;
   final bool syncPeer;
 
   /// False until the starter bot exists (a fresh install needs seconds).
@@ -145,11 +145,12 @@ class ServerInfo {
   factory ServerInfo.fromJson(Json j) {
     final usage = obj(j, 'usage');
     final limits = obj(j, 'limits');
+    final conflicts = j['sync_conflicts'];
     return ServerInfo(
       name: str(j, 'name', 'assistants'),
       api: integer(j, 'api'),
       version: str(j, 'version'),
-      syncConflicts: integer(j, 'sync_conflicts'),
+      syncConflicts: conflicts is int ? conflicts : null,
       syncPeer: flag(j, 'sync_peer'),
       ready: flag(j, 'ready', true),
       providers: {

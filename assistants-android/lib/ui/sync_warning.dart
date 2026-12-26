@@ -48,7 +48,7 @@ class _SyncWarningState extends ConsumerState<SyncWarning> {
       if (mounted && identical(api, ref.read(apiProvider))) {
         setState(() {
           source = api;
-          count = info.syncConflicts;
+          count = info.syncConflicts ?? count;
           peer = info.syncPeer;
         });
       }
@@ -85,7 +85,7 @@ class _SyncWarningState extends ConsumerState<SyncWarning> {
       final info = next.value;
       if (info != null && !next.isLoading && !next.hasError) {
         setState(() {
-          count = info.syncConflicts;
+          count = info.syncConflicts ?? count;
           peer = info.syncPeer;
         });
       }
