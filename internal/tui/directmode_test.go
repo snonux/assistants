@@ -418,6 +418,31 @@ func TestDirectModeFailureAndStop(t *testing.T) {
 	}
 }
 
+func TestDirectModeDuringServerAnswer(t *testing.T) {
+	for _, event := range []string{"starting", "agent_start"} {
+		t.Run(event, func(t *testing.T) {
+			d, _, _ := directDriver(t)
+			d.m.opts.Direct.Auto = false
+			d.open()
+			d.event(6, `{"type":"`+event+`"}`)
+			d.key("f6")
+			d.wantView("Wait for the answer, or stop it with Esc")
+			if d.m.direct.on {
+				t.Fatal("F6 interrupted a connected server answer")
+			}
+
+			d.lose(1)
+			d.key("f6")
+			if !d.m.direct.on || !d.m.direct.manual {
+				t.Fatal("F6 did not enter manual Direct mode after disconnect")
+			}
+			if d.m.running || d.m.starting || d.m.tr.Running {
+				t.Error("the interrupted server answer is still active")
+			}
+		})
+	}
+}
+
 func TestDirectModeRefuses(t *testing.T) {
 	d, _, o := directDriver(t)
 	d.open()

@@ -150,7 +150,7 @@ func (m *Model) toggleDirect() tea.Cmd {
 		// a key pressed then would be lost.
 		m.direct.manual, m.direct.declined, m.direct.back = false, true, true
 		return m.setNotify("Back to the server after this answer", noticeTime)
-	case m.running || m.starting:
+	case m.connected && (m.running || m.starting):
 		return m.setNotify("Wait for the answer, or stop it with Esc", noticeTime)
 	case m.direct.on:
 		m.direct.manual = false
