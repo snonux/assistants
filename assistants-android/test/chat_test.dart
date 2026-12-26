@@ -176,6 +176,21 @@ void main() {
     expect(chat.id, 'c1');
   });
 
+  testWidgets('a saved message can be selected for deletion and cancelled', (tester) async {
+    final fake = FakeServer();
+    fake.addBot('ada', 'Ada', lastActive: DateTime.now(), lastChat: 'c1');
+    final chat = fake.addChat('ada', 'c1', name: 'Haiku');
+    chat.entries.add({'type': 'message', 'id': 'e1', 'message': {'role': 'user', 'content': 'sample question'}});
+    await pumpApp(tester, fake: fake);
+    await tapAndWait(tester, find.text('Ada'));
+    await tester.longPress(richText('sample question'));
+    await frames(tester);
+    await tapAndWait(tester, find.text('Delete message'));
+    expect(find.text('Delete message?'), findsOneWidget);
+    await tapAndWait(tester, find.text('Cancel'));
+    expect(chat.entries, hasLength(1));
+  });
+
   testWidgets('long-press offers Copy, Share and Retry', (tester) async {
     final (app, _) = await openChat(tester);
     await sendMessage(tester, 'ping');

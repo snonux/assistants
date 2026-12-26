@@ -561,6 +561,7 @@ export const api = {
 	temporaryChats: () => request<{ chats: TempChat[]; limit: number }>("GET", "/api/temporary"),
 	endTemporaryChats: () => request<{ ok: boolean; ended: number }>("DELETE", "/api/temporary"),
 	renameChat: (bot: string, chat: string, name: string) => request<void>("PATCH", `/api/bots/${bot}/chats/${chat}`, { name }),
+	deleteMessages: (bot: string, chat: string, entries: string[]) => request<void>("POST", `/api/bots/${bot}/chats/${chat}/messages/delete`, { entries }),
 	deleteChat: (bot: string, chat: string) => request<void>("DELETE", `/api/bots/${bot}/chats/${chat}`),
 	setModel: (bot: string, chat: string, model: string) => request<void>("PUT", `/api/bots/${bot}/chats/${chat}/model`, { model }),
 	// How much the model reasons in this chat, from the next message on.

@@ -41,6 +41,7 @@ type Home interface {
 
 // Server holds what the handlers need.
 type Server struct {
+	FullSync  bool
 	Sync      *replica.Sync
 	memoryMu  sync.Mutex
 	Journal   *journal.Journal
@@ -60,8 +61,9 @@ type Server struct {
 	// server has no scratch for them.
 	TempUploads *uploads.Scratch
 	Home        Home
-	HomeRoot    *os.Root              // the agent's home, read-only
-	Config      string                // the config volume
+	HomeRoot    *os.Root // the agent's home, read-only
+	Config      string   // the config volume
+	UsageProxy  *llmproxy.Proxy
 	Usage       func() llmproxy.Usage // today's LLM usage
 	Limits      llmproxy.Limits       // the daily caps
 	// Providers says which LLM providers have a key: "ollama", "openrouter".

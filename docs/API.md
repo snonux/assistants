@@ -360,6 +360,7 @@ chat" as a draft of their own and create the chat when the user sends.
 | `DELETE /api/bots/{bot}/chats/{chat}` | move to the trash. A temporary chat is ended and removed instead: there is no trash for it |
 | `POST /api/bots/{bot}/chats/{chat}/restore` | take it back out (undo). 409 `temporary` for a temporary chat that lives, 404 for one that has ended |
 | `GET /api/bots/{bot}/chats/{chat}/messages` | info plus `"entries"` |
+| `POST /api/bots/{bot}/chats/{chat}/messages/delete` | Since 0.14.4. Send `{"entries":["id"]}` with 1–1024 distinct saved entry IDs after confirmation. Returns `{"ok":true}`. An idle saved chat is required. A stale selection or busy chat returns 409. User and assistant messages and associated tool results become inert markers so later replies keep their parents. Existing summaries, branches, public snapshots, files and conflict archives are independent. |
 | `PUT /api/bots/{bot}/chats/{chat}/model` | `{"model":"provider/id"}`; 409 while answering, 400 for a model not written that way |
 | `PUT /api/bots/{bot}/chats/{chat}/thinking` | `{"thinking":"off|minimal|low|medium|high"}`: how much the model reasons in this chat from the next message on (the bot's profile keeps its own level, which new chats start with); 409 while answering, 400 for another word |
 | `POST /api/bots/{bot}/chats/{chat}/fork` | `{"entry":"<id of a user message>"}` → 201 `{"chat":{…info},"text","attachments":[{"id","name","kind"}]}`: a new chat with the history before that message, and the message itself to put into the composer. 409 `busy` while the chat answers, 404 `not_found` for an unknown entry, 400 for one that is not a user message |
@@ -1455,7 +1456,7 @@ include a send-time `recorded_at`. Historical Pi timestamps remain intact.
 
 * `GET /api/timeline?chat=ID&before=N` returns `{origin,dropped,events}`
   or 404 when journaling is off. Both filters are optional. The newest
-  100 local observations come first. Use the last `origin_sequence` as
+  100 observations in local arrival order come first. Full sync includes peer events with their original `origin` and `recorded_at`. The sequence is local to the server answering the request. Use the last `origin_sequence` as
   the exclusive upper bound for the next page. Each observation has
   `origin_sequence`, `origin`, `recorded_at`, `event_id`, `kind` and optionally
   `bot`, `chat`, `run_id`, `parent_event_id` and `duration_us`. The dropped
@@ -1472,7 +1473,7 @@ include a send-time `recorded_at`. Historical Pi timestamps remain intact.
   `changed_at` (observation time). Local always means the coordinator.
 * `GET /api/sync/{id}` adds `local_text` and `remote_text`. These contain
   memory, persona or user and assistant prose. A profile choice selects
-  the entire portable profile. Upload conflicts require operator review.
+  the entire portable profile. Upload conflicts require operator review. Full-sync records expose no prose. Choose either existing side for a full-sync record after inspecting the corresponding settings or data on both servers.
 * `POST /api/sync/{id}` accepts `{"choose":"local"}`, `{"choose":"remote"}`
   or `{"choose":"edit","text":"…"}`. Edits replace memory or the local
   persona, or append a reviewed note to the local chat. Never select

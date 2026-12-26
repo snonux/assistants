@@ -7,7 +7,8 @@ dir=$(mktemp -d)
 cd "$dir"
 net="pair-$(openssl rand -hex 6)"
 ASSISTANTS_PASSWORD=$(openssl rand -hex 18)
-export ASSISTANTS_PASSWORD
+ASSISTANTS_VAULT_KEY=$(openssl rand -hex 32)
+export ASSISTANTS_PASSWORD ASSISTANTS_VAULT_KEY
 image=${1:-localhost/assistants:dev}
 export PAIR_NAME=$net
 cleanup() {
@@ -37,7 +38,7 @@ for side in peer main; do
  podman run -d --pod "$name" --name "$name-server" --user 1001 --group-add 1000 \
   -v "$name-home:/home/agent:ro" -v "$name-config:/config" -v "$name-run:/run/assistants" \
   -v "$dir/$side:/certs:Z,U,ro" -v "$dir/$side-journal:/journal:Z,U" \
-  -e ASSISTANTS_PASSWORD -e ASSISTANTS_JOURNAL_DIR=/journal -e ASSISTANTS_SYNC_CA=/certs/ca.pem \
+  -e ASSISTANTS_PASSWORD -e ASSISTANTS_SYNC_FULL=1 -e ASSISTANTS_VAULT_KEY -e ASSISTANTS_JOURNAL_DIR=/journal -e ASSISTANTS_SYNC_CA=/certs/ca.pem \
   -e ASSISTANTS_SYNC_KEY=/certs/key -e ASSISTANTS_SYNC_CERT=/certs/cert "${role[@]}" "$image" assistantsd
  podman port "$name-server" 8080 > "$side.port"
 done
@@ -99,16 +100,26 @@ def exchange(side, answer, **prior):
 ready('peer')
 origin = ready('main')
 time.sleep(2)
-bot = api('main', 'bots', {'name': 'Sample'})['id']
+login = api('main', 'vault', {'label': 'fixture', 'origins': ['https://example.test'],
+                              'password': str(uuid.uuid4())})
+bot = api('main', 'bots', {'name': 'Sample', 'web': True, 'browser': True,
+                           'vault': [login['id']]})['id']
+api('main', 'settings', {'editor_keys': 'vi'}, 'PUT')
 memory = f'bots/{bot}/memory'
 chats = f'bots/{bot}/chats'
 write('main', 'base')
 base = exchange('main', 'original')
 assert not run()
 assert read('peer') == 'base'
+assert api('peer', 'vault')['entries'] == [login]
+profile = api('peer', 'bots/' + bot)
+assert profile['web'] and profile['browser'] and profile['vault'] == [login['id']]
+assert api('peer', 'settings')['editor_keys'] == 'vi'
+api('peer', 'settings', {'editor_keys': 'helix'}, 'PUT')
 write('peer', 'updated')
 assert not run()
 assert read('main') == 'updated'
+assert api('main', 'settings')['editor_keys'] == 'helix'
 write('main', 'left')
 write('peer', 'right')
 path = 'sync/' + run()[0]['id']
@@ -141,6 +152,9 @@ for side in ('main', 'peer'):
 time.sleep(.2)
 events = api('main', 'timeline')['events']
 assert any(e['kind'] == 'memory.write' for e in events)
+assert any(e['kind'] == 'settings.update' and e['origin'] != origin for e in events)
+assert any(e['kind'] == 'vault.change' and e['origin'] == origin
+           for e in api('peer', 'timeline')['events'])
 assert all(e['recorded_at'] for e in events)
 assert any(e['kind'] == 'sync.resolved' for e in events)
 subprocess.run(['podman', 'restart', os.environ['PAIR_NAME'] + '-main-server'], check=True)

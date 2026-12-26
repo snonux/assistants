@@ -96,15 +96,35 @@ A changed partner identity requires operator investigation.
 
 ## Scope and conflicts
 
-* The replicated set includes portable profile fields (name, role,
-  persona, model, thinking, accent and creation identity), saved Pi
-  sessions, memory markdown and regular uploads. Existing grants are
-  local. New replicated bots start with restricted tools. Review settings
-  on the receiving server before use.
-* Temporary chats, vaults, credentials, permissions, avatars, schedules,
-  group room state, read marks, share links, settings, direct import
-  receipts and activity logs stay local. Switching servers does not
-  cancel an in-flight job. Avoid submitting the same action twice.
+* Both modes copy the profile identity, persona, model, thinking, accent,
+  saved Pi sessions (including tool calls, results and usage), memory
+  Markdown and uploads. The default mode keeps permissions local and
+  gives incoming bots restricted tools.
+* **Full replication** requires `ASSISTANTS_SYNC_FULL=1` on both servers
+  (`journal.full: true` in Helm), the same explicitly provisioned
+  `ASSISTANTS_VAULT_KEY`, and the same trust in both administrators.
+  Upgrade both binaries before enabling it. Mismatched modes stop the
+  coordinator. The first independent settings and permissions records
+  use the coordinator's values. Check grants before enabling the pair.
+* Full mode also copies avatar PNGs and versions, tools, skill selections,
+  browser and submit policies, login grants, skills and prompt documents,
+  settings, group chat and its options, schedules and run history, read
+  marks, branch origins, completed Direct import receipts, delivered
+  message IDs, public snapshots and their revocations, and regular files
+  in each bot's workspace. Link revocation can take until the next
+  successful pass. Each host owns its usage counter. Limits use the sum
+  of both counters for the UTC day as of the most recent exchange.
+  Simultaneous offline use can exceed a limit.
+* The vault travels as authenticated ciphertext. The receiving server
+  verifies it before replacing the file or changing memory. Separate
+  login edits merge by ID. Conflicting edits to one login require owner
+  review. The model never reviews the vault, grants or other extra records.
+* Replication is asynchronous. Wait for a clean pass before switching.
+  Temporary chats, active processes, pending approvals, browser cookies,
+  device credentials, provider keys, OAuth sessions, dotfiles, symlinks
+  and installation identity stay local. Provision integrations separately.
+  Only the coordinator runs the schedule timer. Switching servers does
+  not cancel a running action.
 * A pass inventories up to 50,000 objects per side. The transfer limit
   is 32 MiB per object, subject to smaller application limits. Active
   chats, memory of busy bots, incomplete sessions and oversized objects
@@ -113,9 +133,10 @@ A changed partner identity requires operator investigation.
 * Each observed content change advances that origin's revision counter.
   A descendant can replace an unchanged ancestor. Equal bytes combine
   counters. Concurrent changes and deletion against existing content
-  require review. Timestamps never decide a winner. A deletion does
-  not erase a peer's surviving copy. To delete everywhere, delete on
-  both installations. Conflicting upload bytes require manual recovery.
+  require review. Read marks advance to the latest observation. A deletion does
+  not erase a peer's surviving copy. For a removed file, delete on both installations.
+  Message deletion edits a session, so it travels in that session.
+  Vault and share revocations travel as explicit updates. Conflicting upload bytes require manual recovery.
 * The coordinator archives both versions at detection. Review requires
   both servers online. An intervening edit invalidates the decision.
   Keeping either chat retains the other as a sibling. Editing appends
@@ -167,7 +188,11 @@ fields. A model has no authority over permissions or schedules.
 ### Activity history
 
 Server observations use UTC, stable event IDs and an installation-local
-sequence. The timeline covers chat and tool boundaries, prompt and
+sequence. With full sync each server sends batches of up to 512 original
+events over the private connection. The receiver commits events and its
+cursor together and never sends imported events back. Each event keeps
+its source and UTC timestamp. Page in local arrival order.
+The timeline covers chat and tool boundaries, prompt and
 dialog actions, RPC sends and responses, selected API mutations,
 schedule runs and replication events. It excludes temporary chats,
 raw payloads and incremental token and tool deltas. Streaming deltas

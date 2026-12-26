@@ -91,3 +91,10 @@ test("the worklog stands open while the answer is written and folds after it", a
 	keepOpen(live, next);
 	assert.deepEqual([tools(next).open, result(next).open], [false, true]);
 });
+
+test("delete is offered only on saved selectable messages", () => {
+ const item = { key: "u", role: "user", text: "question", entries: ["id"], attachments: [], parts: [] };
+ const enabled = { ...actions, deleteMessage() {}, canBranch: () => true };
+ assert.ok(renderItem(item, bot, enabled).querySelector(".delete-message"));
+ assert.equal(renderItem(item, bot, { ...enabled, canBranch: () => false }).querySelector(".delete-message"), null);
+});

@@ -47,6 +47,9 @@ CREATE TABLE IF NOT EXISTS identity(singleton INTEGER PRIMARY KEY CHECK(singleto
 CREATE TABLE IF NOT EXISTS events(
  seq INTEGER PRIMARY KEY AUTOINCREMENT, id TEXT NOT NULL UNIQUE,
  recorded TEXT NOT NULL, kind TEXT NOT NULL, bot TEXT, chat TEXT, run TEXT, parent TEXT, duration INTEGER);
+CREATE TABLE IF NOT EXISTS imported(local INTEGER PRIMARY KEY,origin TEXT NOT NULL,source INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS received(origin TEXT PRIMARY KEY,last INTEGER NOT NULL);
+CREATE TRIGGER IF NOT EXISTS prune_source AFTER DELETE ON events BEGIN DELETE FROM imported WHERE local=OLD.seq; END;
 CREATE INDEX IF NOT EXISTS chat_seq ON events(chat,seq);
 `
 
@@ -171,8 +174,8 @@ func (j *Journal) Recent(chat string, before int64, limit int) ([]Event, error) 
 	if limit < 1 || limit > 200 {
 		return nil, fmt.Errorf("invalid history limit")
 	}
-	q := "SELECT seq,id,recorded,kind,bot,chat,run,parent,duration FROM events WHERE 1=1"
-	var args []any
+	q := "SELECT seq,id,recorded,kind,bot,chat,run,parent,duration,COALESCE((SELECT origin FROM imported WHERE local=events.seq),?) FROM events WHERE 1=1"
+	args := []any{j.Origin}
 	if chat != "" {
 		q += " AND chat=?"
 		args = append(args, chat)
@@ -190,7 +193,7 @@ func (j *Journal) Recent(chat string, before int64, limit int) ([]Event, error) 
 	for rows.Next() {
 		e := Event{Origin: j.Origin}
 		var at string
-		if err = rows.Scan(&e.Seq, &e.ID, &at, &e.Kind, &e.Bot, &e.Chat, &e.Run, &e.Parent, &e.Duration); err != nil {
+		if err = rows.Scan(&e.Seq, &e.ID, &at, &e.Kind, &e.Bot, &e.Chat, &e.Run, &e.Parent, &e.Duration, &e.Origin); err != nil {
 			return nil, err
 		}
 		if e.At, err = time.Parse(time.RFC3339Nano, at); err != nil {

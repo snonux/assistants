@@ -165,10 +165,11 @@ class VisionWarning extends StatelessWidget {
 /// What the message sheet can do beyond copying; null hides the entry
 /// (an older server, a draft, a conversation kept from before).
 class MessageHandlers {
-  const MessageHandlers({required this.onRetry, this.onEdit, this.onAskAgain, this.onShareLink, this.subject = ''});
+  const MessageHandlers({required this.onRetry, this.onDelete, this.onEdit, this.onAskAgain, this.onShareLink, this.subject = ''});
 
   /// Sends the question again at the end of the chat.
   final void Function(Msg) onRetry;
+  final void Function(List<String>)? onDelete;
 
   /// "Edit": takes the user's message into the message box.
   final void Function(Msg)? onEdit;
@@ -207,6 +208,8 @@ void showMessageActions(BuildContext context, WidgetRef ref, MessageAction a, Me
     builder: (sheet) => SafeArea(
       child: SingleChildScrollView(
         child: Column(mainAxisSize: MainAxisSize.min, children: [
+          if (h.onDelete != null && a.entries.isNotEmpty && !a.live)
+            item(sheet, Icons.delete_outline, 'Delete message', () => h.onDelete!(a.entries)),
           item(sheet, Icons.copy, 'Copy', () => unawaited(Clipboard.setData(ClipboardData(text: a.text)))),
           item(sheet, Icons.share_outlined, 'Share', () => unawaited(share.shareText(a.text, subject: h.subject))),
           if (pictures)

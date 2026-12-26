@@ -342,7 +342,7 @@ func newAPI(token, home, config string, proxy *llmproxy.Proxy, limits llmproxy.L
 	manager.ResearchSources = int(min(max(envInt("ASSISTANTS_RESEARCH_SOURCES", 25), 1), 200))
 	srv := &api.Server{
 		Auth: auth.New(token), Bots: botStore, Sessions: sessionStore, Chats: manager, Uploads: uploadStore,
-		Home: rc, HomeRoot: root, Config: config, Usage: proxy.Usage, Web: web.Static(), Scripts: web.Scripts(),
+		Home: rc, HomeRoot: root, Config: config, UsageProxy: proxy, Usage: proxy.Usage, Web: web.Static(), Scripts: web.Scripts(),
 		Limits:          limits,
 		Pictures:        proxy,
 		DirectKey:       os.Getenv("OPENROUTER_API_KEY"),

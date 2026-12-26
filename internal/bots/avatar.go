@@ -95,13 +95,17 @@ func (s *Store) storeAvatar(id string, pngData []byte) (*Bot, error) {
 	if err != nil {
 		return nil, err
 	}
+	return b, s.writeAvatar(b, pngData, time.Now().UnixMilli())
+}
+func (s *Store) writeAvatar(b *Bot, pngData []byte, version int64) error {
+	id := b.ID
 	tmp := s.avatarFile(id) + ".tmp"
 	if err := os.WriteFile(tmp, pngData, 0o644); err != nil {
-		return nil, err
+		return err
 	}
 	if err := os.Rename(tmp, s.avatarFile(id)); err != nil {
-		return nil, err
+		return err
 	}
-	b.AvatarVersion = time.Now().UnixMilli()
-	return b, s.save(b)
+	b.AvatarVersion = version
+	return s.save(b)
 }

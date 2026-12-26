@@ -69,6 +69,7 @@ func Hash(data []byte) string {
 }
 
 type Manifest struct {
+	Full     bool            `json:"full,omitempty"`
 	Deferred map[string]bool `json:"deferred,omitempty"`
 	Origin   string          `json:"origin"`
 	Items    map[string]Head `json:"items"`
@@ -131,6 +132,9 @@ func (n *Node) List(ctx context.Context) (Manifest, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
 	out := Manifest{Deferred: map[string]bool{}, Origin: n.j.Origin, Items: map[string]Head{}}
+	if f, ok := n.files.(interface{ Full() bool }); ok {
+		out.Full = f.Full()
+	}
 	keys, err := n.files.Keys()
 	if err != nil {
 		return out, err

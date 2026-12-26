@@ -270,6 +270,16 @@ func (s *Store) parse(file string) (*Session, error) {
 	created, _ := time.Parse(time.RFC3339Nano, header.Timestamp)
 	sess := &Session{Info: Info{ID: header.ID, Created: created, Modified: st.ModTime(), File: path.Base(file),
 		ForkedFrom: parentID(header.ParentSession)}}
+	// Replica imports change filesystem mtimes. Order by the recorded
+	// activity, including edits and tool results, on both hosts.
+	if !created.IsZero() {
+		sess.Modified = created
+	}
+	for _, e := range entries {
+		if at, err := time.Parse(time.RFC3339Nano, e.Timestamp); err == nil && at.After(sess.Modified) {
+			sess.Modified = at
+		}
+	}
 	asked := 0
 	for _, e := range activeBranch(entries) {
 		sess.add(e)

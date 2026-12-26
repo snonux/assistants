@@ -48,7 +48,26 @@ func (d ReplicaFiles) Keys() ([]string, error) {
 		return nil, err
 	}
 	var keys []string
+	if d.Full() {
+		keys, err = d.extraKeys()
+		if err != nil {
+			return nil, err
+		}
+	}
 	for _, b := range bs {
+		if d.Full() {
+			receipts, err := s.receiptKeys(b.ID)
+			if err != nil {
+				return nil, err
+			}
+			keys = append(keys, receipts...)
+			files, err := d.workspaceKeys(b.ID)
+			if err != nil {
+				return nil, err
+			}
+			keys = append(keys, files...)
+			keys = append(keys, "access/"+b.ID, "avatar/"+b.ID)
+		}
 		keys = append(keys, "profile/"+b.ID, "memory/"+b.ID+"/MEMORY.md")
 		for _, dir := range []string{"sessions", "memory"} {
 			entries, err := homeEntries(s.HomeRoot, path.Join("bots", b.ID, dir))
@@ -110,8 +129,20 @@ func parseObject(key string) (object, error) {
 	return object{}, replica.ErrInvalid
 }
 
+func (d ReplicaFiles) parse(key string) (object, error) {
+	if d.Full() && strings.HasPrefix(key, "file/") {
+		id, name, _ := strings.Cut(key[5:], "/")
+		if uuidPattern.MatchString(id) && workspacePath(name) {
+			return object{"file", id, name}, nil
+		}
+	}
+	return parseObject(key)
+}
+
 func (d ReplicaFiles) file(o object) (string, int, error) {
 	switch o.kind {
+	case "file":
+		return path.Join("bots", o.bot, o.name), replica.MaxObject, nil
 	case "memory":
 		return path.Join("bots", o.bot, o.name), memoryFileCap, nil
 	case "upload":
@@ -133,11 +164,14 @@ func (d ReplicaFiles) file(o object) (string, int, error) {
 }
 
 func (d ReplicaFiles) Read(key string) ([]byte, error) {
-	o, err := parseObject(key)
+	if d.Full() && extended(key) {
+		return d.extra(key, nil, nil)
+	}
+	o, err := d.parse(key)
 	if err != nil {
 		return nil, err
 	}
-	if o.kind == "chat" && d.Server.Chats.Live(o.bot)[o.name].Running || o.kind == "memory" && len(d.Server.Chats.Live(o.bot)) > 0 {
+	if o.kind == "chat" && d.Server.Chats.Live(o.bot)[o.name].Running || (o.kind == "file" || o.kind == "memory") && len(d.Server.Chats.Live(o.bot)) > 0 {
 		return nil, replica.ErrChanged
 	}
 	return d.read(o)
@@ -219,7 +253,18 @@ func checkChat(data []byte, id string) (time.Time, error) {
 }
 
 func (d ReplicaFiles) Replace(key, expected string, data []byte) error {
-	o, err := parseObject(key)
+	if d.Full() && extended(key) && data != nil {
+		old, err := d.extra(key, nil, nil)
+		if err != nil {
+			return err
+		}
+		if replica.Hash(old) != expected {
+			return replica.ErrChanged
+		}
+		_, err = d.extra(key, old, data)
+		return err
+	}
+	o, err := d.parse(key)
 	if err != nil || data == nil {
 		return replica.ErrInvalid
 	}
@@ -233,7 +278,7 @@ func (d ReplicaFiles) Replace(key, expected string, data []byte) error {
 		}
 		return err
 	}
-	if o.kind == "memory" {
+	if o.kind == "memory" || o.kind == "file" {
 		s.memoryMu.Lock()
 		defer s.memoryMu.Unlock()
 		if len(s.Chats.Live(o.bot)) > 0 {

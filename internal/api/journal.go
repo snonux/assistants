@@ -91,6 +91,16 @@ func (s *Server) syncAction(w http.ResponseWriter, r *http.Request) {
 func (s *Server) observeRequest(r *http.Request, start time.Time) {
 	var kind string
 	switch r.Pattern {
+	case "PUT /api/settings":
+		kind = "settings.update"
+	case "PUT /api/skills/{name}", "DELETE /api/skills/{name}":
+		kind = "skill.change"
+	case "PUT /api/prompts/{name}", "DELETE /api/prompts/{name}":
+		kind = "prompt.change"
+	case "PUT /api/bots/{bot}/avatar":
+		kind = "avatar.update"
+	case "POST /api/vault", "PUT /api/vault/{id}", "DELETE /api/vault/{id}":
+		kind = "vault.change"
 	case "POST /api/bots":
 		kind = "bot.create"
 	case "PATCH /api/bots/{bot}":

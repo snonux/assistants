@@ -77,6 +77,7 @@ const usage = `assistants: talk to your bots from the terminal
                                      (in the chat screen: /group, with its settings)
   assistants unread [--count]        the unread chats of all bots (nothing when none)
   assistants fork <bot> <chat|last> [--entry ID | --last]
+  assistants delete-message <bot> <chat> <entry-id> --yes
                                      branch before one of your messages (default: the last);
                                      prints the new chat's id, then the message's text
   assistants export <bot> <chat|last> [--format md|html] [--tools] [-o file]
@@ -125,7 +126,7 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = runLibrary(cmd, args, stdout)
 	case "files":
 		err = runFiles(args, stdout, stderr)
-	case "chats", "unread", "fork", "export", "share", "shares":
+	case "chats", "unread", "fork", "delete-message", "export", "share", "shares":
 		err = runLevel2(cmd, args, stdout, stderr)
 	case "schedules":
 		err = runSchedules(args, stdout, stderr)

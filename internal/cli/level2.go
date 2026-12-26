@@ -35,6 +35,16 @@ func runLevel2(cmd string, args []string, stdout, stderr io.Writer) error {
 		return runChats(c, args, stdout)
 	case "unread":
 		return runUnread(c, args, stdout, stderr)
+	case "delete-message":
+		const usage = "usage: assistants delete-message <bot> <chat> <entry-id> --yes"
+		if len(args) != 4 || args[3] != "--yes" || args[1] == "last" || args[2] == "" {
+			return usagef(usage)
+		}
+		bot, chat, err := botAndChat(c, args[:2], usage)
+		if err != nil {
+			return err
+		}
+		return c.DeleteMessages(bot, chat, []string{args[2]})
 	case "fork":
 		return runFork(c, args, stdout, stderr)
 	case "export":

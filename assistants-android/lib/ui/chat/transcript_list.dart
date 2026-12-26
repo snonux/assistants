@@ -21,9 +21,10 @@ import 'user_bubble.dart';
 /// again (the user message it answers, for an answer).
 class MessageAction {
   const MessageAction(this.text, this.retry,
-      {this.own = false, this.older = false, this.readKey, this.images = const [], this.live = false});
+      {this.entries = const [], this.own = false, this.older = false, this.readKey, this.images = const [], this.live = false});
   final String text;
   final Msg? retry;
+  final List<String> entries;
 
   /// The user's own message: "Edit" takes it into the message box.
   final bool own;
@@ -353,7 +354,7 @@ class _TranscriptListState extends State<TranscriptList> {
                 onEdit: editable.any((m) => identical(m, msg)) ? () => edit!.begin(msg) : null,
                 text: msg.shownText,
                 attachments: msg.attachments,
-                onLongPress: () => widget.onAction(MessageAction(msg.shownText, retry ? msg : null, own: retry)),
+                onLongPress: () => widget.onAction(MessageAction(msg.shownText, retry ? msg : null, own: retry, entries: [if (retry && msg.entryId.isNotEmpty) msg.entryId])),
               ),
               (entry) => retry && msg.entryId == entry));
           after = after || (picked && edit!.editing);
@@ -366,6 +367,7 @@ class _TranscriptListState extends State<TranscriptList> {
                   // The earlier conversation is for copying: no voice.
                   readKey: retry ? answerKey(index) : null,
                   onLongPress: () => widget.onAction(MessageAction(item.text, askedBy,
+                      entries: retry ? item.entries.toList() : const [],
                       older: index < items.length - 1,
                       readKey: answerKey(index, earlier: !retry),
                       images: item.images,

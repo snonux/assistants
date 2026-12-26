@@ -331,6 +331,9 @@ class ApiClient {
   Future<ChatInfo> chatInfo(String bot, String chat) async =>
       ChatInfo.fromJson(_object(await send('GET', _chat(bot, chat))));
 
+  Future<void> deleteMessages(String bot, String chat, List<String> entries) =>
+      send('POST', '${_chat(bot, chat)}/messages/delete', json: {'entries': entries});
+
   Future<void> deleteChat(String bot, String chat) => send('DELETE', _chat(bot, chat));
 
   Future<void> restoreChat(String bot, String chat) => send('POST', '${_chat(bot, chat)}/restore');

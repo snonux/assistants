@@ -220,7 +220,13 @@ func (s *Store) ProfileExists(id string) (bool, error) {
 // extension in the other container reads it before every run and must
 // never see half of it.
 func (s *Store) save(b *Bot) error {
-	data, err := json.MarshalIndent(b, "", "  ")
+	return s.saveProfile(b, false)
+}
+func (s *Store) saveProfile(b *Bot, pending bool) error {
+	data, err := json.MarshalIndent(struct {
+		*Bot
+		Pending bool `json:"pending_access,omitempty"`
+	}{b, pending}, "", "  ")
 	if err != nil {
 		return err
 	}

@@ -3,6 +3,7 @@ package journal
 import (
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestDurableOrderAndPaging(t *testing.T) {
@@ -33,5 +34,47 @@ func TestDurableOrderAndPaging(t *testing.T) {
 	}
 	if rows[0].At.IsZero() || rows[0].ID == rows[1].ID || rows[0].Origin != origin || j.Dropped() != 0 {
 		t.Fatal(rows)
+	}
+}
+
+func TestReplicationIsIdempotent(t *testing.T) {
+	a, err := Open(filepath.Join(t.TempDir(), "journal"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer a.Close()
+	dir := filepath.Join(t.TempDir(), "journal")
+	b, err := Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = a.append([]Event{{ID: "event", At: time.Now(), Kind: "tool_execution_end"}}); err != nil {
+		t.Fatal(err)
+	}
+	batch, err := a.Outgoing(0)
+	if err != nil || len(batch) != 1 {
+		t.Fatal(err)
+	}
+	if err = b.Receive(a.Origin, batch); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	b, err = Open(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	if err = b.Receive(a.Origin, batch); err != nil {
+		t.Fatal(err)
+	}
+	feed, err := b.Recent("", 0, 10)
+	if err != nil || len(feed) != 1 || feed[0].ID != "event" || feed[0].Origin != a.Origin || !feed[0].At.Equal(batch[0].At) {
+		t.Fatal("missing or duplicate event", err)
+	}
+	if echo, err := b.Outgoing(0); err != nil || len(echo) != 0 {
+		t.Fatal("echo", err)
+	}
+	if cursor, err := b.Cursor(a.Origin); err != nil || cursor != batch[0].Seq {
+		t.Fatal("cursor", err)
 	}
 }

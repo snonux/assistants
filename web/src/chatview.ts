@@ -738,6 +738,27 @@ export class ChatView implements StreamEvents, ItemActions {
 		return this.host.api >= 2 && !this.temporary && this.chatID !== null && item.state === undefined && this.stream?.transcript.items.includes(item) === true;
 	}
 
+	async deleteMessage(item: Item): Promise<void> {
+		const chat = this.chatID, stream = this.stream;
+		if (!chat || !stream || !this.canBranch(item) || this.running) return toast("Wait for the answer to finish.");
+		try {
+			let entries = item.entries;
+			if (!entries?.length) {
+				// A repeated live message cannot be identified safely by text.
+				const fresh = new Transcript();
+				fresh.reset((await api.messages(this.bot.id, chat)).entries ?? []);
+				const matches = fresh.items.filter(i => i.role === item.role && i.text === item.text && answerText(i) === answerText(item));
+				if (matches.length === 1) entries = matches[0].entries;
+			}
+			if (!entries?.length) return toast("Reopen the chat to select the exact saved message.");
+			if (stream !== this.stream || !window.confirm("Delete this message and its tool results from this chat on both servers? Other replies and shared copies stay.")) return;
+			await api.deleteMessages(this.bot.id, chat, entries);
+			if (this.stream === stream) this.host.refreshLists();
+		} catch (err) {
+			toast((err as Error).message);
+		}
+	}
+
 	// edit takes the message into the box, to be changed (edit.ts).
 	edit(item: Item): void {
 		this.editing.begin(item);

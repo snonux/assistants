@@ -1,2 +1,2 @@
-* Switching between your primary and fallback servers keeps drafts, cached chats, attachments and Direct mode keys. Queued messages and completed Direct conversations sync to the selected server.
-* If delivery is uncertain, the app asks you to switch back to confirm it and avoid sending the same message twice.
+* Long-press a saved message to delete it from the chat. A confirmation lets you cancel. Later replies stay in place.
+* On paired servers with full replication enabled, switching servers brings your bot pictures, tools, settings, saved login grants and shared activity timeline with you.

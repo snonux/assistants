@@ -264,3 +264,11 @@ a choice. [Synchronization](synchronization.md) is optional.
 A red banner above both panes stays visible while conflicting items are
 paused. Select it to open the sync screen. Resolve conflicts on the
 coordinator. The banner clears after a successful refresh reports none.
+
+### Delete a saved message
+
+Use the trash icon under your message or an answer and confirm. Wait for
+the answer to finish first. Reopen the chat if two live messages look
+identical. Deleting a message also removes its associated tool results.
+Later replies, shared copies and other branches stay. The change reaches
+the other server through session sync.

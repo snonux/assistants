@@ -142,7 +142,7 @@ func (s *Sync) resolveLocked(ctx context.Context, r Resolution) error {
 	if err != nil {
 		return err
 	}
-	if !eligible(c.Key) {
+	if !eligible(c.Key) && (strings.HasPrefix(c.Key, "upload/") || r.Choose != "local" && r.Choose != "remote") {
 		return ErrInvalid
 	}
 	data, err := resolved(c, x, y, r)

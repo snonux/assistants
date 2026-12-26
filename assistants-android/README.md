@@ -548,3 +548,10 @@ it. [Synchronization](../docs/synchronization.md) is optional.
 A red warning above the active screen stays visible while there are
 unresolved conflicts. Tap it for details. Use the coordinator for review.
 The peer retains the last known count while disconnected.
+
+### Delete a saved message
+
+Long-press a saved message, choose **Delete message** and confirm.
+If the message arrived live, reopen the chat to load its saved ID first.
+The deletion syncs with the chat. Other replies, branches and shared
+snapshots stay.

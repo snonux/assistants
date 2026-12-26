@@ -188,13 +188,13 @@ func (p *Proxy) admitImage() error {
 	p.rollLocked()
 	reset := p.resetText()
 	switch {
-	case p.limits.Images > 0 && p.usage.Images >= p.limits.Images:
+	case p.limits.Images > 0 && p.combinedLocked().Images >= p.limits.Images:
 		return imageErr(http.StatusTooManyRequests, "image_limit",
 			"The daily limit of %d pictures is used up. New pictures can be made again %s.", p.limits.Images, reset)
-	case p.limits.CostUSD > 0 && p.usage.CostUSD >= p.limits.CostUSD:
+	case p.limits.CostUSD > 0 && p.combinedLocked().CostUSD >= p.limits.CostUSD:
 		return imageErr(http.StatusTooManyRequests, "cost_limit",
 			"The daily spending limit of this server is reached. New pictures can be made again %s.", reset)
-	case p.limits.Requests > 0 && p.usage.Requests >= p.limits.Requests:
+	case p.limits.Requests > 0 && p.combinedLocked().Requests >= p.limits.Requests:
 		return imageErr(http.StatusTooManyRequests, "budget",
 			"The daily budget of this server is used up. New pictures can be made again %s.", reset)
 	}

@@ -240,6 +240,8 @@ journal:
   # Optional OpenRouter draft or automatic selection. Both can send private text.
   reviewModel: ""
   autoModel: ""
+  # Both peers must explicitly trust each other with permissions and sealed logins.
+  full: false
   # Only the private peer address, as a /32 or /128, and its TCP port.
   peerCIDR: ""
   port: 9443

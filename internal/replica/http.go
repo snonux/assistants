@@ -148,6 +148,13 @@ func (n *Node) Handler(ready func() bool) http.Handler {
 				return
 			}
 			out, err = true, n.notify(r.Context(), count)
+		case "/replica/v1/activity":
+			var batch exchange
+			if json.Unmarshal(in.Data, &batch) != nil {
+				w.WriteHeader(400)
+				return
+			}
+			out, err = n.activity(r.Context(), id, batch)
 		case "/replica/v1/list":
 			out, err = n.List(r.Context())
 		case "/replica/v1/fetch":

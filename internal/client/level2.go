@@ -278,3 +278,7 @@ func UserEntries(entries []sessions.Entry) []string {
 	}
 	return ids
 }
+
+func (c *Client) DeleteMessages(bot, chat string, entries []string) error {
+	return c.json("POST", chatPath(bot, chat)+"/messages/delete", map[string]any{"entries": entries}, nil)
+}

@@ -451,3 +451,11 @@ A persistent **SYNC PAUSED** banner in the TUI shows the number of
 conflicting items. Press **F8** for details. Interactive CLI commands
 also warn on stderr. Other items keep syncing. A disconnected peer
 shows the most recently reported count until the next successful pass.
+
+### Delete a saved message
+
+In selection mode choose a saved question or answer, press `d` and
+confirm. Reopen the chat first for messages that arrived live. The CLI
+accepts `assistants delete-message <bot> <chat-id> <entry-id> --yes`.
+Later replies and shared snapshots stay. The edited session syncs to
+the other server.

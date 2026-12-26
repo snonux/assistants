@@ -57,9 +57,10 @@ type Share struct {
 // Store is the directory of shares: <id>.json, and <id>.photos/<n> for
 // the pictures.
 type Store struct {
-	dir string
-	now func() time.Time
-	mu  sync.Mutex // serialises writes and deletes
+	replicate bool
+	dir       string
+	now       func() time.Time
+	mu        sync.Mutex // serialises writes and deletes
 }
 
 // New opens the store, making its directory.
@@ -107,6 +108,10 @@ func (s *Store) Create(sh *Share, photos [][]byte) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	sh.ID, sh.Created, sh.Photos = id, s.now().UTC(), len(photos)
+	return s.installLocked(sh, photos)
+}
+func (s *Store) installLocked(sh *Share, photos [][]byte) error {
+	id := sh.ID
 	if len(photos) > 0 {
 		if err := os.Mkdir(s.photoDir(id), 0o700); err != nil {
 			return err
@@ -120,7 +125,7 @@ func (s *Store) Create(sh *Share, photos [][]byte) error {
 	}
 	data, _ := json.Marshal(sh)
 	tmp := s.file(id) + ".tmp"
-	err = os.WriteFile(tmp, data, 0o600)
+	err := os.WriteFile(tmp, data, 0o600)
 	if err == nil {
 		err = os.Rename(tmp, s.file(id))
 	}
@@ -204,8 +209,7 @@ func (s *Store) Delete(id string) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	s.removeLocked(id)
-	return nil
+	return s.revoke(fingerprint(id), id)
 }
 
 // Sweep removes what has expired. Get refuses an expired share anyway;
@@ -223,7 +227,7 @@ func (s *Store) Sweep() {
 			continue
 		}
 		s.mu.Lock()
-		s.removeLocked(id)
+		_ = s.revoke(fingerprint(id), id)
 		s.mu.Unlock()
 	}
 }

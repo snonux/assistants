@@ -28,6 +28,18 @@ func startReplication(ctx context.Context, s *api.Server, errc chan<- error) (fu
 	if err != nil {
 		return nil, err
 	}
+	s.FullSync = os.Getenv("ASSISTANTS_SYNC_FULL") == "1"
+	if s.FullSync && (s.Vault == nil || os.Getenv("ASSISTANTS_VAULT_KEY") == "") {
+		return nil, errors.New("full sync requires an explicit shared vault key and browser vault")
+	}
+	if s.FullSync {
+		if s.Shares != nil {
+			s.Shares.EnableReplication()
+		}
+		if err := s.UsageProxy.EnablePeerUsage(); err != nil {
+			return nil, err
+		}
+	}
 	node, err := replica.New(s.Journal, api.ReplicaFiles{Server: s})
 	if err != nil {
 		return nil, err

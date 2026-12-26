@@ -125,7 +125,7 @@ func (m *Model) selectKey(msg tea.KeyMsg) tea.Cmd {
 			return tea.Batch(leave, m.openMemory(u.text))
 		}
 		return tea.Batch(leave, m.copyToClipboard(u.text), m.setNotify(textCopied+": "+u.what, noticeTime/2))
-	case "e", "r", "s", "v":
+	case "e", "r", "s", "v", "d":
 		return m.selectAction(msg.String(), s.units[s.idx])
 	default:
 		return nil
@@ -152,6 +152,8 @@ func (m *Model) selectAction(key string, u selUnit) tea.Cmd {
 	switch isUser := m.tr.Items[i].Kind == KindUser; {
 	case key == "e" && isUser && delivered(m.tr.Items[i]):
 		return tea.Batch(m.leaveSelect(), m.beginEdit(i))
+	case key == "d":
+		return m.confirmDeleteMessage(m.tr.Items[i])
 	case key == "r":
 		return tea.Batch(m.leaveSelect(), m.askAgainAt(i))
 	case key == "s":
@@ -189,7 +191,7 @@ func (m *Model) selectLines() []string {
 		m.st.dim.Render("  ↑/↓ choose · "+verb+" · Esc")
 	lines := []string{truncate(head, m.mainWidth())}
 	if u.kind == "message" {
-		keys := "  r ask again · s share · v read aloud"
+		keys := "  d delete · r ask again · s share · v read aloud"
 		if u.what == "your message" {
 			keys = "  e edit ·" + keys[1:]
 		}
@@ -210,4 +212,22 @@ func (m *Model) selectLines() []string {
 		lines = append(lines, truncate("  "+l, m.mainWidth()))
 	}
 	return lines
+}
+
+func (m *Model) confirmDeleteMessage(it Item) tea.Cmd {
+	be, ok := m.be.(interface {
+		DeleteMessages(string, string, []string) error
+	})
+	id, bot, chat := entryID(it), m.botID, m.chatID
+	if !ok || id == "" || m.running || m.temp != nil || chat == "" {
+		return m.setNotify("Reopen a saved chat and select a finished message.", noticeTime)
+	}
+	leave := m.leaveSelect()
+	m.openConfirm("Delete message?", "Remove this message and its tool results from this chat on both servers. Other replies and shared copies stay.", func() tea.Cmd {
+		return m.do("delete message", func() (func() tea.Cmd, error) {
+			err := be.DeleteMessages(bot, chat, []string{id})
+			return func() tea.Cmd { return m.setNotify("Message deleted.", noticeTime) }, err
+		})
+	})
+	return leave
 }

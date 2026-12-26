@@ -20,6 +20,7 @@ func (s *Server) chatRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("PATCH /api/bots/{bot}/chats/{chat}", s.patchChat)
 	mux.HandleFunc("DELETE /api/bots/{bot}/chats/{chat}", s.deleteChat)
 	mux.HandleFunc("GET /api/bots/{bot}/chats/{chat}/messages", s.getMessages)
+	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/messages/delete", s.deleteMessages)
 	mux.HandleFunc("PUT /api/bots/{bot}/chats/{chat}/model", s.putModel)
 	mux.HandleFunc("PUT /api/bots/{bot}/chats/{chat}/thinking", s.putThinking)
 	mux.HandleFunc("POST /api/bots/{bot}/chats/{chat}/restore", s.restoreChat)

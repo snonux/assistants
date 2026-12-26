@@ -92,6 +92,7 @@ type Change struct {
 // process that must be able to use it without anybody typing a key.
 type Store struct {
 	file string
+	key  string
 	seal *sealer
 	now  func() time.Time
 	id   func() string
@@ -119,7 +120,7 @@ func Open(dir, key, keyFile string, newID func() string) (*Store, error) {
 			return nil, err
 		}
 	}
-	s := &Store{file: filepath.Join(dir, "vault.enc"), now: time.Now, id: newID}
+	s := &Store{key: key, file: filepath.Join(dir, "vault.enc"), now: time.Now, id: newID}
 	data, err := os.ReadFile(s.file)
 	switch {
 	case errors.Is(err, os.ErrNotExist):
@@ -141,6 +142,10 @@ func (s *Store) saveLocked() error {
 	if err != nil {
 		return err
 	}
+	return s.persistLocked(data)
+}
+
+func (s *Store) persistLocked(data []byte) error {
 	tmp := s.file + ".tmp"
 	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {

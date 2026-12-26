@@ -983,8 +983,31 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// that is kept: 409 `temporary` otherwise).
   bool get _canShare => session.chatId != null && ref.read(sharesProvider) && !session.temporary;
 
+  Future<void> _deleteMessage(List<String> entries) async {
+    final chat = session.chatId;
+    if (chat == null || session.temporary || session.busy) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete message?'),
+        content: const Text('Remove this message and its tool results from this chat on both servers. Other replies and shared copies stay.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),
+        ],
+      ),
+    );
+    if (!mounted || ok != true || chat != session.chatId) return;
+    try {
+      await _api.deleteMessages(widget.botId, chat, entries);
+    } catch (e) {
+      if (mounted) _snack(errorText(e));
+    }
+  }
+
   MessageHandlers get _handlers => MessageHandlers(
         onRetry: _resend,
+        onDelete: session.temporary || session.busy || !session.isOpen ? null : _deleteMessage,
         subject: session.transcript.name,
         onEdit: _canBranch ? edit.begin : null,
         onAskAgain: _canBranch ? (m) => unawaited(branchAt(context, ref, session, m)) : null,

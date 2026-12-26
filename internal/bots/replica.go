@@ -8,7 +8,7 @@ import (
 )
 
 // Profile is the portable subset. Grants, saved-login access, browser policy,
-// enabled skills and local avatar versions belong to the receiving server.
+// enabled skills and local avatar versions travel separately on full replicas.
 type Profile struct {
 	ID, Name, Role, Persona, Model, Thinking, Accent string
 	Created                                          time.Time
@@ -66,5 +66,5 @@ func (s *Store) ReplaceProfile(id string, expected, next []byte) error {
 			}
 		}
 	}
-	return s.save(b)
+	return s.saveProfile(b, data == nil)
 }

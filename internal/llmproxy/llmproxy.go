@@ -86,6 +86,7 @@ type Proxy struct {
 	web *webHandler
 
 	mu       sync.Mutex
+	peer     Usage
 	usage    Usage
 	reserved int64 // tokens set aside for requests in flight (see admit)
 }
@@ -161,7 +162,7 @@ func (p *Proxy) Usage() Usage {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.rollLocked()
-	return p.usage
+	return p.combinedLocked()
 }
 
 func (p *Proxy) rollLocked() {
@@ -181,13 +182,13 @@ func (p *Proxy) admit(estimate int64, metered bool) string {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	p.rollLocked()
-	if p.limits.Requests > 0 && p.usage.Requests >= p.limits.Requests {
+	if p.limits.Requests > 0 && p.combinedLocked().Requests >= p.limits.Requests {
 		return "the daily LLM budget of this server is used up"
 	}
-	if p.limits.Tokens > 0 && p.usage.Tokens+p.reserved >= p.limits.Tokens {
+	if p.limits.Tokens > 0 && p.combinedLocked().Tokens+p.reserved >= p.limits.Tokens {
 		return "the daily LLM budget of this server is used up"
 	}
-	if metered && p.limits.CostUSD > 0 && p.usage.CostUSD >= p.limits.CostUSD {
+	if metered && p.limits.CostUSD > 0 && p.combinedLocked().CostUSD >= p.limits.CostUSD {
 		return "the daily spending limit of this server is reached: models that are billed per request answer again tomorrow"
 	}
 	p.usage.Requests++
@@ -230,10 +231,10 @@ func (p *Proxy) Budget(metered bool) string {
 	defer p.mu.Unlock()
 	p.rollLocked()
 	switch {
-	case p.limits.Requests > 0 && p.usage.Requests >= p.limits.Requests,
-		p.limits.Tokens > 0 && p.usage.Tokens+p.reserved >= p.limits.Tokens:
+	case p.limits.Requests > 0 && p.combinedLocked().Requests >= p.limits.Requests,
+		p.limits.Tokens > 0 && p.combinedLocked().Tokens+p.reserved >= p.limits.Tokens:
 		return "the daily LLM budget of this server is used up"
-	case metered && p.limits.CostUSD > 0 && p.usage.CostUSD >= p.limits.CostUSD:
+	case metered && p.limits.CostUSD > 0 && p.combinedLocked().CostUSD >= p.limits.CostUSD:
 		return "the daily spending limit of this server is reached"
 	}
 	return ""

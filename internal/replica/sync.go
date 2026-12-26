@@ -113,8 +113,16 @@ func (s *Sync) round(ctx context.Context, st *Status) error {
 	if err != nil {
 		return err
 	}
+	if a.Full != b.Full {
+		return ErrInvalid
+	}
 	if err = s.Local.pair(b.Origin); err != nil {
 		return err
+	}
+	if a.Full {
+		if err = s.exchangeActivity(ctx, b.Origin); err != nil {
+			return err
+		}
 	}
 	st.Peer, st.LastContact = b.Origin, time.Now().UTC()
 	keys := maps.Clone(a.Items)
@@ -154,7 +162,7 @@ func priority(k string) int {
 	switch {
 	case strings.HasPrefix(k, "profile/"):
 		return 0
-	case strings.HasPrefix(k, "upload/"):
+	case strings.HasPrefix(k, "upload/"), k == "state/vault":
 		return 1
 	}
 	return 2
@@ -272,6 +280,26 @@ func (s *Sync) conflict(ctx context.Context, k string, a, b Head) error {
 		return err
 	}
 	s.Local.j.Record(journal.Event{Kind: "sync.conflict"})
+	if x != nil && y != nil {
+		if f, ok := s.Local.files.(interface {
+			Merge(string, []byte, []byte, []byte, bool) ([]byte, error)
+		}); ok {
+			first := len(a.Clock) == 1 && len(b.Clock) == 1 && a.Clock[s.Local.j.Origin] == 1 && b.Clock[s.Local.j.Origin] == 0 && !a.Clock.covers(b.Clock)
+			var base []byte
+			if k == "state/vault" {
+				if err = db.QueryRow("SELECT data FROM bases WHERE name=?", k).Scan(&base); err != nil && !errors.Is(err, sql.ErrNoRows) {
+					return err
+				}
+			}
+			merged, err := f.Merge(k, base, x, y, first)
+			if err != nil {
+				return err
+			}
+			if merged != nil {
+				return s.finish(ctx, Conflict{ID: id, Key: k, Left: a, Right: b}, merged)
+			}
+		}
+	}
 	if s.Auto != nil && eligible(k) {
 		s.publishCount(ctx)
 		return s.review(ctx, k, id, x, y, s.Auto)
@@ -311,10 +339,10 @@ func (s *Sync) review(ctx context.Context, k, id string, x, y []byte, ask Review
 	return err
 }
 
-// Keep only the last agreed text document. Session histories already carry
+// Keep the agreed text or authenticated vault envelope. Session histories already carry
 // their common prefix and uploads never go to a reviewer.
 func (s *Sync) remember(ctx context.Context, k, hash string) error {
-	if !strings.HasPrefix(k, "memory/") && !strings.HasPrefix(k, "profile/") {
+	if k != "state/vault" && !strings.HasPrefix(k, "memory/") && !strings.HasPrefix(k, "profile/") {
 		return nil
 	}
 	db := s.Local.j.DB

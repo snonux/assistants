@@ -311,6 +311,8 @@ func (s *Server) listResources(w http.ResponseWriter, kind string) {
 }
 
 func (s *Server) putResource(w http.ResponseWriter, r *http.Request, kind string) {
+	resourceMu.Lock()
+	defer resourceMu.Unlock()
 	var body resource
 	name := r.PathValue("name")
 	if !readJSON(w, r, &body) {
@@ -334,6 +336,8 @@ func (s *Server) putResource(w http.ResponseWriter, r *http.Request, kind string
 }
 
 func (s *Server) deleteResource(w http.ResponseWriter, r *http.Request, kind string) {
+	resourceMu.Lock()
+	defer resourceMu.Unlock()
 	name := r.PathValue("name")
 	if !resourceNameRE.MatchString(name) {
 		fail(w, http.StatusBadRequest, errors.New("Bad name."))

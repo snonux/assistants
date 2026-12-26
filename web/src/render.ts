@@ -23,6 +23,7 @@ export interface ItemActions {
 	// goes on in a branch. Drawn only where canBranch says the message can be
 	// forked at (a chat on a server of API level 2, not what "Start
 	// fresh" left on screen).
+	deleteMessage?(item: Item): void;
 	edit?(item: Item): void;
 	canBranch?(item: Item): boolean;
 	// share opens the dialog for a public link to an answer; canShare
@@ -120,6 +121,7 @@ function userFoot(col: HTMLElement, item: Item, actions: ItemActions): void {
 	const full = item.text !== "" || item.attachments.length > 0;
 	if (again && full && actions.canAskAgain?.(item) !== false) foot.appendChild(iconButton("retry", ASK_AGAIN, () => again.call(actions, item), "ask-again"));
 	if (actions.edit && full && actions.canBranch?.(item)) foot.appendChild(iconButton("edit", EDIT_MESSAGE, () => actions.edit!(item), "edit-message"));
+	deleteButton(foot, item, actions);
 	if (item.text) foot.appendChild(iconButton("copy", COPY_MESSAGE, () => copy(item.text), "copy-message"));
 	if (foot.childNodes.length) col.appendChild(foot);
 }
@@ -316,6 +318,7 @@ function extras(body: HTMLElement, item: Item, actions: ItemActions): void {
 	// is a lower bound; the title says so.
 	const speed = speedText(item.requests);
 	if (speed) foot.appendChild(h("span", { class: "msg-model msg-speed", title: "Generation speed, time to the first token (network and provider queue included) and prompt reading speed (at least)" }, speed));
+	deleteButton(foot, item, actions);
 	if (text) answerActions(foot, item, text, actions);
 	if (foot.childNodes.length) body.appendChild(foot);
 }
@@ -330,6 +333,11 @@ function fileChips(chips: HTMLElement, item: Item, actions: ItemActions): void {
 		if (memoryFile(f.path)) continue;
 		chips.appendChild(h("button", { class: "chip file", type: "button", title: f.path, "data-path": f.path, onclick: () => open.call(actions, f.path) }, icon("file"), f.name));
 	}
+}
+
+function deleteButton(foot: HTMLElement, item: Item, actions: ItemActions): void {
+	if (!actions.deleteMessage || item.live || !actions.canBranch?.(item)) return;
+	foot.appendChild(iconButton("trash", "Delete message", () => actions.deleteMessage!(item), "delete-message"));
 }
 
 // answerActions: copy the answer, hear it, hand its text to the

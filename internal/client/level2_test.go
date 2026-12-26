@@ -139,3 +139,17 @@ func TestShareLinkAndEntries(t *testing.T) {
 		t.Error("QuestionOf")
 	}
 }
+
+func TestDeleteMessages(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/bots/b/chats/c/messages/delete", func(w http.ResponseWriter, r *http.Request) {
+		var body struct{ Entries []string }
+		if json.NewDecoder(r.Body).Decode(&body) != nil || strings.Join(body.Entries, ",") != "id1,id2" {
+			t.Error("wrong selection")
+		}
+		io.WriteString(w, `{"ok":true}`)
+	})
+	if err := level2Server(t, mux).DeleteMessages("b", "c", []string{"id1", "id2"}); err != nil {
+		t.Fatal(err)
+	}
+}
