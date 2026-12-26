@@ -91,18 +91,17 @@ func shouldRemove(e deletionRecord, wanted, tools map[string]bool) bool {
 	case "user":
 		return wanted[e.ID]
 	case "assistant":
-		if !wanted[e.ID] {
-			return false
-		}
+		// Some providers count their call ids from the start in every
+		// message: an id means the call of the latest message that has it.
 		var msg struct{ Content []struct{ Type, ID string } }
 		if json.Unmarshal(e.Message, &msg) == nil {
 			for _, part := range msg.Content {
 				if part.Type == "toolCall" && part.ID != "" {
-					tools[part.ID] = true
+					tools[part.ID] = wanted[e.ID]
 				}
 			}
 		}
-		return true
+		return wanted[e.ID]
 	case "toolResult":
 		var result struct{ ToolCallID string }
 		return json.Unmarshal(e.Message, &result) == nil && tools[result.ToolCallID]

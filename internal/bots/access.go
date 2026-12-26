@@ -36,17 +36,23 @@ func (s *Store) extra(b *Bot, picture bool) ([]byte, error) {
 		}
 		return json.Marshal(avatar{b.AvatarVersion, data})
 	}
-	data, err := os.ReadFile(s.file(b.ID))
-	if err != nil {
+	if pending, err := s.pendingAccess(b.ID); err != nil || pending {
 		return nil, err
+	}
+	return permissions(b), nil
+}
+
+// pendingAccess reports whether the bot still has the placeholder.
+func (s *Store) pendingAccess(id string) (bool, error) {
+	data, err := os.ReadFile(s.file(id))
+	if err != nil {
+		return false, err
 	}
 	var meta struct {
 		Pending bool `json:"pending_access"`
 	}
-	if err = json.Unmarshal(data, &meta); err != nil || meta.Pending {
-		return nil, err
-	}
-	return permissions(b), nil
+	err = json.Unmarshal(data, &meta)
+	return meta.Pending, err
 }
 
 func (s *Store) ReplicateExtra(id string, picture bool, expected, next []byte) ([]byte, error) {

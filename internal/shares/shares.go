@@ -113,6 +113,11 @@ func (s *Store) Create(sh *Share, photos [][]byte) error {
 func (s *Store) installLocked(sh *Share, photos [][]byte) error {
 	id := sh.ID
 	if len(photos) > 0 {
+		// A copy from the other server keeps its id. If the server ended in
+		// the middle of the last try, that one's pictures are still there.
+		if err := os.RemoveAll(s.photoDir(id)); err != nil {
+			return err
+		}
 		if err := os.Mkdir(s.photoDir(id), 0o700); err != nil {
 			return err
 		}
