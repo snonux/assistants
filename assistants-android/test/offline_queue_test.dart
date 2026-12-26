@@ -3,6 +3,7 @@
 // sent twice. The sender here is what the background job runs.
 import 'dart:async';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:assistants/net/api.dart';
@@ -36,6 +37,41 @@ class Rig {
         for (final e in fake.chat('b', chat)!.entries)
           if ((e['message'] as Map)['role'] == 'user') (((e['message'] as Map)['content'] as List).first as Map)['text'] as String,
       ];
+}
+
+// SharedPreferences caches one copy per isolate.
+class CachedStore extends MemoryQueueStore {
+  CachedStore(this.disk);
+  final MemoryQueueStore disk;
+
+  @override
+  Future<void> reload() async => value = disk.read();
+
+  @override
+  Future<void> write(String json) async {
+    await super.write(json);
+    await disk.write(json);
+  }
+}
+
+// A real shared store when the two queues live in different isolates.
+class FileStore extends MemoryQueueStore {
+  FileStore(this.file);
+  final File file;
+
+  @override
+  Future<void> reload() async => value = await file.readAsString();
+
+  @override
+  Future<void> write(String json) async {
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await file.writeAsString(json);
+  }
+}
+
+class InterruptedStore extends MemoryQueueStore {
+  @override
+  Future<void> reload() async => Isolate.exit();
 }
 
 class DelayedFiles extends MemoryQueueFiles {
@@ -85,6 +121,49 @@ void main() {
   });
 
   group('the queue', () {
+    test('a worker stopped during reload does not keep the write lock forever', () async {
+      final exit = ReceivePort();
+      await Isolate.spawn((_) async {
+        await PendingQueue(InterruptedStore(), MemoryQueueFiles()).reload();
+      }, null, onExit: exit.sendPort);
+      await exit.first;
+      exit.close();
+      fakeAsync((clock) {
+        final r = Rig();
+        r.queue.add(bot: 'b', text: 'still here');
+        clock.elapse(const Duration(seconds: 6));
+        expect(r.queue.waiting, 1);
+      });
+    });
+
+    test('separate isolates serialize the whole read-modify-write', () async {
+      final dir = Directory.systemTemp.createTempSync('queue-write');
+      addTearDown(() => dir.deleteSync(recursive: true));
+      final file = File('${dir.path}/queue')..writeAsStringSync('[]');
+      await Future.wait([
+        for (final text in ['one', 'two'])
+          Isolate.run(() async {
+            final queue = PendingQueue(FileStore(file), MemoryQueueFiles());
+            await queue.add(bot: 'b', text: text);
+          }),
+      ]);
+      final app = PendingQueue(FileStore(file), MemoryQueueFiles());
+      await app.reload();
+      expect(app.items.map((m) => m.text), unorderedEquals(['one', 'two']));
+    });
+
+    test('concurrent app and worker writes both survive', () async {
+      final r = Rig();
+      final app = PendingQueue(CachedStore(r.store), r.files);
+      final worker = PendingQueue(CachedStore(r.store), r.files);
+      await Future.wait([
+        app.add(bot: 'b', text: 'one'),
+        worker.add(bot: 'b', text: 'two'),
+      ]);
+      await app.reload();
+      expect(app.items.map((m) => m.text), unorderedEquals(['one', 'two']));
+    });
+
     test('survives a restart: text, command, follow-up, files and marks', () async {
       final r = Rig();
       final m = await r.queue.add(
@@ -138,6 +217,34 @@ void main() {
   });
 
   group('sending', () {
+    test('a background ack preserves a message queued while the worker was sending', () async {
+      final r = Rig();
+      final app = PendingQueue(CachedStore(r.store), r.files);
+      final worker = PendingQueue(CachedStore(r.store), r.files);
+      final one = await app.add(bot: 'b', chat: 'c1', text: 'one');
+      r.fake.silent = true;
+      final sending = sendQueue(r.api, worker);
+      await settle();
+      expect(r.fake.prompts.single['client_id'], one.id);
+      await app.add(bot: 'b', chat: 'c1', text: 'two');
+      r.fake.sockets.single.push({'type': 'ack', 'client_id': one.id});
+      expect((await sending).sent, 1);
+      await app.reload();
+      expect(app.items.map((m) => m.text), ['two']);
+      expect(app.waiting, 1);
+    });
+
+    test('a stale app holding a prompt does not restore a message the worker already sent', () async {
+      final r = Rig();
+      final app = PendingQueue(CachedStore(r.store), r.files);
+      await app.add(bot: 'b', chat: 'c1', text: 'one');
+      expect((await r.send()).sent, 1);
+      await app.hold(id: 'held', bot: 'b', chat: 'c1', text: 'two');
+      await r.queue.reload();
+      expect(r.queue.items, isEmpty);
+      expect(r.queue.held, 1);
+    });
+
     test('a reload during file cleanup cannot send a deleted prompt', () async {
       final r = Rig();
       final files = DelayedFiles();
@@ -152,15 +259,16 @@ void main() {
       );
       // A previous attempt uploaded the file but kept the bytes until ack.
       final file = two.files.single;
-      two.files = [
+      final uploaded = await r.api.upload(file.name, bytes, file.mime);
+      await r.queue.update(two, () => two.files = [
         PendingFile(
           name: file.name,
           mime: file.mime,
           path: file.path,
           uploadHost: r.api.endpoint.base.toString(),
-          uploaded: await r.api.upload(file.name, bytes, file.mime),
+          uploaded: uploaded,
         ),
-      ];
+      ]);
       await r.queue.add(bot: 'b', chat: 'c1', text: 'three');
       r.fake.silent = true;
       final sending = r.send();
@@ -169,6 +277,7 @@ void main() {
       final removing = r.queue.remove(two.id);
       await files.dropping.future;
       await r.queue.reload();
+      await PendingQueue(r.store, files).add(bot: 'b', chat: 'c1', text: 'new');
       files.resume.complete();
       await removing;
       expect(files.files, isEmpty);
@@ -176,7 +285,7 @@ void main() {
       r.fake.sockets.single.push({'type': 'ack', 'client_id': one.id});
       await sending;
       expect(r.fake.prompts.map((p) => p['text']), ['one', 'three']);
-      expect(r.store.value, '[]');
+      expect(PendingQueue(r.store, files).items.map((m) => m.text), ['new']);
     });
 
     test('a message removed while the first ack waits is skipped', () async {

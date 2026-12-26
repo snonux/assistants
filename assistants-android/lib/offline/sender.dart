@@ -98,8 +98,9 @@ class QueueSender {
           wire ??= await _open(m);
           if (queue.byId(id) != m) continue;
           if (!_ready(m)) return;
-          m.awaitingAck = _host;
-          await queue.save();
+          await queue.update(m, () {
+            if (_ready(m)) m.awaitingAck = _host;
+          });
           // A resume or an edit can happen even during this last write.
           if (queue.byId(id) != m) continue;
           if (!_ready(m) || m.awaitingAck != _host) return;
@@ -107,7 +108,8 @@ class QueueSender {
         } on ApiException catch (e) {
           if (queue.byId(id) != m) continue;
           if (classify(e) == Failure.unreachable) throw const _Unreachable();
-          await _refuse(m, e.message, report);
+          await queue.refuse(m, e.message);
+          report.refused++;
           return;
         } on TimeoutException {
           throw const _Unreachable();
@@ -120,13 +122,6 @@ class QueueSender {
 
   bool _ready(PendingMessage m) =>
       m.state == PendingState.waiting && !m.needsOriginal(_host) && current?.call() != false;
-
-  Future<void> _refuse(PendingMessage m, String why, SendReport report) async {
-    m.state = PendingState.refused;
-    m.error = why;
-    report.refused++;
-    await queue.save();
-  }
 
   /// A new chat is created with its first message, and gets the model
   /// and thinking level that were picked for it (best effort, as when
@@ -157,10 +152,11 @@ class QueueSender {
         throw ApiException(ApiFailure.server, 'The file ${f.name} is no longer on the phone (${e.message})', status: 400);
       }
       if (queue.byId(m.id) != m) return;
-      m.files = [...m.files]..[i] = PendingFile(
-        name: f.name, mime: f.mime, path: f.path, uploadHost: _host, uploaded: uploaded,
-      );
-      await queue.save();
+      await queue.update(m, () {
+        m.files = [...m.files]..[i] = PendingFile(
+          name: f.name, mime: f.mime, path: f.path, uploadHost: _host, uploaded: uploaded,
+        );
+      });
     }
   }
 
@@ -199,11 +195,9 @@ class QueueSender {
         (r) => (r['type'] == 'ack' || r['type'] == 'error') && r['client_id'] == m.id, ackTimeout);
     if (answer == null) throw const _Unreachable();
     if (answer['type'] == 'error') {
-      m.awaitingAck = '';
-      // The server did not take it, or took it on an earlier attempt and
-      // somebody pressed Stop before the assistant read it.
-      if (str(answer, 'code') == 'stopped') await queue.renew(m);
-      await _refuse(m, str(answer, 'message', 'The server refused the message'), report);
+      await queue.refuse(m, str(answer, 'message', 'The server refused the message'),
+          answered: true, stopped: str(answer, 'code') == 'stopped');
+      report.refused++;
       return false;
     }
     report.sent++;
