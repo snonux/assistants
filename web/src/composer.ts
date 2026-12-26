@@ -11,6 +11,7 @@ import { matching, usage, type Server } from "./commands.js";
 export interface Pending {
 	file: File;
 	upload?: Upload;
+	attachment?: Attachment; // a message's file, already on the server
 	error?: string;
 	final?: boolean; // the error is one a second try cannot mend (too large)
 	preview?: string; // object URL of an image
@@ -20,6 +21,7 @@ export interface Pending {
 function uploaded(a: Attachment): Pending {
 	return {
 		file: new File([], a.name),
+		attachment: a,
 		upload: { id: a.id, name: a.name, kind: a.kind, mime: "", size: 0 },
 		preview: a.kind === "image" ? api.uploadURL(a.id) : undefined,
 	};
@@ -92,6 +94,10 @@ export function suggestions(word: string, bot: Command[], server: Server): Sugge
 const MAX_BYTES = 25 << 20;
 const touch = matchMedia("(pointer: coarse)").matches;
 
+// Sending an edit opens a branch and destroys the original composer.
+// Keep returned files with that draft in this tab, by server reference only.
+const draftFiles = new Map<string, Attachment[]>();
+
 export class Composer {
 	readonly el: HTMLElement;
 	private text: HTMLTextAreaElement;
@@ -116,6 +122,10 @@ export class Composer {
 		this.text = h("textarea", { rows: 1, placeholder: "Message", "aria-label": "Message", enterkeyhint: touch ? "enter" : "send" });
 		const key = host.draftKey();
 		this.text.value = key ? localStorage.getItem(key) ?? "" : "";
+		if (key && draftFiles.has(key)) {
+			this.restore("", draftFiles.get(key)!);
+			draftFiles.delete(key); // the tray now owns them, including removal and send
+		}
 		this.modal = new ModalBinding(this.text);
 		this.text.addEventListener("input", () => this.changed());
 		this.text.addEventListener("keydown", (e) => this.key(e));
@@ -152,7 +162,10 @@ export class Composer {
 	destroy(): void {
 		this.dictation?.cancel();
 		const key = this.host.draftKey();
-		if (key && this.aside && this.aside.text === "" && this.text.value !== this.aside.edited) localStorage.setItem(key, this.text.value);
+		if (!key) return;
+		const returned = (this.aside?.files ?? this.files).flatMap((f) => f.attachment ?? []);
+		if (returned.length) draftFiles.set(key, returned);
+		if (this.aside && this.aside.text === "" && this.text.value !== this.aside.edited) localStorage.setItem(key, this.text.value);
 	}
 
 	// mic makes the dictation button, or nothing where the browser has
