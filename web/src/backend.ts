@@ -3,7 +3,7 @@
 import { add, h } from "./dom.js";
 
 const key = "assistants.backends";
-type Servers = { primary: string; fallback: string };
+type Servers = { primary: string; secondary: string };
 
 export function serverOrigin(input: string): string {
 	const text = input.trim();
@@ -19,9 +19,11 @@ export function serverOrigin(input: string): string {
 function readServers(): Servers {
 	try {
 		const saved = JSON.parse(localStorage.getItem(key) ?? "null");
-		if (typeof saved?.primary === "string" && typeof saved.fallback === "string") return saved;
+		// Before it was called secondary, the second address was saved as "fallback".
+		const secondary = saved?.secondary ?? saved?.fallback;
+		if (typeof saved?.primary === "string" && typeof secondary === "string") return { primary: saved.primary, secondary };
 	} catch { /* Storage may be disabled. */ }
-	return { primary: location.origin, fallback: "" };
+	return { primary: location.origin, secondary: "" };
 }
 
 export function backendButton(): HTMLButtonElement {
@@ -32,12 +34,12 @@ export function showServers(signedIn = false): void {
 	const saved = readServers();
 	const dialog = h("dialog", { class: "confirm" });
 	const primary = h("input", { value: saved.primary, autocomplete: "off", placeholder: "https://…" });
-	const fallback = h("input", { value: saved.fallback, autocomplete: "off", placeholder: "https://…" });
+	const secondary = h("input", { value: saved.secondary, autocomplete: "off", placeholder: "https://…" });
 	const error = h("p", { class: "error", role: "alert" });
 	const done = () => { dialog.close(); dialog.remove(); };
 	function save(which?: keyof Servers): void {
 		try {
-			const servers = { primary: serverOrigin(primary.value), fallback: serverOrigin(fallback.value) };
+			const servers = { primary: serverOrigin(primary.value), secondary: serverOrigin(secondary.value) };
 			if (which && !servers[which]) throw new Error("Enter the server address first.");
 			try {
 				localStorage.setItem(key, JSON.stringify(servers));
@@ -52,8 +54,8 @@ export function showServers(signedIn = false): void {
 	}
 	add(dialog, h("h2", {}, "Switch server"), h("p", {}, "Current server: ", location.origin),
 		h("p", { class: "muted" }, "Addresses are saved in this browser on this site. Sign in on the other server with the same password."),
-		h("label", {}, "Primary", primary), h("button", { onclick: () => save("primary") }, "Open primary"),
-		h("label", {}, "Fallback", fallback), h("button", { onclick: () => save("fallback") }, "Open fallback"),
+		h("label", {}, "Primary server", primary), h("button", { onclick: () => save("primary") }, "Open primary"),
+		h("label", {}, "Secondary server", secondary), h("button", { onclick: () => save("secondary") }, "Open secondary"),
 		signedIn ? h("button", { onclick: async () => {
 			done();
 			(await import("./timeline.js")).showTimeline();

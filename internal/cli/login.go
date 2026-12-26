@@ -96,11 +96,11 @@ func loginWithOptions(args []string, stdin io.Reader, stdout io.Writer) error {
 		return err
 	}
 	if len(args) != 0 {
-		if len(args) != 2 || args[0] != "--fallback-url" {
-			return usagef("assistants login [--fallback-url URL]")
+		if len(args) != 2 || args[0] != "--secondary-url" {
+			return usagef("assistants login [--secondary-url URL]")
 		}
-		cur.FallbackURL = normalizeURL(args[1])
-		if cur.FallbackURL == "" {
+		cur.SecondaryURL = normalizeURL(args[1])
+		if cur.SecondaryURL == "" {
 			cur.Backend = ""
 		}
 		if err := checkBackend(cur); err != nil {
@@ -116,8 +116,8 @@ func loginWithOptions(args []string, stdin io.Reader, stdout io.Writer) error {
 		return usagef("a server URL is required")
 	}
 	cfg := cur
-	if cfg.Backend == "fallback" {
-		cfg.FallbackURL = url
+	if cfg.Backend == "secondary" {
+		cfg.SecondaryURL = url
 		if err := checkBackend(cfg); err != nil {
 			return err
 		}

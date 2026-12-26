@@ -31,7 +31,7 @@ type statePath string
 
 func stateFor(cfg Config, server string) statePath {
 	name := "last.json"
-	if cfg.FallbackURL != "" && strings.TrimRight(server, "/") == strings.TrimRight(cfg.FallbackURL, "/") {
+	if cfg.SecondaryURL != "" && strings.TrimRight(server, "/") == strings.TrimRight(cfg.SecondaryURL, "/") {
 		name = "last-" + serverHash(strings.TrimRight(server, "/")) + ".json"
 	}
 	return statePath(filepath.Join(stateDir(), name))

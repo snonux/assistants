@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:assistants/direct/controller.dart';
@@ -10,6 +11,7 @@ import 'package:assistants/storage/store.dart';
 import 'package:assistants/ui/setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'direct_fakes.dart';
 import 'fakes.dart';
@@ -17,7 +19,7 @@ import 'harness.dart';
 
 void main() {
   testWidgets(
-    'manual fallback persists the active URL and keeps proxy credentials on primary',
+    'manual secondary persists the active URL and keeps proxy credentials on primary',
     (tester) async {
       final app = await pumpApp(
         tester,
@@ -39,13 +41,14 @@ void main() {
       app.container.read(tempChatsProvider).saved['bot'] = 'previous';
       await store.setDraft('draft:c', 'unfinished');
       await settings();
-      await tapAndWait(tester, find.text('Add fallback'));
+      expect(find.text('Use secondary server'), findsNothing);
       await tester.enterText(
-        find.widgetWithText(TextFormField, 'Fallback address (optional)'),
+        find.widgetWithText(TextFormField, 'Secondary server (optional)'),
         'backup.example.org',
       );
-      await tapAndWait(tester, find.text('Use fallback server'));
-      expect(app.container.read(serverProvider)!.onFallback, isFalse);
+      await tester.pump();
+      await tapAndWait(tester, find.text('Use secondary server'));
+      expect(app.container.read(serverProvider)!.onSecondary, isFalse);
       await tapAndWait(tester, find.text('Save'));
       expect(app.container.read(tempChatsProvider).saved, isEmpty);
       expect(store.draft('draft:c'), 'unfinished');
@@ -54,11 +57,11 @@ void main() {
       expect(saved.endpoint.headers, {'X-Assistants-Token': 'tok'});
       expect(app.container.read(serverProvider)!.url, saved.url);
       await settings();
-      await tapAndWait(tester, find.text('Use fallback server'));
+      await tapAndWait(tester, find.text('Use secondary server'));
       await tapAndWait(tester, find.text('Save'));
       final back = (await store.load())!;
       expect(back.url, 'https://primary.example.org/');
-      expect(back.fallbackUrl, saved.url);
+      expect(back.secondaryUrl, saved.url);
       expect(back.endpoint.headers, contains('Authorization'));
     },
   );
@@ -71,7 +74,7 @@ void main() {
   const backup = ServerSettings(
     url: 'https://backup.example.org/',
     otherUrl: 'https://primary.example.org/',
-    onFallback: true,
+    onSecondary: true,
     token: 'tok',
   );
 
@@ -146,14 +149,14 @@ void main() {
     app.container.dispose();
   });
 
-  testWidgets('a saved switch sends pending work immediately, even after upgrading on fallback', (tester) async {
+  testWidgets('a saved switch sends pending work immediately, even after upgrading on secondary', (tester) async {
     final fake = FakeServer()..addBot('b', 'Bot')..addChat('b', 'c');
     final app = await pumpApp(tester, fake: fake, settings: backup);
     final store = app.container.read(storeProvider);
     final keys = app.container.read(directProvider)!.keys;
     await keys.manual('fixture-key');
     final queue = app.container.read(queueProvider);
-    final m = await queue.add(bot: 'b', chat: 'c', text: 'from fallback');
+    final m = await queue.add(bot: 'b', chat: 'c', text: 'from secondary');
     await app.container.read(serverProvider.notifier).save(primary);
     await frames(tester, 12);
     expect(fake.sockets.single.url.host, primary.endpoint.base.host);
@@ -212,6 +215,18 @@ void main() {
     app.container.dispose();
   });
 
+  test('a server saved under the old name is still the selected secondary', () async {
+    SharedPreferences.setMockInitialValues({
+      'server': jsonEncode({'url': backup.url, 'otherUrl': primary.url, 'onFallback': true}),
+    });
+    final prefs = await SharedPreferences.getInstance();
+    final store = SettingsStore(prefs, MemorySecrets());
+    final old = (await store.load())!;
+    expect((old.onSecondary, old.primaryUrl, old.secondaryUrl), (true, primary.url, backup.url));
+    await store.save(old);
+    expect(prefs.getString('server'), allOf(contains('onSecondary'), isNot(contains('onFallback'))));
+  });
+
   test('editing a configured target during a switch is not a trusted handoff', () {
     expect(
       switchesBackend(
@@ -219,7 +234,7 @@ void main() {
         const ServerSettings(
           url: 'https://different.example.org/',
           otherUrl: 'https://primary.example.org/',
-          onFallback: true,
+          onSecondary: true,
         ),
       ),
       isFalse,

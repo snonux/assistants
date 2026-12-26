@@ -417,15 +417,14 @@ unsent texts. A refused password is reported in the server's own words.
 
 ### Switching servers
 
-In **Settings** tap **Add fallback**. Keep the primary address in
-**Server address** and enter the second address in **Fallback address**.
-Turn on **Use fallback server**, then **Test** or **Save**. Turn it off
+In **Settings** enter one address in **Primary server** and the other in
+**Secondary server**. Turn on **Use secondary server**, then **Test** or **Save**. Turn it off
 and save to return. The app remembers both addresses and which one to
 use after restart. Both servers use the same password. Only the primary
-gets the saved reverse proxy login. With one server, leave the fallback
-address empty.
+gets the saved reverse proxy login. With one server, leave the
+secondary server empty.
 
-Only configure a fallback you trust with the same account and data.
+Only configure a secondary server you trust with the same account and data.
 Switching is manual. Saving the switch keeps cached chats, drafts,
 attachment copies and the encrypted Direct mode database on this phone.
 The app retries queued messages and imports completed Direct exchanges

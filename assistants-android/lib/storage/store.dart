@@ -42,21 +42,21 @@ class MemorySecrets implements SecretStore {
 
 /// The selected backend and its optional partner.
 class ServerSettings {
-  const ServerSettings({required this.url, this.otherUrl = '', this.onFallback = false, this.username = '', this.password = '', this.token = ''});
+  const ServerSettings({required this.url, this.otherUrl = '', this.onSecondary = false, this.username = '', this.password = '', this.token = ''});
 
   // Keep url as the active address for background workers and older installs.
   final String url;
   final String otherUrl;
-  final bool onFallback;
-  String get primaryUrl => onFallback ? otherUrl : url;
-  String get fallbackUrl => onFallback ? url : otherUrl;
+  final bool onSecondary;
+  String get primaryUrl => onSecondary ? otherUrl : url;
+  String get secondaryUrl => onSecondary ? url : otherUrl;
   final String username;
   final String password;
   final String token;
 
   Endpoint get endpoint =>
       Endpoint(normalizeBaseUrl(url), token: token,
-          username: onFallback ? '' : username, password: onFallback ? '' : password);
+          username: onSecondary ? '' : username, password: onSecondary ? '' : password);
 
   /// Plain http sends the token and every message unencrypted.
   bool get isCleartext => endpoint.base.scheme == 'http';
@@ -97,10 +97,10 @@ bool serverChanged(String? saved, String nextURL) {
 /// Switching roles is explicit. Editing the active address or replacing
 /// an already configured pair must not forward old work to a new server.
 bool switchesBackend(ServerSettings? old, ServerSettings next) {
-  if (old == null || old.onFallback == next.onFallback || next.fallbackUrl.isEmpty) return false;
+  if (old == null || old.onSecondary == next.onSecondary || next.secondaryUrl.isEmpty) return false;
   try {
     return normalizeBaseUrl(old.primaryUrl) == normalizeBaseUrl(next.primaryUrl) &&
-        (old.fallbackUrl.isEmpty || normalizeBaseUrl(old.fallbackUrl) == normalizeBaseUrl(next.fallbackUrl));
+        (old.secondaryUrl.isEmpty || normalizeBaseUrl(old.secondaryUrl) == normalizeBaseUrl(next.secondaryUrl));
   } on FormatException {
     return false;
   }
@@ -252,7 +252,7 @@ class SettingsStore implements HistoryCache {
     final s = _addresses();
     if (s == null) return null;
     return ServerSettings(
-      url: s.url, otherUrl: s.otherUrl, onFallback: s.onFallback, username: s.username,
+      url: s.url, otherUrl: s.otherUrl, onSecondary: s.onSecondary, username: s.username,
       token: await _safeRead(_tokenKey),
       password: await _safeRead(_passwordKey),
     );
@@ -263,11 +263,13 @@ class SettingsStore implements HistoryCache {
     final url = j['url'];
     if (url is! String || url.isEmpty) return null;
     if (j.containsKey('otherUrl') && j['otherUrl'] is! String) return null;
-    if (j.containsKey('onFallback') && j['onFallback'] is! bool) return null;
+    // Installs from before the second server was called secondary saved 'onFallback'.
+    final onSecondary = j['onSecondary'] ?? j['onFallback'];
+    if (onSecondary != null && onSecondary is! bool) return null;
     return ServerSettings(
       url: url,
       otherUrl: j['otherUrl'] as String? ?? '',
-      onFallback: j['onFallback'] == true,
+      onSecondary: onSecondary == true,
       username: j['username'] is String ? j['username'] as String : '',
     );
   }
@@ -283,7 +285,7 @@ class SettingsStore implements HistoryCache {
   }
 
   /// Keep the original encrypted database name even on an upgrade where
-  /// the fallback was already selected. Never move or copy the secrets.
+  /// the secondary was already selected. Never move or copy the secrets.
   String? get offlineHome {
     final j = _record();
     final home = j['offlineHome'] ?? j['url'];
@@ -384,7 +386,7 @@ class SettingsStore implements HistoryCache {
       'url': s.url, 'username': s.username,
       if ((!changed || handoff) && home != null && home != s.url) 'offlineHome': home,
       if (s.otherUrl.isNotEmpty) 'otherUrl': s.otherUrl,
-      if (s.onFallback) 'onFallback': true,
+      if (s.onSecondary) 'onSecondary': true,
     }));
   }
 

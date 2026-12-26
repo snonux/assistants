@@ -1,4 +1,4 @@
-# Fallback VM handoff
+# Secondary VM handoff
 
 Updated 2026-12-26. Read the [plan](vm-plan.md) and
 [installation instructions](quadlet.md). Site addresses, credentials
@@ -16,7 +16,7 @@ through the coordinator while the cluster and its Bridge are online.
 The cluster is the only writer. The guest is up. Its manual
 `assistants.target` is stopped and the legacy oneshot is disabled.
 The reverse proxy and guest firewall remain active. No containers
-should be running on the idle fallback.
+should be running on the idle secondary.
 
 * The original oneshot gained a stop path. Its stop and start were
   tested before switching to Quadlet.

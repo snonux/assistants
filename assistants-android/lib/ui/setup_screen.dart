@@ -40,19 +40,18 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   final _form = GlobalKey<FormState>();
   late final ServerSettings? _saved = ref.read(serverProvider);
   late final _url = TextEditingController(text: _saved?.primaryUrl);
-  late final _fallback = TextEditingController(text: _saved?.fallbackUrl);
-  late bool _onFallback = _saved?.onFallback ?? false;
+  late final _secondary = TextEditingController(text: _saved?.secondaryUrl);
+  late bool _onSecondary = _saved?.onSecondary ?? false;
   late final _user = TextEditingController(text: _saved?.username);
   late final _password = TextEditingController(text: _saved?.password);
   late final _token = TextEditingController(text: _saved?.token);
-  late bool _showFallback = _fallback.text.isNotEmpty;
   bool _testing = false;
   bool _showSecrets = false;
   CheckResult? _result;
 
   @override
   void dispose() {
-    for (final c in [_url, _fallback, _user, _password, _token]) {
+    for (final c in [_url, _secondary, _user, _password, _token]) {
       c.dispose();
     }
     super.dispose();
@@ -60,11 +59,11 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
 
   ServerSettings _settings() {
     final primary = normalizeBaseUrl(_url.text).toString();
-    final fallback = _fallback.text.trim().isEmpty ? '' : normalizeBaseUrl(_fallback.text).toString();
+    final secondary = _secondary.text.trim().isEmpty ? '' : normalizeBaseUrl(_secondary.text).toString();
     return ServerSettings(
-      url: _onFallback ? fallback : primary,
-      otherUrl: _onFallback ? primary : fallback,
-      onFallback: _onFallback,
+      url: _onSecondary ? secondary : primary,
+      otherUrl: _onSecondary ? primary : secondary,
+      onSecondary: _onSecondary,
       username: _user.text.trim(),
       password: _password.text,
       token: _token.text.trim(),
@@ -147,26 +146,27 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       autocorrect: false,
       onChanged: (v) => setState(() => _result = null),
       validator: (v) => validateServerUrl(v ?? ''),
-      decoration: const InputDecoration(labelText: 'Server address', hintText: 'https://bots.example.org'),
+      decoration: const InputDecoration(labelText: 'Primary server', hintText: 'https://bots.example.org'),
     ),
-    _secret(_token, 'Password', helper: 'The server\'s password'),
-    if (_showFallback) TextFormField(
-      controller: _fallback,
+    TextFormField(
+      controller: _secondary,
       keyboardType: TextInputType.url,
       autocorrect: false,
       onChanged: (_) => setState(() => _result = null),
-      validator: (v) => !_onFallback && (v ?? '').trim().isEmpty ? null : validateServerUrl(v ?? ''),
-      decoration: const InputDecoration(labelText: 'Fallback address (optional)'),
+      validator: (v) => !_onSecondary && (v ?? '').trim().isEmpty ? null : validateServerUrl(v ?? ''),
+      decoration: const InputDecoration(labelText: 'Secondary server (optional)'),
     ),
-    if (_showFallback) SwitchListTile(
+    _secret(_token, 'Password', helper: 'The server\'s password'),
+    // Nothing to choose while there is only one server.
+    if (_onSecondary || _secondary.text.trim().isNotEmpty) SwitchListTile(
       contentPadding: EdgeInsets.zero,
-      title: const Text('Use fallback server'),
+      title: const Text('Use secondary server'),
       subtitle: const Text('Both servers share offline work and the app password. '
           'Queued messages and Direct conversations sync to the selected server. '
           'Only the primary gets the proxy login.'),
-      value: _onFallback,
+      value: _onSecondary,
       onChanged: _testing ? null : (value) => setState(() {
-        _onFallback = value;
+        _onSecondary = value;
         _result = null;
       }),
     ),
@@ -194,12 +194,6 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     final result = _result;
     return Scaffold(
       appBar: AppBar(title: Text(widget.firstRun ? 'Server' : 'Settings'), automaticallyImplyLeading: !widget.firstRun,
-        actions: [
-          if (!_showFallback) TextButton(
-            onPressed: () => setState(() => _showFallback = true),
-            child: const Text('Add fallback'),
-          ),
-        ],
       ),
       body: Form(
         key: _form,
@@ -213,7 +207,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
               ),
             ..._fields(),
             const SizedBox(height: 16),
-            if ((_onFallback ? _fallback : _url).text.trim().toLowerCase().startsWith('http://'))
+            if ((_onSecondary ? _secondary : _url).text.trim().toLowerCase().startsWith('http://'))
               const _Notice(Icons.lock_open, 'http:// sends your password and messages unencrypted.', warn: true),
             if (result != null)
               _Notice(result.ok ? Icons.check_circle_outline : Icons.error_outline, result.message, warn: !result.ok),

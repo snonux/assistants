@@ -20,7 +20,7 @@ func runLogout(stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
-	lost, err := forgetDirect(directServer(cfg), cfg.URL, cfg.FallbackURL)
+	lost, err := forgetDirect(directServer(cfg), cfg.URL, cfg.SecondaryURL)
 	if err != nil {
 		return err
 	}

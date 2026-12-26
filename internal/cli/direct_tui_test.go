@@ -86,8 +86,8 @@ func TestDirectKeyIsAskedForOnce(t *testing.T) {
 func TestLogoutDeletesDirectData(t *testing.T) {
 	directEnv(t)
 	// The password is the one of both servers, so both are left.
-	const other = "https://fallback.invalid"
-	if err := writeConfigFile(Config{URL: testServer, FallbackURL: other + "/", Token: "secret"}); err != nil {
+	const other = "https://secondary.invalid"
+	if err := writeConfigFile(Config{URL: testServer, SecondaryURL: other + "/", Token: "secret"}); err != nil {
 		t.Fatal(err)
 	}
 	store, second := directStore(testServer), directStore(other)

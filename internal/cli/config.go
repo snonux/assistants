@@ -29,7 +29,7 @@ import (
 // one secret is its password; `token` and `token_cmd` are the older
 // names and are still read (the password wins when both are set).
 type Config struct {
-	FallbackURL  string `json:"-"`
+	SecondaryURL string `json:"-"`
 	Backend      string `json:"-"`
 	DirectModel  string `json:"-"`
 	DirectKeyCmd string `json:"-"`
@@ -256,7 +256,7 @@ func readConfigFile() (Config, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("%s: %w", configFile(), err)
 	}
-	cfg = Config{FallbackURL: kv["fallback_url"], Backend: kv["backend"], DirectModel: kv["direct_model"], DirectKeyCmd: kv["direct_key_cmd"], URL: kv["url"], Token: first(kv["password"], kv["token"]), TokenCmd: first(kv["password_cmd"], kv["token_cmd"]),
+	cfg = Config{SecondaryURL: first(kv["secondary_url"], kv["fallback_url"]), Backend: backendName(kv["backend"]), DirectModel: kv["direct_model"], DirectKeyCmd: kv["direct_key_cmd"], URL: kv["url"], Token: first(kv["password"], kv["token"]), TokenCmd: first(kv["password_cmd"], kv["token_cmd"]),
 		BasicUser: kv["basic_user"], BasicPass: kv["basic_pass"], BasicPassCmd: kv["basic_pass_cmd"],
 		EditorKeys: kv["editor_keys"], SpeakCommand: lists["speak_command"],
 		Theme: kv["theme"], ThemeLight: kv["theme_light"], ThemeDark: kv["theme_dark"]}
@@ -324,8 +324,8 @@ func loadConfig() (Config, error) {
 	}
 	if override := os.Getenv("ASSISTANTS_URL"); override == "" {
 		cfg = cfg.selected()
-	} else if cfg.FallbackURL != "" && strings.TrimRight(override, "/") == strings.TrimRight(cfg.FallbackURL, "/") {
-		cfg.Backend = "fallback"
+	} else if cfg.SecondaryURL != "" && strings.TrimRight(override, "/") == strings.TrimRight(cfg.SecondaryURL, "/") {
+		cfg.Backend = "secondary"
 		cfg = cfg.selected()
 	}
 	// ASSISTANTS_TOKEN is the older name; ASSISTANTS_PASSWORD wins.
@@ -362,7 +362,7 @@ func writeConfigFile(cfg Config) error {
 	var b strings.Builder
 	b.WriteString("# written by `assistants login`\n")
 	for _, kv := range []struct{ k, v string }{
-		{"url", cfg.URL}, {"fallback_url", cfg.FallbackURL}, {"backend", cfg.Backend}, {"password", cfg.Token}, {"password_cmd", cfg.TokenCmd},
+		{"url", cfg.URL}, {"secondary_url", cfg.SecondaryURL}, {"backend", cfg.Backend}, {"password", cfg.Token}, {"password_cmd", cfg.TokenCmd},
 		{"basic_user", cfg.BasicUser}, {"basic_pass", cfg.BasicPass}, {"basic_pass_cmd", cfg.BasicPassCmd},
 		{"editor_keys", cfg.EditorKeys},
 		{"direct_model", cfg.DirectModel}, {"direct_key_cmd", cfg.DirectKeyCmd},

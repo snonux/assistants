@@ -13,7 +13,7 @@ import 'harness.dart';
 void main() {
   testWidgets('the fields of the setup have an accessible name', (tester) async {
     await pumpApp(tester, configured: false);
-    for (final label in ['Server address', 'Password']) {
+    for (final label in ['Primary server', 'Password']) {
       expect(find.bySemanticsLabel(label), findsOneWidget, reason: label);
     }
   });

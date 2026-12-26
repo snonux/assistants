@@ -37,10 +37,13 @@ test("save, cancel and manual navigation never forward chat paths or credentials
 	click("Cancel");
 	assert.deepEqual(visits, []);
 	open();
-	click("Open fallback");
+	click("Open secondary");
 	assert.deepEqual(visits, [backup + "/"]);
 	location.origin = backup;
 	open();
 	click("Open primary");
 	assert.equal(visits[1], "https://primary.example.org/");
+	// Addresses saved under the old name are still there.
+	values.set("assistants.backends", JSON.stringify({ primary: "https://primary.example.org", fallback: backup }));
+	assert.equal(open()[1].value, backup);
 });

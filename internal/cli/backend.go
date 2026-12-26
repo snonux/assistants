@@ -11,32 +11,42 @@ import (
 )
 
 func (cfg Config) activeURL() string {
-	if cfg.Backend == "fallback" {
-		return cfg.FallbackURL
+	if cfg.Backend == "secondary" {
+		return cfg.SecondaryURL
 	}
 	return cfg.URL
 }
 
 // A secondary server shares the app password, never the primary proxy login.
 func (cfg Config) selected() Config {
-	if cfg.Backend == "fallback" {
-		cfg.URL = cfg.FallbackURL
+	if cfg.Backend == "secondary" {
+		cfg.URL = cfg.SecondaryURL
 		cfg.BasicUser, cfg.BasicPass, cfg.BasicPassCmd = "", "", ""
 	}
 	return cfg
 }
 
-func checkBackend(cfg Config) error {
-	if cfg.Backend != "" && cfg.Backend != "primary" && cfg.Backend != "fallback" {
-		return usagef("backend must be primary or fallback")
+// backendName reads the saved selection. Files written before the second
+// server was called "secondary" say "fallback" (and fallback_url); they
+// keep working, and the next save writes the new names.
+func backendName(saved string) string {
+	if saved == "fallback" {
+		return "secondary"
 	}
-	if cfg.FallbackURL == "" && cfg.Backend != "fallback" {
+	return saved
+}
+
+func checkBackend(cfg Config) error {
+	if cfg.Backend != "" && cfg.Backend != "primary" && cfg.Backend != "secondary" {
+		return usagef("backend must be primary or secondary")
+	}
+	if cfg.SecondaryURL == "" && cfg.Backend != "secondary" {
 		return nil
 	}
-	u, err := url.Parse(cfg.FallbackURL)
+	u, err := url.Parse(cfg.SecondaryURL)
 	if err != nil || u.Hostname() == "" || (u.Scheme != "https" && u.Scheme != "http") ||
-		u.User != nil || strings.ContainsAny(cfg.FallbackURL, "?#") {
-		return usagef("set fallback_url to an HTTP or HTTPS address without credentials, query or fragment")
+		u.User != nil || strings.ContainsAny(cfg.SecondaryURL, "?#") {
+		return usagef("set secondary_url to an HTTP or HTTPS address without credentials, query or fragment")
 	}
 	return nil
 }
@@ -47,7 +57,7 @@ func runBackend(args []string, out io.Writer) error {
 		return err
 	}
 	if len(args) > 1 || (len(args) == 1 && args[0] == "") {
-		return usagef("assistants backend [primary|fallback]")
+		return usagef("assistants backend [primary|secondary]")
 	}
 	if len(args) == 1 {
 		if os.Getenv("ASSISTANTS_URL") != "" {
@@ -72,11 +82,11 @@ func runBackend(args []string, out io.Writer) error {
 }
 
 func otherBackend(cfg Config) (string, string) {
-	if os.Getenv("ASSISTANTS_URL") != "" || cfg.FallbackURL == "" || cfg.URL == "" {
+	if os.Getenv("ASSISTANTS_URL") != "" || cfg.SecondaryURL == "" || cfg.URL == "" {
 		return "", ""
 	}
-	if cfg.Backend == "fallback" {
+	if cfg.Backend == "secondary" {
 		return "primary", cfg.URL
 	}
-	return "fallback", cfg.FallbackURL
+	return "secondary", cfg.SecondaryURL
 }

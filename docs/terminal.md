@@ -66,23 +66,27 @@ password.
 ### Switching servers
 
 With one server, keep using `assistants login`. To add a second, run
-`assistants login --fallback-url https://backup.example.org` while the
+`assistants login --secondary-url https://backup.example.org` while the
 primary is selected. Enter the primary address and shared password as
-usual. Login checks the selected server only, so the standby can be off.
+usual. Login checks the selected server only, so the secondary can be off.
 You can also add these lines to the same config file, keeping `url` as
 the primary address.
 
 ```toml
-fallback_url = "https://backup.example.org"
+secondary_url = "https://backup.example.org"
 backend = "primary"
 ```
 
+Files that still say `fallback_url` and `backend = "fallback"`, the names
+used before, keep working. The next `assistants login` or `assistants
+backend` rewrites them.
+
 Run `assistants backend` to see the saved selection. Use
-`assistants backend fallback` or `assistants backend primary` to change it
+`assistants backend secondary` or `assistants backend primary` to change it
 for subsequent commands, even when the current server is down. Unset
 `ASSISTANTS_URL` first if it overrides the saved address. The primary
 proxy login stays on the primary. Both addresses use the same password
-or password command. With fallback selected, `assistants login` checks
+or password command. With the secondary selected, `assistants login` checks
 and edits that address and the shared password.
 
 In chat press **F7**, check the destination and press **y** to reopen
@@ -92,7 +96,7 @@ if you need one. An unreachable server can prompt you to switch at startup.
 Only you choose when to switch. F6 still controls Direct mode.
 
 Changing clients does not start, stop or sync servers. Confirm the
-[standby is ready](quadlet.md) and there is only one writer before switching.
+[secondary is ready](quadlet.md) and there is only one writer before switching.
 
 ### Direct mode
 
@@ -141,7 +145,7 @@ bots' names, roles and personas are kept in private files under
 `$XDG_STATE_HOME/assistants` (default `~/.local/state/assistants`), so
 nothing is lost when you quit. The next start with the server brings the
 turns over. Logging out deletes these files, of the primary and the
-fallback server.
+secondary server.
 
 `assistants direct` is Direct mode without the chat screen, also without a
 server, a login or a bot. Scripts ask for it with `--direct`.

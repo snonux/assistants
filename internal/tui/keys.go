@@ -115,7 +115,7 @@ func asText(msg tea.KeyMsg) tea.KeyMsg {
 
 func (m *Model) offerServerSwitch() tea.Cmd {
 	if m.opts.OtherServer == "" {
-		return m.setNotify("Set fallback_url with assistants login --fallback-url URL and unset ASSISTANTS_URL", 2*noticeTime)
+		return m.setNotify("Add a secondary server with assistants login --secondary-url URL and unset ASSISTANTS_URL", 2*noticeTime)
 	}
 	if len(m.liveTemps()) != 0 {
 		return m.setNotify("End temporary chats before switching servers", 2*noticeTime)

@@ -1,4 +1,4 @@
-# Installing the fallback with Quadlet
+# Installing the secondary server with Quadlet
 
 Use a dedicated x86-64 Linux guest with rootful Podman (tested with
 6.1.4), cgroup v2, SELinux enforcing and systemd. The [plan](vm-plan.md)

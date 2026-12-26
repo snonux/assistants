@@ -7,7 +7,7 @@ import 'fakes.dart';
 import 'harness.dart';
 
 Future<void> fillSetup(WidgetTester tester, {String token = 'tok', String user = '', String password = ''}) async {
-  await tester.enterText(find.widgetWithText(TextFormField, 'Server address'), 'bots.example.org');
+  await tester.enterText(find.widgetWithText(TextFormField, 'Primary server'), 'bots.example.org');
   await tester.enterText(find.widgetWithText(TextFormField, 'Password'), token);
   if (find.widgetWithText(TextFormField, 'Proxy user name').evaluate().isEmpty) {
     await tester.tap(find.text('Reverse proxy login (only if your server has one)'));
@@ -22,7 +22,7 @@ void main() {
   group('server setup', () {
     testWidgets('an http:// address warns in the words of the form: "password", never "token"', (tester) async {
       await pumpApp(tester, configured: false);
-      await tester.enterText(find.widgetWithText(TextFormField, 'Server address'), 'http://bots.example.org');
+      await tester.enterText(find.widgetWithText(TextFormField, 'Primary server'), 'http://bots.example.org');
       await frames(tester);
       expect(find.text('http:// sends your password and messages unencrypted.'), findsOneWidget);
       expect(find.textContaining('token'), findsNothing);

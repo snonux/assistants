@@ -178,7 +178,7 @@ class Shots {
   Future<void> settings() async {
     await tester.tap(find.byTooltip('Settings'));
     await until(tester, () => find.byType(EditorKeysSetting).evaluate().isNotEmpty, 'settings');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Server address'), 'https://bots.example.org');
+    await tester.enterText(find.widgetWithText(TextFormField, 'Primary server'), 'https://bots.example.org');
     FocusManager.instance.primaryFocus?.unfocus();
     await shot('5');
     await back(SetupScreen);

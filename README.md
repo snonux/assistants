@@ -77,7 +77,7 @@ they are listed once, in [docs/commands.md](docs/commands.md).
 this way, [bots, memory, skills and models](docs/bots.md) describe what
 a bot is made of, [the browser daemon](docs/browserd.md) the browser;
 the API all three clients use is in [docs/API.md](docs/API.md).
-For a fallback on a Linux VM, see the [plan](docs/vm-plan.md),
+For a secondary server on a Linux VM, see the [plan](docs/vm-plan.md),
 [Quadlet installation](docs/quadlet.md) and [trial results](docs/vm-handoff.md).
 See [synchronization and activity history](docs/synchronization.md) for optional two-way replication.
 

@@ -1,4 +1,4 @@
-# Plan: a fallback install on a Linux VM
+# Plan: a secondary server on a Linux VM
 
 On 2026-12-26 the [Quadlet installation](quadlet.md) ran on trial
 volumes over HTTPS. A separate snapshot was restored and compared offline.
@@ -15,7 +15,7 @@ builds for linux/amd64.
 
 1. **The cluster is normally active.** The VM is off, or idle with a
    copy of the data. Clients use the cluster address.
-2. **The user starts the fallback** when the cluster is down: start the
+2. **The user starts the secondary** when the cluster is down: start the
    VM if it is not running, then point the clients at the VM. No
    automatic takeover. When only the link between the two fails, both
    would become active, and that is what creates conflicts.
@@ -28,13 +28,13 @@ builds for linux/amd64.
 5. **Coming back.** When the cluster returns, the VM finishes its
    answers and stops. What was written on the VM has to reach the
    cluster before the cluster becomes the writer again. Until that copy
-   exists, a fallback run is a separate set of chats.
+   exists, a run of the secondary is a separate set of chats.
 
 ## Data
 
 6. A first trial uses empty volumes: bots, chats and memory start from
    nothing. That is enough to see that the stack answers.
-7. A real fallback needs the cluster's home and config volumes: chats,
+7. A real secondary needs the cluster's home and config volumes: chats,
    memory, bots, schedules, shares and saved logins. Caches, sockets
    and temporary chats stay behind.
 8. Copying those volumes while the cluster is up is a snapshot, already
@@ -42,7 +42,7 @@ builds for linux/amd64.
    outage needs the cluster's disks to still be readable. Restoring the
    cluster from the VM is the reverse copy, tried once before the VM is
    trusted with real chats.
-9. Active, standby and a sync every few minutes are later work, larger
+9. Active, secondary and a sync every few minutes are later work, larger
    than bringing the stack up. Until then the user copies, and two
    writers are avoided by hand.
 
@@ -83,7 +83,7 @@ builds for linux/amd64.
     may be down with the cluster. Copy them over ssh, or pull them from
     a registry that stays up.
 18. Put TLS in front of the server port. The cluster already terminates
-    HTTPS; the fallback needs the same, or the clients that expect it
+    HTTPS; the secondary needs the same, or the clients that expect it
     will refuse.
 
 ## Decided: Quadlet, not Docker Compose
