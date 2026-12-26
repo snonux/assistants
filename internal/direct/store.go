@@ -36,8 +36,8 @@ func (t *Thread) Exchanges() []client.Exchange {
 }
 
 // Store keeps threads in a directory of this machine, one private file
-// each: two terminals then never overwrite each other's turns. The chat
-// opened last has a file of its own, without turns, so that a start
+// per thread. Terminals sharing a thread merge turns by id under a lock.
+// The chat opened last has a file of its own, without turns, so that a start
 // without the server can go on where the last session ended.
 //
 // A nil Store keeps nothing.
@@ -48,8 +48,7 @@ const lastFile = "last"
 // threadID also guards the file name: ids come out of files again.
 var threadID = regexp.MustCompile(`^[a-z0-9-]{1,64}$`)
 
-// Save writes a thread, or removes the file of one with nothing left to
-// bring to the server.
+// Save adds new turns to the thread in the order terminals save them.
 func (s *Store) Save(t *Thread) error {
 	if s == nil {
 		return nil
@@ -59,6 +58,11 @@ func (s *Store) Save(t *Thread) error {
 		return err
 	}
 	defer unlock()
+	if now := s.read(t.ID); now != nil {
+		// Another terminal may already have imported some of our turns.
+		now.addTurns(t.Turns)
+		*t = *now
+	}
 	return s.save(t)
 }
 
@@ -75,13 +79,17 @@ func (s *Store) confirmed(t *Thread) error {
 	}
 	defer unlock()
 	if now := s.read(t.ID); now != nil {
-		for _, x := range now.Turns {
-			if !hasTurn(t.Turns, x.ID) && !hasTurn(t.History, x.ID) {
-				t.Turns = append(t.Turns, x)
-			}
-		}
+		t.addTurns(now.Turns)
 	}
 	return s.save(t)
+}
+
+func (t *Thread) addTurns(turns []client.Exchange) {
+	for _, x := range turns {
+		if !hasTurn(t.Turns, x.ID) && !hasTurn(t.History, x.ID) {
+			t.Turns = append(t.Turns, x)
+		}
+	}
 }
 
 func hasTurn(list []client.Exchange, id string) bool {
