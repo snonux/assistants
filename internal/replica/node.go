@@ -30,9 +30,16 @@ const maxItems = 50000
 // absent value: absence is recorded as a deletion. An absent value is nil,
 // distinct from an existing empty file.
 type Dataset interface {
-	Keys() ([]string, error)
+	Inventory() (Inventory, error)
 	Read(string) ([]byte, error)
 	Replace(key, expected string, data []byte) error
+}
+
+// Inventory may supply a reader that reuses directory listings for this
+// pass only. Fetch and Apply always use the dataset's current view.
+type Inventory struct {
+	Keys []string
+	Read func(string) ([]byte, error)
 }
 
 type Clock map[string]uint64
@@ -138,9 +145,12 @@ func (n *Node) List(ctx context.Context) (Manifest, error) {
 	if f, ok := n.files.(interface{ Full() bool }); ok {
 		out.Full = f.Full()
 	}
-	keys, err := n.files.Keys()
+	inv, err := n.files.Inventory()
 	if err != nil {
 		return out, err
+	}
+	if inv.Read == nil {
+		inv.Read = n.files.Read
 	}
 	// Include previously seen keys. Read each again before recording a
 	// tombstone, even when it disappeared between directory listings.
@@ -154,13 +164,13 @@ func (n *Node) List(ctx context.Context) (Manifest, error) {
 			rows.Close()
 			return out, err
 		}
-		keys = append(keys, k)
+		inv.Keys = append(inv.Keys, k)
 	}
 	rows.Close()
 	if err = rows.Err(); err != nil {
 		return out, err
 	}
-	for _, k := range keys {
+	for _, k := range inv.Keys {
 		if err = ctx.Err(); err != nil {
 			return out, err
 		}
@@ -170,7 +180,7 @@ func (n *Node) List(ctx context.Context) (Manifest, error) {
 		if len(out.Items)+len(out.Deferred) >= maxItems {
 			return out, ErrInvalid
 		}
-		h, _, err := n.observe(k)
+		h, _, err := n.observe(k, inv.Read)
 		if errors.Is(err, ErrInvalid) || errors.Is(err, ErrChanged) {
 			out.Deferred[k] = true
 			continue
@@ -201,7 +211,7 @@ func (n *Node) head(table, k string) (Head, error) {
 
 // A crash between the runner's rename and the SQLite commit leaves a
 // pending revision. Adopt it only if its bytes are actually on disk.
-func (n *Node) observe(k string) (Head, []byte, error) {
+func (n *Node) observe(k string, read func(string) ([]byte, error)) (Head, []byte, error) {
 	old, err := n.head("heads", k)
 	if err != nil {
 		return old, nil, err
@@ -210,7 +220,7 @@ func (n *Node) observe(k string) (Head, []byte, error) {
 	if err != nil {
 		return old, nil, err
 	}
-	data, err := n.files.Read(k)
+	data, err := read(k)
 	if err != nil {
 		return old, nil, unreadable(err)
 	}
@@ -263,7 +273,7 @@ func (n *Node) commit(k string, h Head) error {
 func (n *Node) Fetch(ctx context.Context, k string, want Head) ([]byte, error) {
 	n.mu.Lock()
 	defer n.mu.Unlock()
-	h, data, err := n.observe(k)
+	h, data, err := n.observe(k, n.files.Read)
 	if err != nil {
 		return nil, err
 	}
@@ -283,7 +293,7 @@ func (n *Node) Apply(ctx context.Context, w Write) error {
 		len(w.Next.Clock) == 0 || !w.Next.Clock.covers(w.Old.Clock) || w.Next.Changed.IsZero() {
 		return ErrInvalid
 	}
-	h, _, err := n.observe(w.Key)
+	h, _, err := n.observe(w.Key, n.files.Read)
 	if err != nil {
 		return err
 	}
