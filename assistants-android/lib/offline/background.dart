@@ -216,7 +216,8 @@ Future<bool> _sendStoredQueue(ApiClient api, SharedPreferences prefs) async {
     final lock = await queueLock();
     if (!await lock.take()) return true; // the app is sending right now
     try {
-      await sendQueue(api, queue);
+      final store = SettingsStore(prefs, const KeystoreSecrets());
+      await QueueSender(api, queue, current: () => store.selected(api.endpoint.base)).run();
     } finally {
       await lock.release();
     }
@@ -250,8 +251,9 @@ Future<void> _syncDirect() async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
   const secrets = KeystoreSecrets();
-  final server = await SettingsStore(prefs, secrets).load();
+  final store = SettingsStore(prefs, secrets);
+  final server = await store.load();
   if (server == null) return;
   final api = ApiClient(server.endpoint, IoTransport());
-  await DirectSync(DirectKeys(api, prefs, secrets)).run();
+  await DirectSync(DirectKeys.forStore(api, store)).run();
 }

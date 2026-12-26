@@ -321,11 +321,9 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   @override
   ServerSettings? build() => ref.read(initialServerProvider);
 
-  Future<void> _forgetDirect(ServerSettings? old) async {
-    if (old == null) return;
-    final store = ref.read(storeProvider);
-    final keys = DirectKeys(ApiClient(old.endpoint, ref.read(transportProvider)), store.prefs, store.secrets);
-    await keys.forget();
+  DirectKeys? _directKeys(ServerSettings? old) {
+    if (old == null) return null;
+    return DirectKeys.forStore(ApiClient(old.endpoint, ref.read(transportProvider)), ref.read(storeProvider));
   }
 
   // A chat id or notification on one server has no meaning on another.
@@ -342,18 +340,20 @@ class ServerNotifier extends Notifier<ServerSettings?> {
   Future<void> save(ServerSettings settings) async {
     // Compare the saved record too, not only the loaded state: a broken
     // unreadable record is still a server the new one must not inherit.
-    final changed = serverChanged(ref.read(storeProvider).prefs.getString('server'), settings.url);
-    final old = state;
-    await ref.read(storeProvider).save(settings);
+    final store = ref.read(storeProvider);
+    final changed = serverChanged(store.prefs.getString('server'), settings.url);
+    final handoff = changed && store.switching(settings);
+    final oldKeys = changed && !handoff ? _directKeys(state) : null;
+    await store.save(settings);
     if (changed) {
-      // Only after the save succeeded: a keystore failure must not
-      // destroy the configured server's queue. The store has already
-      // dropped its caches by then.
-      await ref.read(queueProvider).clear();
+      if (!handoff) {
+        await ref.read(queueProvider).clear();
+        await oldKeys?.forget();
+      }
       await _clearSession();
-      await _forgetDirect(old);
     }
     state = settings;
+    if (handoff) unawaited(ref.read(queueRunnerProvider).switched());
   }
 
   /// Sign out: forgets the server and its password; the app is back at
@@ -369,7 +369,7 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     }
     await _clearSession();
     try {
-      await _forgetDirect(old);
+      await _directKeys(old)?.forget();
     } on Object {
       // Continue signing out if storage is unavailable.
     }

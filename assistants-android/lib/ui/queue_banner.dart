@@ -45,6 +45,7 @@ class QueueBanner extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final queue = ref.watch(queueProvider);
+    final active = ref.watch(apiProvider)?.endpoint.base.toString();
     return ListenableBuilder(
       listenable: queue,
       builder: (context, _) {
@@ -62,7 +63,9 @@ class QueueBanner extends ConsumerWidget {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(vertical: 8),
-                child: Text(queueSummary(queue), style: Theme.of(context).textTheme.bodySmall),
+                child: Text(active != null && queue.items.any((m) => m.needsOriginal(active))
+                    ? 'Switch back to finish messages awaiting receipt or files on the other server.'
+                    : queueSummary(queue), style: Theme.of(context).textTheme.bodySmall),
               ),
             ),
             TextButton(

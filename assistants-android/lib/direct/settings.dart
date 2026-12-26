@@ -85,7 +85,7 @@ class _Settings extends ConsumerState<DirectSettings> {
             const Text(
               'When the server does not answer, an open chat goes on by itself with OpenRouter: the bot persona, recent messages and your files are sent there, and the model can search the web and open pages through it. What was said is saved in the same chat when the server is back. Server spending limits do not apply. Revoking a phone stops future downloads. Rotate the key at OpenRouter to invalidate existing copies.',
             ),
-            ...pairing(k),
+            if (k.canPair) ...pairing(k) else const Text('Switch back to manage device pairing.'),
             ...keySelection(k),
             ...modelSelection(k, models.map((m) => m.id)),
             Text('${c.threads.length} conversations waiting for the server'),
@@ -99,7 +99,7 @@ class _Settings extends ConsumerState<DirectSettings> {
                 },
               ),
             const Text(
-              'Signing out or changing servers clears this phone’s Direct mode history and keys, including unsynced conversations.',
+              'Signing out or replacing the server pair clears this phone’s Direct mode history and keys, including unsynced conversations.',
             ),
           ],
         ),

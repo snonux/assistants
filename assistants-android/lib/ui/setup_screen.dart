@@ -94,7 +94,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    if (_saved != null && _saved.endpoint.base != _settings().endpoint.base) {
+    if (_saved != null && !switchesBackend(_saved, _settings()) && _saved.endpoint.base != _settings().endpoint.base) {
       final direct = ref.read(directProvider);
       final queue = ref.read(queueProvider);
       if (!queue.isEmpty || queue.held > 0 || (direct != null && (direct.keys.enabled || direct.threads.isNotEmpty))) {
@@ -161,7 +161,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     if (_showFallback) SwitchListTile(
       contentPadding: EdgeInsets.zero,
       title: const Text('Use fallback server'),
-      subtitle: Text(_onFallback ? 'Uses the same password without the primary proxy login.' : 'Using the primary server'),
+      subtitle: const Text('Both servers share offline work and the app password. '
+          'Queued messages and Direct conversations sync to the selected server. '
+          'Only the primary gets the proxy login.'),
       value: _onFallback,
       onChanged: _testing ? null : (value) => setState(() {
         _onFallback = value;

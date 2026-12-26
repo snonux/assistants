@@ -5,17 +5,25 @@ import 'package:sqflite/sqflite.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../net/api.dart';
+import '../net/endpoint.dart';
 import '../storage/store.dart';
 import '../models/json.dart';
 
-String scopeOf(ApiClient api) => sha256.convert(utf8.encode(api.endpoint.base.toString())).toString();
-
 class DirectKeys {
-  DirectKeys(this.api, this.prefs, this.secrets);
+  DirectKeys(this.api, this.prefs, this.secrets, {String? home, this.store})
+      : home = home == null ? api.endpoint.base : normalizeBaseUrl(home);
+
+  factory DirectKeys.forStore(ApiClient api, SettingsStore store) =>
+      DirectKeys(api, store.prefs, store.secrets, home: store.offlineHome, store: store);
+
+  final SettingsStore? store;
+  final Uri home;
+  bool get selected => store?.selected(api.endpoint.base) ?? true;
+  bool get canPair => api.endpoint.base == home;
   final ApiClient api;
   final SharedPreferences prefs;
   final SecretStore secrets;
-  String get scope => scopeOf(api);
+  String get scope => sha256.convert(utf8.encode(home.toString())).toString();
   String get prefix => 'direct.$scope.';
   bool get enabled => prefs.getBool('${prefix}enabled') ?? false;
   bool get custom => prefs.getBool('${prefix}custom') ?? false;
@@ -29,6 +37,9 @@ class DirectKeys {
   }
 
   Future<Json> _request(String method, String path, {String code = '', String credential = ''}) async {
+    // The device credential belongs to its issuing host, unlike the
+    // shared app password. A peer cannot refresh or revoke that pairing.
+    if (!canPair) throw const FormatException('Switch back to manage device pairing.');
     if (api.endpoint.base.scheme != 'https') {
       throw const FormatException('Device pairing requires HTTPS.');
     }

@@ -217,6 +217,22 @@ void main() {
       expect(r.files.files, isEmpty, reason: 'the copies go with the message');
     });
 
+    test('a partial upload is copied again when the next attempt uses a peer', () async {
+      final r = Rig();
+      final m = await r.queue.add(bot: 'b', chat: 'later', text: 'file',
+          attachments: [QueuedFile.local('a.txt', 'text/plain', Uint8List.fromList([7]))]);
+      await r.send(); // The first host has the file but not this chat.
+      final peer = Rig();
+      peer.fake.addChat('b', 'later');
+      final api = ApiClient(Endpoint(Uri.parse('https://peer.example.org/'), token: 'tok'), peer.fake);
+      final queue = PendingQueue(r.store, r.files);
+      await queue.retry(m.id);
+      expect((await sendQueue(api, queue)).sent, 1);
+      expect(peer.fake.uploads, hasLength(1));
+      expect(peer.fake.prompts.single['client_id'], m.id);
+      expect(r.files.files, isEmpty);
+    });
+
     test('an upload is not repeated when the run breaks after it', () async {
       final r = Rig();
       await r.queue.add(bot: 'b', chat: 'gone', text: 'look', attachments: [QueuedFile.local('a.txt', 'text/plain', Uint8List(1))]);
@@ -243,6 +259,20 @@ void main() {
         ..offline = false;
       return r;
     }
+
+    test('a different server cannot safely retry a prompt whose ack was lost', () async {
+      final r = await lostAck('only once');
+      final peer = Rig();
+      final api = ApiClient(Endpoint(Uri.parse('https://peer.example.org/'), token: 'tok'), peer.fake);
+      final queue = PendingQueue(r.store, r.files);
+      await queue.add(bot: 'b', chat: 'c2', text: 'unsent');
+      expect((await sendQueue(api, queue)).sent, 1);
+      expect(peer.users('c1'), isEmpty);
+      expect(peer.users('c2'), ['unsent']);
+      expect(queue.items.single.text, 'only once');
+      expect((await r.send()).sent, 1);
+      expect(r.users('c1'), ['only once']);
+    });
 
     test('the server still knows the client_id: the resend is acked, not run', () async {
       final r = await lostAck('only once');

@@ -52,6 +52,7 @@ class QueueRunner {
   int _step = 0;
   int _known = -1;
   bool _disposed = false;
+  Future<SendReport?>? _sending;
 
   /// The queue changed: the background job follows what waits, and a message that was just queued starts the clock.
   void _queueChanged() {
@@ -86,9 +87,20 @@ class QueueRunner {
   /// Sends the queue now: "Try all again", the app is back in front, a
   /// network came, a stream connected. [restart] begins the clock anew
   /// (5 s, 15 s, …) when the server still does not answer.
-  Future<SendReport?> tryNow({bool restart = true}) async {
+  Future<SendReport?> tryNow({bool restart = true}) =>
+      _sending ??= _send(restart).whenComplete(() => _sending = null);
+
+  // Finish the old attempt before reloading the same queue on the new
+  // backend. In particular, keep any ack received during the switch.
+  Future<void> switched() async {
+    await _sending;
+    if (!_disposed) await tryNow();
+  }
+
+  Future<SendReport?> _send(bool restart) async {
+    if (_disposed) return null;
     final client = api();
-    if (_disposed || client == null || queue.waiting == 0) return null;
+    if (client == null || queue.waiting == 0) return null;
     // A closed app sends through its background job, not on a timer.
     if (!foreground()) return null;
     if (restart) _step = 0;
@@ -98,7 +110,7 @@ class QueueRunner {
       return null;
     }
     try {
-      final report = await QueueSender(client, queue).run();
+      final report = await QueueSender(client, queue, current: () => !_disposed && api() == client).run();
       return report;
     } finally {
       await lock?.release();

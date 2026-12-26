@@ -51,11 +51,12 @@ Failure classify(Object error) {
 /// A file of a queued message: still on the phone ([path]), or on the
 /// server already ([uploaded]).
 class PendingFile {
-  const PendingFile({required this.name, this.mime = '', this.path = '', this.uploaded});
+  const PendingFile({required this.name, this.mime = '', this.path = '', this.uploadHost = '', this.uploaded});
   final String name;
   final String mime;
 
-  /// Where the copy is ([QueueFiles]); empty once it is uploaded.
+  /// Keep local bytes until ack. Upload ids belong to just one backend.
+  final String uploadHost;
   final String path;
   final Attachment? uploaded;
 
@@ -65,6 +66,7 @@ class PendingFile {
         'name': name,
         'mime': mime,
         if (path.isNotEmpty) 'path': path,
+        if (uploadHost.isNotEmpty) 'upload_host': uploadHost,
         if (uploaded != null)
           'uploaded': {'id': uploaded!.id, 'name': uploaded!.name, 'kind': uploaded!.kind, 'mime': uploaded!.mime, 'size': uploaded!.size},
       };
@@ -73,6 +75,7 @@ class PendingFile {
         name: str(j, 'name'),
         mime: str(j, 'mime'),
         path: str(j, 'path'),
+        uploadHost: str(j, 'upload_host'),
         uploaded: j['uploaded'] is Json ? Attachment.fromJson(obj(j, 'uploaded')) : null,
       );
 }
@@ -102,6 +105,7 @@ class PendingMessage {
     DateTime? created,
     this.state = PendingState.waiting,
     this.error = '',
+    this.awaitingAck = '',
     this.model = '',
     this.thinking = '',
   })  : id = id ?? newClientId(),
@@ -125,6 +129,14 @@ class PendingMessage {
   PendingState state;
   String error;
 
+  // Receipt tables are local to each backend. Only the server that
+  // received a prompt can safely acknowledge a repeat after a lost ack.
+  String awaitingAck;
+
+  bool needsOriginal(String active) =>
+      (awaitingAck.isNotEmpty && awaitingAck != active) ||
+      files.any((f) => f.path.isEmpty && f.uploadHost.isNotEmpty && f.uploadHost != active);
+
   /// A new chat's model and thinking level, picked before it existed.
   final String model;
   final String thinking;
@@ -142,6 +154,7 @@ class PendingMessage {
         'created': created.toUtc().toIso8601String(),
         'state': state.name,
         'error': error,
+        if (awaitingAck.isNotEmpty) 'awaiting_ack': awaitingAck,
         'model': model,
         'thinking': thinking,
       };
@@ -156,6 +169,7 @@ class PendingMessage {
         created: time(j, 'created'),
         state: PendingState.values.where((s) => s.name == str(j, 'state')).firstOrNull ?? PendingState.waiting,
         error: str(j, 'error'),
+        awaitingAck: str(j, 'awaiting_ack'),
         model: str(j, 'model'),
         thinking: str(j, 'thinking'),
       );
@@ -348,21 +362,25 @@ class PendingQueue extends ChangeNotifier {
     required String text,
     bool followUp = false,
     List<QueuedFile> attachments = const [],
+    String source = '',
+    bool transmitted = false,
     String model = '',
     String thinking = '',
   }) async {
     // Held already while it was on its way: it is that message, with
     // the same client_id, that waits from now on.
     if (id != null && _items.any((m) => m.id == id)) {
+      if (transmitted) _items.firstWhere((m) => m.id == id).awaitingAck = source;
       await adopt(ids: {id});
       return _items.firstWhere((m) => m.id == id);
     }
     final m = PendingMessage(
+        awaitingAck: transmitted ? source : '',
         id: id, bot: bot, chat: chat, text: text, followUp: followUp, model: model, thinking: thinking);
     m.files = [
       for (final f in attachments)
         f.uploaded != null
-            ? PendingFile(name: f.name, mime: f.mime, uploaded: f.uploaded)
+            ? PendingFile(name: f.name, mime: f.mime, uploadHost: source, uploaded: f.uploaded)
             : PendingFile(name: f.name, mime: f.mime, path: await files.put(m.id, f.name, f.bytes!)),
     ];
     _items.add(m);
@@ -381,6 +399,8 @@ class PendingQueue extends ChangeNotifier {
     required String text,
     bool followUp = false,
     List<QueuedFile> attachments = const [],
+    String source = '',
+    bool transmitted = false,
     String model = '',
     String thinking = '',
   }) async {
@@ -393,8 +413,9 @@ class PendingQueue extends ChangeNotifier {
       followUp: followUp,
       model: model,
       thinking: thinking,
+      awaitingAck: transmitted ? source : '',
       state: PendingState.sending,
-      files: [for (final f in attachments) PendingFile(name: f.name, mime: f.mime, uploaded: f.uploaded)],
+      files: [for (final f in attachments) PendingFile(name: f.name, mime: f.mime, uploadHost: source, uploaded: f.uploaded)],
     ));
     await save();
   }

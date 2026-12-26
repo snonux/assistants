@@ -421,10 +421,20 @@ use after restart. Both servers use the same password. Only the primary
 gets the saved reverse proxy login. With one server, leave the fallback
 address empty.
 
-Only switch once the chosen server is ready to be the sole writer.
-The app never switches automatically. Changing the active address
-clears offline caches, queued messages, Direct mode keys and local
-conversations. Finish syncing first.
+Only configure a fallback you trust with the same account and data.
+Switching is manual. Saving the switch keeps cached chats, drafts,
+attachment copies and the encrypted Direct mode database on this phone.
+The app retries queued messages and imports completed Direct exchanges
+on the selected server. Unsent drafts stay local until you send them.
+Switching back works the same way. Device pairing is managed on the
+original server.
+
+If a message or Direct import might have arrived before the connection
+failed, switch back to that server to confirm delivery. This prevents a
+duplicate on the other server. A file available only on the previous
+server also needs that server. Other chats can still sync. Temporary
+chats do not transfer. Signing out or replacing the active server with
+an unrelated address still clears local work.
 
 ## Layout
 

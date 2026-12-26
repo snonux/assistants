@@ -48,9 +48,11 @@ class _Unreachable implements Exception {
 }
 
 class QueueSender {
-  QueueSender(this.api, this.queue);
+  QueueSender(this.api, this.queue, {this.current});
+  final bool Function()? current;
   final ApiClient api;
   final PendingQueue queue;
+  String get _host => api.endpoint.base.toString();
 
   /// One run at a time: a second call gets the first one's result.
   Future<SendReport>? _running;
@@ -63,6 +65,7 @@ class QueueSender {
     // isolate) may have sent some of it since this one last looked.
     await queue.reload();
     for (final chat in queue.byChat) {
+      if (current?.call() == false) break;
       // The first that is not waiting blocks its chat, and only that.
       if (chat.first.state != PendingState.waiting) continue;
       try {
@@ -80,11 +83,12 @@ class QueueSender {
   /// Throws [_Unreachable]; a refusal marks the message and returns.
   Future<void> _sendChat(List<PendingMessage> messages, SendReport report) async {
     final first = messages.first;
+    if (first.needsOriginal(_host)) return;
     if (!await _guard(first, report, () => _ensureChat(first))) return;
     _Wire? wire;
     try {
       for (final m in messages) {
-        if (m.state != PendingState.waiting) return; // blocks the later ones
+        if (m.state != PendingState.waiting || m.needsOriginal(_host) || current?.call() == false) return; // blocks the later ones
         if (!await _guard(m, report, () => _upload(m))) return;
         if (wire == null) {
           final opened = await _guardValue(m, report, () => _open(m));
@@ -146,14 +150,16 @@ class QueueSender {
   Future<void> _upload(PendingMessage m) async {
     for (var i = 0; i < m.files.length; i++) {
       final f = m.files[i];
-      if (f.uploaded != null) continue;
+      if (f.uploaded != null && (f.uploadHost.isEmpty || f.uploadHost == _host)) continue;
       final Attachment uploaded;
       try {
         uploaded = await api.upload(f.name, await queue.files.read(f.path), f.mime);
       } on FileSystemException catch (e) {
         throw ApiException(ApiFailure.server, 'The file ${f.name} is no longer on the phone (${e.message})', status: 400);
       }
-      m.files = [...m.files]..[i] = PendingFile(name: f.name, mime: f.mime, uploaded: uploaded);
+      m.files = [...m.files]..[i] = PendingFile(
+        name: f.name, mime: f.mime, path: f.path, uploadHost: _host, uploaded: uploaded,
+      );
       await queue.save();
     }
   }
@@ -182,6 +188,9 @@ class QueueSender {
   /// The message stays queued until then: an attempt without an ack is
   /// repeated with the same client_id, which the server takes only once.
   Future<bool> _prompt(_Wire wire, PendingMessage m, SendReport report) async {
+    if (current?.call() == false) return false;
+    m.awaitingAck = _host;
+    await queue.save();
     wire.socket.send(jsonEncode({
       'type': 'prompt',
       'client_id': m.id,
@@ -193,6 +202,7 @@ class QueueSender {
         (r) => (r['type'] == 'ack' || r['type'] == 'error') && r['client_id'] == m.id, ackTimeout);
     if (answer == null) throw const _Unreachable();
     if (answer['type'] == 'error') {
+      m.awaitingAck = '';
       // The server did not take it, or took it on an earlier attempt and
       // somebody pressed Stop before the assistant read it.
       if (str(answer, 'code') == 'stopped') await queue.renew(m);

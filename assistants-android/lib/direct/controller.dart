@@ -22,7 +22,7 @@ final directProvider = Provider<DirectController?>((ref) {
   final api = ref.watch(apiProvider);
   if (api == null) return null;
   final store = ref.read(storeProvider);
-  final keys = DirectKeys(api, store.prefs, store.secrets);
+  final keys = DirectKeys.forStore(api, store);
   final c = DirectController(keys, storage: ref.read(directStorageProvider)?.call(keys));
   ref.onDispose(c.dispose);
   if (c.keys.enabled) unawaited(c.update());

@@ -40,7 +40,7 @@ class MemorySecrets implements SecretStore {
   Future<void> write(String key, String value) async => values[key] = value;
 }
 
-/// The one server the app talks to.
+/// The selected backend and its optional partner.
 class ServerSettings {
   const ServerSettings({required this.url, this.otherUrl = '', this.onFallback = false, this.username = '', this.password = '', this.token = ''});
 
@@ -91,6 +91,18 @@ bool serverChanged(String? saved, String nextURL) {
     return true;
   } on TypeError {
     return true;
+  }
+}
+
+/// Switching roles is explicit. Editing the active address or replacing
+/// an already configured pair must not forward old work to a new server.
+bool switchesBackend(ServerSettings? old, ServerSettings next) {
+  if (old == null || old.onFallback == next.onFallback || next.fallbackUrl.isEmpty) return false;
+  try {
+    return normalizeBaseUrl(old.primaryUrl) == normalizeBaseUrl(next.primaryUrl) &&
+        (old.fallbackUrl.isEmpty || normalizeBaseUrl(old.fallbackUrl) == normalizeBaseUrl(next.fallbackUrl));
+  } on FormatException {
+    return false;
   }
 }
 
@@ -237,27 +249,53 @@ class SettingsStore implements HistoryCache {
   /// The saved server, or null before the first setup. A keystore that
   /// cannot be read leaves the secrets empty: setup then asks again.
   Future<ServerSettings?> load() async {
-    final text = _prefs.getString(_serverKey);
-    if (text == null) return null;
-    final Map<String, dynamic> j;
-    try {
-      j = jsonDecode(text) as Map<String, dynamic>;
-    } on FormatException {
-      return null;
-    } on TypeError {
-      return null;
-    }
-    final url = j['url'];
-    if (url is! String || url.isEmpty) return null;
-    final user = j['username'];
+    final s = _addresses();
+    if (s == null) return null;
     return ServerSettings(
-      url: url,
-      otherUrl: j['otherUrl'] is String ? j['otherUrl'] as String : '',
-      onFallback: j['onFallback'] == true,
-      username: user is String ? user : '',
+      url: s.url, otherUrl: s.otherUrl, onFallback: s.onFallback, username: s.username,
       token: await _safeRead(_tokenKey),
       password: await _safeRead(_passwordKey),
     );
+  }
+
+  ServerSettings? _addresses() {
+    final j = _record();
+    final url = j['url'];
+    if (url is! String || url.isEmpty) return null;
+    if (j.containsKey('otherUrl') && j['otherUrl'] is! String) return null;
+    if (j.containsKey('onFallback') && j['onFallback'] is! bool) return null;
+    return ServerSettings(
+      url: url,
+      otherUrl: j['otherUrl'] as String? ?? '',
+      onFallback: j['onFallback'] == true,
+      username: j['username'] is String ? j['username'] as String : '',
+    );
+  }
+
+  Map<String, dynamic> _record() {
+    try {
+      final j = jsonDecode(_prefs.getString(_serverKey) ?? '{}');
+      if (j is Map<String, dynamic>) return j;
+    } on FormatException {
+      // A damaged record cannot authorize a handoff.
+    }
+    return {};
+  }
+
+  /// Keep the original encrypted database name even on an upgrade where
+  /// the fallback was already selected. Never move or copy the secrets.
+  String? get offlineHome {
+    final j = _record();
+    final home = j['offlineHome'] ?? j['url'];
+    return home is String ? home : null;
+  }
+
+  bool switching(ServerSettings next) => switchesBackend(_addresses(), next);
+
+  /// Workers may still have the old client when the owner flips the switch.
+  bool selected(Uri base) {
+    final current = _addresses();
+    return current != null && current.endpoint.base == base;
   }
 
   Future<String> _safeRead(String key) async {
@@ -333,11 +371,18 @@ class SettingsStore implements HistoryCache {
     // not erase the still-configured server's offline data.
     await _secrets.write(_tokenKey, s.token);
     await _secrets.write(_passwordKey, s.password);
-    if (serverChanged(_prefs.getString(_serverKey), s.url)) {
+    final changed = serverChanged(_prefs.getString(_serverKey), s.url);
+    final handoff = changed && switching(s);
+    final home = offlineHome;
+    if (handoff) {
+      // Ignore late responses from the previous host without deleting its cache.
+      _cacheGeneration = ++_generation;
+    } else if (changed) {
       await _dropServerCaches();
     }
     await _prefs.setString(_serverKey, jsonEncode({
       'url': s.url, 'username': s.username,
+      if ((!changed || handoff) && home != null && home != s.url) 'offlineHome': home,
       if (s.otherUrl.isNotEmpty) 'otherUrl': s.otherUrl,
       if (s.onFallback) 'onFallback': true,
     }));

@@ -44,13 +44,13 @@ class DirectSync {
       _run ??= _sync(loaded).whenComplete(() => _run = null);
 
   Future<void> _sync(void Function()? loaded) async {
-    if (!keys.enabled) return;
+    if (!keys.enabled || !keys.selected) return;
     try {
       await reload();
       loaded?.call();
       final info = await api.getJson('/api/info');
       status = '';
-      if (flag(info, 'device_pairing') && keys.device.isNotEmpty) {
+      if (keys.canPair && flag(info, 'device_pairing') && keys.device.isNotEmpty) {
         try {
           await keys.refresh();
         } on Object {
@@ -74,14 +74,37 @@ class DirectSync {
     }
   }
 
+  // An import without a receipt may already have committed. Claim the
+  // turn in the encrypted store so another worker cannot race it on a peer.
+  Future<bool> _claim(DirectDatabase db, String id, Json turn) async {
+    var claimed = false;
+    await db.change(id, (row) {
+      final first = objects(row, 'turns').firstOrNull;
+      if (first == null || first['id'] != turn['id']) return;
+      final host = api.endpoint.base.toString();
+      if (first['awaitingAck'] != null && first['awaitingAck'] != host) {
+        status = 'Switch back to confirm an earlier import';
+        return;
+      }
+      first['awaitingAck'] = host;
+      claimed = true;
+    });
+    return claimed;
+  }
+
   Future<void> sendThread(String id) async {
     final db = await database;
-    while (true) {
+    while (keys.selected) {
       final j = await db.read(id);
       if (j == null || needsBot(j)) return;
       final turn = objects(j, 'turns').firstOrNull;
       if (turn == null) return;
+      if (turn['awaitingAck'] != null && turn['awaitingAck'] != api.endpoint.base.toString()) {
+        status = 'Switch back to confirm an earlier import';
+        return;
+      }
       final files = await uploadFiles(db, id, turn);
+      if (!keys.selected || !await _claim(db, id, turn)) return;
       final ack = await _import(db, id, turn, files.values.toList());
       if (ack == null) return;
       await _imported(db, id, turn, ack);
@@ -116,7 +139,10 @@ class DirectSync {
         // it: that says nothing about the chat.
         final gone = e.status == 404 && e.code.isNotEmpty;
         if (gone && chat.isEmpty) {
-          await db.change(id, (row) => row['issue'] = botGone);
+          await db.change(id, (row) {
+            row['issue'] = botGone;
+            objects(row, 'turns').firstOrNull?.remove('awaitingAck');
+          });
           return null;
         }
         if (gone) {
@@ -125,6 +151,12 @@ class DirectSync {
           // More than one round: another client may write in between.
           await _merge(db, id, bot, chat);
         } else {
+          if (e.status >= 400 && e.status < 500 && e.status != 408) {
+            await db.change(id, (row) {
+              final first = objects(row, 'turns').firstOrNull;
+              if (first?['id'] == turn['id']) first?.remove('awaitingAck');
+            });
+          }
           rethrow;
         }
       }
@@ -187,7 +219,7 @@ class DirectSync {
     for (final f in objects(turn, 'files')) {
       final local = str(f, 'id');
       var remote = str(f, 'remote');
-      if (remote.isEmpty) {
+      if (remote.isEmpty || (f['uploadedAt'] ?? keys.home.toString()) != api.endpoint.base.toString()) {
         final data = await db.bytes('file:$local');
         if (data == null) throw const FormatException();
         remote = (await api.upload(str(f, 'name'), data, str(f, 'mime'))).id;
@@ -195,6 +227,7 @@ class DirectSync {
           for (final t in objects(current, 'turns').where((t) => t['id'] == turn['id'])) {
             for (final item in objects(t, 'files').where((a) => a['id'] == local)) {
               item['remote'] = remote;
+                item['uploadedAt'] = api.endpoint.base.toString();
             }
           }
         });

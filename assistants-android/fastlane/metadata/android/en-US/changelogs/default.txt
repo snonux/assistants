@@ -1,2 +1,2 @@
-* Browser approvals now use the waiting chat. Open Assistants to review a request before it expires.
-* Removed the external push connector and its settings. Background checks for new answers and sync conflict warnings are unchanged.
+* Switching between your primary and fallback servers keeps drafts, cached chats, attachments and Direct mode keys. Queued messages and completed Direct conversations sync to the selected server.
+* If delivery is uncertain, the app asks you to switch back to confirm it and avoid sending the same message twice.

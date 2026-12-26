@@ -505,6 +505,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     for (final o in sending.values.where((o) => !_held.contains(o.clientId))) {
       unawaited(_queue.hold(
         id: o.clientId,
+        source: _api.endpoint.base.toString(),
+        transmitted: o.transmitted,
         bot: widget.botId,
         chat: session.chatId ?? '',
         text: o.text,
@@ -679,6 +681,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     for (final o in stranded) {
       unawaited(_queue.add(
         id: o.clientId,
+        source: _api.endpoint.base.toString(),
+        transmitted: o.transmitted,
         bot: widget.botId,
         chat: session.chatId ?? '',
         text: o.text,
@@ -747,6 +751,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     final files = composer.forQueue();
     composer.clear();
     await _queue.add(
+      source: _api.endpoint.base.toString(),
       bot: widget.botId,
       chat: session.chatId ?? '',
       text: text,

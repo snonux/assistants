@@ -1,9 +1,18 @@
+import 'dart:typed_data';
+
+import 'package:assistants/direct/controller.dart';
+import 'package:assistants/direct/keys.dart';
+import 'package:assistants/net/api.dart';
+import 'package:assistants/net/transport.dart';
+import 'package:assistants/offline/queue.dart';
 import 'package:assistants/state/providers.dart';
 import 'package:assistants/storage/store.dart';
 import 'package:assistants/ui/setup_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'direct_fakes.dart';
+import 'fakes.dart';
 import 'harness.dart';
 
 void main() {
@@ -28,6 +37,7 @@ void main() {
       }
 
       app.container.read(tempChatsProvider).saved['bot'] = 'previous';
+      await store.setDraft('draft:c', 'unfinished');
       await settings();
       await tapAndWait(tester, find.text('Add fallback'));
       await tester.enterText(
@@ -38,6 +48,7 @@ void main() {
       expect(app.container.read(serverProvider)!.onFallback, isFalse);
       await tapAndWait(tester, find.text('Save'));
       expect(app.container.read(tempChatsProvider).saved, isEmpty);
+      expect(store.draft('draft:c'), 'unfinished');
       final saved = (await store.load())!;
       expect(saved.url, 'https://backup.example.org/');
       expect(saved.endpoint.headers, {'X-Assistants-Token': 'tok'});
@@ -51,4 +62,146 @@ void main() {
       expect(back.endpoint.headers, contains('Authorization'));
     },
   );
+
+  const primary = ServerSettings(
+    url: 'https://primary.example.org/',
+    otherUrl: 'https://backup.example.org/',
+    token: 'tok',
+  );
+  const backup = ServerSettings(
+    url: 'https://backup.example.org/',
+    otherUrl: 'https://primary.example.org/',
+    onFallback: true,
+    token: 'tok',
+  );
+
+  testWidgets('a switch retries the same queued prompt and local file on the selected backend', (tester) async {
+    final fake = FakeServer()
+      ..addBot('b', 'Bot')
+      ..addChat('b', 'c');
+    final app = await pumpApp(tester, fake: fake, settings: primary);
+    final queue = app.container.read(queueProvider);
+    final store = app.container.read(storeProvider);
+    final notifier = app.container.read(serverProvider.notifier);
+    await store.writeHistory('b', 'c', 'cached');
+    await store.setDraft('draft:c', 'still typing');
+    for (final selected in [backup, primary]) {
+      fake.offline = true;
+      final m = await queue.add(
+        bot: 'b',
+        chat: 'c',
+        text: 'for ${selected.url}',
+        attachments: [
+          QueuedFile.local('a.txt', 'text/plain', Uint8List.fromList([42])),
+        ],
+      );
+      await notifier.save(selected);
+      await frames(tester);
+      expect(queue.items.single.id, m.id);
+      expect(await queue.files.read(queue.items.single.files.single.path), [42]);
+      expect(store.readHistory('b', 'c'), 'cached');
+      expect(store.draft('draft:c'), 'still typing');
+      fake.offline = false;
+      await app.container.read(queueRunnerProvider).tryNow();
+      expect(fake.sockets.last.url.host, selected.endpoint.base.host);
+      expect(fake.prompts.last['client_id'], m.id);
+      expect(queue.isEmpty, isTrue);
+    }
+    expect(fake.prompts, hasLength(2));
+  });
+
+  testWidgets('a saved Direct exchange follows the switch but its pairing credential stays home', (tester) async {
+    final direct = FakeDirect();
+    final fake = FakeServer()..addBot('b', 'Bot');
+    final app = await pumpApp(tester, fake: fake, settings: primary, direct: direct);
+    final store = app.container.read(storeProvider);
+    final original = app.container.read(directProvider)!.keys;
+    await store.prefs.setString('${original.prefix}device', 'device');
+    await store.secrets.write('${original.prefix}credential', 'device-only');
+    fake.info['device_pairing'] = true;
+    await direct.db.save('thread:x', {
+      'id': 'thread:x',
+      'bot': 'b',
+      'chat': '',
+      'turns': [
+        {'id': 'turn', 'prompt': 'offline', 'answer': 'local answer'},
+      ],
+    });
+    await app.container.read(serverProvider.notifier).save(backup);
+    await frames(tester, 12);
+    final saved = (await store.load())!;
+    final worker = DirectKeys.forStore(ApiClient(saved.endpoint, fake), store);
+    expect(worker.scope, original.scope);
+    expect(worker.canPair, isFalse);
+    expect(await worker.key(), 'fixture-key');
+    expect(fake.imports.single['id'], 'turn');
+    expect(fake.requests.singleWhere((r) => r.$2.path.endsWith('/chats/import')).$2.host, backup.endpoint.base.host);
+    expect(fake.requests.where((r) => r.$3.containsKey('X-Assistants-Device')), isEmpty);
+    expect(await direct.db.pending(), isEmpty);
+    await app.container.read(serverProvider.notifier).save(primary);
+    await frames(tester);
+    expect(app.container.read(directProvider)!.keys.canPair, isTrue);
+    expect(fake.imports, hasLength(1));
+    await tester.pumpWidget(const SizedBox());
+    app.container.dispose();
+  });
+
+  testWidgets('a saved switch sends pending work immediately, even after upgrading on fallback', (tester) async {
+    final fake = FakeServer()..addBot('b', 'Bot')..addChat('b', 'c');
+    final app = await pumpApp(tester, fake: fake, settings: backup);
+    final store = app.container.read(storeProvider);
+    final keys = app.container.read(directProvider)!.keys;
+    await keys.manual('fixture-key');
+    final queue = app.container.read(queueProvider);
+    final m = await queue.add(bot: 'b', chat: 'c', text: 'from fallback');
+    await app.container.read(serverProvider.notifier).save(primary);
+    await frames(tester, 12);
+    expect(fake.sockets.single.url.host, primary.endpoint.base.host);
+    expect(fake.prompts.single['client_id'], m.id);
+    expect(queue.isEmpty, isTrue);
+    final worker = DirectKeys.forStore(ApiClient((await store.load())!.endpoint, fake), store);
+    expect(worker.scope, keys.scope);
+    expect(await worker.key(), 'fixture-key');
+    expect(worker.canPair, isFalse);
+  });
+
+  testWidgets('a Direct import with no receipt waits for the backend that received it', (tester) async {
+    final direct = FakeDirect();
+    final fake = FakeServer()..addBot('b', 'Bot');
+    final app = await pumpApp(tester, fake: fake, settings: primary, direct: direct);
+    await direct.db.save('thread:x', {
+      'id': 'thread:x', 'bot': 'b', 'chat': '',
+      'turns': [{'id': 'turn', 'prompt': 'offline', 'answer': 'local answer'}],
+    });
+    fake.beforeImport = () => throw const TransportException('connection dropped');
+    await app.container.read(directProvider)!.update();
+    fake.beforeImport = null;
+    final notifier = app.container.read(serverProvider.notifier);
+    await notifier.save(backup);
+    await frames(tester, 12);
+    expect(fake.imports, isEmpty);
+    expect(await direct.db.pending(), ['thread:x']);
+    expect(app.container.read(directProvider)!.sync.status, contains('Switch back'));
+    await notifier.save(primary);
+    await frames(tester, 12);
+    expect(fake.imports.single['id'], 'turn');
+    expect(await direct.db.pending(), isEmpty);
+    await tester.pumpWidget(const SizedBox());
+    app.container.dispose();
+  });
+
+  test('editing a configured target during a switch is not a trusted handoff', () {
+    expect(
+      switchesBackend(
+        primary,
+        const ServerSettings(
+          url: 'https://different.example.org/',
+          otherUrl: 'https://primary.example.org/',
+          onFallback: true,
+        ),
+      ),
+      isFalse,
+    );
+    expect(switchesBackend(backup, testServer), isFalse);
+  });
 }
