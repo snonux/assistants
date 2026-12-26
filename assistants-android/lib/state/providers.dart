@@ -341,7 +341,7 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     // Compare the saved record too, not only the loaded state: a broken
     // unreadable record is still a server the new one must not inherit.
     final store = ref.read(storeProvider);
-    final changed = serverChanged(store.prefs.getString('server'), settings.url);
+    final changed = store.changesServer(settings);
     final handoff = changed && store.switching(settings);
     final oldKeys = changed && !handoff ? _directKeys(state) : null;
     await store.save(settings);

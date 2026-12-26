@@ -98,6 +98,12 @@ bool serverChanged(String? saved, String nextURL) {
 /// an already configured pair must not forward old work to a new server.
 bool switchesBackend(ServerSettings? old, ServerSettings next) {
   if (old == null || old.onSecondary == next.onSecondary || next.secondaryUrl.isEmpty) return false;
+  return _sameServers(old, next);
+}
+
+// Adding the first secondary opts it into sharing. Once paired, both
+// addresses matter, even if the owner edits the inactive one first.
+bool _sameServers(ServerSettings old, ServerSettings next) {
   try {
     return normalizeBaseUrl(old.primaryUrl) == normalizeBaseUrl(next.primaryUrl) &&
         (old.secondaryUrl.isEmpty || normalizeBaseUrl(old.secondaryUrl) == normalizeBaseUrl(next.secondaryUrl));
@@ -294,6 +300,12 @@ class SettingsStore implements HistoryCache {
 
   bool switching(ServerSettings next) => switchesBackend(_addresses(), next);
 
+  bool changesServer(ServerSettings next) {
+    if (serverChanged(_prefs.getString(_serverKey), next.url)) return true;
+    final old = _addresses();
+    return old == null ? _prefs.containsKey(_serverKey) : !_sameServers(old, next);
+  }
+
   /// Workers may still have the old client when the owner flips the switch.
   bool selected(Uri base) {
     final current = _addresses();
@@ -373,9 +385,9 @@ class SettingsStore implements HistoryCache {
     // not erase the still-configured server's offline data.
     await _secrets.write(_tokenKey, s.token);
     await _secrets.write(_passwordKey, s.password);
-    final changed = serverChanged(_prefs.getString(_serverKey), s.url);
+    final changed = changesServer(s);
     final handoff = changed && switching(s);
-    final home = offlineHome;
+    final home = changed && !handoff ? s.primaryUrl : offlineHome;
     if (handoff) {
       // Ignore late responses from the previous host without deleting its cache.
       _cacheGeneration = ++_generation;
@@ -384,7 +396,7 @@ class SettingsStore implements HistoryCache {
     }
     await _prefs.setString(_serverKey, jsonEncode({
       'url': s.url, 'username': s.username,
-      if ((!changed || handoff) && home != null && home != s.url) 'offlineHome': home,
+      if (home != null && home != s.url) 'offlineHome': home,
       if (s.otherUrl.isNotEmpty) 'otherUrl': s.otherUrl,
       if (s.onSecondary) 'onSecondary': true,
     }));

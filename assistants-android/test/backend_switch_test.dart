@@ -18,6 +18,13 @@ import 'fakes.dart';
 import 'harness.dart';
 
 void main() {
+  Future<void> settings(WidgetTester tester) async {
+    final context = tester.element(find.byType(Scaffold).first);
+    Navigator.of(context)
+        .push(MaterialPageRoute<void>(builder: (_) => const SetupScreen()));
+    await frames(tester);
+  }
+
   testWidgets(
     'manual secondary persists the active URL and keeps proxy credentials on primary',
     (tester) async {
@@ -31,16 +38,9 @@ void main() {
         ),
       );
       final store = app.container.read(storeProvider);
-      Future<void> settings() async {
-        final context = tester.element(find.byType(Scaffold).first);
-        Navigator.of(context)
-            .push(MaterialPageRoute<void>(builder: (_) => const SetupScreen()));
-        await frames(tester);
-      }
-
       app.container.read(tempChatsProvider).saved['bot'] = 'previous';
       await store.setDraft('draft:c', 'unfinished');
-      await settings();
+      await settings(tester);
       expect(find.text('Use secondary server'), findsNothing);
       await tester.enterText(
         find.widgetWithText(TextFormField, 'Secondary server (optional)'),
@@ -56,7 +56,7 @@ void main() {
       expect(saved.url, 'https://backup.example.org/');
       expect(saved.endpoint.headers, {'X-Assistants-Token': 'tok'});
       expect(app.container.read(serverProvider)!.url, saved.url);
-      await settings();
+      await settings(tester);
       await tapAndWait(tester, find.text('Use secondary server'));
       await tapAndWait(tester, find.text('Save'));
       final back = (await store.load())!;
@@ -77,6 +77,51 @@ void main() {
     onSecondary: true,
     token: 'tok',
   );
+
+  testWidgets('replacing the primary while on secondary asks before a later switch', (tester) async {
+    final app = await pumpApp(tester, settings: primary);
+    final store = app.container.read(storeProvider);
+    await app.container.read(serverProvider.notifier).save(backup);
+    await frames(tester);
+    app.fake.offline = true;
+    final queue = app.container.read(queueProvider);
+    await queue.add(bot: 'b', chat: 'c', text: 'old message');
+    await store.setDraft('draft:c', 'old draft');
+    await settings(tester);
+    await tester.enterText(find.widgetWithText(TextFormField, 'Primary server'), 'new.example.org');
+    await tester.pump();
+    await tapAndWait(tester, find.text('Save'));
+    expect(find.text('Change server?'), findsOneWidget);
+    await tapAndWait(tester, find.text('Cancel'));
+    expect((await store.load())!.primaryUrl, primary.url);
+    expect(queue.items.single.text, 'old message');
+    expect(store.draft('draft:c'), 'old draft');
+
+    await tapAndWait(tester, find.text('Save'));
+    await tapAndWait(tester, find.text('Change server'));
+    expect((await store.load())!.url, backup.url);
+    expect(queue.isEmpty, isTrue);
+    expect(store.draft('draft:c'), isEmpty);
+    expect(store.offlineHome, 'https://new.example.org/');
+    app.fake.offline = false;
+    await settings(tester);
+    await tapAndWait(tester, find.text('Use secondary server'));
+    await tapAndWait(tester, find.text('Save'));
+    expect((await store.load())!.url, store.offlineHome);
+    expect(app.container.read(directProvider)!.keys.canPair, isTrue);
+    expect(app.fake.prompts, isEmpty);
+  });
+
+  testWidgets('only a different secondary clears work while on primary', (tester) async {
+    final app = await pumpApp(tester, settings: primary);
+    final notifier = app.container.read(serverProvider.notifier);
+    final queue = app.container.read(queueProvider);
+    await queue.add(bot: 'b', chat: 'c', text: 'old message');
+    await notifier.save(ServerSettings(url: primary.url, otherUrl: 'https://backup.example.org'));
+    expect(queue.items.single.text, 'old message');
+    await notifier.save(ServerSettings(url: primary.url, otherUrl: 'https://new.example.org/'));
+    expect(queue.isEmpty, isTrue);
+  });
 
   testWidgets('a switch retries the same queued prompt and local file on the selected backend', (tester) async {
     final fake = FakeServer()

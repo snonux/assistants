@@ -93,7 +93,9 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
 
   Future<void> _save() async {
     if (!_form.currentState!.validate()) return;
-    if (_saved != null && !switchesBackend(_saved, _settings()) && _saved.endpoint.base != _settings().endpoint.base) {
+    final settings = _settings();
+    final store = ref.read(storeProvider);
+    if (store.changesServer(settings) && !store.switching(settings)) {
       final direct = ref.read(directProvider);
       final queue = ref.read(queueProvider);
       if (!queue.isEmpty || queue.held > 0 || (direct != null && (direct.keys.enabled || direct.threads.isNotEmpty))) {
@@ -111,7 +113,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
         if (change != true || !mounted) return;
       }
     }
-    await ref.read(serverProvider.notifier).save(_settings());
+    await ref.read(serverProvider.notifier).save(settings);
     ref.invalidate(botsProvider);
     ref.invalidate(infoProvider);
     ref.invalidate(modelsProvider);
