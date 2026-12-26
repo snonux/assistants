@@ -33,7 +33,7 @@ profile flags:
   --thinking level     off, minimal, low, medium or high
   --web=true|false     web search and reading pages
   --images, --no-images  the bot may make pictures (generate_image)
-  --browser on|off     a headless browser: open pages, click, fill forms, download
+  --browser on|off     headless browser (on for new bots, asks before submitting)
   --browser-submit p   what it may send without asking you: ask (every time),
                        allow-domains (the listed domains) or allow-all (anything, to any site)
   --browser-domains a.org,b.org   the domains of allow-domains ("" for none)

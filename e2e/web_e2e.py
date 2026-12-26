@@ -234,7 +234,7 @@ def message_actions(cdp, bot):
     say(cdp, 'chestnut')
     mine = '[...document.querySelectorAll(".msg.user")]'
     labels = cdp.js('[...%s[0].querySelectorAll(".msg-foot button")].map(b => b.getAttribute("aria-label")).join("|")' % mine)
-    check(labels == 'Ask again|Edit|Copy message', 'a sent message offers to be asked again and copied: %s' % labels)
+    check(labels == 'Ask again|Edit|Delete message|Copy message', 'a sent message offers to be asked again and copied: %s' % labels)
     cdp.js('{ %s[0].querySelector(".copy-message").click() }' % mine)
     # A headless browser may refuse the clipboard: either way it says so.
     cdp.wait('[...document.querySelectorAll(".toast")].some(t => t.textContent === "Copied" || t.textContent.startsWith("Copying"))',
@@ -1395,6 +1395,9 @@ def new_bot(cdp, info):
     model = cdp.js('[...document.querySelector(".bot-model").options].filter(o => !o.disabled).pop().value')
     fill(cdp, '.bot-model', model)
     fill(cdp, '.bot-tools', 'noshell')
+    if info.get('browser'):
+        check(cdp.js('document.querySelector(".bot-browser").checked'), 'new bots start with browser access')
+        cdp.click('.bot-browser')
     cdp.click('.bot-web')  # on by default: off
     cdp.js('{ document.querySelector(".page .checks input[value=bots]").click() }')  # on by default: off
     cdp.js('{ document.querySelectorAll(".page .swatches button")[1].click() }')
@@ -1408,6 +1411,8 @@ def new_bot(cdp, info):
     check(len(made) == 1, 'one bot is created')
     bot = made[0]
     try:
+        if info.get('browser'):
+            check(bot['browser'] is False, 'the browser opt-out was saved')
         check(bot['avatar_version'] > 0, 'the new bot has its picture')
         kind = cdp.js('fetch("/api/bots/%s/avatar").then(r => r.headers.get("Content-Type"))' % bot['id'])
         check(kind == 'image/png', 'the picture is served: %s' % kind)
@@ -1539,8 +1544,11 @@ def browser_bot(cdp, bot, entry):
     cdp.wait('!!document.querySelector(".messages .welcome")', 'a chat of the bot')
     command(cdp, '/browser ')
     cdp.wait('location.hash.endsWith("/edit/browser") && !!document.querySelector(".bot-login")', '/browser opens the browser settings', 20)
-    check(cdp.js('!document.querySelector(".bot-browser").checked && document.querySelector(".browser-more").classList.contains("hidden")'),
-          'the browser is off until it is switched on, and its settings are folded away')
+    check(cdp.js('document.querySelector(".bot-browser").checked && !document.querySelector(".browser-more").classList.contains("hidden")'),
+          'the new bot has browser access and its settings are visible')
+    cdp.click('.bot-browser')
+    check(cdp.js('document.querySelector(".browser-more").classList.contains("hidden")'),
+          'switching off the browser hides its settings')
     check(cdp.js('![...document.querySelectorAll(".page .checks input[value]")].some(b => ["browse", "vault"].includes(b.value) && !b.classList.contains("bot-login"))'),
           'the skills of the browser and the vault have no box of their own')
     cdp.click('.bot-browser')

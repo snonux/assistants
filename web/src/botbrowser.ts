@@ -29,7 +29,8 @@ export interface BrowserSection {
 export function browserSection(draft: Partial<Bot>, host: BrowserHost): BrowserSection {
 	const off = host.api < 6 ? OLD_SERVER : host.browser ? "" : host.browserOff || NO_BROWSER;
 	const box = h("input", { type: "checkbox", class: "bot-browser", disabled: off !== "" });
-	box.checked = draft.browser === true && !off;
+	// Older saved profiles can lack this field. Only a new draft opts in.
+	box.checked = (draft.browser ?? !draft.id) && !off;
 	const hint = off || "It can open pages that need JavaScript, click, fill forms, download files and take screenshots. Sending needs your yes in the chat, unless you allow it below.";
 	const more = h("div", { class: "browser-more" });
 	const policy = submitPolicy(draft.browser_submit ?? "ask", () => drawMore());

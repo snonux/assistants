@@ -14,6 +14,21 @@ const { find, menuGroups, unavailable } = await import("../dist/commands.js");
 const { askable, botWaiting, isWaiting, noteWaiting, pollWaiting } = await import("../dist/waiting.js");
 const { summarise, toolLabel } = await import("../dist/transcript.js");
 
+const { browserSection } = await import("../dist/botbrowser.js");
+
+test("new bots can browse, ask before submitting and start without logins", () => {
+	const host = { api: 7, browser: true, vault: false };
+	const form = browserSection({}, host);
+	assert.equal(form.value().browser, true);
+	assert.equal(form.value().browser_submit, "ask");
+	assert.deepEqual(form.value().vault, []);
+	form.el.querySelector(".bot-browser").checked = false;
+	assert.equal(form.value().browser, false);
+	assert.equal(browserSection({ id: "old" }, host).value().browser, false);
+	assert.equal(browserSection({ browser: false }, host).value().browser, false);
+	assert.deepEqual(browserSection({}, { ...host, browser: false }).value(), {});
+});
+
 const NOW = Date.parse("2026-12-19T10:00:00Z");
 const SUBMIT = {
 	type: "browser_confirm", id: "9c1f", kind: "submit",

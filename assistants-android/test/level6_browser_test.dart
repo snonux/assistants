@@ -657,6 +657,18 @@ void main() {
       await tester.pump();
     }
 
+    testWidgets('a new bot can browse by default and the owner can switch it off', (tester) async {
+      final fake = server();
+      await pumpApp(tester, fake: fake);
+      await tapAndWait(tester, find.byTooltip('New bot'));
+      final browser = find.widgetWithText(SwitchListTile, 'Browser');
+      await show(tester, browser);
+      expect(tester.widget<SwitchListTile>(browser).value, isTrue);
+      expect(find.text('Ask every time'), findsOneWidget);
+      await tapAndWait(tester, browser);
+      expect(tester.widget<SwitchListTile>(browser).value, isFalse);
+    });
+
     testWidgets('Browser, what may be sent, the domains and the saved logins are saved with the bot', (tester) async {
       final fake = server();
       fake.vault.add({'id': 'v1aaaaaaa', 'label': 'Gazette', 'origins': ['https://gazette.example']});

@@ -24,9 +24,8 @@ const (
 const MaxBrowserDomains = 50
 
 // Browsing is the part of a profile about the headless browser and the
-// vault. Everything is off in a profile that does not say otherwise:
-// a browser that can type and send is not something a bot has by
-// default, and a stored login is used only by the bots it was given to.
+// vault. New bots can browse, but submitting a form requires confirmation
+// by default. A stored login needs its own grant.
 type Browsing struct {
 	// Browser gives the bot the `browser` tool, where the server has a
 	// browser (see /api/info).

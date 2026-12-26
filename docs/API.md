@@ -251,9 +251,11 @@ does not offer the field.
 `generate_image` tool; it has an effect only where `/api/info` says
 `images.enabled`, so show the switch disabled otherwise. Both are set
 with `POST` and `PATCH` like every other field.
-Level 6 added four fields, all optional: `browser` (default false)
-gives the bot the `browser` tool, with an effect only where `/api/info`
-says `browser`; `browser_submit` is `ask` (the default), `allow-domains`
+Level 6 added four optional fields. As of 0.14.6, a new bot defaults to
+`browser: true` when the field is omitted on creation. Send `false` to
+opt out. Existing profiles and duplicates retain their setting. The
+tool is available only where `/api/info` says `browser`. The
+`browser_submit` policy is `ask` (the default), `allow-domains`
 or `allow-all`; `browser_domains` is a list of host names for
 `allow-domains`; `vault` is the list of ids of the saved logins the bot
 may use. See [Browser and vault](#browser-and-vault).

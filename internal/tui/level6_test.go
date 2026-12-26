@@ -521,12 +521,12 @@ func TestBrowserSwitchByCommandAndInTheNewBotForm(t *testing.T) {
 	// A new bot: the rows change the draft, and the create sends them.
 	d.command("/bot new Scout")
 	d.m.openBotForm("", slices.Index(formRows, "browser"))
-	d.key("enter")
 	if !d.m.draft.bot.Browser {
-		t.Fatal("the draft has no browser after the switch")
+		t.Fatal("new bot should start with the browser on")
 	}
+	d.key("enter")
 	d.formRow("create")
-	if len(d.be.madeBots) != 1 || !d.be.madeBots[0].Browser {
+	if len(d.be.madeBots) != 1 || d.be.madeBots[0].Browser {
 		t.Fatalf("created = %+v", d.be.madeBots)
 	}
 }

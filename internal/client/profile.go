@@ -96,10 +96,10 @@ func (c *Client) Login() error {
 }
 
 // NewBot is the profile a bot begins with when only its name is
-// given: web access and the "bots" skill on, as the web UI's form for
+// given: web search, the browser and the "bots" skill on, as the web UI's form for
 // a new bot starts. The server takes what it is sent as the profile (a
 // missing "web" is false), so a client that sent the name alone made
 // bots that could not search the web.
 func NewBot(name string) bots.Bot {
-	return bots.Bot{Name: name, Web: true, Skills: []string{"bots"}}
+	return bots.Bot{Name: name, Web: true, Browsing: bots.Browsing{Browser: true}, Skills: []string{"bots"}}
 }

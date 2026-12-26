@@ -291,13 +291,17 @@ func TestConfirmationReachesALateClient(t *testing.T) {
 	}
 }
 
-// The bot's fields: off and "ask" unless said otherwise, and only what
+// The bot's fields: on and "ask" unless said otherwise, and only what
 // is a policy, a host name or an id is stored.
 func TestBotBrowserFields(t *testing.T) {
 	e := newEnv(t)
 	b := e.bot("Ada")
-	if b.Browser || b.BrowserSubmit != "ask" || len(b.BrowserDomains) != 0 || len(b.Vault) != 0 {
+	if !b.Browser || b.BrowserSubmit != "ask" || len(b.BrowserDomains) != 0 || len(b.Vault) != 0 {
 		t.Fatalf("a new bot: %+v", b.Browsing)
+	}
+	var off bots.Bot
+	if code := e.do("POST", "/api/bots", map[string]any{"name": "Offline", "browser": false}, &off); code != 201 || off.Browser {
+		t.Fatal("ignored explicit opt-out")
 	}
 	path := "/api/bots/" + b.ID
 	patch := map[string]any{"browser": true, "browser_submit": "allow-domains", "browser_domains": []string{" Example.org ", "example.org"},

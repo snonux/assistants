@@ -89,7 +89,7 @@ function compound(el, selector) {
 }
 
 globalThis.document = {
-	createElement: (t) => new Node_(t),
+	createElement: (t) => t === "input" ? Object.assign(new Node_(t), { value: "" }) : new Node_(t),
 	createElementNS: (_, t) => new Node_(t),
 	createTextNode: text,
 	createDocumentFragment: () => new Node_("#frag"),

@@ -194,7 +194,7 @@ func TestBotsCreateEditDuplicateDeleteAvatar(t *testing.T) {
 	var sent map[string]any
 	_ = json.Unmarshal([]byte(strings.TrimPrefix(a.called("POST /api/bots {"), "POST /api/bots ")), &sent)
 	for k, want := range map[string]string{"name": `"Lin"`, "accent": `"#0e9f8e"`, "disabled_tools": `["bash"]`, "model": `"x/y"`,
-		"persona": `"You teach cooking."`, "skills": `["cook","bake"]`, "thinking": `"high"`, "web": `false`} {
+		"persona": `"You teach cooking."`, "skills": `["cook","bake"]`, "thinking": `"high"`, "web": `false`, "browser": `true`} {
 		if got, _ := json.Marshal(sent[k]); string(got) != want {
 			t.Errorf("created with %s = %s, want %s", k, got, want)
 		}

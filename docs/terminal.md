@@ -14,6 +14,7 @@ assistants ask -c last "and in fahrenheit?"
 assistants memory Ada                 # --edit opens $EDITOR
 assistants memory Ada --new family --about "who is who"   # file + index line; --rm removes both
 assistants bots list
+assistants bots create Editor --browser off  # new bots can browse by default and ask before submitting forms
 assistants bots create Chef --model provider/id --thinking low --tools noshell
 assistants bots create "Dr. Lagos" --role Nutritionist   # the role is shown beside the name; bots edit … --role "" clears it
 assistants models                     # the models, with where each is hosted

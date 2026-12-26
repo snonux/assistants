@@ -254,6 +254,10 @@ chosen.
 
 ### Browser approvals
 
+New bots start with **Browser** on. Turn it off in the bot editor to
+prevent browsing. By default a bot asks before submitting a form and
+has no saved logins. Existing bots keep their settings.
+
 Open the bot marked **waiting for you** and answer in the chat before
 the request expires. If Android stops the app, you will need to open
 it again to see pending requests.

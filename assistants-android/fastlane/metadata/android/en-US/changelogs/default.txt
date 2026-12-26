@@ -1,2 +1,2 @@
-* Long-press a saved message to delete it from the chat. A confirmation lets you cancel. Later replies stay in place.
-* On paired servers with full replication enabled, switching servers brings your bot pictures, tools, settings, saved login grants and shared activity timeline with you.
+* New bots start with browser access enabled. You can turn it off in the bot editor.
+* New bots still ask before submitting forms. Saved logins need a separate grant.

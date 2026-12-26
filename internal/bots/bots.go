@@ -337,11 +337,12 @@ func (s *Store) Seed(model string) error {
 		return err
 	}
 	_, err = s.Create(Bot{
-		Name:    "Assistant",
-		Persona: "You are a friendly, curious assistant. You answer briefly first and go deeper when asked.",
-		Model:   model,
-		Web:     true,
-		Skills:  []string{"bots", "nutrition", "research"},
+		Name:     "Assistant",
+		Browsing: Browsing{Browser: true},
+		Persona:  "You are a friendly, curious assistant. You answer briefly first and go deeper when asked.",
+		Model:    model,
+		Web:      true,
+		Skills:   []string{"bots", "nutrition", "research"},
 	})
 	return err
 }

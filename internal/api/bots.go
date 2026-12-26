@@ -91,7 +91,9 @@ func (s *Server) botInfo(b bots.Bot) botInfo {
 }
 
 func (s *Server) createBot(w http.ResponseWriter, r *http.Request) {
+	// Only creation gets this default. Existing profiles keep their permission.
 	var b bots.Bot
+	b.Browser = true
 	if !readJSON(w, r, &b) {
 		return
 	}

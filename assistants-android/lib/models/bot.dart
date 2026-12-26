@@ -83,9 +83,9 @@ String? cleanDomain(String typed) {
 /// web UI's palette, so the same swatch is selected in both.
 const accentChoices = ['#4f6bed', '#0e9f8e', '#d9480f', '#b5179e', '#2f9e44', '#e0a100', '#5f3dc4', '#c2255c'];
 
-/// A bot as the editor starts a new one: the web UI's defaults (web
-/// access on, the "bots" skill, every tool, the first accent).
-const newBot = Bot(id: '', name: '', web: true, skills: ['bots'], accent: '#4f6bed');
+/// The editor starts new bots with web search and browsing on.
+/// An existing profile keeps its own permissions.
+const newBot = Bot(id: '', name: '', web: true, browser: true, skills: ['bots'], accent: '#4f6bed');
 
 /// Longest persona the editor accepts (the counter's limit).
 const personaLimit = 8000;
