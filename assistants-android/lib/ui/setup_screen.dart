@@ -98,12 +98,14 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     if (store.changesServer(settings) && !store.switching(settings)) {
       final direct = ref.read(directProvider);
       final queue = ref.read(queueProvider);
-      if (!queue.isEmpty || queue.held > 0 || (direct != null && (direct.keys.enabled || direct.threads.isNotEmpty))) {
+      final hasDirect = direct != null && (direct.keys.enabled || direct.threads.isNotEmpty);
+      if (!queue.isEmpty || queue.held > 0 || hasDirect || store.hasDrafts) {
         final change = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('Change server?'),
-            content: const Text('This clears the Direct mode keys and local conversations, including unsynced replies. Queued messages are also cleared.'),
+            content: const Text('This clears saved drafts, queued messages, Direct mode keys '
+                'and local conversations, including unsynced replies.'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
               FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Change server')),

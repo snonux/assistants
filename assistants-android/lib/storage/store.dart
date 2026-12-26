@@ -356,6 +356,8 @@ class SettingsStore implements HistoryCache {
   /// "draft:new:" and the bot's id), kept across restarts.
   String draft(String key) => _prefs.getString(key) ?? '';
 
+  bool get hasDrafts => _prefs.getKeys().any((key) => key.startsWith('draft:'));
+
   Future<void> setDraft(String key, String text) async {
     if (text.isEmpty) {
       await _prefs.remove(key);
