@@ -15,6 +15,7 @@ import 'package:assistants/offline/runner.dart';
 import 'package:assistants/offline/sender.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import 'fakes.dart';
 
@@ -121,6 +122,33 @@ void main() {
   });
 
   group('the queue', () {
+    test('a queue reload leaves a concurrent editor preference change cached', () async {
+      SharedPreferences.setMockInitialValues({'editor_keys': 'vi'});
+      final prefs = await SharedPreferences.getInstance();
+      final store = PrefsQueueStore(prefs);
+      final reload = store.reload();
+      await prefs.setString('editor_keys', 'helix');
+      await reload;
+      expect(prefs.getString('editor_keys'), 'helix');
+    });
+
+    test('a queue reload sees worker writes and removals despite a stale app cache', () async {
+      SharedPreferences.setMockInitialValues({'offline_queue': '[]'});
+      final store = PrefsQueueStore(await SharedPreferences.getInstance());
+      expect(store.read(), '[]');
+      // Replacing the platform store leaves the app's preferences snapshot intact.
+      SharedPreferences.setMockInitialValues({'offline_queue': '[{"id":"worker"}]'});
+      await store.reload();
+      expect(store.read(), '[{"id":"worker"}]');
+      SharedPreferences.setMockInitialValues({});
+      await store.reload();
+      expect(store.read(), isEmpty);
+      await store.write('[{"id":"app"}]');
+      expect(store.read(), '[{"id":"app"}]');
+      await store.reload();
+      expect(store.read(), '[{"id":"app"}]');
+    });
+
     test('clearing while copying a file discards the late addition and its bytes', () async {
       final r = Rig();
       final copying = r.queue.add(
