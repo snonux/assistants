@@ -112,7 +112,8 @@ func (m *Model) beginEdit(i int) tea.Cmd {
 	if m.editing != nil {
 		m.endEdit()
 	}
-	it := m.tr.Items[i]
+	it := &m.tr.Items[i]
+	it.editing = it.Key == ""
 	m.editing = &editState{ref: m.refTo(i), key: it.Key, draft: m.ta.Value(), atts: m.atts}
 	m.atts = nil
 	for _, a := range it.Attachments {
@@ -157,11 +158,10 @@ func (m *Model) editedItem() int {
 		return -1
 	}
 	for i, it := range m.tr.Items {
-		// Live messages from other clients have no key, just like an unresolved entry id.
-		if it.Kind != KindUser || it.Key == "" {
+		if it.Kind != KindUser {
 			continue
 		}
-		if it.Key == m.editing.key || it.Key == m.editing.ref.known {
+		if it.editing || it.Key != "" && (it.Key == m.editing.key || it.Key == m.editing.ref.known) {
 			return i
 		}
 	}
@@ -173,6 +173,9 @@ func (m *Model) endEdit() {
 	e := m.editing
 	if e == nil {
 		return
+	}
+	if i := m.editedItem(); i >= 0 {
+		m.tr.Items[i].editing = false
 	}
 	m.editing = nil
 	m.setComposer(e.draft)
@@ -215,7 +218,12 @@ func (m *Model) draftText() string {
 // cannot be made, nothing is lost.
 func (m *Model) sendEdit(text string) tea.Cmd {
 	e := m.editing
-	if i := m.editedItem(); e.ref.known == "" && i >= 0 {
+	if e.ref.known == "" {
+		i := m.editedItem()
+		if i < 0 {
+			// A reload lost the item. The old count may now name another message.
+			return m.setNotify("Chat reloaded. Cancel the edit and choose the message again.", noticeTime)
+		}
 		e.ref = m.refTo(i) // the count from the end, as it is now
 	}
 	var atts []Attachment

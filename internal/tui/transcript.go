@@ -57,6 +57,7 @@ type Item struct {
 	FollowUp bool
 	echoed   bool
 	open     bool // between message_start and message_end of an echo
+	editing  bool // a live message from another client has no key to identify it by
 	// dupOfHistory marks a kept, unacknowledged message whose text the
 	// reloaded history shows too; see Reset.
 	dupOfHistory bool
