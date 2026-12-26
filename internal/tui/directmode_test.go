@@ -89,6 +89,102 @@ func (d *driver) say(text string) {
 
 func (d *driver) serverBack() { d.send(directProbed{session: d.m.direct.session, ok: true}) }
 
+func (d *driver) enableDrafts() {
+	drafts := map[string]string{}
+	d.m.opts.LoadDraft = func(key string) string { return drafts[key] }
+	d.m.opts.SaveDraft = func(key, text string) { drafts[key] = text }
+}
+
+func TestLeaveChatDuringDirectAnswer(t *testing.T) {
+	for _, answer := range []string{"partial answer", "  "} {
+		t.Run(answer, func(t *testing.T) { leaveDuringDirectAnswer(t, answer) })
+	}
+}
+
+func leaveDuringDirectAnswer(t *testing.T, answer string) {
+	d, be, o := directDriver(t)
+	d.enableDrafts()
+	d.open()
+	d.key("f6")
+	o.say = func(ctx context.Context, delta func(string)) error {
+		delta(answer)
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	d.m.setComposer("first")
+	d.m.Update(keyMsg("enter"))
+	pieces := d.m.direct.pieces
+	d.m.Update(<-pieces)
+	d.m.setComposer("second")
+	d.key("enter")
+	d.key("ctrl+n")
+	d.send(<-pieces) // the old request finishes in the new chat
+	if got := d.m.ta.Value(); got != "" {
+		t.Errorf("new chat inherited %q", got)
+	}
+	d.open()
+	if got := d.m.ta.Value(); got != "first\nsecond" {
+		t.Errorf("returned to draft %q, want both questions", got)
+	}
+	if strings.TrimSpace(answer) == "" {
+		if len(be.got) != 0 {
+			t.Errorf("imported an empty answer: %+v", be.got)
+		}
+	} else if len(be.got) != 1 || be.got[0].Prompt != "first" || be.got[0].Answer != answer {
+		t.Errorf("imported turns %+v", be.got)
+	}
+	if len(o.asked) != 1 || be.conn.promptCount() != 0 {
+		t.Error("returning to the chat asked again")
+	}
+}
+
+func TestLeaveChatWhileReconnecting(t *testing.T) {
+	d := newDriver(t, 110)
+	d.enableDrafts()
+	d.open()
+	d.m.setComposer("may have arrived")
+	d.key("enter")
+	if d.be.conn.promptCount() != 1 {
+		t.Fatal("expected a send before losing the connection")
+	}
+	d.lose(1)
+	d.m.setComposer("unsent")
+	d.key("enter")
+	d.m.atts = []*attachment{{id: "a1", name: "notes", state: attReady}}
+	d.m.setComposer("with file")
+	d.key("enter")
+	d.m.setComposer("still typing")
+	d.key("ctrl+n")
+	if got := d.m.ta.Value(); got != "" || len(d.m.atts) != 0 {
+		t.Errorf("new chat inherited %q with %d files", got, len(d.m.atts))
+	}
+	d.open()
+	if got := d.m.ta.Value(); got != "still typing\nunsent\nwith file" {
+		t.Errorf("returned to draft %q, want existing text and only unsent messages", got)
+	}
+	if n := d.be.conn.promptCount(); n != 0 {
+		t.Errorf("sent %d prompts on return", n)
+	}
+	if len(d.m.atts) != 1 || d.m.atts[0].id != "a1" {
+		t.Errorf("missing attachment on return: %v", d.m.atts)
+	}
+}
+
+func TestLeaveChatWhileTypingShellCommand(t *testing.T) {
+	d := newDriver(t, 110)
+	d.enableDrafts()
+	d.open()
+	d.lose(1)
+	d.m.setComposer("unsent")
+	d.key("enter")
+	d.m.setComposer("!ls")
+	d.key("ctrl+n")
+	d.open()
+	if got := d.m.ta.Value(); got != "unsent" {
+		t.Errorf("returned to draft %q, want the question without the shell command", got)
+	}
+}
+
 func TestDirectModeTakesTheChatOver(t *testing.T) {
 	d, be, o := directDriver(t)
 	d.open()
