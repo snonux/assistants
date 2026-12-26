@@ -260,10 +260,48 @@ func (m *Model) pickInitial() (botID, chatID string, err error) {
 // openChat switches to a chat ("" for a draft) and connects to it.
 func (m *Model) openChat(botID, chatID string) tea.Cmd { return m.open(botID, chatID, nil) }
 
+// On leaving, only questions that never reached the server can safely
+// become draft text: sending the draft will assign a new client id.
+func (m *Model) restorePendingQuestions() {
+	var texts []string
+	var files []Attachment
+	for _, it := range m.tr.Outstanding() {
+		if out, ok := m.outbox[it.ClientID]; ok && !out.sent {
+			if out.text != "" {
+				texts = append(texts, out.text)
+			}
+			files = append(files, it.Attachments...)
+		}
+	}
+	if d := &m.direct; d.cancel != nil {
+		texts = append(texts, d.asking.Prompt)
+		if strings.TrimSpace(d.asking.Answer) != "" {
+			m.keepDirectTurn() // the cancelled request's final piece will be stale
+		}
+		for _, id := range d.waiting {
+			if it := m.tr.local(id); it != nil {
+				texts = append(texts, it.Text)
+			}
+		}
+	}
+	if len(texts) == 0 && len(files) == 0 {
+		return
+	}
+	if len(texts) > 0 && strings.HasPrefix(strings.TrimSpace(m.ta.Value()), "!") {
+		m.setComposer("") // saveDraftNow excludes shell commands, including any text appended to them
+	}
+	start := len(m.atts)
+	m.restoreToComposer(texts, files)
+	for _, a := range m.atts[start:] {
+		a.branch = m.chatID // keep the recovered files with their question
+	}
+}
+
 // open is openChat, and with temp set the opening of that temporary
 // chat: nothing of it goes into the saved state.
 func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	m.leaveEdit()
+	m.restorePendingQuestions()
 	m.saveDraftNow() // the composer's text stays with the chat that is left
 	if temp != nil {
 		if known := m.tempByID(temp.chat); known != nil {
