@@ -93,11 +93,17 @@ func (r *Room) State() (State, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	s, err := r.load()
+	return r.settledLocked(s), err
+}
+
+// settledLocked is a stored state as it really is: the file of a turn that
+// a server stop cut off still says that it runs.
+func (r *Room) settledLocked(s State) State {
 	if s.Running && !r.running {
 		s.Running = false
 		s.Error = "The server stopped during the previous group turn."
 	}
-	return s, err
+	return s
 }
 
 // Send records the owner's message before starting any reply. The ID

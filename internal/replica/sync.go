@@ -235,99 +235,151 @@ func transfer(ctx context.Context, k string, src Endpoint, from Head, dst Endpoi
 	return dst.Apply(ctx, Write{k, to, from, data})
 }
 
+// conflict handles two versions of which neither descends from the other.
+// They are archived when first seen. After that only what needs no owner
+// is tried again on every pass: a merge that was cut short, and the
+// automatic choice.
 func (s *Sync) conflict(ctx context.Context, k string, a, b Head) error {
 	left, _ := json.Marshal(a)
 	right, _ := json.Marshal(b)
-	id := Hash([]byte(k + "\n" + string(left) + "\n" + string(right)))
-	db := s.Local.j.DB
+	c := Conflict{ID: Hash([]byte(k + "\n" + string(left) + "\n" + string(right))), Key: k, Left: a, Right: b}
 	var known bool
-	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM conflicts WHERE id=?)", id).Scan(&known); err != nil {
+	if err := s.Local.j.DB.QueryRow("SELECT EXISTS(SELECT 1 FROM conflicts WHERE id=?)", c.ID).Scan(&known); err != nil {
 		return err
 	}
+	auto := s.Auto != nil && eligible(k)
+	if known && !auto && !mergeable(k) {
+		return nil // it waits for the owner: do not read both versions every minute
+	}
+	var x, y []byte
+	var err error
 	if known {
-		if s.Auto != nil && eligible(k) {
-			return s.automatic(ctx, k, id)
-		}
-		return nil
+		_, x, y, err = s.load(ctx, c.ID)
+	} else {
+		x, y, err = s.archive(ctx, c, left, right)
 	}
-	x, err := s.Local.Fetch(ctx, k, a)
 	if err != nil {
 		return err
 	}
-	y, err := s.Remote.Fetch(ctx, k, b)
-	if err != nil {
+	if merged, err := s.merge(ctx, c, x, y); merged || err != nil {
 		return err
 	}
-	if Hash(y) != b.Hash {
-		return ErrInvalid
-	}
-	// Archive at detection. Either installation may change again before review.
-	tx, err := db.Begin()
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.Exec("INSERT INTO originals VALUES(?,?,?,'')", id, x, y); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("INSERT INTO conflicts(id,name,local,remote) VALUES(?,?,?,?)", id, k, left, right); err != nil {
-		return err
-	}
-	if _, err = tx.Exec("UPDATE conflicts SET closed=1 WHERE name=? AND id<>? AND closed=0", k, id); err != nil {
-		return err
-	}
-	if err = tx.Commit(); err != nil {
-		return err
-	}
-	s.Local.j.Record(journal.Event{Kind: "sync.conflict"})
-	if x != nil && y != nil {
-		if f, ok := s.Local.files.(interface {
-			Merge(string, []byte, []byte, []byte, bool) ([]byte, error)
-		}); ok {
-			first := len(a.Clock) == 1 && len(b.Clock) == 1 && a.Clock[s.Local.j.Origin] == 1 && b.Clock[s.Local.j.Origin] == 0 && !a.Clock.covers(b.Clock)
-			var base []byte
-			if k == "state/vault" {
-				if err = db.QueryRow("SELECT data FROM bases WHERE name=?", k).Scan(&base); err != nil && !errors.Is(err, sql.ErrNoRows) {
-					return err
-				}
-			}
-			merged, err := f.Merge(k, base, x, y, first)
-			if err != nil {
-				return err
-			}
-			if merged != nil {
-				return s.finish(ctx, Conflict{ID: id, Key: k, Left: a, Right: b}, merged)
-			}
-		}
-	}
-	if s.Auto != nil && eligible(k) {
+	switch {
+	case auto:
 		s.publishCount(ctx)
-		return s.review(ctx, k, id, x, y, s.Auto)
-	}
-	if s.Review == nil || x == nil || y == nil || !eligible(k) {
+		return s.review(ctx, k, c.ID, x, y, s.Auto)
+	case known || s.Review == nil || x == nil || y == nil || !eligible(k):
 		return nil
 	}
 	s.publishCount(ctx)
-	return s.review(ctx, k, id, x, y, s.Review)
+	return s.review(ctx, k, c.ID, x, y, s.Review)
+}
+
+// archive keeps both versions of a new conflict and returns them. Either
+// installation may change again before the review.
+func (s *Sync) archive(ctx context.Context, c Conflict, left, right []byte) (x, y []byte, err error) {
+	if x, err = s.Local.Fetch(ctx, c.Key, c.Left); err != nil {
+		return nil, nil, err
+	}
+	if y, err = s.Remote.Fetch(ctx, c.Key, c.Right); err != nil {
+		return nil, nil, err
+	}
+	if Hash(y) != c.Right.Hash {
+		return nil, nil, ErrInvalid
+	}
+	tx, err := s.Local.j.DB.Begin()
+	if err != nil {
+		return nil, nil, err
+	}
+	defer tx.Rollback()
+	if _, err = tx.Exec("INSERT INTO originals VALUES(?,?,?,'')", c.ID, x, y); err != nil {
+		return nil, nil, err
+	}
+	if _, err = tx.Exec("INSERT INTO conflicts(id,name,local,remote) VALUES(?,?,?,?)", c.ID, c.Key, left, right); err != nil {
+		return nil, nil, err
+	}
+	if _, err = tx.Exec("UPDATE conflicts SET closed=1 WHERE name=? AND id<>? AND closed=0", c.Key, c.ID); err != nil {
+		return nil, nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	s.Local.j.Record(journal.Event{Kind: "sync.conflict"})
+	return x, y, nil
+}
+
+// mergeable names the small records the dataset may combine by itself.
+func mergeable(k string) bool {
+	return strings.HasPrefix(k, "state/") || strings.HasPrefix(k, "access/")
+}
+
+// merge lets the dataset combine the versions and reports whether that
+// settled the conflict.
+func (s *Sync) merge(ctx context.Context, c Conflict, x, y []byte) (bool, error) {
+	f, ok := s.Local.files.(interface {
+		Merge(string, []byte, []byte, []byte, bool) ([]byte, error)
+	})
+	if !ok || !mergeable(c.Key) || x == nil || y == nil {
+		return false, nil
+	}
+	a, b, me := c.Left.Clock, c.Right.Clock, s.Local.j.Origin
+	first := len(a) == 1 && len(b) == 1 && a[me] == 1 && b[me] == 0 && !a.covers(b)
+	var base []byte
+	if c.Key == "state/vault" {
+		err := s.Local.j.DB.QueryRow("SELECT data FROM bases WHERE name=?", c.Key).Scan(&base)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return false, err
+		}
+	}
+	merged, err := f.Merge(c.Key, base, x, y, first)
+	if err != nil || merged == nil {
+		return false, err
+	}
+	return true, s.finish(ctx, c, merged)
+}
+
+// maxReviews is how often a day a provider is asked, for all conflicts.
+const maxReviews = 10
+
+// reserve takes one of the day's reviews. A bot can cause repeated edits,
+// so the count holds across restarts and includes failed attempts.
+func (s *Sync) reserve(day string) (bool, error) {
+	db := s.Local.j.DB
+	res, err := db.Exec("INSERT INTO review_budget VALUES(?,1) ON CONFLICT(day) DO UPDATE SET attempts=attempts+1 WHERE attempts<?", day, maxReviews)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		return true, nil
+	}
+	// Open conflicts come back every minute. The timeline hears once a
+	// day that the limit is reached: one step past it is that mark.
+	res, err = db.Exec("UPDATE review_budget SET attempts=attempts+1 WHERE day=? AND attempts=?", day, maxReviews)
+	if err != nil {
+		return false, err
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		s.Local.j.Record(journal.Event{Kind: "sync.review_limit"})
+	}
+	return false, nil
 }
 
 func (s *Sync) review(ctx context.Context, k, id string, x, y []byte, ask Review) error {
-	db := s.Local.j.DB
-	// A bot can cause repeated edits. Reserve a bounded number of provider calls
-	// across restarts, including failed attempts.
-	res, err := db.Exec("INSERT INTO review_budget VALUES(?,1) ON CONFLICT(day) DO UPDATE SET attempts=attempts+1 WHERE attempts<10", time.Now().UTC().Format(time.DateOnly))
-	if err != nil {
+	db, day := s.Local.j.DB, time.Now().UTC().Format(time.DateOnly)
+	if ok, err := s.reserve(day); !ok {
 		return err
 	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		s.Local.j.Record(journal.Event{Kind: "sync.review_limit"})
-		return nil
-	}
 	var base []byte
-	if err = db.QueryRow("SELECT data FROM bases WHERE name=?", k).Scan(&base); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := db.QueryRow("SELECT data FROM bases WHERE name=?", k).Scan(&base); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
 	proposal, err := ask(ctx, k, base, x, y)
+	if errors.Is(err, ErrInvalid) {
+		// Nothing was sent (too long, empty). It must not cost the other
+		// conflicts their attempts, minute after minute.
+		_, err = db.Exec("UPDATE review_budget SET attempts=attempts-1 WHERE day=?", day)
+		return err
+	}
 	if err != nil || len(proposal) > 16384 {
 		s.Local.j.Record(journal.Event{Kind: "sync.review_failed"})
 		return nil

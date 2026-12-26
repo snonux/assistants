@@ -26,7 +26,8 @@ const maxDivergence = 4
 // would stand between the user and the chat they are in the middle of.
 //
 // Every turn keeps its id, so a lost answer cannot add it twice, and
-// every confirmed one is taken out of the store at once.
+// every confirmed one is taken out of the store at once. Turns that were
+// added to the stored thread meanwhile are taken along.
 //
 // It reports whether the chat was gone, in which case the turns are in
 // a new one (t.Chat).
@@ -44,6 +45,12 @@ func Sync(ctx context.Context, s Server, store *Store, t *Thread) (moved bool, e
 			t.Base = "" // look again
 			continue
 		}
+		if code(err) == "not_found" && x.Chat != "" {
+			// Deleted since an earlier turn was imported: what is left
+			// begins a new chat, as in place.
+			t.Chat, t.Base, moved = "", "", true
+			continue
+		}
 		if err != nil {
 			return moved, err
 		}
@@ -52,7 +59,7 @@ func Sync(ctx context.Context, s Server, store *Store, t *Thread) (moved bool, e
 		}
 		t.Chat, t.Base, t.Seen = ack.Chat, ack.Revision, x.Answer
 		t.History, t.Turns = append(t.History, x), t.Turns[1:]
-		if err := store.Save(t); err != nil {
+		if err := store.confirmed(t); err != nil {
 			return moved, err
 		}
 	}

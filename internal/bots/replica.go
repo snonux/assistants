@@ -45,9 +45,14 @@ func (s *Store) ReplaceProfile(id string, expected, next []byte) error {
 		return errors.New("profile changed")
 	}
 	b := &Bot{ID: id, Created: p.Created, DisabledTools: []string{"read", "bash", "edit", "write", "grep", "find", "ls"}}
+	pending := true
 	if data != nil {
-		b, err = s.Get(id)
-		if err != nil {
+		if b, err = s.Get(id); err != nil {
+			return err
+		}
+		// A pass can end between a bot's profile and its permissions. The
+		// next profile must not make the placeholder count as a decision.
+		if pending, err = s.pendingAccess(id); err != nil {
 			return err
 		}
 	}
@@ -66,5 +71,5 @@ func (s *Store) ReplaceProfile(id string, expected, next []byte) error {
 			}
 		}
 	}
-	return s.saveProfile(b, data == nil)
+	return s.saveProfile(b, pending)
 }

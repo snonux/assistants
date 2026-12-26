@@ -77,6 +77,8 @@ function attached(uploads: Upload[]): Attachment[] {
 	return uploads.map((u) => ({ id: u.id, name: u.name, kind: u.kind === "image" ? "image" : "file" }));
 }
 
+const EDIT_GONE = "Edit cancelled: nothing was sent. The empty branch is in the chat list.";
+
 // NOT_SAVED: a message whose place in the chat's file cannot be found
 // (yet): it cannot be forked at or shared.
 const NOT_SAVED = "This message is not saved yet. Try again in a moment.";
@@ -671,7 +673,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	private async post(text: string, attachments: Attachment[], followUp: boolean): Promise<void> {
 		if (this.over) return; // a temporary chat that has ended takes nothing
 		if (!this.stream && !(await this.create())) {
-			this.composer.insert(text);
+			this.composer.restore(text, attachments);
 			return;
 		}
 		this.follow = true;
@@ -796,11 +798,17 @@ export class ChatView implements StreamEvents, ItemActions {
 		const chat = this.chatID;
 		if (!chat || this.branching) return;
 		this.branching = true;
+		const round = this.editing.round;
 		try {
 			const [entry] = await this.entriesOf(item);
 			if (!entry) return toast(NOT_SAVED);
 			const fork = await api.fork(this.bot.id, chat, entry);
 			if (this.destroyed || this.chatID !== chat) return; // the user moved on: the branch is in the list
+			if (edited && this.editing.round !== round) {
+				// Cancelled while the server worked: its text must not go out.
+				this.host.refreshLists();
+				return toast(EDIT_GONE);
+			}
 			this.editing.end();
 			this.host.openBranch(this.bot.id, fork.chat.id, edited ?? { text: fork.text, attachments: fork.attachments ?? [] });
 		} catch (err) {
@@ -1024,8 +1032,8 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.host.refreshLists();
 	}
 
-	restore(text: string): void {
-		this.composer.insert(text);
+	restore(text: string, attachments: Attachment[]): void {
+		this.composer.restore(text, attachments);
 	}
 
 	dialog(d: Dialog): void {

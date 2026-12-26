@@ -165,6 +165,28 @@ void main() {
     expect(worker.canPair, isFalse);
   });
 
+  testWidgets('a prompt written to one backend waits for that one after a switch', (tester) async {
+    final fake = FakeServer()
+      ..addBot('b', 'Bot', lastActive: DateTime.now(), lastChat: 'c')
+      ..addChat('b', 'c')
+      ..silent = true; // it arrives, but no acknowledgement comes back
+    final app = await pumpApp(tester, fake: fake, settings: primary);
+    await tapAndWait(tester, find.text('Bot'));
+    await sendMessage(tester, 'only once');
+    expect(fake.prompts, hasLength(1));
+    final queue = app.container.read(queueProvider);
+    await tester.pageBack(); // the queue takes it over
+    await frames(tester, 30);
+    expect(queue.items.single.text, 'only once');
+    fake.silent = false;
+    await app.container.read(serverProvider.notifier).save(backup);
+    await app.container.read(queueRunnerProvider).tryNow();
+    await frames(tester, 12);
+    expect(fake.prompts, hasLength(1), reason: 'the primary may have answered it');
+    expect(queue.items.single.text, 'only once');
+    await queue.clear();
+  });
+
   testWidgets('a Direct import with no receipt waits for the backend that received it', (tester) async {
     final direct = FakeDirect();
     final fake = FakeServer()..addBot('b', 'Bot');

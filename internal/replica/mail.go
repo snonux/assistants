@@ -95,14 +95,33 @@ func (m *MailRelay) reply(w Write) (bool, error) {
 
 type MailHandler func(context.Context, string, string, json.RawMessage) (string, error)
 
+// mailCalls is how many mail requests run at the same time. A search can
+// take half a minute, and a request nobody fetches fails after three
+// seconds: with one at a time a bot reading mail kept another from it,
+// and an email the owner had just approved was not sent.
+const mailCalls = 4
+
 // ServeMail initiates every connection from the coordinator, even when
-// the peer has no route to the coordinator's private services.
+// the peer has no route to the coordinator's private services. It returns
+// when the requests in flight are over.
 func (r *remote) ServeMail(ctx context.Context, handle MailHandler) {
+	var calls sync.WaitGroup
+	defer calls.Wait()
+	free := make(chan struct{}, mailCalls)
 	for ctx.Err() == nil {
+		// Before the poll: a request that was fetched cannot be put back.
+		select {
+		case free <- struct{}{}:
+		case <-ctx.Done():
+			return
+		}
 		var req mailRequest
 		poll, cancel := context.WithTimeout(ctx, 22*time.Second)
 		err := r.call(poll, "mail/poll", Write{}, &req)
 		cancel()
+		if err != nil || req.ID == "" {
+			<-free
+		}
 		if err != nil {
 			select {
 			case <-ctx.Done():
@@ -112,7 +131,10 @@ func (r *remote) ServeMail(ctx context.Context, handle MailHandler) {
 			continue
 		}
 		if req.ID != "" {
-			r.handleMail(ctx, req, handle)
+			calls.Go(func() {
+				defer func() { <-free }()
+				r.handleMail(ctx, req, handle)
+			})
 		}
 	}
 }

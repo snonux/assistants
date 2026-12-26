@@ -18,6 +18,8 @@ import (
 const (
 	textWaitAnswer = "Wait until the answer is finished."
 	textBranching  = "Opening a branch…"
+	textEditGone   = "Edit cancelled: nothing was sent. The empty branch is in the chat list."
+	textDirectOnly = "The server does not have this conversation yet. Leave Direct mode first (F6)."
 	forkedKey      = "forked" // the notice at the top of a branch
 	branchAction   = "branch" // the fork request in flight (onAction ends it)
 )
@@ -103,6 +105,7 @@ func (m *Model) trIndex(all int) (int, bool) {
 type rewrite struct {
 	text string
 	atts []Attachment
+	edit *editState // the edit it comes from: once cancelled, it is not sent
 }
 
 // cannotBranch says why the open chat has no branches; nil: it can.
@@ -111,6 +114,12 @@ func (m *Model) cannotBranch() tea.Cmd {
 		// The server would answer 409 with this sentence; it is said
 		// here without asking.
 		return m.setNotify(textTempNoFork, 2*noticeTime)
+	}
+	if m.direct.on {
+		// The turns of Direct mode have no entry ids and are not in the
+		// server's history: the count from the end would find an older
+		// message there.
+		return m.setNotify(textDirectOnly, 2*noticeTime)
 	}
 	return m.needLevel2()
 }
@@ -158,6 +167,11 @@ func (m *Model) openBranch(ref questionRef, fork *client.Fork, say *rewrite) tea
 		// The user went elsewhere while the server worked: nothing is
 		// opened under them. The branch is in the list.
 		return tea.Batch(m.loadChats(ref.bot), m.setNotify("The branch is in the chat list.", noticeTime))
+	}
+	if say != nil && say.edit != m.editing {
+		// Esc while the server worked: the person was told that the edit
+		// is cancelled, so its text must not go out.
+		return tea.Batch(m.loadChats(ref.bot), m.setNotify(textEditGone, 2*noticeTime))
 	}
 	if say == nil {
 		say = &rewrite{text: client.Printable(fork.Text), atts: printable(fork.Attachments)}

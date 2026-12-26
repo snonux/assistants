@@ -110,6 +110,7 @@ export interface Item {
 	error?: string; // a turn that ended in an error
 	stopped?: boolean; // the user stopped it
 	live?: boolean; // still being written
+	ended?: boolean; // its last message ended the run: what follows is another answer
 	// divider: the line between an earlier conversation, kept on screen
 	// after "Start fresh", and the new one.
 	noteKind?: "info" | "error" | "compaction" | "divider";
@@ -123,6 +124,10 @@ export interface Item {
 	// the model (an answer with tool calls made several), in order.
 	requests?: Stats[];
 }
+
+// The stop reasons after which pi's run is over. Not "toolUse", and not
+// "error": pi may try such a request again in the same run.
+const ENDS_RUN = new Set(["stop", "length", "aborted"]);
 
 export class Transcript {
 	items: Item[] = [];
@@ -207,7 +212,7 @@ export class Transcript {
 	}
 
 	// dropQueued removes the bubbles of messages that stop took out of
-	// the queue and returns them: their text goes back to the composer.
+	// the queue and returns them: they go back to the composer.
 	// Only this client's messages have such a bubble, so what another
 	// device queued is not handed to this one.
 	dropQueued(): Item[] {
@@ -334,7 +339,11 @@ export class Transcript {
 		let item = this.last("assistant");
 		// History: consecutive assistant messages of one run (text, tool
 		// calls, text) are one item too; a user message starts a new one.
-		if (!item || (live && !item.live)) item = this.newAssistant(live);
+		// So does the end of a run: the question between two answers may
+		// have been deleted, and as one item they would be deleted, copied
+		// and shared together.
+		if (!item || (live ? !item.live : item.ended)) item = this.newAssistant(live);
+		item.ended = ENDS_RUN.has(m.stopReason ?? "");
 		if (entry) (item.entries ??= []).push(entry);
 		// The complete message replaces what streaming built for it, in
 		// the same place: the drafts, and the tool calls that were

@@ -68,16 +68,6 @@ func comparison(k string, base, x, y []byte) ([]byte, error) {
 	return json.Marshal(map[string]any{"kind": kind, "local_exists": true, "remote_exists": true, "last_agreed": ancestor, "local": a, "remote": b})
 }
 
-// An existing conflict (including one detected before automatic resolution
-// was enabled) gets another chance on the next pass, within the daily cap.
-func (s *Sync) automatic(ctx context.Context, k, id string) error {
-	_, x, y, err := s.load(ctx, id)
-	if err != nil {
-		return err
-	}
-	return s.review(ctx, k, id, x, y, s.Auto)
-}
-
 func (s *Sync) choose(ctx context.Context, id, answer string, local, remote bool) error {
 	side := strings.ToLower(strings.TrimSpace(answer))
 	if !(side == "local" && local || side == "remote" && remote) {

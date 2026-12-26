@@ -1,3 +1,5 @@
+import 'package:assistants/state/providers.dart';
+import 'package:assistants/storage/store.dart';
 import 'package:assistants/ui/sync_screen.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -24,6 +26,21 @@ void main() {
       expect(warning, findsNothing);
     },
   );
+
+  testWidgets('the conflicts of one server are not shown for the next one', (tester) async {
+    final app = await pumpApp(tester);
+    app.fake.info['sync_conflicts'] = 2;
+    app.container.invalidate(infoProvider);
+    await frames(tester);
+    final warning = find.textContaining('Sync paused for');
+    expect(warning, findsOneWidget);
+    app.fake.offline = true; // the next server does not answer
+    await app.container
+        .read(serverProvider.notifier)
+        .save(const ServerSettings(url: 'https://other.example.org/', token: 'tok'));
+    await frames(tester);
+    expect(warning, findsNothing);
+  });
 
   testWidgets('sync status and timestamped activity load on demand', (
     tester,

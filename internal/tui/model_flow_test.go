@@ -857,3 +857,17 @@ func TestNarrowStatusAnimatesFromSend(t *testing.T) {
 	d.event(6, `{"type":"agent_start"}`)
 	d.wantView("Thinking…")
 }
+
+func TestQueueClearedPutsFilesBack(t *testing.T) {
+	d := newDriver(t, 80)
+	d.open()
+	d.event(6, `{"type":"agent_start"}`)
+	d.m.atts = []*attachment{{name: "cat.png", id: "up7", kind: "image", state: attReady}}
+	d.key("enter") // a photo without a word
+	id := d.be.conn.prompts[0].id
+	d.feed(`{"type":"ack","client_id":"` + id + `","disposition":"queued"}`)
+	d.event(7, `{"type":"queue_cleared","steering":[""],"followUp":[]}`)
+	if len(d.m.atts) != 1 || d.m.atts[0].id != "up7" || d.m.ta.Value() != "" {
+		t.Errorf("tray %+v, box %q", d.m.atts, d.m.ta.Value())
+	}
+}

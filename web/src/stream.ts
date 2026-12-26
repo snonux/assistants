@@ -1,7 +1,7 @@
 // One chat's live connection: the websocket, its reconnects, and the
 // translation of stream records into transcript changes.
 
-import { api, ApiError, type ChatInfo, type Entry, type Message } from "./api.js";
+import { api, ApiError, type Attachment, type ChatInfo, type Entry, type Message } from "./api.js";
 import { isEnd, isEndedError } from "./temp.js";
 import { resultText, Transcript, type Item } from "./transcript.js";
 // The status texts are in texts.ts: the other clients copy them.
@@ -83,7 +83,7 @@ export interface StreamEvents {
 	modelSet(model: string): void;
 	thinkingSet?(level: string): void; // the chat's thinking level changed; its note is in the transcript
 	renamed(name: string): void;
-	restore(text: string): void; // queued text that stop took back
+	restore(text: string, attachments: Attachment[]): void; // queued messages that stop took back
 	dialog(d: Dialog): void;
 	dialogClosed(id: string): void;
 	// The questions on screen may be out of date: those that still wait
@@ -412,7 +412,7 @@ export class ChatStream {
 		if (item && r.code === "stopped") {
 			// Stopped before delivery: back to the composer.
 			this.transcript.remove(item);
-			this.on.restore(item.text);
+			this.on.restore(item.text, item.attachments);
 		} else if (item) {
 			item.state = "failed";
 			item.error = r.message ?? SEND_FAILED;
@@ -467,10 +467,10 @@ export class ChatStream {
 			case "queue_cleared": {
 				// The event lists every client's queued messages, as pi
 				// holds them (a template expanded, attachments gone). What
-				// goes back to this composer is what this client typed:
-				// its own queued bubbles.
-				const texts = t.dropQueued().map((i) => i.text).filter(Boolean);
-				if (texts.length) this.on.restore(texts.join("\n\n"));
+				// goes back to this composer is what this client wrote:
+				// its own queued bubbles, with their files.
+				const mine = t.dropQueued();
+				if (mine.length) this.on.restore(mine.map((i) => i.text).filter(Boolean).join("\n\n"), mine.flatMap((i) => i.attachments));
 				break;
 			}
 			default:

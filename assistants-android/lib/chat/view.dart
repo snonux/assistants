@@ -107,6 +107,10 @@ class NoteView extends ViewItem {
   final bool line;
 }
 
+/// The stop reasons after which pi's run is over. Not "toolUse", and not
+/// "error": pi may try such a request again in the same run.
+const _endsRun = {'stop', 'length', 'aborted'};
+
 List<ViewItem> buildView(Transcript t, {DateTime? resetsAt}) {
   final items = <ViewItem>[];
   var answer = <Msg>[];
@@ -118,6 +122,10 @@ List<ViewItem> buildView(Transcript t, {DateTime? resetsAt}) {
   for (final m in t.messages) {
     switch (m.role) {
       case 'assistant':
+        // The question between two answers may have been deleted. As one
+        // answer they would be deleted, copied and shared together.
+        if (answer.any((a) => _endsRun.contains(a.stopReason))) flush();
+        answer.add(m);
       case 'toolResult':
         answer.add(m);
       case 'user':

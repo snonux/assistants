@@ -175,3 +175,50 @@ func TestStore(t *testing.T) {
 		t.Error("not forgotten", err)
 	}
 }
+
+// The chat is deleted after its first turn was imported: the rest begins
+// a new one, however late that is noticed.
+func TestSyncAfterAPartialImportIntoADeletedChat(t *testing.T) {
+	s := &server{chats: map[string][]sessions.Entry{"c": {entry("a", "user", "hi"), entry("b", "assistant", "Hello")}}}
+	store := &Store{Dir: t.TempDir()}
+	calls := 0
+	s.onImport = func() {
+		if calls++; calls == 2 {
+			s.fail = errors.New("connection lost")
+		}
+	}
+	if _, err := Sync(t.Context(), s, store, thread("c", "Hello")); err == nil {
+		t.Fatal("no error")
+	}
+	delete(s.chats, "c")
+	left := store.Pending()[0]
+	moved, err := Sync(t.Context(), s, store, left)
+	if err != nil || !moved || left.Chat != "new-chat" || len(s.chats["new-chat"]) != 2 || len(store.Pending()) != 0 {
+		t.Errorf("moved %v, %v, %+v", moved, err, left)
+	}
+}
+
+// A turn said while the import runs is in the file, not in the copy that
+// is being imported.
+func TestSyncKeepsATurnAddedMeanwhile(t *testing.T) {
+	s := &server{chats: map[string][]sessions.Entry{}}
+	store := &Store{Dir: t.TempDir()}
+	th := thread("", "")
+	if err := store.Save(th); err != nil {
+		t.Fatal(err)
+	}
+	s.onImport = func() {
+		s.onImport = nil
+		now := store.Pending()[0]
+		now.Turns = append(now.Turns, client.Exchange{ID: "t3", Prompt: "three", Answer: "drei"})
+		if err := store.Save(now); err != nil {
+			t.Error(err)
+		}
+	}
+	if _, err := Sync(t.Context(), s, store, th); err != nil {
+		t.Fatal(err)
+	}
+	if len(s.imports) != 3 || s.imports[2].ID != "t3" || len(store.Pending()) != 0 {
+		t.Errorf("imports %+v, pending %+v", s.imports, store.Pending())
+	}
+}

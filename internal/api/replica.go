@@ -10,6 +10,7 @@ import (
 	"path"
 	"regexp"
 	"strings"
+	"syscall"
 	"time"
 	"unicode/utf8"
 
@@ -63,31 +64,13 @@ func (d ReplicaFiles) Keys() ([]string, error) {
 			keys = append(keys, receipts...)
 			files, err := d.workspaceKeys(b.ID)
 			if err != nil {
-				return nil, err
+				files = []string{"file/" + b.ID} // see botKeys
 			}
 			keys = append(keys, files...)
 			keys = append(keys, "access/"+b.ID, "avatar/"+b.ID)
 		}
 		keys = append(keys, "profile/"+b.ID, "memory/"+b.ID+"/MEMORY.md")
-		for _, dir := range []string{"sessions", "memory"} {
-			entries, err := homeEntries(s.HomeRoot, path.Join("bots", b.ID, dir))
-			if err != nil {
-				return nil, err
-			}
-			for _, e := range entries {
-				if !e.Type().IsRegular() {
-					continue
-				}
-				if dir == "sessions" && sessionName.MatchString(e.Name()) {
-					_, id, ok := strings.Cut(strings.TrimSuffix(e.Name(), ".jsonl"), "_")
-					if ok && uuidPattern.MatchString(id) {
-						keys = append(keys, "chat/"+b.ID+"/"+id)
-					}
-				} else if dir == "memory" && memoryNameRE.MatchString("memory/"+e.Name()) {
-					keys = append(keys, "memory/"+b.ID+"/memory/"+e.Name())
-				}
-			}
-		}
+		keys = append(keys, d.botKeys(b.ID)...)
 	}
 	dirs, err := homeEntries(s.HomeRoot, "uploads")
 	if err != nil {
@@ -108,6 +91,43 @@ func (d ReplicaFiles) Keys() ([]string, error) {
 		}
 	}
 	return keys, nil
+}
+
+// botKeys lists a bot's chats and memory. The bot can close its own
+// directories to the server. Then the key names only the directory, which
+// is no valid object: it is counted as deferred, the files known from
+// before are too (their Read fails), and the other bots go on.
+func (d ReplicaFiles) botKeys(id string) []string {
+	var keys []string
+	entries, err := homeEntries(d.Server.HomeRoot, path.Join("bots", id, "sessions"))
+	if err != nil {
+		keys = append(keys, "chat/"+id)
+	}
+	for _, e := range entries {
+		if !e.Type().IsRegular() || !sessionName.MatchString(e.Name()) {
+			continue
+		}
+		_, chat, ok := strings.Cut(strings.TrimSuffix(e.Name(), ".jsonl"), "_")
+		if ok && uuidPattern.MatchString(chat) {
+			keys = append(keys, "chat/"+id+"/"+chat)
+		}
+	}
+	entries, err = homeEntries(d.Server.HomeRoot, path.Join("bots", id, "memory"))
+	if err != nil {
+		keys = append(keys, "memory/"+id)
+	}
+	for _, e := range entries {
+		if e.Type().IsRegular() && memoryNameRE.MatchString("memory/"+e.Name()) {
+			keys = append(keys, "memory/"+id+"/memory/"+e.Name())
+		}
+	}
+	return keys
+}
+
+// absent reports that there is no such file any more, also when something
+// else is in its place: a directory, or a file where its directory was.
+func absent(err error) bool {
+	return errors.Is(err, fs.ErrNotExist) || errors.Is(err, syscall.ENOTDIR) || errors.Is(err, safefile.ErrNotRegular)
 }
 
 func validUpload(name string) bool {
@@ -191,7 +211,7 @@ func (d ReplicaFiles) read(o object) ([]byte, error) {
 		base = path.Join("uploads", o.bot)
 	}
 	root, err := d.Server.HomeRoot.OpenRoot(base)
-	if errors.Is(err, fs.ErrNotExist) {
+	if absent(err) {
 		return nil, nil
 	}
 	if err != nil {
@@ -203,7 +223,7 @@ func (d ReplicaFiles) read(o object) ([]byte, error) {
 		return nil, replica.ErrInvalid
 	}
 	f, st, err := safefile.Open(root, rel)
-	if errors.Is(err, fs.ErrNotExist) {
+	if absent(err) {
 		return nil, nil
 	}
 	if err != nil {

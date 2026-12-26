@@ -50,14 +50,14 @@ function start(temporary = false) {
 	FakeSocket.all = [];
 	timers = [];
 	chatStatus = 200;
-	const seen = { gone: [], restored: [], phases: [], notes: [], ended: [], expires: [], runs: [], stale: 0 };
+	const seen = { gone: [], restored: [], files: [], phases: [], notes: [], ended: [], expires: [], runs: [], stale: 0 };
 	const noop = () => {};
 	const stream = new ChatStream("b", "c", {
 		changed: noop, runState: noop, connection: noop, info: noop, modelSet: noop, renamed: noop, dialog: noop, dialogClosed: noop, status: noop, settled: noop,
 		dialogsStale: () => { seen.stale++; },
 		runChat: (chat) => seen.runs.push(chat),
 		phase: (text) => seen.phases.push(text),
-		restore: (text) => seen.restored.push(text),
+		restore: (text, files) => { seen.restored.push(text); seen.files.push(...(files ?? [])); },
 		notify: (text) => seen.notes.push(text),
 		gone: (message) => seen.gone.push(message ?? ""),
 		ended: (message) => seen.ended.push(message),
@@ -267,6 +267,12 @@ test("B-13: queue_cleared gives back this client's queued messages, not everybod
 	s.socket().deliver({ seq: 3, event: { type: "queue_cleared", steering: ["from the phone", "Estimate the calories of the attached meal."], followUp: [] } });
 	assert.deepEqual(s.seen.restored, ["/nutrition"]);
 	assert.deepEqual(shape(s.stream), []);
+	// A photo without a word comes back too.
+	const photo = { id: "up1", name: "cat.png", kind: "image" };
+	s.stream.prompt("", [photo], false, "id-2");
+	s.socket().deliver({ type: "ack", client_id: "id-2", disposition: "queued" });
+	s.socket().deliver({ seq: 4, event: { type: "queue_cleared", steering: [""], followUp: [] } });
+	assert.deepEqual(s.seen.files, [photo]);
 	s.stream.close();
 });
 

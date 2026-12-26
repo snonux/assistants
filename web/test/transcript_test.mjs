@@ -263,3 +263,12 @@ test("a budget error is shown once, in plain words", () => {
 	t.addMessage({ role: "assistant", content: [{ type: "text", text: "later" }], stopReason: "stop" }, true);
 	assert.equal(t.hasBudgetError, false, "a later answer ends the budget phase");
 });
+
+test("two answers stay two when the question between them was deleted", () => {
+	const t = new Transcript();
+	const ended = (text) => ({ ...assistant({ type: "text", text }), stopReason: "stop" });
+	t.reset([user("q1"), { ...assistant({ type: "text", text: "Looking. " }, call("c1", "web_search", { query: "x" })), stopReason: "toolUse" },
+		result("c1", "found"), ended("a1"), ended("a2")].map((message, n) => ({ id: `e${n}`, type: "message", timestamp: "", message })));
+	assert.deepEqual(shape(t), ["user:q1", "assistant:Looking. [web_search:done]a1", "assistant:a2"]);
+	assert.deepEqual(t.items.map((i) => i.entries), [["e0"], ["e1", "e3"], ["e4"]]); // what a deletion sends
+});

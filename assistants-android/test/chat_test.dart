@@ -1,6 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:assistants/net/transport.dart';
 import 'package:assistants/platform/pickers.dart';
 import 'package:assistants/ui/auth_image.dart';
 import 'package:assistants/ui/chat/chat_screen.dart';
@@ -33,6 +35,17 @@ Future<(App, FakeChat)> openChat(WidgetTester tester, {bool auto = true}) async 
 PickedFile textFile(String name) => PickedFile(name, Uint8List.fromList(utf8.encode('hello')), 'text/plain');
 
 PickedFile photo() => PickedFile('meal.jpg', Uint8List.fromList([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), 'image/jpeg');
+
+/// Its uploads hang until [gate] opens.
+class _SlowUpload extends FakeServer {
+  final gate = Completer<void>();
+  @override
+  Future<HttpReply> request(String method, Uri url,
+      {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
+    if (url.path == '/api/uploads') await gate.future;
+    return super.request(method, url, headers: headers, body: body, onProgress: onProgress);
+  }
+}
 
 void main() {
   testWidgets('a first message creates the chat and the answer streams in as Markdown', (tester) async {
@@ -104,6 +117,25 @@ void main() {
     final prompt = app.fake.prompts.single;
     expect(prompt['attachments'], ['up1']);
     expect(find.byTooltip('Remove notes.txt'), findsNothing, reason: 'the composer is cleared');
+  });
+
+  testWidgets('during an upload Send counts once, and what is typed stays in the box', (tester) async {
+    final fake = _SlowUpload();
+    fake.addBot('ada', 'Ada', lastActive: DateTime.now(), lastChat: 'c1');
+    fake.addChat('ada', 'c1');
+    final app = await pumpApp(tester, fake: fake);
+    await tapAndWait(tester, find.text('Ada'));
+    app.picker.next = [textFile('a.txt')];
+    await tapAndWait(tester, find.byTooltip('Attach a file or picture'));
+    await tapAndWait(tester, find.text('Files'));
+    await sendMessage(tester, 'with the file');
+    await tapAndWait(tester, find.byTooltip('Send'));
+    await tester.enterText(find.widgetWithText(TextField, 'with the file'), 'with the file and the next');
+    fake.gate.complete();
+    await frames(tester, 12);
+    expect(fake.prompts.map((p) => p['text']), ['with the file']);
+    expect(fake.prompts.single['attachments'], ['up1']);
+    expect(find.widgetWithText(TextField, 'and the next'), findsOneWidget);
   });
 
   testWidgets('a photo for a blind model warns; one tap switches; Estimate calories sends /nutrition', (tester) async {

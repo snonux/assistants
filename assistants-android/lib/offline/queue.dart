@@ -392,6 +392,9 @@ class PendingQueue extends ChangeNotifier {
   /// ack ([release]). Its files are on the server already. Nothing is
   /// shown for it and no retry sends it, unless the app dies first: the
   /// next start (or the background job, after [orphanAge]) adopts it.
+  ///
+  /// Called again for a message that waited for the link and is written
+  /// now ([transmitted]): from here on only [source] may be asked about it.
   Future<void> hold({
     required String id,
     required String bot,
@@ -404,7 +407,12 @@ class PendingQueue extends ChangeNotifier {
     String model = '',
     String thinking = '',
   }) async {
-    if (_items.any((m) => m.id == id)) return;
+    final known = _items.where((m) => m.id == id).firstOrNull;
+    if (known != null) {
+      if (!transmitted || known.awaitingAck.isNotEmpty) return;
+      known.awaitingAck = source;
+      return save();
+    }
     _items.add(PendingMessage(
       id: id,
       bot: bot,

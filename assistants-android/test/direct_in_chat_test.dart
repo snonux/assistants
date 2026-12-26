@@ -264,6 +264,37 @@ void main() {
     await finish(tester, app);
   });
 
+  testWidgets('leaving during the first of two answers keeps the second message', (tester) async {
+    final direct = FakeDirect()..hold = Completer<void>();
+    final app = await openChat(tester, direct);
+    await app.fake.setOffline(true);
+    await tester.pump(const Duration(seconds: 2));
+    await sendMessage(tester, 'first of two');
+    await sendMessage(tester, 'second of two');
+    await outage(tester, app);
+    expect(direct.prompts, ['first of two']);
+    await leave(tester);
+    expect(app.container.read(queueProvider).items.map((m) => m.text), ['second of two']);
+    expect((direct.db.thread['draft'] as Map)['prompt'], 'first of two', reason: 'and only there');
+    await finish(tester, app);
+  });
+
+  testWidgets('a chat emptied at the server is empty offline and for the model too', (tester) async {
+    final direct = FakeDirect();
+    final app = await openChat(tester, direct);
+    app.fake.chat('ada', 'c1')!.entries.clear();
+    await app.fake.restart(); // the next opening brings the empty history
+    for (var i = 0; i < 4; i++) {
+      await tester.pump(const Duration(seconds: 1));
+    }
+    await outage(tester, app);
+    await sendMessage(tester, 'what now');
+    expect(direct.prompts, ['what now']);
+    expect(jsonEncode(direct.asked.single.messages), isNot(contains('old answer')));
+    expect(app.container.read(storeProvider).readHistory('ada', 'c1'), isNot(contains('old answer')));
+    await finish(tester, app);
+  });
+
   testWidgets('what the server does not have yet is shown again when the chat is opened again', (tester) async {
     final direct = FakeDirect();
     final app = await openChat(tester, direct);

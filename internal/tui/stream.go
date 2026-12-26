@@ -251,9 +251,13 @@ func (m *Model) onNoticeError(rec *client.Record) tea.Cmd {
 	if rec.Code == "stopped" {
 		// Stopped before delivery: as if it had not been sent yet. The
 		// bubble goes and the words are back in the composer.
+		var files []Attachment
+		if it := m.tr.local(rec.ClientID); it != nil {
+			files = it.Attachments
+		}
 		m.tr.RemoveLocal(rec.ClientID)
 		if hadOut {
-			m.restoreToComposer([]string{out.text})
+			m.restoreToComposer([]string{out.text}, files)
 		}
 		return nil
 	}
@@ -336,8 +340,8 @@ func (m *Model) onEvent(ev Event) tea.Cmd {
 		m.rememberChat()                                  // after Apply: with the answer that just ended
 		cmds = append(cmds, m.speakNewAnswer(ev.Aborted)) // /speak on; after Apply, which completed the answer
 	}
-	if len(res.Restored) > 0 {
-		m.restoreToComposer(res.Restored)
+	if len(res.Restored)+len(res.RestoredFiles) > 0 {
+		m.restoreToComposer(res.Restored, res.RestoredFiles)
 	}
 	return tea.Batch(cmds...)
 }
@@ -357,9 +361,17 @@ func (m *Model) setRunning(running bool, since string) {
 	}
 }
 
-// restoreToComposer puts stopped, queued messages back for editing.
-func (m *Model) restoreToComposer(texts []string) {
+// restoreToComposer puts stopped, queued messages back for editing. Their
+// files are on the server already and return by their upload ids.
+func (m *Model) restoreToComposer(texts []string, files []Attachment) {
+	for _, a := range files {
+		m.atts = append(m.atts, &attachment{name: a.Name, id: a.ID, kind: a.Kind, state: attReady, scope: m.tempScope()})
+	}
 	joined := strings.Join(texts, "\n")
+	if joined == "" {
+		m.layout()
+		return
+	}
 	if cur := m.ta.Value(); cur != "" {
 		joined = cur + "\n" + joined
 	}

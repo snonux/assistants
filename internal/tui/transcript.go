@@ -424,7 +424,9 @@ type Result struct {
 	// Restored holds the texts of this client's queued messages that
 	// the server removed (stop); they belong back in the composer.
 	Restored []string
-	Settled  bool // agent_settled: the run is over
+	// RestoredFiles are the files of those messages, by upload id.
+	RestoredFiles []Attachment
+	Settled       bool // agent_settled: the run is over
 }
 
 // Apply reduces one event.
@@ -468,7 +470,7 @@ func (t *Transcript) Apply(ev Event) Result {
 		t.dropNotice("thinking")
 		t.notice("thinking", thinkingNote(ev.Thinking))
 	case "queue_cleared":
-		res.Restored = t.restoreQueued()
+		res.Restored, res.RestoredFiles = t.restoreQueued()
 	}
 	return res
 }
@@ -713,21 +715,23 @@ func (t *Transcript) RemoveLocal(clientID string) {
 
 // restoreQueued handles queue_cleared. Stop clears the whole queue, so
 // every message of this client that is still queued is gone; its typed
-// text goes back to the composer. The event's own texts are not used:
+// text and its files go back to the composer. The event's own texts are not used:
 // they are pi's (a template arrives expanded) and may belong to another
 // client, whose composer is its own business.
-func (t *Transcript) restoreQueued() []string {
-	var restored []string
+func (t *Transcript) restoreQueued() (restored []string, files []Attachment) {
 	for i := 0; i < len(t.Items); i++ {
 		it := t.Items[i]
 		if it.Kind == KindUser && it.ClientID != "" && !it.echoed && it.State == Queued {
-			restored = append(restored, it.Text)
+			if it.Text != "" { // a message can be files alone
+				restored = append(restored, it.Text)
+			}
+			files = append(files, it.Attachments...)
 			t.Items = append(t.Items[:i], t.Items[i+1:]...)
 			t.cur = -1
 			i--
 		}
 	}
-	return restored
+	return restored, files
 }
 
 // LastAnswer returns the text of the last assistant message that has

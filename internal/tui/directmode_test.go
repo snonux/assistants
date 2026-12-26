@@ -369,3 +369,43 @@ func TestDirectModeSwitchedOffDuringAnswer(t *testing.T) {
 	}
 	d.wantView("late answer")
 }
+
+// The server's history lacks the turns of Direct mode: what is looked up
+// there by its place would be another message.
+func TestDirectModeSharesAndBranchesNothing(t *testing.T) {
+	d, be, _ := directDriver(t)
+	d.open()
+	be.info = &client.Info{ChatImport: true, Shares: true, API: 2}
+	d.m.info = be.info
+	d.key("f6")
+	d.say("private question")
+	d.say("another one")
+	for _, act := range []func(){
+		func() { d.command("/share") },
+		func() { d.command("/share chat") },
+		func() { d.key("alt+e") },
+		func() { d.run(d.m.askAgainAt(len(d.m.tr.Items) - 4)) },
+	} {
+		d.m.tr.RemoveNotice(longNoticeKey)
+		act()
+		d.wantView("Leave Direct mode first")
+	}
+	if len(be.shareReq) != 0 || len(be.forkedAt) != 0 || !d.m.direct.on {
+		t.Errorf("shared %+v, forked at %v, direct %v", be.shareReq, be.forkedAt, d.m.direct.on)
+	}
+}
+
+func TestFailedDirectQuestionSurvivesTheReturn(t *testing.T) {
+	d, _, o := directDriver(t)
+	d.open()
+	d.key("f6")
+	o.say = func(context.Context, func(string)) error { return errors.New("no credit") }
+	d.say("my long question")
+	d.wantView("Not sent: no credit")
+	d.key("f6")
+	d.feed(`{"type":"history","seq":9,"epoch":"e2","running":false,"client_ids":true,"entries":[]}`)
+	if d.m.direct.on {
+		t.Fatal("still in Direct mode")
+	}
+	d.wantView("my long question", "Not sent: no credit", "r retries")
+}

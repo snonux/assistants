@@ -220,7 +220,7 @@ func (m *Model) sendEdit(text string) tea.Cmd {
 			atts = append(atts, Attachment{ID: a.id, Name: a.name, Kind: a.kind})
 		}
 	}
-	return m.branchAt(e.ref, &rewrite{text: text, atts: atts})
+	return m.branchAt(e.ref, &rewrite{text: text, atts: atts, edit: e})
 }
 
 // editLine stands above the message box during an edit.

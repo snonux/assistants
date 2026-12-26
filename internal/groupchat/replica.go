@@ -25,6 +25,9 @@ func (r *Room) Replicate(settings bool, expected, next []byte) ([]byte, error) {
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	}
+	if err == nil && data != nil && !settings {
+		data, err = r.portableLocked(data)
+	}
 	if err != nil || next == nil {
 		return data, err
 	}
@@ -46,4 +49,18 @@ func (r *Room) Replicate(settings bool, expected, next []byte) ([]byte, error) {
 		return nil, errors.New("invalid room")
 	}
 	return next, r.save(v)
+}
+
+// portableLocked is the transcript without the mark of a turn that a
+// server stop cut off. The other server refuses a running room, and
+// nothing would clear the mark before somebody writes in the room again.
+func (r *Room) portableLocked(data []byte) ([]byte, error) {
+	var s State
+	if err := json.Unmarshal(data, &s); err != nil {
+		return nil, err
+	}
+	if !s.Running {
+		return data, nil // byte for byte: the hash of a quiet room must not move
+	}
+	return json.Marshal(r.settledLocked(s))
 }

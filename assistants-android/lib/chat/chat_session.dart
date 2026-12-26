@@ -288,7 +288,11 @@ class ChatSession extends ChangeNotifier {
     if (_disposed) return;
     final store = cache;
     final id = chatId;
-    if (store == null || id == null || temporary || entries.isEmpty) return;
+    if (store == null || id == null || temporary) return;
+    // An empty history replaces only one that is here: the last message of
+    // the chat was deleted, and must not come back offline or go to
+    // OpenRouter with the next question.
+    if (entries.isEmpty && store.readHistory(botId, id).isEmpty) return;
     unawaited(archive?.call(id,entries));
     final text = _historyJSON(entries);
     if (text.isNotEmpty) unawaited(store.writeHistory(botId, id, text));
@@ -417,7 +421,12 @@ class ChatSession extends ChangeNotifier {
   }
 
   void _write(Outgoing o) {
-    o.transmitted = true;
+    // Told before it is written: the copy in the offline queue must name
+    // this server first, or another one could be given the same prompt.
+    if (!o.transmitted) {
+      o.transmitted = true;
+      _changed();
+    }
     _socket?.send(jsonEncode(o.toPrompt()));
   }
 
@@ -819,7 +828,7 @@ class ChatSession extends ChangeNotifier {
     if (!transcript.running) stopPending = false;
     if (stopPending) _socket?.send(jsonEncode({'type': 'abort'}));
     if (str(rec, 'type') == 'history' || !transcript.running) _closeDialogs();
-    outbox.where((o) => o.state == SendState.sending).forEach(_write);
+    outbox.where((o) => o.state == SendState.sending).toList().forEach(_write);
   }
 
   /// The questions on screen may have been answered elsewhere while this

@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 
 	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/direct"
@@ -95,15 +96,27 @@ func saveProfiles(server string, list []bots.Bot) error {
 	return os.Rename(f.Name(), path)
 }
 
-// forgetDirect is for logout: nothing of this server stays readable here.
-// It reports how many turns the server never got.
-func forgetDirect(server string) (lost int, err error) {
-	store := directStore(server)
-	for _, t := range store.Pending() {
-		lost += len(t.Turns)
+// forgetDirect is for logout: nothing of these servers stays readable
+// here. All that are configured, not only the selected one: they share the
+// password that is removed. It reports how many turns the servers never got.
+func forgetDirect(servers ...string) (lost int, err error) {
+	seen := map[string]bool{"": true}
+	for _, server := range servers {
+		server = strings.TrimRight(server, "/") // as directServer names the files
+		if seen[server] {
+			continue
+		}
+		seen[server] = true
+		store := directStore(server)
+		for _, t := range store.Pending() {
+			lost += len(t.Turns)
+		}
+		if err := os.Remove(profilePath(server)); err != nil && !os.IsNotExist(err) {
+			return lost, err
+		}
+		if err := store.Forget(); err != nil {
+			return lost, err
+		}
 	}
-	if err := os.Remove(profilePath(server)); err != nil && !os.IsNotExist(err) {
-		return 0, err
-	}
-	return lost, store.Forget()
+	return lost, nil
 }
