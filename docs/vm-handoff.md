@@ -13,7 +13,7 @@ should be running on the idle fallback.
 
 * The original oneshot gained a stop path. Its stop and start were
   tested before switching to Quadlet.
-* The new target manages five containers and two pods. The runner
+* The new target manages four containers and two pods. The runner
   switches uid, so systemd signals it as its owner during shutdown.
   The final stop left zero running containers and zero failed units.
 * Trial volumes are separate from the restored snapshot. The trial
@@ -27,10 +27,8 @@ should be running on the idle fallback.
   an error and was discarded. The live snapshot can be stale or span
   concurrent changes. Neither the restored stack nor a failback to
   the cluster has been run.
-* A test subscriber received a message from the server through the
-  guest's HTTPS ntfy relay. Phone trust, registration and a real
-  approval remain unverified. Mail stays off while its bridge depends
-  on the cluster.
+* Check browser approvals in the waiting chat. Mail stays off while
+  its bridge depends on the cluster.
 
 ## Checks and remaining work
 

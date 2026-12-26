@@ -63,7 +63,7 @@ builds for linux/amd64.
     enforcing. Rootful Podman. systemd starts and restarts the units.
     The VM runs nothing else, since the agent container is hostile.
 13. Size the guest for the chart's limits: 512 MiB server, 3 GiB agent,
-    2 GiB browser, plus SearXNG and ntfy. Those limits add up to more
+    2 GiB browser, plus SearXNG. Those limits add up to more
     than 5 GiB. Leave the hypervisor host enough RAM to keep routing
     and its other work. Check with `free -h` on the guest and on the
     host before the first start of the stack.
@@ -75,8 +75,8 @@ builds for linux/amd64.
     Podman secrets for the server only. The browser pod gets the
     browser token and nothing else. The agent container gets no secret
     environment.
-16. The web search (SearXNG) and ntfy run on the VM too. The cluster's
-    copies of those are down with the cluster. Mail needs a mail bridge
+16. Web search (SearXNG) runs on the VM too. The cluster's
+    copy is down with the cluster. Mail needs a mail bridge
     that is up while the cluster is down; until then there is no mail
     on the fallback.
 17. Images are on the VM's disk before an outage. The cluster registry
@@ -98,7 +98,7 @@ reach the LAN, and it has no pods.
 ## Still to verify
 
 The offline restore and reverse-copy rehearsal do not exercise a live
-cutover. Check client trust and phone delivery, resolve the outstanding
+cutover. Check client trust and in-app approvals, resolve the outstanding
 end-to-end failures and arrange an independent mail bridge before
 depending on the fallback. Refresh the snapshot explicitly before use
 when the primary is reachable.

@@ -1,2 +1,2 @@
-* A red warning stays visible across screens while sync is paused for conflicting items.
-* Tap the warning to review the conflict. On the fallback server, the warning directs you to the coordinator.
+* Browser approvals now use the waiting chat. Open Assistants to review a request before it expires.
+* Removed the external push connector and its settings. Background checks for new answers and sync conflict warnings are unchanged.

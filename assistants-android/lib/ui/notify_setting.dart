@@ -10,7 +10,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../offline/background.dart';
 import '../state/providers.dart';
-import 'approval_push_setting.dart';
 
 /// Said when the person (or the system, after two refusals) did not
 /// give the permission: the setting is Off again, and this is why.
@@ -69,7 +68,6 @@ class _NotifySettingState extends ConsumerState<NotifySetting> {
           value: s.showText,
           onChanged: (v) => unawaited(ref.read(notifySettingsProvider.notifier).setShowText(v)),
         ),
-        const ApprovalPushSetting(),
       ]),
     );
   }

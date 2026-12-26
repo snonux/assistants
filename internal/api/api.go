@@ -18,7 +18,6 @@ import (
 	"git.buetow.org/assistants/internal/browse"
 	"git.buetow.org/assistants/internal/changes"
 	"git.buetow.org/assistants/internal/chats"
-	"git.buetow.org/assistants/internal/confirmpush"
 	"git.buetow.org/assistants/internal/groupchat"
 	"git.buetow.org/assistants/internal/journal"
 	"git.buetow.org/assistants/internal/llmproxy"
@@ -90,12 +89,11 @@ type Server struct {
 	// Browser is the forwarder to the headless browser; nil when the
 	// server has none, and BrowserOff then says why. Vault holds the
 	// saved logins. See browser.go.
-	Browser     *browse.Service
-	BrowserOff  string
-	ConfirmPush *confirmpush.Relay
-	Vault       *vault.Store
-	Oura        *oura.Client
-	GroupChat   *groupchat.Room
+	Browser    *browse.Service
+	BrowserOff string
+	Vault      *vault.Store
+	Oura       *oura.Client
+	GroupChat  *groupchat.Room
 	// Changes tells the clients which lists to load again; see events.go.
 	Changes changes.Hub
 
@@ -124,7 +122,6 @@ func (s *Server) Handler() http.Handler {
 	s.scheduleRoutes(api)
 	s.avatarGenRoutes(api)
 	s.browserRoutes(api)
-	s.confirmPushRoutes(api)
 	s.ouraRoutes(api)
 	s.groupChatRoutes(api)
 	api.HandleFunc("POST /api/bots/{bot}/chats/import", s.importChat)

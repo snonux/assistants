@@ -226,7 +226,7 @@ marks, export, share links and pictures made by tools.
   the phone and is sent later; see [Offline](#offline).
 - Light and dark follow the system. Icon buttons have TalkBack labels.
 
-One periodic job retries queued messages and checks for new answers when enabled. Browser approval push uses a separate, optional UnifiedPush distributor.
+One periodic job retries queued messages and checks for new answers when enabled.
 
 ## Notifications
 
@@ -234,8 +234,7 @@ Settings → "Check for new answers in the background": Off, every 15 min,
 hourly, every 6 hours. The job asks the server `GET /api/unread` at about
 that interval, while the app is not on screen. Android may delay
 background work to save battery, so a notification can come later than
-chosen. [Browser approval alerts](#browser-approval-alerts) use a separate
-push connection to reach the phone while Assistants is closed.
+chosen.
 
 - One notification per bot with unread chats: "Coach: 2 new answers".
   The text of the newest answer is added only with "Show message text
@@ -253,33 +252,11 @@ push connection to reach the phone while Assistants is closed.
   is hourly until changed.
 - "Sign out" clears the notifications and what was remembered.
 
-### Browser approval alerts
+### Browser approvals
 
-1. Install [ntfy from F-Droid](https://f-droid.org/packages/io.heckel.ntfy/)
-   in the same Android profile as Assistants. On GrapheneOS, allow
-   Network access for both apps.
-2. Open ntfy and set **Settings → General → Default server** to the
-   HTTPS ntfy relay URL configured by your Assistants server operator.
-   Enable **UnifiedPush** in ntfy if it is off. Allow ntfy to run with
-   unrestricted battery usage if prompted so it can keep its connection
-   open in the background. [ntfy distributor setup](https://unifiedpush.org/users/distributors/ntfy/)
-3. In Assistants, open **Settings → Notifications**, turn on
-   **Browser approval alerts**, allow notifications, and select ntfy.
-   **Push is registered on this device** confirms the subscription was
-   saved. Assistants and ntfy create the topic automatically.
-4. To check delivery, put Assistants in the background and trigger a
-   browser action that asks for approval from another client. Tap
-   **Browser approval needed** to open the approvals still waiting. The
-   alert contains no bot, site, or chat details.
-
-Android's **Force stop** can prevent delivery until you reopen the app.
-
-If ntfy is down, open the bot marked **waiting for you** in Assistants
-or open its chat in the web client. You can answer there while the
-request is still pending. The approval window is normally two minutes.
-If it expires, the browser action that needed approval is blocked.
-Assistants drops push alerts missed during the outage. New approvals
-can send alerts again once ntfy reconnects.
+Open the bot marked **waiting for you** and answer in the chat before
+the request expires. If Android stops the app, you will need to open
+it again to see pending requests.
 
 ## Offline
 
@@ -447,8 +424,7 @@ address empty.
 Only switch once the chosen server is ready to be the sole writer.
 The app never switches automatically. Changing the active address
 clears offline caches, queued messages, Direct mode keys and local
-conversations. Finish syncing first. Re-enable browser approval push
-with a distributor configured for the chosen server's relay.
+conversations. Finish syncing first.
 
 ## Layout
 
@@ -517,12 +493,11 @@ retry of the offline queue and the check for new answers;
 the cached chats (AndroidX Biometric, no Play services). Sharing and
 the network listener need no plugin: they are a few lines in
 `MainActivity.kt`. Answer notifications use `packages/answer_notify`
-and Android's notification manager. Browser approval push uses the
-open-source UnifiedPush connector and a distributor such as ntfy.
+and Android's notification manager.
 
 Permissions: `INTERNET`, `ACCESS_NETWORK_STATE`, `RECORD_AUDIO`
 (dictation, asked when used), `POST_NOTIFICATIONS` (asked when the
-check for new answers or browser approval alerts is switched on) and
+check for new answers is switched on) and
 `USE_BIOMETRIC` (only used when the fingerprint lock is switched on).
 
 ## Release
@@ -552,30 +527,6 @@ refresh the F-Droid repository at once. It writes `android/key.properties`
 from them; `android/app/build.gradle.kts` signs with it when it exists. A
 build without it is signed with the debug key and cannot update a
 released install. Never commit a keystore or `key.properties`.
-
-### Browser approval push check
-
-Use a fresh API 34+ emulator with the debug app installed. In the
-repository root, start the test server in a separate terminal.
-
-```sh
-go run -tags e2e ./assistants-android/test_e2e/approval_push 127.0.0.1:18535
-```
-
-With `ANDROID_HOME` set and Android build tools 36 installed, install the
-test distributor, then run the test with your emulator's serial.
-
-```sh
-fixture=$(mktemp -d)
-bash assistants-android/test_e2e/approval_push/build-distributor.sh "$fixture"
-adb -s emulator-5554 install "$fixture/distributor.apk"
-python3 assistants-android/test_e2e/approval_push/process.py emulator-5554 18535
-```
-
-The test configures the app against the loopback fixture, kills its
-process with Android's background process command, and sends encrypted
-expired and live messages. It checks that only the live message shows a
-notification and that tapping it opens the approvals list.
 
 ## Sync and timeline
 

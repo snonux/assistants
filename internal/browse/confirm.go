@@ -80,8 +80,6 @@ type PendingAt struct {
 // Confirms keeps the confirmations that wait.
 type Confirms struct {
 	now func() time.Time
-	// Notify is set before serving and must return without waiting on I/O.
-	Notify func(expires time.Time)
 
 	mu      sync.Mutex
 	pending map[string]*Pending
@@ -146,9 +144,6 @@ func (c *Confirms) Ask(ctx context.Context, caller *Caller, p *Pending, wait tim
 		event["login"] = p.Login
 	}
 	caller.Note("browser_confirm", event)
-	if c.Notify != nil && !caller.Temp {
-		c.Notify(p.Expires)
-	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()
 	answer := AnswerExpired

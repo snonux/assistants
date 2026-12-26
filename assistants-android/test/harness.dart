@@ -12,7 +12,6 @@ import 'package:assistants/state/providers.dart';
 import 'package:assistants/storage/store.dart';
 import 'package:assistants/ui/chat/svg_block.dart';
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show MethodCall, MethodChannel, MissingPluginException;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -49,14 +48,7 @@ Future<App> pumpApp(WidgetTester tester,
     Biometric? biometric,
     FakeDirect? direct,
     ServerSettings? settings,
-    Future<Object?> Function(MethodCall)? approvalPush,
     Size size = const Size(1080, 2400)}) async {
-  const approvalPushChannel = MethodChannel('org.buetow.assistants/approval_push');
-  final messenger = tester.binding.defaultBinaryMessenger;
-  // Answer inside the widget test's fake clock, even without a distributor.
-  messenger.setMockMethodCallHandler(
-      approvalPushChannel, approvalPush ?? (_) async => throw MissingPluginException());
-  addTearDown(() => messenger.setMockMethodCallHandler(approvalPushChannel, null));
   // A phone's portrait screen, not the test's default landscape window.
   tester.view.physicalSize = size;
   tester.view.devicePixelRatio = 2.625;

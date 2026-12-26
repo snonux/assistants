@@ -13,8 +13,17 @@ def values(name, key):
 
 
 class QuadletTest(unittest.TestCase):
+    def test_target_matches_installed_containers(self):
+        target = (ROOT / "assistants.target").read_text().splitlines()
+        wants = next(line for line in target if line.startswith("Wants="))
+        self.assertCountEqual(wants.removeprefix("Wants=").split(),
+                              [p.stem + ".service" for p in ROOT.glob("*.container")])
+        ports = [line for p in ROOT.iterdir() for line in p.read_text().splitlines()
+                 if line.startswith("PublishPort=")]
+        self.assertEqual(ports, ["PublishPort=127.0.0.1:18480:8080"])
+
     def test_isolation(self):
-        for name in ("agent", "server", "browserd", "search", "ntfy"):
+        for name in ("agent", "server", "browserd", "search"):
             self.assertEqual(values(name, "DropCapability"), ["ALL"])
             self.assertEqual(values(name, "NoNewPrivileges"), ["true"])
             self.assertEqual(values(name, "Pull"), ["never"])

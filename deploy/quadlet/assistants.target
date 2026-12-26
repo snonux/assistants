@@ -1,3 +1,3 @@
 [Unit]
 Description=Assistants (manual start only)
-Wants=assistants-search.service assistants-ntfy.service assistants-browserd.service assistants-agent.service assistants-server.service
+Wants=assistants-search.service assistants-browserd.service assistants-agent.service assistants-server.service

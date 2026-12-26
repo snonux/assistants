@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'platform/notification_gate.dart';
 import 'platform/share_intake.dart';
 import 'state/providers.dart';
-import 'ui/approval_inbox.dart';
 import 'ui/biometric_gate.dart';
 import 'ui/chat/chat_screen.dart';
 import 'ui/home_screen.dart';
@@ -55,7 +54,6 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
-    unawaited(ref.read(approvalPushProvider).sync(ref.read(apiProvider)));
     final channel = ref.read(shareProvider);
     var receivedWarmShare = false;
     _shares = channel.incoming.listen((content) {
@@ -105,12 +103,7 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
     final share = _pendingShare;
     _pendingTarget = null;
     _pendingShare = null;
-    if (target?.approvals == true) {
-      final api = ref.read(apiProvider);
-      if (api != null) {
-        unawaited(navigator.push(MaterialPageRoute<void>(builder: (_) => ApprovalInbox(api: api))));
-      }
-    } else if (target != null) {
+    if (target != null) {
       unawaited(navigator.push(MaterialPageRoute<void>(
           builder: (_) => ChatScreen(
               botId: target.bot, chatId: target.chat.isEmpty ? null : target.chat, showChats: target.chat.isEmpty))));
@@ -131,9 +124,6 @@ class _AssistantsAppState extends ConsumerState<AssistantsApp> with WidgetsBindi
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     ref.read(foregroundProvider.notifier).set(state == AppLifecycleState.resumed);
-    if (state == AppLifecycleState.resumed) {
-      unawaited(ref.read(approvalPushProvider).sync(ref.read(apiProvider)));
-    }
   }
 
   /// Something shared from another app: pick a bot and a chat for it,

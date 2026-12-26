@@ -2,7 +2,7 @@
 PartOf=assistants.target
 Requires=assistants-fence.service
 After=assistants-fence.service
-After=assistants-agent.service assistants-browserd.service assistants-search.service assistants-ntfy.service
+After=assistants-agent.service assistants-browserd.service assistants-search.service
 
 [Container]
 Pull=never

@@ -2,7 +2,6 @@ package daemon
 
 import (
 	"context"
-	"fmt"
 	"io/fs"
 	"log"
 	"net/url"
@@ -15,7 +14,6 @@ import (
 	"git.buetow.org/assistants/internal/bots"
 	"git.buetow.org/assistants/internal/browse"
 	"git.buetow.org/assistants/internal/chats"
-	"git.buetow.org/assistants/internal/confirmpush"
 	"git.buetow.org/assistants/internal/llmproxy"
 	"git.buetow.org/assistants/internal/runner"
 	"git.buetow.org/assistants/internal/uploads"
@@ -53,14 +51,6 @@ func newBrowser(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, 
 			}
 			return &browse.Caller{BotID: c.BotID, ChatID: c.ID, Temp: c.Temp, Unattended: c.Unattended, RunDone: c.RunDone, Note: c.Note}
 		},
-	}
-	if origin := os.Getenv("ASSISTANTS_CONFIRM_PUSH_ORIGIN"); origin != "" {
-		relay, err := confirmpush.Open(origin, filepath.Join(config, "confirm-push"))
-		if err != nil {
-			return fmt.Errorf("open browser approval push: %w", err)
-		}
-		srv.ConfirmPush = relay
-		svc.Confirms.Notify = relay.Notify
 	}
 	svc.Place = places(srv.HomeRoot, rc, manager)
 	srv.Browser, manager.Browser, manager.OnEnd, proxy.Tools = svc, true, svc.Close, svc.Handler()

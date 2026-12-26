@@ -15,18 +15,11 @@ class ChatTarget {
   final String bot;
   final String chat;
 
-  bool get approvals => bot.isEmpty;
-
-  const ChatTarget.approvals() : bot = '', chat = '';
-
   static ChatTarget? decode(Object? raw) {
     if (raw is! Map) return null;
-    if (raw['approval'] == 'pending') return const ChatTarget.approvals();
     final bot = raw['bot'];
     final chat = raw['chat'];
-    return bot is String && bot.isNotEmpty
-        ? ChatTarget(bot, chat is String ? chat : '')
-        : null;
+    return bot is String && bot.isNotEmpty ? ChatTarget(bot, chat is String ? chat : '') : null;
   }
 }
 
@@ -45,9 +38,7 @@ abstract class NotificationGate {
 class AndroidNotificationGate implements NotificationGate {
   AndroidNotificationGate() {
     _channel.setMethodCallHandler((call) async {
-      final target = call.method == 'open'
-          ? ChatTarget.decode(call.arguments)
-          : null;
+      final target = call.method == 'open' ? ChatTarget.decode(call.arguments) : null;
       if (target != null) _taps.add(target);
     });
   }

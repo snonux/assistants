@@ -6,11 +6,11 @@ explains the one-writer rule. Always start with empty trial data.
 
 ## Prepare the guest
 
-1. Load each image separately. Tag the server, browser, SearXNG and ntfy
+1. Load each image separately. Tag the server, browser and SearXNG
    images respectively as `localhost/assistants:fallback`,
-   `localhost/assistants-browser:fallback`, `localhost/assistants-search:fallback`
-   and `localhost/assistants-ntfy:fallback`. Check the image IDs before
-   starting. The units never pull. Keep the 2 GiB agent and 1536 MiB
+   `localhost/assistants-browser:fallback` and
+   `localhost/assistants-search:fallback`.
+   Check the image IDs before starting. The units never pull. Keep the 2 GiB agent and 1536 MiB
    browser limits on a 5 GiB VM.
 2. Install a oneshot `assistants-fence.service` that remains active after
    applying the guest firewall. Reserve the subnet in
@@ -33,30 +33,28 @@ explains the one-writer rule. Always start with empty trial data.
    `/etc/assistants/searxng-settings.yml`. Create
    `/var/lib/assistants/searxng` owned by 977:977.
 5. Precreate empty Podman volumes named `assistants-home`,
-   `assistants-run`, `assistants-config` and `assistants-ntfy`.
-   Set their **top-level** owners to 1000:1000, 1000:1000, 1001:1001 and
-   10001:10001 respectively. Use mode 0750 except 0755 for config.
+   `assistants-run` and `assistants-config`.
+   Set their **top-level** owners to 1000:1000, 1000:1000 and 1001:1001
+   respectively. Use mode 0750 except 0755 for config.
    Never recursively chown a restored home. The temporary volume is tmpfs.
 6. Install the .target under `/etc/systemd/system/` and the remaining
    [Quadlet files](../deploy/quadlet/) under `/etc/containers/systemd/`.
    Adjust UTC, provider caps and the search engines to match the primary.
    Disable the previous startup unit. Run `systemctl daemon-reload`.
 7. Terminate trusted HTTPS on the guest. Proxy the app to 127.0.0.1:18480
-   and ntfy to 127.0.0.1:18481 with separate origins, WebSocket upgrades,
+   with WebSocket upgrades,
    unbuffered streaming and long read timeouts. Avoid logging URL paths.
    Arrange certificate renewal independently of a failover. Set
-   `ASSISTANTS_PUBLIC_URL` to the guest URL, and both `NTFY_BASE_URL` and
-   `ASSISTANTS_CONFIRM_PUSH_ORIGIN` to the HTTPS relay origin. Verify trust
-   from the server container and the phone. Follow the [phone setup](install.md).
+   `ASSISTANTS_PUBLIC_URL` to the guest URL. Verify trust from each client.
    Leave mail disabled until an independent bridge is available.
 
 ## Exercise and stop
 
-Start manually with `systemctl start assistants.target`. Check all five
+Start manually with `systemctl start assistants.target`. Check all four
 services and both pods. A target can be active while a service is failing.
 Wait for HTTPS `/healthz`, then check authenticated `/api/info` without
 logging the token. Check bot isolation, public connectivity, search and
-relay delivery. Stop with `systemctl stop assistants.target`. Wait for
+in-app approvals. Stop with `systemctl stop assistants.target`. Wait for
 `podman ps` to show the stack has gone before touching the data.
 Leave the target disabled at boot.
 

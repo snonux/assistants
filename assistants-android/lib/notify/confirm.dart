@@ -6,7 +6,7 @@
 /// The chat that is open tells this from its stream; the lists ask the
 /// one all-chats route, or, on a server from before it, the per-chat
 /// route for the chats that are answering right now. Kept in memory
-/// only. The native push service handles alerts after the process dies.
+/// only. Reopen the app to check pending requests after process death.
 library;
 
 import 'dart:async';

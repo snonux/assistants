@@ -18,7 +18,6 @@ import '../net/api.dart';
 import '../net/changes.dart';
 import '../net/transport.dart';
 import '../notify/answers.dart';
-import '../notify/approval_push.dart';
 import '../notify/confirm.dart';
 import '../offline/background.dart';
 import '../offline/queue.dart';
@@ -318,12 +317,6 @@ final queueRunnerProvider = Provider<QueueRunner>((ref) {
   return runner;
 });
 
-final approvalPushProvider = Provider<ApprovalPush>((ref) {
-  final push = ApprovalPush();
-  ref.onDispose(push.dispose);
-  return push;
-});
-
 class ServerNotifier extends Notifier<ServerSettings?> {
   @override
   ServerSettings? build() => ref.read(initialServerProvider);
@@ -333,13 +326,6 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     final store = ref.read(storeProvider);
     final keys = DirectKeys(ApiClient(old.endpoint, ref.read(transportProvider)), store.prefs, store.secrets);
     await keys.forget();
-  }
-
-  Future<void> _disablePush(ServerSettings? old) {
-    // apiProvider depends on this notifier. Use the previous settings
-    // directly so cleanup never targets the new server.
-    final api = old == null ? null : ApiClient(old.endpoint, ref.read(transportProvider));
-    return ref.read(approvalPushProvider).disable(api);
   }
 
   // A chat id or notification on one server has no meaning on another.
@@ -366,7 +352,6 @@ class ServerNotifier extends Notifier<ServerSettings?> {
       await ref.read(queueProvider).clear();
       await _clearSession();
       await _forgetDirect(old);
-      await _disablePush(old);
     }
     state = settings;
   }
@@ -383,7 +368,6 @@ class ServerNotifier extends Notifier<ServerSettings?> {
       // The queue is gone with the preferences below all the same.
     }
     await _clearSession();
-    await _disablePush(old);
     try {
       await _forgetDirect(old);
     } on Object {
