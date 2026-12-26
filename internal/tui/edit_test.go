@@ -170,6 +170,42 @@ func TestEditedLiveMessageIsFoundAtItsBegin(t *testing.T) {
 	}
 }
 
+func TestEditJustSentBeforeLookupReturns(t *testing.T) {
+	d := threeQuestions(t)
+	d.event(6, `{"type":"agent_start"}`)
+	d.event(7, `{"type":"message_start","message":{"role":"user","content":"from the phone"}}`)
+	d.event(8, `{"type":"agent_settled"}`)
+	d.typeText("mine")
+	d.key("enter")
+	d.event(9, `{"type":"agent_start"}`)
+	d.event(10, `{"type":"message_start","message":{"role":"user","content":"mine"}}`)
+	d.event(11, `{"type":"agent_settled"}`)
+	d.be.history = []sessions.Entry{userEntry("7", "from the phone"), userEntry("9", "mine")}
+	d.key("alt+e")
+	d.m.Update(keyMsg("enter")) // leave the entry id lookup unanswered
+	if got := d.m.ta.Value(); got != "mine" {
+		t.Fatalf("composer %q, want mine", got)
+	}
+	if got, want := d.m.editedItem(), lastQuestion(d.m.tr.Items); got != want {
+		t.Errorf("dimming from item %d, want %d", got, want)
+	}
+	d.typeText("!")
+	d.key("enter")
+	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@9" {
+		t.Errorf("forked at %v, want c1@9", got)
+	}
+}
+
+func TestEditWithoutAKeyDoesNotMatchAnotherLiveMessage(t *testing.T) {
+	m := Model{
+		tr:      &Transcript{Items: []Item{{Kind: KindUser, Text: "from the phone"}}},
+		editing: &editState{ref: questionRef{known: "9"}},
+	}
+	if got := m.editedItem(); got != -1 {
+		t.Errorf("matched item %d without a key", got)
+	}
+}
+
 // Esc while the server makes the branch: "Edit cancelled" must be true.
 func TestCancelledEditIsNotSentByALateBranch(t *testing.T) {
 	d := threeQuestions(t)

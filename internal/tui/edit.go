@@ -157,7 +157,11 @@ func (m *Model) editedItem() int {
 		return -1
 	}
 	for i, it := range m.tr.Items {
-		if it.Kind == KindUser && (it.Key == m.editing.key || it.Key == m.editing.ref.known) {
+		// Live messages from other clients have no key, just like an unresolved entry id.
+		if it.Kind != KindUser || it.Key == "" {
+			continue
+		}
+		if it.Key == m.editing.key || it.Key == m.editing.ref.known {
 			return i
 		}
 	}
