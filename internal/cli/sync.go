@@ -3,8 +3,6 @@ package cli
 import (
 	"fmt"
 	"io"
-
-	"git.buetow.org/assistants/internal/client"
 )
 
 func syncCommand(cmd string, args []string, in io.Reader, out io.Writer) error {
@@ -30,7 +28,7 @@ func syncCommand(cmd string, args []string, in io.Reader, out io.Writer) error {
 	case len(args) == 2 && args[0] == "review":
 		v, err := c.Review(args[1])
 		if err == nil {
-			fmt.Fprintf(out, "%s\n\nLocal\n%s\n\nPeer\n%s\n\nDraft for review\n%s\n", client.Printable(v.Key), client.Printable(v.Local), client.Printable(v.Remote), client.Printable(v.Proposal))
+			fmt.Fprint(out, v.String())
 		}
 		return err
 	case len(args) == 3 && args[0] == "resolve":

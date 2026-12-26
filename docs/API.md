@@ -1473,9 +1473,16 @@ include a send-time `recorded_at`. Historical Pi timestamps remain intact.
   `local` and `remote` revisions and an optional `proposal`. Each revision
   includes `hash` (empty for absence), `clock` (origin to count) and
   `changed_at` (observation time). Local always means the coordinator.
-* `GET /api/sync/{id}` adds `local_text` and `remote_text`. These contain
-  memory, persona or user and assistant prose. A profile choice selects
-  the entire portable profile. Upload conflicts require operator review. Full-sync records expose no prose. Choose either existing side for a full-sync record after inspecting the corresponding settings or data on both servers.
+* `GET /api/sync/{id}` adds `local_text`, `remote_text` and `choices`.
+  The text fields contain memory, persona or user and assistant prose.
+  A profile choice selects the entire portable profile. Full-sync records
+  expose no prose. Inspect the settings or data on both servers before
+  choosing a copy.
+  Offer only the actions listed in `choices`, an array of strings.
+  Older servers omit this field. In that case infer `local` and `remote`
+  for sides with a nonempty hash, plus `edit` for `memory/`, `profile/`
+  and `chat/` when both sides exist. Uploads (`upload/`) have no choices.
+  An empty array requires manual reconciliation.
 * `POST /api/sync/{id}` accepts `{"choose":"local"}`, `{"choose":"remote"}`
   or `{"choose":"edit","text":"…"}`. Edits replace memory or the local
   persona, or append a reviewed note to the local chat. Never select

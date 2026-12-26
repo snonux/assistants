@@ -7,6 +7,35 @@ import 'package:flutter_test/flutter_test.dart';
 import 'harness.dart';
 
 void main() {
+  for (final (key, choices, local, remote, edit) in [
+    ('state/schedules', ['local', 'remote'], true, true, false),
+    ('memory/a', ['remote'], false, true, false),
+    ('memory/a', <String>[], false, false, false),
+    ('state/vault', null, true, true, false),
+    ('upload/a/b', null, false, false, false),
+    ('memory/a', null, true, true, true),
+  ]) {
+    testWidgets('review $key with $choices choices', (tester) async {
+      final app = await pumpApp(tester);
+      app.fake.syncConflict = {
+        'id': 'a',
+        'key': key,
+        'local': {'hash': 'a'},
+        'remote': {'hash': 'b'},
+        'choices': ?choices,
+      };
+      Navigator.of(tester.element(find.byType(Scaffold).first))
+          .push(MaterialPageRoute<void>(builder: (_) => const SyncScreen()));
+      await frames(tester);
+      await tester.tap(find.text('Review conflict'));
+      await frames(tester);
+      expect(find.text('Keep coordinator'), local ? findsOneWidget : findsNothing);
+      expect(find.text('Keep peer'), remote ? findsOneWidget : findsNothing);
+      expect(find.byType(TextField), edit ? findsOneWidget : findsNothing);
+      expect(find.text('Apply reviewed text'), edit ? findsOneWidget : findsNothing);
+    });
+  }
+
   testWidgets(
     'a conflict stays visible across routes until the next clear count',
     (tester) async {

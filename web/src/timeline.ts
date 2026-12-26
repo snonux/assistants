@@ -20,8 +20,18 @@ export function syncSummary(s: SyncStatus): string {
 
 type Action = (task: () => Promise<void>) => void;
 
+function legacyChoices(v: SyncVersions): string[] {
+	if (v.key.startsWith("upload/")) return [];
+	const choices = [];
+	if (v.local.hash) choices.push("local");
+	if (v.remote.hash) choices.push("remote");
+	if (v.local.hash && v.remote.hash && /^(chat|profile|memory)\//.test(v.key)) choices.push("edit");
+	return choices;
+}
+
 function review(body: HTMLElement, id: string, v: SyncVersions, run: Action, load: () => Promise<void>): void {
 	clear(body);
+	const choices = v.choices ?? legacyChoices(v);
 	const draft = h("textarea", {rows: 7, "aria-label": "Reviewed text"});
 	draft.value = v.proposal ?? "";
 	const chat = v.key.startsWith("chat/");
@@ -32,16 +42,19 @@ function review(body: HTMLElement, id: string, v: SyncVersions, run: Action, loa
 		await load();
 	});
 	add(body, h("button", {onclick: () => run(load)}, "Back"), h("h3", {}, v.key));
-	if (!chat && !profile && !v.key.startsWith("memory/")) {
+	if (!choices.length) {
 		add(body, h("p", {}, "This object requires manual reconciliation."));
 		return;
 	}
+	if (!chat && !profile && !v.key.startsWith("memory/")) {
+		add(body, h("p", {}, "Check this record on both servers before choosing which copy to keep."));
+	}
 	for (const [title, side, text, hash] of [
 		["Coordinator", "local", v.local_text, v.local.hash], ["Peer", "remote", v.remote_text, v.remote.hash]]) {
-		add(body, h("h4", {}, title), h("pre", {}, hash ? text : "Removed"),
-			hash ? h("button", {onclick: () => submit(side)}, profile ? "Keep full profile from " + title : "Keep " + title) : null);
+		add(body, h("h4", {}, title), hash && !text ? null : h("pre", {}, hash ? text : "Removed"),
+			choices.includes(side) ? h("button", {onclick: () => submit(side)}, profile ? "Keep full profile from " + title : "Keep " + title) : null);
 	}
-	if (!v.local.hash || !v.remote.hash) return;
+	if (!choices.includes("edit")) return;
 	add(body, h("h4", {}, v.proposal ? "Suggested draft · review before use" : "Your reconciliation"),
 		h("p", {}, chat ? "Append a note to the coordinator chat and preserve the other history as a branch." :
 			profile ? "Only personas are shown. Editing keeps the other coordinator profile fields." : "Replace the memory text on both servers."),
