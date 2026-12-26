@@ -176,6 +176,49 @@ func TestStore(t *testing.T) {
 	}
 }
 
+func TestStoreKeepsTurnsFromBothTerminals(t *testing.T) {
+	store := &Store{Dir: t.TempDir()}
+	a := &Thread{Bot: "b", Chat: "c", Turns: []client.Exchange{{ID: "t1"}}}
+	if err := store.Save(a); err != nil {
+		t.Fatal(err)
+	}
+	b := store.Find("b", "c")
+	a.Turns = append(a.Turns, client.Exchange{ID: "A2"})
+	if err := store.Save(a); err != nil {
+		t.Fatal(err)
+	}
+	b.Turns = append(b.Turns, client.Exchange{ID: "B2"})
+	if err := store.Save(b); err != nil {
+		t.Fatal(err)
+	}
+	got := store.Find("b", "c").Turns
+	if len(got) != 3 || got[0].ID != "t1" || got[1].ID != "A2" || got[2].ID != "B2" {
+		t.Fatalf("want t1, A2, B2, got %+v", got)
+	}
+}
+
+func TestStoreStaleSaveKeepsImportProgress(t *testing.T) {
+	store := &Store{Dir: t.TempDir()}
+	a := thread("", "")
+	if err := store.Save(a); err != nil {
+		t.Fatal(err)
+	}
+	b := store.Find("b", "")
+	a.History, a.Turns = a.Turns[:1], a.Turns[1:]
+	a.Chat, a.Base = "new-chat", "t1"
+	if err := store.confirmed(a); err != nil {
+		t.Fatal(err)
+	}
+	b.Turns = append(b.Turns, client.Exchange{ID: "t3"})
+	if err := store.Save(b); err != nil {
+		t.Fatal(err)
+	}
+	got := store.Pending()[0]
+	if got.Chat != "new-chat" || got.Base != "t1" || len(got.Turns) != 2 || got.Turns[0].ID != "t2" || got.Turns[1].ID != "t3" {
+		t.Fatalf("stale save undid import: %+v", got)
+	}
+}
+
 // The chat is deleted after its first turn was imported: the rest begins
 // a new one, however late that is noticed.
 func TestSyncAfterAPartialImportIntoADeletedChat(t *testing.T) {
