@@ -144,7 +144,7 @@ func (m *Model) endDirectTurn(err error) tea.Cmd {
 		}
 		m.tr.dropAnswer()
 		m.tr.settle(false)
-		m.tr.FailSend(d.client, why) // r asks again
+		m.tr.failDelivered(d.client, why) // r asks again
 	}
 	m.setRunning(false, "")
 	if stopped {
@@ -162,8 +162,8 @@ func (m *Model) endDirectTurn(err error) tea.Cmd {
 // restoreToDirectBox: Stop empties the queue, as the server's does.
 func (m *Model) restoreToDirectBox() {
 	m.direct.waiting = nil
-	if texts := m.tr.restoreQueued(); len(texts) > 0 {
-		m.restoreToComposer(texts)
+	if texts, _ := m.tr.restoreQueued(); len(texts) > 0 { // text only here: Direct mode takes no files
+		m.restoreToComposer(texts, nil)
 	}
 }
 
@@ -218,6 +218,16 @@ func (t *Transcript) deliver(clientID string) {
 	if it := t.local(clientID); it != nil {
 		it.State, it.Done, it.echoed = Sent, true, true
 		t.moveToEnd(t.indexOf(clientID)) // a queued one comes after the answer before it
+	}
+}
+
+// failDelivered marks a message as not sent although the model was asked.
+// It counts as undelivered again: nobody else has it, so Reset must keep
+// it when the server's history comes back.
+func (t *Transcript) failDelivered(clientID, why string) {
+	t.FailSend(clientID, why)
+	if it := t.local(clientID); it != nil {
+		it.echoed = false
 	}
 }
 

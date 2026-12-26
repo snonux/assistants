@@ -16,6 +16,15 @@ export interface Pending {
 	preview?: string; // object URL of an image
 }
 
+// uploaded is a file as the tray holds it, for one that is on the server.
+function uploaded(a: Attachment): Pending {
+	return {
+		file: new File([], a.name),
+		upload: { id: a.id, name: a.name, kind: a.kind, mime: "", size: 0 },
+		preview: a.kind === "image" ? api.uploadURL(a.id) : undefined,
+	};
+}
+
 export interface ComposerHost {
 	send(text: string, attachments: Upload[], followUp: boolean): void;
 	stop(): void;
@@ -187,12 +196,20 @@ export class Composer {
 		this.text.setSelectionRange(text.length, text.length);
 	}
 
-	// insert puts text in the composer (a starter chip, restored queue).
+	// insert puts text in the composer (a starter chip).
 	insert(text: string): void {
 		this.text.value = this.text.value ? `${this.text.value}\n\n${text}` : text;
 		this.changed();
 		this.text.focus();
 		this.text.setSelectionRange(this.text.value.length, this.text.value.length);
+	}
+
+	// restore puts a message back that did not go out: its text, and its
+	// files, which are on the server already.
+	restore(text: string, attachments: Attachment[]): void {
+		this.files.push(...attachments.map(uploaded));
+		this.drawTray();
+		if (text) this.insert(text);
 	}
 
 	// setBar writes the line over the box; "" takes it away.
@@ -218,11 +235,7 @@ export class Composer {
 	// cursor goes to the end.
 	fill(text: string, attachments: Attachment[]): void {
 		this.aside = { text: this.text.value, files: this.files, edited: text };
-		this.files = attachments.map((a) => ({
-			file: new File([], a.name),
-			upload: { id: a.id, name: a.name, kind: a.kind, mime: "", size: 0 },
-			preview: a.kind === "image" ? api.uploadURL(a.id) : undefined,
-		}));
+		this.files = attachments.map(uploaded);
 		this.text.value = text;
 		this.drawTray();
 		this.changed();

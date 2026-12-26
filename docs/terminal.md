@@ -125,8 +125,10 @@ answer, F6 goes back when the answer is finished.
   support answers without the web, and is told to say so and not to make
   up what is on a page.
 - **What does not work:** the bot's files, memory, skills, mail, schedules
-  and commands, attachments, and temporary chats. A
-  [laptop workspace](#laptop-files) does: approve it again when asked.
+  and commands, attachments, and temporary chats. Sharing, and editing a
+  sent message, wait until you are back on the server, which does not have
+  these turns yet. A [laptop workspace](#laptop-files) does work: approve it
+  again when asked.
 - **A message that was already sent** when the connection broke waits for
   the server, because it may have arrived. One typed later is answered.
 - **If the chat went on elsewhere meanwhile,** your turns are added at its
@@ -137,7 +139,8 @@ Turns that the server does not have yet, the end of the last chat and the
 bots' names, roles and personas are kept in private files under
 `$XDG_STATE_HOME/assistants` (default `~/.local/state/assistants`), so
 nothing is lost when you quit. The next start with the server brings the
-turns over. Logging out deletes these files.
+turns over. Logging out deletes these files, of the primary and the
+fallback server.
 
 `assistants direct` is Direct mode without the chat screen, also without a
 server, a login or a bot. Scripts ask for it with `--direct`.

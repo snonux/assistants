@@ -24,6 +24,9 @@ export interface EditHost {
 export class MessageEdit {
 	private picked: Item | null = null;
 	private edited: Item | null = null;
+	// round changes with every begin and end: whoever waits for the
+	// server on behalf of an edit sees that it is not the same any more.
+	round = 0;
 
 	constructor(private host: EditHost) {}
 
@@ -89,6 +92,7 @@ export class MessageEdit {
 		this.unpick();
 		if (this.edited) this.host.giveBack();
 		this.edited = item;
+		this.round++;
 		this.host.fill(item.text, item.attachments);
 		this.host.say(EDITING);
 		this.mark();
@@ -106,6 +110,7 @@ export class MessageEdit {
 		this.picked = null;
 		if (this.edited) {
 			this.edited = null;
+			this.round++;
 			this.host.giveBack();
 		}
 		if (was) {

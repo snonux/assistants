@@ -97,3 +97,36 @@ test("a chat without a message of the user has nothing to pick", () => {
 	assert.equal(v.edit.pick(), false);
 	assert.equal(v.line, "");
 });
+
+// The view's side of sending an edit: Esc while the server makes the
+// branch must keep the text from going out.
+test("a cancelled edit is not sent when the branch arrives later", async (t) => {
+	globalThis.matchMedia ??= () => ({ matches: false });
+	const { ChatView } = await import("../dist/chatview.js");
+	const was = globalThis.fetch;
+	document.querySelector = () => document.createElement("div"); // where a toast goes
+	t.after(() => { globalThis.fetch = was; delete document.querySelector; });
+	for (const cancel of [false, true]) {
+		const v = chat();
+		const opened = [];
+		globalThis.fetch = async () => {
+			if (cancel) v.edit.end();
+			return new Response(JSON.stringify({ chat: { id: "c9" }, text: "q1" }), { headers: { "Content-Type": "application/json" } });
+		};
+		v.edit.begin(v.items[0]);
+		const view = { chatID: "c1", bot: { id: "b" }, editing: v.edit, entriesOf: async (i) => i.entries,
+			host: { openBranch: (...a) => opened.push(a[1]), refreshLists() {} } };
+		await ChatView.prototype.branch.call(view, v.items[0], { text: "changed", attachments: [] });
+		assert.deepEqual(opened, cancel ? [] : ["c9"]);
+		assert.equal(v.box, "draft");
+	}
+});
+
+test("a first message that cannot be sent goes back with its files", async () => {
+	const { ChatView } = await import("../dist/chatview.js");
+	const back = [];
+	const view = { create: async () => false, composer: { insert: (text) => back.push([text, []]), restore: (...a) => back.push(a) } };
+	const photo = { id: "up1", name: "cat.png", kind: "image" };
+	await ChatView.prototype.post.call(view, "what is this", [photo], false);
+	assert.deepEqual(back, [["what is this", [photo]]]);
+});

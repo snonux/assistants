@@ -85,19 +85,22 @@ func TestDirectKeyIsAskedForOnce(t *testing.T) {
 
 func TestLogoutDeletesDirectData(t *testing.T) {
 	directEnv(t)
-	if err := writeConfigFile(Config{URL: testServer, Token: "secret"}); err != nil {
+	// The password is the one of both servers, so both are left.
+	const other = "https://fallback.invalid"
+	if err := writeConfigFile(Config{URL: testServer, FallbackURL: other + "/", Token: "secret"}); err != nil {
 		t.Fatal(err)
 	}
-	store := directStore(testServer)
+	store, second := directStore(testServer), directStore(other)
 	turns := []client.Exchange{{ID: "1", Prompt: "q", Answer: "a"}, {ID: "2", Prompt: "q", Answer: "a"}}
-	if err := errors.Join(saveProfiles(testServer, nil), store.Save(&direct.Thread{Bot: "1", Turns: turns})); err != nil {
+	if err := errors.Join(saveProfiles(testServer, nil), store.Save(&direct.Thread{Bot: "1", Turns: turns}),
+		saveProfiles(other, nil), second.SaveLast(direct.Thread{Bot: "1", Chat: "c", History: turns})); err != nil {
 		t.Fatal(err)
 	}
 	var out bytes.Buffer
 	if err := runLogout(&out); err != nil || !strings.Contains(out.String(), "2 answers of Direct mode") {
 		t.Errorf("said %q, %v", out.String(), err)
 	}
-	for _, path := range []string{profilePath(testServer), store.Dir} {
+	for _, path := range []string{profilePath(testServer), store.Dir, profilePath(other), second.Dir} {
 		if _, err := os.Stat(path); !os.IsNotExist(err) {
 			t.Errorf("%s is still there", path)
 		}

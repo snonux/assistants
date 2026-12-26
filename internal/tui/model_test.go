@@ -317,6 +317,7 @@ func (d *driver) key(s string) {
 func keyMsg(s string) tea.KeyMsg {
 	named := map[string]tea.KeyMsg{
 		"f6":    {Type: tea.KeyF6},
+		"f8":    {Type: tea.KeyF8},
 		"enter": {Type: tea.KeyEnter}, "esc": {Type: tea.KeyEsc}, "tab": {Type: tea.KeyTab},
 		"up": {Type: tea.KeyUp}, "down": {Type: tea.KeyDown}, "backspace": {Type: tea.KeyBackspace},
 		"alt+enter": {Type: tea.KeyEnter, Alt: true},

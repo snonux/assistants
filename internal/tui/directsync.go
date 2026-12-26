@@ -161,9 +161,9 @@ func (m *Model) catchUpDirect() tea.Cmd {
 	return func() tea.Msg {
 		var done directCaughtUp
 		for _, t := range threads {
-			before := len(t.Turns)
+			before := len(t.History) // not Turns: some may be added meanwhile
 			_, err := importThread(be, store, t)
-			done.saved += before - len(t.Turns)
+			done.saved += len(t.History) - before
 			if err != nil {
 				done.err = err
 			}

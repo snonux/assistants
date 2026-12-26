@@ -519,7 +519,11 @@ async function refresh(): Promise<void> {
 	try {
 		[state.bots, state.info] = await Promise.all([api.bots(), api.info()]);
 		showSyncWarning(state.info.sync_conflicts ?? 0, !!state.info.sync_peer);
-		state.chats = state.bot && state.bots.some((b) => b.id === state.bot) ? await api.chats(state.bot) : [];
+		const bot = state.bot;
+		const chats = bot && state.bots.some((b) => b.id === bot) ? await api.chats(bot) : [];
+		// Another bot was opened meanwhile: its own round lists its chats.
+		if (state.bot !== bot) return;
+		state.chats = chats;
 	} catch {
 		return; // offline or signed out: the next round tries again
 	}

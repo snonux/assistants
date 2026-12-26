@@ -143,3 +143,45 @@ func TestCtrlXEditsInPlaceToo(t *testing.T) {
 		t.Errorf("composer %q, calls %v", d.m.ta.Value(), d.be.calls)
 	}
 }
+
+// The id is looked up when the edit begins: another device may write in
+// the chat before the edit is sent.
+func TestEditedLiveMessageIsFoundAtItsBegin(t *testing.T) {
+	d := newDriver(t, 100)
+	d.level2()
+	d.open()
+	say := func(id, role, text string) sessions.Entry {
+		return sessions.Entry{ID: id, Type: "message", Message: []byte(`{"role":"` + role + `","content":"` + text + `"}`)}
+	}
+	d.typeText("second question")
+	d.key("enter")
+	d.event(6, `{"type":"agent_start"}`)
+	d.event(7, `{"type":"message_start","message":{"role":"user","content":"second question"}}`)
+	d.event(8, `{"type":"agent_settled"}`)
+	d.be.history = []sessions.Entry{say("1", "user", "hello there"), say("2", "assistant", "Hi"), say("3", "user", "second question")}
+	d.be.fork = branchOf("c9")
+	d.key("alt+e")
+	d.key("enter")
+	d.be.history = append(d.be.history, say("4", "assistant", "yes"), say("5", "user", "from the phone"))
+	d.typeText("!")
+	d.key("enter")
+	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@3" {
+		t.Errorf("forked at %v, want c1@3", got)
+	}
+}
+
+// Esc while the server makes the branch: "Edit cancelled" must be true.
+func TestCancelledEditIsNotSentByALateBranch(t *testing.T) {
+	d := threeQuestions(t)
+	d.typeText("my draft")
+	d.key("alt+e")
+	d.key("enter")
+	d.typeText(" WRONG")
+	_, cmd := d.m.Update(keyMsg("enter")) // the fork is on its way
+	d.key("esc")
+	d.run(cmd)
+	if d.m.chatID != "c1" || len(d.be.conn.prompts) != 0 || d.m.ta.Value() != "my draft" {
+		t.Errorf("chat %q, sent %+v, box %q", d.m.chatID, d.be.conn.prompts, d.m.ta.Value())
+	}
+	d.wantView("nothing was sent")
+}

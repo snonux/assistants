@@ -6,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"git.buetow.org/assistants/internal/bots"
@@ -53,6 +54,57 @@ func (s *Store) Save(t *Thread) error {
 	if s == nil {
 		return nil
 	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return s.save(t)
+}
+
+// confirmed is Save after an import. The import takes a while, in which
+// Direct mode, here or in another terminal, may have added turns to the
+// file. They are not in t, and saving t alone would delete them.
+func (s *Store) confirmed(t *Thread) error {
+	if s == nil {
+		return nil
+	}
+	unlock, err := s.lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if now := s.read(t.ID); now != nil {
+		for _, x := range now.Turns {
+			if !hasTurn(t.Turns, x.ID) && !hasTurn(t.History, x.ID) {
+				t.Turns = append(t.Turns, x)
+			}
+		}
+	}
+	return s.save(t)
+}
+
+func hasTurn(list []client.Exchange, id string) bool {
+	return slices.ContainsFunc(list, func(x client.Exchange) bool { return x.ID == id })
+}
+
+// lock keeps other terminals from writing between a read and its write.
+func (s *Store) lock() (unlock func(), err error) {
+	if err := os.MkdirAll(s.Dir, 0o700); err != nil {
+		return nil, err
+	}
+	f, err := os.OpenFile(filepath.Join(s.Dir, ".lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := lockFile(f); err != nil {
+		_ = f.Close()
+		return nil, err
+	}
+	return func() { _ = f.Close() }, nil // closing the file ends the lock
+}
+
+func (s *Store) save(t *Thread) error {
 	if t.ID == "" {
 		t.ID = bots.NewID()
 	}
