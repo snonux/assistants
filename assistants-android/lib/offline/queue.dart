@@ -14,6 +14,8 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
+import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -113,7 +115,7 @@ class PendingMessage {
 
   /// The prompt's client_id: the same for every attempt, so a server
   /// that already took the message acks a resend without running it.
-  /// Only [PendingQueue.renew] changes it.
+  /// Only [PendingQueue.refuse] changes it, after a Stop.
   String id;
   final String bot;
 
@@ -360,17 +362,80 @@ class PendingQueue extends ChangeNotifier {
     }
   }
 
-  /// Takes what another isolate did to the queue meanwhile.
-  Future<void> reload() async {
-    await store.reload();
-    _read();
-    _changed();
+  // The screen can hold and release without awaiting either. Preserve
+  // that order even when the first call has to wait for the worker.
+  Future<void>? _pending;
+  static const _lock = 'assistants.offline_queue.write';
+
+  // Flutter's name registry is shared by the app and worker isolates in
+  // this process. Registration claims a free name atomically.
+  Future<void> _acquire() async {
+    final self = Isolate.current.controlPort;
+    while (!IsolateNameServer.registerPortWithName(self, _lock)) {
+      await Future<void>.delayed(const Duration(milliseconds: 10));
+      final owner = IsolateNameServer.lookupPortByName(_lock);
+      if (owner == null || owner == self) continue;
+
+      // WorkManager may have killed the isolate before its finally ran.
+      // A living isolate answers even while waiting for preferences.
+      final reply = ReceivePort();
+      try {
+        Isolate(owner).ping(reply.sendPort);
+        await reply.first.timeout(const Duration(seconds: 5));
+      } on TimeoutException {
+        if (IsolateNameServer.lookupPortByName(_lock) == owner) {
+          IsolateNameServer.removePortNameMapping(_lock);
+        }
+      } finally {
+        reply.close();
+      }
+    }
   }
 
-  Future<void> save() async {
-    await store.write(jsonEncode([for (final m in _items) m.toJson()]));
-    _changed();
+  bool get _ownsLock => IsolateNameServer.lookupPortByName(_lock) == Isolate.current.controlPort;
+
+  // Keep file and network waits outside the lock. Only the preferences
+  // read, synchronous edit and write need to be serialized.
+  Future<bool> _commit(bool Function()? edit) async {
+    while (true) {
+      await _acquire();
+      try {
+        await store.reload();
+        if (!_ownsLock) continue; // Suspended long enough to miss a ping.
+        _read();
+        if (edit?.call() != true) return false;
+        await store.write(jsonEncode([for (final m in _items) m.toJson()]));
+        return true;
+      } finally {
+        if (_ownsLock) IsolateNameServer.removePortNameMapping(_lock);
+      }
+    }
   }
+
+  Future<bool> _change([bool Function()? edit]) async {
+    final previous = _pending;
+    final done = Completer<void>();
+    _pending = done.future;
+    if (previous != null) await previous;
+    try {
+      final changed = await _commit(edit);
+      _changed();
+      return changed;
+    } finally {
+      if (_pending == done.future) _pending = null;
+      done.complete();
+    }
+  }
+
+  /// Takes what another isolate did to the queue meanwhile.
+  Future<void> reload() => _change();
+
+  /// Apply a sender's result only if its message is still queued.
+  Future<void> update(PendingMessage m, void Function() edit) => _change(() {
+    if (byId(m.id) != m) return false;
+    edit();
+    return true;
+  });
 
   /// Queues a message; its local files are copied into the app's storage
   /// first, so they are still there when the picker's are long gone.
@@ -386,14 +451,7 @@ class PendingQueue extends ChangeNotifier {
     String model = '',
     String thinking = '',
   }) async {
-    // Held already while it was on its way: it is that message, with
-    // the same client_id, that waits from now on.
-    if (id != null && _items.any((m) => m.id == id)) {
-      if (transmitted) _items.firstWhere((m) => m.id == id).awaitingAck = source;
-      await adopt(ids: {id});
-      return _items.firstWhere((m) => m.id == id);
-    }
-    final m = PendingMessage(
+    var m = PendingMessage(
         awaitingAck: transmitted ? source : '',
         id: id, bot: bot, chat: chat, text: text, followUp: followUp, model: model, thinking: thinking);
     m.files = [
@@ -402,8 +460,18 @@ class PendingQueue extends ChangeNotifier {
             ? PendingFile(name: f.name, mime: f.mime, uploadHost: source, uploaded: f.uploaded)
             : PendingFile(name: f.name, mime: f.mime, path: await files.put(m.id, f.name, f.bytes!)),
     ];
-    _items.add(m);
-    await save();
+    await _change(() {
+      // The chat may already be holding this same client_id.
+      final known = _items.where((item) => item.id == m.id).firstOrNull;
+      if (known == null) {
+        _items.add(m);
+      } else {
+        m = known;
+        if (transmitted) m.awaitingAck = source;
+        if (m.state == PendingState.sending) m.state = PendingState.waiting;
+      }
+      return true;
+    });
     return m;
   }
 
@@ -425,12 +493,12 @@ class PendingQueue extends ChangeNotifier {
     bool transmitted = false,
     String model = '',
     String thinking = '',
-  }) async {
+  }) => _change(() {
     final known = _items.where((m) => m.id == id).firstOrNull;
     if (known != null) {
-      if (!transmitted || known.awaitingAck.isNotEmpty) return;
+      if (!transmitted || known.awaitingAck.isNotEmpty) return false;
       known.awaitingAck = source;
-      return save();
+      return true;
     }
     _items.add(PendingMessage(
       id: id,
@@ -444,80 +512,98 @@ class PendingQueue extends ChangeNotifier {
       state: PendingState.sending,
       files: [for (final f in attachments) PendingFile(name: f.name, mime: f.mime, uploadHost: source, uploaded: f.uploaded)],
     ));
-    await save();
-  }
+    return true;
+  });
 
   /// The server acknowledged (or refused) a held message: it is the
   /// chat's from here on. One that was adopted meanwhile stays queued.
-  Future<void> release(String id) async {
+  Future<void> release(String id) => _change(() {
     final before = _items.length;
     _items.removeWhere((m) => m.id == id && m.state == PendingState.sending);
-    if (_items.length != before) await save();
-  }
+    return _items.length != before;
+  });
 
   /// The held messages of a bot's new chat belong to [chat], which the
   /// session just created: a later resend must go there, not into
   /// another new chat.
-  Future<void> bindHeld(String bot, String chat) async {
+  Future<void> bindHeld(String bot, String chat) => _change(() {
     final mine = _items.where((m) => m.state == PendingState.sending && m.bot == bot && m.chat.isEmpty).toList();
-    if (mine.isEmpty) return;
     for (final m in mine) {
       m.chat = chat;
     }
-    await save();
-  }
+    return mine.isNotEmpty;
+  });
 
   /// Held messages become the queue's own: those named by [ids], or
   /// all (the app just started: no screen holds anything), or those
   /// older than [olderThan] (the background job, which cannot know
   /// whether a screen is alive). True when any was adopted.
-  Future<bool> adopt({Set<String>? ids, Duration? olderThan, DateTime? now}) async {
+  Future<bool> adopt({Set<String>? ids, Duration? olderThan, DateTime? now}) {
     final limit = olderThan == null ? null : (now ?? DateTime.now()).subtract(olderThan);
-    var any = false;
-    for (final m in _items.where((m) => m.state == PendingState.sending)) {
-      if (ids != null && !ids.contains(m.id)) continue;
-      if (limit != null && m.created.isAfter(limit)) continue;
-      m.state = PendingState.waiting;
-      any = true;
+    bool takeHeld() {
+      var any = false;
+      for (final m in _items.where((m) => m.state == PendingState.sending)) {
+        if (ids != null && !ids.contains(m.id)) continue;
+        if (limit != null && m.created.isAfter(limit)) continue;
+        m.state = PendingState.waiting;
+        any = true;
+      }
+      return any;
     }
-    if (any) await save();
-    return any;
+
+    // At startup the runner checks for waiting messages synchronously.
+    // Show them now, then apply the same rule to the fresh list.
+    if (ids == null && olderThan == null) takeHeld();
+    return _change(takeHeld);
   }
 
   Future<void> remove(String id) async {
+    // Hide immediately from a sender whose listener requested deletion.
     _items.removeWhere((m) => m.id == id);
-    // A reload during file cleanup must already see the deletion.
-    await save();
+    await _change(() {
+      _items.removeWhere((m) => m.id == id);
+      return true;
+    });
     await files.drop(id);
   }
 
   Future<void> clear() async {
-    for (final m in _items) {
+    late List<PendingMessage> removed;
+    await _change(() {
+      removed = _items;
+      _items = [];
+      return true;
+    });
+    for (final m in removed) {
       await files.drop(m.id);
     }
-    _items = [];
-    await save();
   }
 
-  /// Gives a message a new id, once its files are uploaded. The server
-  /// remembers that the old one was stopped, and would say so for ever.
-  Future<void> renew(PendingMessage m) async {
-    await files.drop(m.id);
-    m.id = newClientId();
+  /// The server remembers a stopped id. Renew it in the same
+  /// write as the refusal so that no reload can see it waiting.
+  Future<void> refuse(PendingMessage m, String why, {bool answered = false, bool stopped = false}) async {
+    final old = m.id;
+    await update(m, () {
+      if (answered) m.awaitingAck = '';
+      if (stopped) m.id = newClientId();
+      m.state = PendingState.refused;
+      m.error = why;
+    });
+    if (stopped) await files.drop(old);
   }
 
   /// "Try again": a refused message waits again.
-  Future<void> retry(String id) async {
+  Future<void> retry(String id) => _change(() {
     for (final m in _items.where((m) => m.id == id)) {
       _again(m);
     }
-    await save();
-  }
+    return true;
+  });
 
-  Future<void> retryAll() async {
+  Future<void> retryAll() => _change(() {
     _queued.forEach(_again);
-    await save();
-  }
+    return true;
+  });
 
   void _again(PendingMessage m) {
     m.state = PendingState.waiting;
@@ -526,10 +612,12 @@ class PendingQueue extends ChangeNotifier {
 
   /// The bot's new chat exists now: its queued messages are that chat's.
   Future<void> assignChat(String bot, String chat) async {
-    for (final m in _queued.where((m) => m.bot == bot && m.chat.isEmpty)) {
-      m.chat = chat;
-    }
-    await save();
+    await _change(() {
+      for (final m in _queued.where((m) => m.bot == bot && m.chat.isEmpty)) {
+        m.chat = chat;
+      }
+      return true;
+    });
     if (!created.isClosed) created.add((bot, chat));
   }
 

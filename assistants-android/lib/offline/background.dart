@@ -57,9 +57,9 @@ const _jobName = 'queue-retry';
 Future<QueueFiles> diskQueueFiles() async =>
     DiskQueueFiles(Directory('${(await getApplicationSupportDirectory()).path}/queue'));
 
-/// A lock between the app and the worker, so the two never send the
-/// queue at the same moment (the server would ack the repeat, but the
-/// stored queue has one writer at a time this way).
+/// Coordinates send attempts between the app and worker. The app can
+/// still queue or delete messages during a send. [PendingQueue] locks
+/// the shorter read-modify-write operations separately.
 ///
 /// The file holds its owner's process id. The worker runs in the app's
 /// own process when the app is alive, so a lock of another process is
