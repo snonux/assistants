@@ -120,12 +120,7 @@ export class Composer {
 
 	constructor(private host: ComposerHost) {
 		this.text = h("textarea", { rows: 1, placeholder: "Message", "aria-label": "Message", enterkeyhint: touch ? "enter" : "send" });
-		const key = host.draftKey();
-		this.text.value = key ? localStorage.getItem(key) ?? "" : "";
-		if (key && draftFiles.has(key)) {
-			this.restore("", draftFiles.get(key)!);
-			draftFiles.delete(key); // the tray now owns them, including removal and send
-		}
+		this.loadDraft(host.draftKey());
 		this.modal = new ModalBinding(this.text);
 		this.text.addEventListener("input", () => this.changed());
 		this.text.addEventListener("keydown", (e) => this.key(e));
@@ -163,9 +158,33 @@ export class Composer {
 		this.dictation?.cancel();
 		const key = this.host.draftKey();
 		if (!key) return;
+		this.keepFiles(key);
+		if (this.aside && this.aside.text === "" && this.text.value !== this.aside.edited) localStorage.setItem(key, this.text.value);
+	}
+
+	private keepFiles(key: string): void {
 		const returned = (this.aside?.files ?? this.files).flatMap((f) => f.attachment ?? []);
 		if (returned.length) draftFiles.set(key, returned);
-		if (this.aside && this.aside.text === "" && this.text.value !== this.aside.edited) localStorage.setItem(key, this.text.value);
+	}
+
+	private loadDraft(key: string | null): void {
+		this.text.value = key ? localStorage.getItem(key) ?? "" : "";
+		this.files = key ? (draftFiles.get(key) ?? []).map(uploaded) : [];
+		if (key) draftFiles.delete(key); // the tray now owns them, including removal and send
+		this.drawTray();
+	}
+
+	// Back and Start fresh reuse the composer. Only the old draft can
+	// keep its files, and a temporary chat has no draft to keep them in.
+	switchDraft(previous: string | null): void {
+		const key = this.host.draftKey();
+		if (key === previous) return;
+		if (previous) this.keepFiles(previous);
+		this.releaseMessage();
+		this.loadDraft(key);
+		this.modal.reset();
+		this.grow();
+		this.updateSuggest();
 	}
 
 	// mic makes the dictation button, or nothing where the browser has
@@ -352,15 +371,18 @@ export class Composer {
 	}
 
 	private reset(): void {
-		// What is still being said belonged to the message that just went.
-		this.dictation?.cancel();
+		this.releaseMessage();
 		this.text.value = "";
-		// Only what this page made: a file put back by Edit is shown from the server.
-		for (const f of this.files) if (f.preview?.startsWith("blob:")) URL.revokeObjectURL(f.preview);
 		this.files = [];
 		this.drawTray();
 		this.changed();
 		this.modal.reset();
+	}
+
+	private releaseMessage(): void {
+		this.dictation?.cancel();
+		// Only what this page made: a file put back by Edit is shown from the server.
+		for (const f of this.files) if (f.preview?.startsWith("blob:")) URL.revokeObjectURL(f.preview);
 	}
 
 	// --- attachments ---
@@ -404,9 +426,12 @@ export class Composer {
 	// has no room left) or "this temporary chat has ended" (404).
 	private upload(p: Pending): void {
 		p.error = undefined;
-		shrink(p.file).then((f) => api.upload(f, this.host.uploadChat?.() ?? "")).then(
-			(up) => { p.upload = up; this.drawTray(); },
+		// Back can replace the temporary tray while a photo is shrinking.
+		const stillHere = () => this.files.includes(p) || this.aside?.files.includes(p);
+		shrink(p.file).then((f) => stillHere() ? api.upload(f, this.host.uploadChat?.() ?? "") : undefined).then(
+			(up) => { if (up && stillHere()) { p.upload = up; this.drawTray(); } },
 			(err: Error) => {
+				if (!stillHere()) return;
 				p.error = err.message;
 				p.final = err instanceof ApiError && (err.status === 413 || err.status === 404);
 				this.drawTray();
