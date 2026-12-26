@@ -59,6 +59,8 @@ void main() {
       await settings(tester);
       await tapAndWait(tester, find.text('Use secondary server'));
       await tapAndWait(tester, find.text('Save'));
+      expect(find.text('Change server?'), findsNothing);
+      expect(store.draft('draft:c'), 'unfinished');
       final back = (await store.load())!;
       expect(back.url, 'https://primary.example.org/');
       expect(back.secondaryUrl, saved.url);
@@ -77,6 +79,29 @@ void main() {
     onSecondary: true,
     token: 'tok',
   );
+
+  testWidgets('a draft alone prompts before replacing the inactive secondary', (tester) async {
+    final app = await pumpApp(tester, settings: primary);
+    final store = app.container.read(storeProvider);
+    await store.setDraft('draft:c', 'unfinished');
+    await settings(tester);
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Secondary server (optional)'),
+      'new.example.org',
+    );
+    await tester.pump();
+    await tapAndWait(tester, find.text('Save'));
+    expect(find.text('Change server?'), findsOneWidget);
+    expect(find.textContaining('drafts'), findsOneWidget);
+    await tapAndWait(tester, find.text('Cancel'));
+    expect((await store.load())!.secondaryUrl, backup.url);
+    expect(store.draft('draft:c'), 'unfinished');
+
+    await tapAndWait(tester, find.text('Save'));
+    await tapAndWait(tester, find.text('Change server'));
+    expect((await store.load())!.secondaryUrl, 'https://new.example.org/');
+    expect(store.draft('draft:c'), isEmpty);
+  });
 
   testWidgets('replacing the primary while on secondary asks before a later switch', (tester) async {
     final app = await pumpApp(tester, settings: primary);
