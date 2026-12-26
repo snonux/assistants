@@ -1,0 +1,8 @@
+[Unit]
+PartOf=assistants.target
+Requires=assistants-fence.service
+After=assistants-fence.service
+
+[Pod]
+PodName=assistants-browser
+Network=assistants.network

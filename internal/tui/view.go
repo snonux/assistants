@@ -175,6 +175,9 @@ func (m *Model) content() string {
 	if m.mode == modeAsk && m.signingIn && (m.err != "" || m.noBots || len(m.bots) == 0) {
 		return strings.Join(m.askLines(), "\n") // signing in before there is a chat to show
 	}
+	if (m.err != "" || m.noBots) && m.mode == modeConfirm {
+		return strings.Join(m.confirmLines(), "\n")
+	}
 	if m.err != "" {
 		return m.st.errText.Render("assistants: "+m.err) + "\n\n" + m.st.dim.Render("press q to quit; run `assistants login` to set up the server")
 	}

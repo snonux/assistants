@@ -21,6 +21,12 @@ func (m *Model) handleKey(msg tea.KeyMsg) (tea.Model, tea.Cmd) {
 		return m, m.askKey(msg) // the password question works without a chat, too
 	}
 	if m.err != "" || m.noBots {
+		if m.mode == modeConfirm {
+			return m, m.confirmKey(msg)
+		}
+		if msg.Type == tea.KeyF7 && m.opts.OtherServer != "" {
+			return m, m.offerServerSwitch()
+		}
 		if msg.String() == "ctrl+c" || msg.String() == "q" || msg.String() == "esc" {
 			return m, tea.Quit
 		}
@@ -107,10 +113,27 @@ func asText(msg tea.KeyMsg) tea.KeyMsg {
 	return msg
 }
 
+func (m *Model) offerServerSwitch() tea.Cmd {
+	if m.opts.OtherServer == "" {
+		return m.setNotify("Set fallback_url with assistants login --fallback-url URL and unset ASSISTANTS_URL", 2*noticeTime)
+	}
+	if len(m.liveTemps()) != 0 {
+		return m.setNotify("End temporary chats before switching servers", 2*noticeTime)
+	}
+	m.openConfirmStrict("Switch server?", client.Printable(m.opts.OtherServer), func() tea.Cmd {
+		m.switchServer = true
+		m.shutdown()
+		return tea.Quit
+	})
+	return nil
+}
+
 // globalKey handles the shortcuts that work whatever the composer holds.
 func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	empty := m.ta.Value() == ""
 	switch msg.String() {
+	case "f7":
+		return m.offerServerSwitch(), true
 	case "f6":
 		return m.toggleDirect(), true
 	case "ctrl+c", "esc":

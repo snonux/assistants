@@ -13,7 +13,7 @@ import (
 
 // helpLines is the page of the keys; keyTopics reads it for the search.
 var helpLines = []string{
-	"Enter send · Alt-Enter or Ctrl-J new line · Esc stop the run",
+	"Enter send · Alt-Enter or Ctrl-J new line · Esc stop the run · F7 switch server",
 	"Ctrl-L or /later <text>: send for after the answer in flight (Enter during a run steers it)",
 	"Ctrl-N new chat · Ctrl-K switch bot or chat (there: Ctrl-R rename, Ctrl-D delete) · Ctrl-R search",
 	"Ctrl-B sidebar · Alt-↑/↓ previous/next chat · ↑/↓ scroll a few lines, PgUp/PgDn a screen, Home/End to the ends",

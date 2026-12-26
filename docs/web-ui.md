@@ -29,6 +29,22 @@ goes its own way with, since their names are alike. A click, or the
 arrows and Enter, go there. A deleted chat keeps its place in the tree
 while it has branches.
 
+## Switching servers
+
+Use the **Switch server** globe next to the sidebar menu, or the
+**Switch server** button on the sign-in or connection error screen.
+Enter the primary and fallback addresses, including the scheme and
+port if needed. Use trusted HTTPS addresses. **Save** records them
+without leaving the page. **Open primary** or **Open fallback** saves
+the settings and opens the selected site at its home page.
+
+Each site has separate browser storage. Set up both sites once and
+bookmark them so you can also open the standby if the primary page
+cannot load. Sign in with the same password on each. The app leaves
+the old chat and session cookie on the original site. It never switches
+automatically. Only switch after the operator has made the other server
+the sole writer.
+
 ## While it works
 
 While an answer is being written, its worklog stands open: one line per

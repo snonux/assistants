@@ -29,6 +29,8 @@ import (
 // one secret is its password; `token` and `token_cmd` are the older
 // names and are still read (the password wins when both are set).
 type Config struct {
+	FallbackURL  string `json:"-"`
+	Backend      string `json:"-"`
 	DirectModel  string `json:"-"`
 	DirectKeyCmd string `json:"-"`
 	URL          string `json:"url"`
@@ -87,10 +89,8 @@ func legacyConfigFile() string {
 	return filepath.Join(xdgDir("XDG_CONFIG_HOME", ".config"), "assistants", "config.json")
 }
 
-// stateFile is where the client remembers the last chats: under
-// $XDG_STATE_HOME, default ~/.local/state.
-func stateFile() string {
-	return filepath.Join(xdgDir("XDG_STATE_HOME", filepath.Join(".local", "state")), "assistants", "last.json")
+func stateDir() string {
+	return filepath.Join(xdgDir("XDG_STATE_HOME", filepath.Join(".local", "state")), "assistants")
 }
 
 // parseTOML reads the flat `key = "value"` subset the config uses:
@@ -256,7 +256,7 @@ func readConfigFile() (Config, error) {
 	if err != nil {
 		return cfg, fmt.Errorf("%s: %w", configFile(), err)
 	}
-	cfg = Config{DirectModel: kv["direct_model"], DirectKeyCmd: kv["direct_key_cmd"], URL: kv["url"], Token: first(kv["password"], kv["token"]), TokenCmd: first(kv["password_cmd"], kv["token_cmd"]),
+	cfg = Config{FallbackURL: kv["fallback_url"], Backend: kv["backend"], DirectModel: kv["direct_model"], DirectKeyCmd: kv["direct_key_cmd"], URL: kv["url"], Token: first(kv["password"], kv["token"]), TokenCmd: first(kv["password_cmd"], kv["token_cmd"]),
 		BasicUser: kv["basic_user"], BasicPass: kv["basic_pass"], BasicPassCmd: kv["basic_pass_cmd"],
 		EditorKeys: kv["editor_keys"], SpeakCommand: lists["speak_command"],
 		Theme: kv["theme"], ThemeLight: kv["theme_light"], ThemeDark: kv["theme_dark"]}
@@ -267,6 +267,9 @@ func readConfigFile() (Config, error) {
 	case "", "standard", "vi", "helix":
 	default:
 		return cfg, fmt.Errorf("%s: editor_keys must be standard, vi or helix, not %q", configFile(), cfg.EditorKeys)
+	}
+	if err := checkBackend(cfg); err != nil {
+		return cfg, err
 	}
 	return cfg, checkThemes(cfg)
 }
@@ -319,6 +322,12 @@ func loadConfig() (Config, error) {
 	if err != nil {
 		return cfg, err
 	}
+	if override := os.Getenv("ASSISTANTS_URL"); override == "" {
+		cfg = cfg.selected()
+	} else if cfg.FallbackURL != "" && strings.TrimRight(override, "/") == strings.TrimRight(cfg.FallbackURL, "/") {
+		cfg.Backend = "fallback"
+		cfg = cfg.selected()
+	}
 	// ASSISTANTS_TOKEN is the older name; ASSISTANTS_PASSWORD wins.
 	for _, e := range []struct {
 		name string
@@ -353,7 +362,7 @@ func writeConfigFile(cfg Config) error {
 	var b strings.Builder
 	b.WriteString("# written by `assistants login`\n")
 	for _, kv := range []struct{ k, v string }{
-		{"url", cfg.URL}, {"password", cfg.Token}, {"password_cmd", cfg.TokenCmd},
+		{"url", cfg.URL}, {"fallback_url", cfg.FallbackURL}, {"backend", cfg.Backend}, {"password", cfg.Token}, {"password_cmd", cfg.TokenCmd},
 		{"basic_user", cfg.BasicUser}, {"basic_pass", cfg.BasicPass}, {"basic_pass_cmd", cfg.BasicPassCmd},
 		{"editor_keys", cfg.EditorKeys},
 		{"direct_model", cfg.DirectModel}, {"direct_key_cmd", cfg.DirectKeyCmd},

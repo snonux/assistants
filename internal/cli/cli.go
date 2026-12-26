@@ -38,7 +38,8 @@ const usage = `assistants: talk to your bots from the terminal
       stdin.txt:  git diff | assistants ask "explain this"
       Exit codes: 0 ok, 1 failed, 2 usage, 3 auth, 4 server unreachable, 5 a confirmation nobody answered,
       124 timeout, 130 interrupted.
-  assistants login                   set up the server URL and password
+  assistants login [--fallback-url URL]  set up the server addresses and password
+  assistants backend [primary|fallback]   show or select the server (F7 in chat)
   assistants logout                  forget the stored password
   assistants oura status | connect | enable <bot> | disable <bot>
   assistants memory <bot> [file] [--edit]
@@ -84,7 +85,7 @@ const usage = `assistants: talk to your bots from the terminal
   assistants models                  the models, with where each is hosted (the ids --model takes)
   assistants version
 
-Settings live in ~/.config/assistants/config.toml (url, password, password_cmd,
+Settings live in ~/.config/assistants/config.toml (url, fallback_url, backend, password, password_cmd,
 basic_user, basic_pass, basic_pass_cmd, editor_keys, speak_command, theme, theme_light,
 theme_dark, direct_model, direct_key_cmd: with one of these two an open chat goes on
 through OpenRouter while the server is away, F6 switches by hand); ASSISTANTS_URL, ASSISTANTS_PASSWORD,
@@ -109,7 +110,9 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "group":
 		err = runGroup(args, stdout, stderr)
 	case "login":
-		err = runLogin(stdin, stdout)
+		err = loginWithOptions(args, stdin, stdout)
+	case "backend":
+		err = runBackend(args, stdout)
 	case "oura":
 		err = runOura(args, stdin, stdout)
 	case "logout":

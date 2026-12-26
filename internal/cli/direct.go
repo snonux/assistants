@@ -91,7 +91,7 @@ func directModel(name string) (string, error) {
 }
 
 func directServer(cfg Config) string {
-	return strings.TrimRight(first(os.Getenv("ASSISTANTS_URL"), cfg.URL), "/")
+	return strings.TrimRight(first(os.Getenv("ASSISTANTS_URL"), cfg.activeURL()), "/")
 }
 
 func (s *directSession) answer(prompt string, timeout time.Duration, w *answerWriter) error {

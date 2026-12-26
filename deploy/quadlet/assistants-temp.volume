@@ -1,0 +1,5 @@
+[Volume]
+VolumeName=assistants-temp
+Type=tmpfs
+Device=tmpfs
+Options=size=512m,mode=0750,uid=1000,gid=1000

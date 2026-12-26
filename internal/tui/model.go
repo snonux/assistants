@@ -43,6 +43,9 @@ type Options struct {
 	// note for the user (where it was saved). nil: the chat screen can
 	// only say to run `assistants login`.
 	SignIn func(password string) (note string, err error)
+	// OtherServer names the destination offered by F7. The caller opens
+	// a fresh model only after the current connections and workspace close.
+	OtherServer string
 	// SignOut forgets the stored password (/logout) and returns what to
 	// tell the user once the screen is gone. nil: the command says to
 	// run `assistants logout`.
@@ -235,9 +238,10 @@ type Model struct {
 	// All three are in memory only.
 	temp, tempAway *tempChat
 	temps          []*tempChat
-	bannerRows     int    // the banner's height at the last layout (see Update)
-	quitting       bool   // the temporary chat is being ended on the way out
-	quitErr        error  // that failed: Run says so after the screen is gone
+	bannerRows     int   // the banner's height at the last layout (see Update)
+	quitting       bool  // the temporary chat is being ended on the way out
+	quitErr        error // that failed: Run says so after the screen is gone
+	switchServer   bool
 	quitNote       string // what /logout has to say, printed by Run after the screen
 	// termDark: the terminal's own background is dark (opts.Dark follows
 	// the theme once one is chosen). paintFg and paintBg: the theme's

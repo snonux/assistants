@@ -1,12 +1,16 @@
 package tui
 
 import (
+	"errors"
 	"fmt"
 	"os"
 
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 )
+
+// ErrSwitchServer asks the caller to reopen chat on the other server.
+var ErrSwitchServer = errors.New("switch server")
 
 // Run starts the chat screen and returns when the user quits.
 func Run(opts Options) error {
@@ -33,6 +37,9 @@ func Run(opts Options) error {
 	}
 	if err != nil {
 		return fmt.Errorf("terminal: %w", err)
+	}
+	if m, ok := final.(*Model); ok && m.switchServer {
+		return ErrSwitchServer
 	}
 	if m, ok := final.(*Model); ok && m.quitNote != "" {
 		fmt.Fprint(opts.Out, m.quitNote) // /logout: what was forgotten, and what still signs in

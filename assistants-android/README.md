@@ -434,6 +434,22 @@ Change them later under Settings (the button on the home screen);
 "Sign out" there makes the app forget the server, its passwords and the
 unsent texts. A refused password is reported in the server's own words.
 
+### Switching servers
+
+In **Settings** tap **Add fallback**. Keep the primary address in
+**Server address** and enter the second address in **Fallback address**.
+Turn on **Use fallback server**, then **Test** or **Save**. Turn it off
+and save to return. The app remembers both addresses and which one to
+use after restart. Both servers use the same password. Only the primary
+gets the saved reverse proxy login. With one server, leave the fallback
+address empty.
+
+Only switch once the chosen server is ready to be the sole writer.
+The app never switches automatically. Changing the active address
+clears offline caches, queued messages, Direct mode keys and local
+conversations. Finish syncing first. Re-enable browser approval push
+with a distributor configured for the chosen server's relay.
+
 ## Layout
 
 | Path | What |

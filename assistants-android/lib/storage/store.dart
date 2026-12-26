@@ -42,15 +42,21 @@ class MemorySecrets implements SecretStore {
 
 /// The one server the app talks to.
 class ServerSettings {
-  const ServerSettings({required this.url, this.username = '', this.password = '', this.token = ''});
+  const ServerSettings({required this.url, this.otherUrl = '', this.onFallback = false, this.username = '', this.password = '', this.token = ''});
 
+  // Keep url as the active address for background workers and older installs.
   final String url;
+  final String otherUrl;
+  final bool onFallback;
+  String get primaryUrl => onFallback ? otherUrl : url;
+  String get fallbackUrl => onFallback ? url : otherUrl;
   final String username;
   final String password;
   final String token;
 
   Endpoint get endpoint =>
-      Endpoint(normalizeBaseUrl(url), token: token, username: username, password: password);
+      Endpoint(normalizeBaseUrl(url), token: token,
+          username: onFallback ? '' : username, password: onFallback ? '' : password);
 
   /// Plain http sends the token and every message unencrypted.
   bool get isCleartext => endpoint.base.scheme == 'http';
@@ -246,6 +252,8 @@ class SettingsStore implements HistoryCache {
     final user = j['username'];
     return ServerSettings(
       url: url,
+      otherUrl: j['otherUrl'] is String ? j['otherUrl'] as String : '',
+      onFallback: j['onFallback'] == true,
       username: user is String ? user : '',
       token: await _safeRead(_tokenKey),
       password: await _safeRead(_passwordKey),
@@ -328,7 +336,11 @@ class SettingsStore implements HistoryCache {
     if (serverChanged(_prefs.getString(_serverKey), s.url)) {
       await _dropServerCaches();
     }
-    await _prefs.setString(_serverKey, jsonEncode({'url': s.url, 'username': s.username}));
+    await _prefs.setString(_serverKey, jsonEncode({
+      'url': s.url, 'username': s.username,
+      if (s.otherUrl.isNotEmpty) 'otherUrl': s.otherUrl,
+      if (s.onFallback) 'onFallback': true,
+    }));
   }
 
   /// Cached bots, chats and histories belong to the saved server, not

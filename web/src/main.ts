@@ -5,6 +5,7 @@ import { budgetLevel, budgetShare, budgetText } from "./budget.js";
 import { api, ApiError, setUnauthorizedHandler, type Bot, type ChatInfo, type Info, type Model, type SearchHit } from "./api.js";
 import { ChatView, type Handover } from "./chatview.js";
 import { aboutDialog, helpDialog, pickBot, pickKeys, usageDialog } from "./appdialogs.js";
+import { backendButton, showServers } from "./backend.js";
 import { find, findBot, menuGroups, parseCommand, unavailable, type Server } from "./commands.js";
 import { add, clear, h, icon, iconButton, relativeTime, toast } from "./dom.js";
 import { mainMenu } from "./menu.js";
@@ -110,7 +111,7 @@ function showLogin(message = ""): void {
 		// A user name field, hidden: it makes password managers offer to
 		// store the password.
 		h("input", { type: "text", name: "username", autocomplete: "username", value: "assistants", class: "hidden", tabindex: -1, "aria-hidden": "true" }),
-		password, h("button", { class: "primary", type: "submit" }, "Sign in"), error);
+		password, h("button", { class: "primary", type: "submit" }, "Sign in"), error, backendButton());
 	form.addEventListener("submit", async (e) => {
 		e.preventDefault();
 		try {
@@ -146,7 +147,7 @@ function drawSidebar(): void {
 	const bot = state.bots.find((b) => b.id === state.bot);
 	if (bot) drawChats(scroll, bot);
 	const menu = mainMenu(() => menuGroups(host.server, !!state.bot), (line) => void runLine(line));
-	add(sidebar, h("div", { class: "brand" }, h("img", { src: "logo.svg", alt: "" }), h("span", { class: "grow" }, "assistants"), menu), scroll, footer());
+	add(sidebar, h("div", { class: "brand" }, h("img", { src: "logo.svg", alt: "" }), h("span", { class: "grow" }, "assistants"), iconButton("globe", "Switch server", showServers), menu), scroll, footer());
 }
 
 function botRow(bot: Bot): HTMLElement {
@@ -692,7 +693,7 @@ function followChanges(): void {
 
 function showFatal(message: string): void {
 	setMain(h("div", { class: "welcome" }, h("h1", {}, "The server cannot be reached"), h("p", { class: "muted" }, message),
-		h("button", { type: "button", onclick: () => void start() }, "Try again")));
+		h("button", { type: "button", onclick: () => void start() }, "Try again"), backendButton()));
 }
 
 // --- keyboard ---

@@ -1,0 +1,9 @@
+[Unit]
+PartOf=assistants.target
+Requires=assistants-fence.service
+After=assistants-fence.service
+
+[Pod]
+PodName=assistants
+Network=assistants.network
+PublishPort=127.0.0.1:18480:8080

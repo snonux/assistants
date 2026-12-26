@@ -342,6 +342,17 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     return ref.read(approvalPushProvider).disable(api);
   }
 
+  // A chat id or notification on one server has no meaning on another.
+  Future<void> _clearSession() async {
+    ref.read(tempChatsProvider).clear();
+    ref.read(confirmNotesProvider).clear();
+    try {
+      await ref.read(answerNotifierProvider).reset();
+    } on Object {
+      // Notifications of that server do not matter any more.
+    }
+  }
+
   Future<void> save(ServerSettings settings) async {
     // Compare the saved record too, not only the loaded state: a broken
     // unreadable record is still a server the new one must not inherit.
@@ -353,6 +364,7 @@ class ServerNotifier extends Notifier<ServerSettings?> {
       // destroy the configured server's queue. The store has already
       // dropped its caches by then.
       await ref.read(queueProvider).clear();
+      await _clearSession();
       await _forgetDirect(old);
       await _disablePush(old);
     }
@@ -370,13 +382,7 @@ class ServerNotifier extends Notifier<ServerSettings?> {
     } on Object {
       // The queue is gone with the preferences below all the same.
     }
-    ref.read(tempChatsProvider).clear();
-    ref.read(confirmNotesProvider).clear();
-    try {
-      await ref.read(answerNotifierProvider).reset();
-    } on Object {
-      // Notifications of that server do not matter any more.
-    }
+    await _clearSession();
     await _disablePush(old);
     try {
       await _forgetDirect(old);

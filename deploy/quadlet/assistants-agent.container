@@ -1,0 +1,31 @@
+[Unit]
+PartOf=assistants.target
+Requires=assistants-fence.service
+After=assistants-fence.service
+
+[Container]
+Pull=never
+Pod=assistants.pod
+ContainerName=assistants-agent
+User=0:0
+DropCapability=ALL
+AddCapability=SETUID
+AddCapability=SETGID
+NoNewPrivileges=true
+Tmpfs=/tmp:ro,mode=0555
+Tmpfs=/var/tmp:ro,mode=0555
+Tmpfs=/dev/shm:ro,mode=0555
+PodmanArgs=--memory=2g
+Environment=TZ=UTC
+Volume=assistants-home.volume:/home/agent:z
+Volume=assistants-config.volume:/config:ro,z
+Volume=assistants-run.volume:/run/assistants:z
+Volume=assistants-temp.volume:/run/assistants-temp:z
+Image=localhost/assistants:fallback
+Exec=tini -e 143 -- assistants-runner
+
+[Service]
+# The runner changes uid. Signal it as its owner so tini needs no CAP_KILL.
+ExecStop=-/usr/bin/podman exec --user 1000 assistants-agent sh -c 'for pid in $$(cat /proc/1/task/1/children); do if [ "$$(cat /proc/$$pid/comm)" = assistants-runn ]; then kill -TERM "$$pid"; exit; fi; done'
+Restart=always
+RestartSec=5

@@ -159,7 +159,7 @@ test: web
     node --test web/test/*_test.mjs
     # The bots' extensions' pure logic (Node 22.18+ runs TypeScript as it is).
     node --test agent/pi/extensions/*.test.ts agent/pi/extensions/mac-studio-sim/*.test.ts
-    python3 -m unittest -q tests/chart_test.py
+    python3 -m unittest -q tests/chart_test.py tests/quadlet_test.py
     helm lint deploy/helm/assistants
 
 # End-to-end check against the local pod (`just run` first), with a

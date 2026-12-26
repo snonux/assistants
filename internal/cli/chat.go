@@ -41,10 +41,25 @@ func runChat(args []string, stderr io.Writer) error {
 	if model != "" {
 		return usagef("chat -m requires --direct")
 	}
-	cfg, err := readConfigFile()
-	if err != nil {
-		return err
+	for {
+		cfg, err := readConfigFile()
+		if err != nil {
+			return err
+		}
+		next, _ := otherBackend(cfg)
+		err = openServerChat(cfg, *dir, bot, chat)
+		if !errors.Is(err, tui.ErrSwitchServer) {
+			return err
+		}
+		if err := runBackend([]string{next}, stderr); err != nil {
+			return err
+		}
+		// Never carry a chat id or local workspace permission across servers.
+		bot, chat, *dir = "", "", ""
 	}
+}
+
+func openServerChat(cfg Config, dir, bot, chat string) error {
 	c, err := connect()
 	if err != nil {
 		return offerDirectOnFailure(bot, err, true)
@@ -54,9 +69,15 @@ func runChat(args []string, stderr io.Writer) error {
 		return err
 	}
 	if err := probeServer(c); err != nil && !(serverDown(err) && openOffline(direct, c.URL)) {
+		if name, dest := otherBackend(cfg); name != "" {
+			answer, _ := newPrompter(os.Stdin, os.Stderr).line("Switch to "+name+" "+client.Printable(dest)+"? [y/N]", "")
+			if saidYes(answer) {
+				return tui.ErrSwitchServer
+			}
+		}
 		return offerDirectOnFailure(bot, err, false)
 	}
-	return tui.Run(chatOptions(cfg, c, direct, *dir, bot, chat))
+	return tui.Run(chatOptions(cfg, c, direct, dir, bot, chat))
 }
 
 // probeServer finds out quickly whether the server answers.
@@ -69,16 +90,18 @@ func probeServer(c *client.Client) error {
 }
 
 func chatOptions(cfg Config, c *client.Client, direct *tui.DirectOptions, dir, bot, chat string) tui.Options {
-	return tui.Options{
+	_, other := otherBackend(cfg)
+	state := stateFor(cfg, c.URL)
+	return tui.Options{OtherServer: other,
 		Workspace: dir, Direct: direct, Backend: tui.NewBackend(c), EditorKeys: cfg.EditorKeys, Theme: cfg.Theme, ThemeLight: cfg.ThemeLight, ThemeDark: cfg.ThemeDark,
 		SaveTheme: saveTheme, SignOut: signOut, SpeakCommand: cfg.SpeakCommand, Bot: bot, Chat: chat, URL: c.URL,
-		LoadLast: func() (string, string) { st := loadState(); return st.TUI.Bot, st.TUI.Chat },
+		LoadLast: func() (string, string) { st := state.load(); return st.TUI.Bot, st.TUI.Chat },
 		SaveLast: func(bot, chat string) {
-			updateState(func(s *lastState) { s.TUI.Bot, s.TUI.Chat = bot, chat })
+			state.update(func(s *lastState) { s.TUI.Bot, s.TUI.Chat = bot, chat })
 		},
 		SignIn:    func(password string) (string, error) { return signInAgain(c, password) },
-		LoadDraft: func(key string) string { return loadState().Drafts[key] },
-		SaveDraft: saveDraft,
+		LoadDraft: func(key string) string { return state.load().Drafts[key] },
+		SaveDraft: state.saveDraft,
 		// NO_COLOR asks for plain output; a dumb terminal would print the
 		// link sequences as text.
 		Links: os.Getenv("NO_COLOR") == "" && os.Getenv("TERM") != "dumb",
@@ -127,7 +150,11 @@ const maxDrafts = 100
 // text. When there are too many, the whole map is dropped but for this
 // one: losing old drafts is better than a file that only grows.
 func saveDraft(key, text string) {
-	updateState(func(s *lastState) {
+	currentState().saveDraft(key, text)
+}
+
+func (state statePath) saveDraft(key, text string) {
+	state.update(func(s *lastState) {
 		if text == "" {
 			delete(s.Drafts, key)
 			return

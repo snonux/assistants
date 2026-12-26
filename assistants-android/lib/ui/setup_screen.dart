@@ -38,28 +38,37 @@ class SetupScreen extends ConsumerStatefulWidget {
 class _SetupScreenState extends ConsumerState<SetupScreen> {
   final _form = GlobalKey<FormState>();
   late final ServerSettings? _saved = ref.read(serverProvider);
-  late final _url = TextEditingController(text: _saved?.url);
+  late final _url = TextEditingController(text: _saved?.primaryUrl);
+  late final _fallback = TextEditingController(text: _saved?.fallbackUrl);
+  late bool _onFallback = _saved?.onFallback ?? false;
   late final _user = TextEditingController(text: _saved?.username);
   late final _password = TextEditingController(text: _saved?.password);
   late final _token = TextEditingController(text: _saved?.token);
+  late bool _showFallback = _fallback.text.isNotEmpty;
   bool _testing = false;
   bool _showSecrets = false;
   CheckResult? _result;
 
   @override
   void dispose() {
-    for (final c in [_url, _user, _password, _token]) {
+    for (final c in [_url, _fallback, _user, _password, _token]) {
       c.dispose();
     }
     super.dispose();
   }
 
-  ServerSettings _settings() => ServerSettings(
-    url: normalizeBaseUrl(_url.text).toString(),
-    username: _user.text.trim(),
-    password: _password.text,
-    token: _token.text.trim(),
-  );
+  ServerSettings _settings() {
+    final primary = normalizeBaseUrl(_url.text).toString();
+    final fallback = _fallback.text.trim().isEmpty ? '' : normalizeBaseUrl(_fallback.text).toString();
+    return ServerSettings(
+      url: _onFallback ? fallback : primary,
+      otherUrl: _onFallback ? primary : fallback,
+      onFallback: _onFallback,
+      username: _user.text.trim(),
+      password: _password.text,
+      token: _token.text.trim(),
+    );
+  }
 
   Future<void> _test() async {
     if (!_form.currentState!.validate()) return;
@@ -86,12 +95,13 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
     if (!_form.currentState!.validate()) return;
     if (_saved != null && _saved.endpoint.base != _settings().endpoint.base) {
       final direct = ref.read(directProvider);
-      if (direct != null && (direct.keys.enabled || direct.threads.isNotEmpty)) {
+      final queue = ref.read(queueProvider);
+      if (!queue.isEmpty || queue.held > 0 || (direct != null && (direct.keys.enabled || direct.threads.isNotEmpty))) {
         final change = await showDialog<bool>(
           context: context,
           builder: (context) => AlertDialog(
             title: const Text('Change server?'),
-            content: const Text('This clears the Direct mode keys and local conversations, including unsynced replies.'),
+            content: const Text('This clears the Direct mode keys and local conversations, including unsynced replies. Queued messages are also cleared.'),
             actions: [
               TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Cancel')),
               FilledButton(onPressed: () => Navigator.pop(context, true), child: const Text('Change server')),
@@ -139,6 +149,24 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
       decoration: const InputDecoration(labelText: 'Server address', hintText: 'https://bots.example.org'),
     ),
     _secret(_token, 'Password', helper: 'The server\'s password'),
+    if (_showFallback) TextFormField(
+      controller: _fallback,
+      keyboardType: TextInputType.url,
+      autocorrect: false,
+      onChanged: (_) => setState(() => _result = null),
+      validator: (v) => !_onFallback && (v ?? '').trim().isEmpty ? null : validateServerUrl(v ?? ''),
+      decoration: const InputDecoration(labelText: 'Fallback address (optional)'),
+    ),
+    if (_showFallback) SwitchListTile(
+      contentPadding: EdgeInsets.zero,
+      title: const Text('Use fallback server'),
+      subtitle: Text(_onFallback ? 'Uses the same password without the primary proxy login.' : 'Using the primary server'),
+      value: _onFallback,
+      onChanged: _testing ? null : (value) => setState(() {
+        _onFallback = value;
+        _result = null;
+      }),
+    ),
     const SizedBox(height: 8),
     ExpansionTile(
       title: const Text('Reverse proxy login (only if your server has one)'),
@@ -162,7 +190,14 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
   Widget build(BuildContext context) {
     final result = _result;
     return Scaffold(
-      appBar: AppBar(title: Text(widget.firstRun ? 'Server' : 'Settings'), automaticallyImplyLeading: !widget.firstRun),
+      appBar: AppBar(title: Text(widget.firstRun ? 'Server' : 'Settings'), automaticallyImplyLeading: !widget.firstRun,
+        actions: [
+          if (!_showFallback) TextButton(
+            onPressed: () => setState(() => _showFallback = true),
+            child: const Text('Add fallback'),
+          ),
+        ],
+      ),
       body: Form(
         key: _form,
         child: ListView(
@@ -175,7 +210,7 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
               ),
             ..._fields(),
             const SizedBox(height: 16),
-            if (_url.text.trim().startsWith('http://'))
+            if ((_onFallback ? _fallback : _url).text.trim().toLowerCase().startsWith('http://'))
               const _Notice(Icons.lock_open, 'http:// sends your password and messages unencrypted.', warn: true),
             if (result != null)
               _Notice(result.ok ? Icons.check_circle_outline : Icons.error_outline, result.message, warn: !result.ok),

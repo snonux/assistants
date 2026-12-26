@@ -19,11 +19,11 @@ import (
 func serverHash(server string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(server))) }
 
 func profilePath(server string) string {
-	return filepath.Join(filepath.Dir(stateFile()), "direct-"+serverHash(server)+".json")
+	return filepath.Join(stateDir(), "direct-"+serverHash(server)+".json")
 }
 
 func directStore(server string) *direct.Store {
-	return &direct.Store{Dir: filepath.Join(filepath.Dir(stateFile()), "direct-"+serverHash(server))}
+	return &direct.Store{Dir: filepath.Join(stateDir(), "direct-"+serverHash(server))}
 }
 
 // profile is the part of a bot that is needed to choose it, to prompt as

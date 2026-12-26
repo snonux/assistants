@@ -87,21 +87,58 @@ func normalizeURL(u string) string {
 // saves them. The password is typed or piped, never an argument: arguments
 // end up in ps and in the shell history.
 func runLogin(stdin io.Reader, stdout io.Writer) error {
-	cur, _ := readConfigFile()
+	return loginWithOptions(nil, stdin, stdout)
+}
+
+func loginWithOptions(args []string, stdin io.Reader, stdout io.Writer) error {
+	cur, err := readConfigFile()
+	if err != nil {
+		return err
+	}
+	if len(args) != 0 {
+		if len(args) != 2 || args[0] != "--fallback-url" {
+			return usagef("assistants login [--fallback-url URL]")
+		}
+		cur.FallbackURL = normalizeURL(args[1])
+		if cur.FallbackURL == "" {
+			cur.Backend = ""
+		}
+		if err := checkBackend(cur); err != nil {
+			return err
+		}
+	}
 	p := newPrompter(stdin, stdout)
-	url, err := p.line("Server URL", cur.URL)
+	url, err := p.line("Server URL", cur.activeURL())
 	if err != nil {
 		return err
 	}
 	if url = normalizeURL(url); url == "" {
 		return usagef("a server URL is required")
 	}
-	cfg := Config{DirectModel: cur.DirectModel, DirectKeyCmd: cur.DirectKeyCmd, URL: url, TokenCmd: cur.TokenCmd, BasicPassCmd: cur.BasicPassCmd, EditorKeys: cur.EditorKeys,
-		Theme: cur.Theme, ThemeLight: cur.ThemeLight, ThemeDark: cur.ThemeDark} // the theme is this machine's: it stays
-	if err := askCredentials(p, cur, &cfg); err != nil {
-		return err
+	cfg := cur
+	if cfg.Backend == "fallback" {
+		cfg.FallbackURL = url
+		if err := checkBackend(cfg); err != nil {
+			return err
+		}
+		tok, err := p.secret("Server password", cur.Token != "" || cur.TokenCmd != "")
+		if err != nil {
+			return err
+		}
+		if tok != "" {
+			cfg.Token = tok
+		}
+	} else {
+		cfg.URL = url
+		if err := askCredentials(p, cur, &cfg); err != nil {
+			return err
+		}
 	}
-	use, err := resolveSecrets(cfg)
+	return checkAndSave(cfg, stdout)
+}
+
+func checkAndSave(cfg Config, stdout io.Writer) error {
+	use, err := resolveSecrets(cfg.selected())
 	if err != nil {
 		return err
 	}

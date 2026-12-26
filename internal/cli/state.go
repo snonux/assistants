@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // lastState is what the client remembers between runs, in
@@ -24,9 +25,28 @@ type lastState struct {
 	Drafts map[string]string `json:"drafts,omitempty"`
 }
 
-func loadState() lastState {
+// Keep the legacy primary file. Pin each open screen to its own state
+// even if a separate CLI process switches the configured server.
+type statePath string
+
+func stateFor(cfg Config, server string) statePath {
+	name := "last.json"
+	if cfg.FallbackURL != "" && strings.TrimRight(server, "/") == strings.TrimRight(cfg.FallbackURL, "/") {
+		name = "last-" + serverHash(strings.TrimRight(server, "/")) + ".json"
+	}
+	return statePath(filepath.Join(stateDir(), name))
+}
+
+func currentState() statePath {
+	cfg, _ := readConfigFile()
+	return stateFor(cfg, directServer(cfg))
+}
+
+func loadState() lastState { return currentState().load() }
+
+func (path statePath) load() lastState {
 	var st lastState
-	if data, err := os.ReadFile(stateFile()); err == nil {
+	if data, err := os.ReadFile(string(path)); err == nil {
 		_ = json.Unmarshal(data, &st)
 	}
 	return st
@@ -35,14 +55,18 @@ func loadState() lastState {
 // updateState loads the state, lets fn change it and saves it. Losing
 // the state only costs a convenience, so failures are ignored.
 func updateState(fn func(*lastState)) {
-	st := loadState()
+	currentState().update(fn)
+}
+
+func (path statePath) update(fn func(*lastState)) {
+	st := path.load()
 	fn(&st)
 	data, err := json.MarshalIndent(st, "", "  ")
-	if err != nil || os.MkdirAll(filepath.Dir(stateFile()), 0o700) != nil {
+	if err != nil || os.MkdirAll(filepath.Dir(string(path)), 0o700) != nil {
 		return
 	}
-	tmp := stateFile() + ".tmp"
+	tmp := string(path) + ".tmp"
 	if os.WriteFile(tmp, append(data, '\n'), 0o600) == nil {
-		_ = os.Rename(tmp, stateFile())
+		_ = os.Rename(tmp, string(path))
 	}
 }
