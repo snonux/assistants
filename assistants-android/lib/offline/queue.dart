@@ -137,6 +137,16 @@ class PendingMessage {
       (awaitingAck.isNotEmpty && awaitingAck != active) ||
       files.any((f) => f.path.isEmpty && f.uploadHost.isNotEmpty && f.uploadHost != active);
 
+  // A resume can reload the queue while the sender is awaiting a reply.
+  // Keep the object it will update, taking the stored mutable fields.
+  void _refresh(PendingMessage stored) {
+    chat = stored.chat;
+    files = stored.files;
+    state = stored.state;
+    error = stored.error;
+    awaitingAck = stored.awaitingAck;
+  }
+
   /// A new chat's model and thinking level, picked before it existed.
   final String model;
   final String thinking;
@@ -321,12 +331,14 @@ class PendingQueue extends ChangeNotifier {
   bool hasBot(String bot) => _queued.any((m) => m.bot == bot);
   bool hasChat(String chat) => _queued.any((m) => m.chat == chat);
 
-  /// The chats in the order of their first message, each with its
-  /// messages in order.
-  List<List<PendingMessage>> get byChat {
-    final chats = <String, List<PendingMessage>>{};
+  PendingMessage? byId(String id) => _queued.where((m) => m.id == id).firstOrNull;
+
+  /// Snapshot the order only. Delete and Edit can take messages out
+  /// while the sender waits for an earlier ack.
+  List<List<String>> get idsByChat {
+    final chats = <String, List<String>>{};
     for (final m in _queued) {
-      chats.putIfAbsent('${m.bot}/${m.chatKey}', () => []).add(m);
+      chats.putIfAbsent('${m.bot}/${m.chatKey}', () => []).add(m.id);
     }
     return chats.values.toList();
   }
@@ -335,7 +347,14 @@ class PendingQueue extends ChangeNotifier {
     final text = store.read();
     try {
       final list = text.isEmpty ? const <Object?>[] : jsonDecode(text) as List;
-      _items = [for (final j in list.whereType<Json>()) PendingMessage.fromJson(j)];
+      final previous = {for (final m in _items) m.id: m};
+      _items = list.whereType<Json>().map((j) {
+        final stored = PendingMessage.fromJson(j);
+        final existing = previous[stored.id];
+        if (existing == null) return stored;
+        existing._refresh(stored);
+        return existing;
+      }).toList();
     } on Object {
       _items = []; // unreadable: nothing can be sent from it
     }

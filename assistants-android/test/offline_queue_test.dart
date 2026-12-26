@@ -112,6 +112,61 @@ void main() {
   });
 
   group('sending', () {
+    test('a message removed while the first ack waits is skipped', () async {
+      final r = Rig();
+      final one = await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+      final two = await r.queue.add(bot: 'b', chat: 'c1', text: 'two');
+      r.fake.silent = true;
+      final sending = r.send();
+      await settle();
+      expect(r.fake.prompts.single['client_id'], one.id);
+      await r.queue.remove(two.id); // Delete and Edit both take it out.
+      r.fake.silent = false;
+      r.fake.sockets.single.push({'type': 'ack', 'client_id': one.id});
+      final report = await sending;
+      expect(r.fake.prompts.map((p) => p['text']), ['one']);
+      expect(report.sent, 1);
+    });
+
+    test('a message removed while saving its attempt leaves the next one free to go', () async {
+      final r = Rig();
+      final one = await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'two');
+      Future<void>? removing;
+      r.queue.addListener(() {
+        if (r.queue.items.any((m) => m.id == one.id && m.awaitingAck.isNotEmpty)) {
+          removing = r.queue.remove(one.id);
+        }
+      });
+      final report = await r.send();
+      await removing;
+      expect(r.fake.prompts.map((p) => p['text']), ['two']);
+      expect(report.sent, 1);
+    });
+
+    test('a reload during a run preserves the next attempt and its refusal', () async {
+      final r = Rig();
+      final one = await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+      final two = await r.queue.add(bot: 'b', chat: 'c1', text: 'two');
+      r.fake.silent = true;
+      final sending = r.send();
+      await settle();
+      await r.queue.reload();
+      final socket = r.fake.sockets.single;
+      socket.push({'type': 'ack', 'client_id': one.id});
+      await settle();
+      expect(r.fake.prompts.last['client_id'], two.id);
+      final attempted = PendingQueue(r.store, r.files).items.single;
+      await r.queue.reload();
+      socket.push({'type': 'error', 'client_id': two.id, 'message': 'Refused'});
+      expect((await sending).refused, 1);
+      final stored = PendingQueue(r.store, r.files).items.single;
+      expect(stored.state, PendingState.refused);
+      expect(stored.error, 'Refused');
+      expect(stored.awaitingAck, isEmpty);
+      expect(attempted.awaitingAck, r.api.endpoint.base.toString());
+    });
+
     test('every chat in its order; nothing is left', () async {
       final r = Rig();
       await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
