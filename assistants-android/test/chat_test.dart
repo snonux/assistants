@@ -202,6 +202,31 @@ void main() {
       expect(queue.items, hasLength(next == switched ? 1 : 0));
       await queue.clear();
     });
+
+    testWidgets('a late chat creation failure respects $change', (tester) async {
+      final fake = _SlowPost('/api/bots/ada/chats')..addBot('ada', 'Ada');
+      final app = await pumpApp(tester, fake: fake, settings: pair);
+      await tapAndWait(tester, find.text('Ada'));
+      await sendWhileUploading(tester, app);
+      await tester.pageBack();
+      await frames(tester, 12);
+      final queue = app.container.read(queueProvider);
+      final message = queue.items.single;
+      expect(message.text, 'with the file');
+      expect(message.files.single.uploaded?.id, 'up1');
+
+      fake.offline = true;
+      final server = app.container.read(serverProvider.notifier);
+      await (next == null ? server.forget() : server.save(next));
+      await frames(tester);
+      final expected = next == switched ? [message.id] : <String>[];
+      expect(queue.items.map((m) => m.id), expected);
+      fake.gate.complete();
+      await frames(tester);
+      expect(queue.items.map((m) => m.id), expected);
+      if (next != switched) expect(queue.unreachable, isFalse);
+      await queue.clear();
+    });
   }
 
   testWidgets('leaving during chat creation lets the send finish after disposal', (tester) async {

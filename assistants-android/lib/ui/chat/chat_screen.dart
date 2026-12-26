@@ -245,7 +245,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     _voice.addListener(_rebuildOnly);
     _queue.addListener(_rebuildOnly);
     // A temporary chat has no queue: its session fails what cannot go out.
-    session.onStranded = widget.temporary ? null : _stranded;
+    if (!widget.temporary) {
+      // Chat creation can fail after leaving the screen and clearing the queue.
+      final generation = _queue.generation;
+      session.onStranded = (messages) {
+        if (_queue.generation == generation) _stranded(messages);
+      };
+    }
     _created = _queue.created.stream.listen(_draftCreated);
     direct.addListener(_rebuild);
     direct.addListener(_holdSending);
