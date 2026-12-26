@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 )
@@ -50,8 +51,47 @@ var conflictID = regexp.MustCompile("^[0-9a-f]{64}$")
 
 type Versions struct {
 	Key, Proposal string
-	Local         string `json:"local_text"`
-	Remote        string `json:"remote_text"`
+	Local         string                `json:"local_text"`
+	Remote        string                `json:"remote_text"`
+	LocalHead     struct{ Hash string } `json:"local"`
+	RemoteHead    struct{ Hash string } `json:"remote"`
+	Choices       []string              `json:"choices"`
+}
+
+func (v Versions) String() string {
+	var b strings.Builder
+	fmt.Fprintln(&b, Printable(v.Key))
+	if len(v.Choices) == 0 {
+		return b.String() + "This object requires manual reconciliation\n"
+	}
+	if v.Local != "" || v.Remote != "" {
+		fmt.Fprintf(&b, "\nLocal\n%s\n\nPeer\n%s\n", Printable(v.Local), Printable(v.Remote))
+	} else {
+		b.WriteString("Check this record on both servers before choosing which copy to keep.\n")
+	}
+	if slices.Contains(v.Choices, "edit") {
+		fmt.Fprintf(&b, "\nDraft for review\n%s\n", Printable(v.Proposal))
+	}
+	fmt.Fprintf(&b, "\nChoices: %s\n", Printable(strings.Join(v.Choices, ", ")))
+	return b.String()
+}
+
+func (v Versions) legacyChoices() []string {
+	choices := []string{}
+	if strings.HasPrefix(v.Key, "upload/") {
+		return choices
+	}
+	if v.LocalHead.Hash != "" {
+		choices = append(choices, "local")
+	}
+	if v.RemoteHead.Hash != "" {
+		choices = append(choices, "remote")
+	}
+	if len(choices) == 2 && (strings.HasPrefix(v.Key, "chat/") ||
+		strings.HasPrefix(v.Key, "memory/") || strings.HasPrefix(v.Key, "profile/")) {
+		choices = append(choices, "edit")
+	}
+	return choices
 }
 
 func (c *Client) Review(id string) (Versions, error) {
@@ -60,6 +100,9 @@ func (c *Client) Review(id string) (Versions, error) {
 		return v, fmt.Errorf("invalid conflict ID")
 	}
 	err := c.json("GET", "/api/sync/"+id, nil, &v)
+	if err == nil && v.Choices == nil {
+		v.Choices = v.legacyChoices()
+	}
 	return v, err
 }
 

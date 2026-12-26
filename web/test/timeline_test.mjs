@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import "./fakedom.mjs";
-import { displayTime, syncSummary, syncWarning } from "../dist/timeline.js";
+import { api } from "../dist/api.js";
+import { displayTime, showTimeline, syncSummary, syncWarning } from "../dist/timeline.js";
 
 test("timeline distinguishes missing time and unfinished work", () => {
  assert.equal(displayTime("0001-01-01T00:00:00Z"), "Never");
@@ -16,3 +17,29 @@ test("conflict warning directs both servers to review until cleared", () => {
  assert.match(syncWarning(1, false), /Sync paused for 1 conflict · Review now/);
  assert.match(syncWarning(2, true), /2 conflicts · Resolve on the coordinator/);
 });
+
+for (const [key, choices, expected] of [
+	["state/schedules", ["local", "remote"], ["Keep Coordinator", "Keep Peer"]],
+	["memory/a", ["remote"], ["Keep Peer"]],
+	["memory/a", [], []],
+	["state/vault", undefined, ["Keep Coordinator", "Keep Peer"]],
+	["upload/a/b", undefined, []],
+	["memory/a", undefined, ["Keep Coordinator", "Keep Peer", "Apply reviewed text"]],
+]) {
+	test(`review ${key} with ${JSON.stringify(choices)} choices`, async t => {
+		const body = document.body = document.createElement("body");
+		const prototype = Object.getPrototypeOf(body);
+		prototype.showModal = () => {};
+		document.querySelector = query => body.querySelector(query);
+		t.after(() => { delete prototype.showModal; delete document.querySelector; delete document.body; });
+		const conflict = {id: "a", key, local: {hash: "a"}, remote: {hash: "b"}};
+		t.mock.method(api, "syncStatus", async () => ({role: "coordinator", conflicts: [conflict], conflict_count: 0}));
+		t.mock.method(api, "reviewSync", async () => ({...conflict, choices}));
+		showTimeline();
+		await new Promise(setImmediate);
+		body.querySelector("section p button").click();
+		await new Promise(setImmediate);
+		assert.deepEqual(body.querySelectorAll("section button").map(b => b.textContent), ["Back", ...expected]);
+		assert.equal(!!body.querySelector("textarea"), expected.includes("Apply reviewed text"));
+	});
+}

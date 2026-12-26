@@ -104,6 +104,65 @@ func TestIndependentAndConcurrent(t *testing.T) {
 	if len(st.Conflicts) != 1 || a["memory/a"] != "combined" || len(b) != 1 || calls != 2 {
 		t.Fatal("deletion must await review", a, b, st)
 	}
+	v, err := s.Inspect(t.Context(), st.Conflicts[0].ID)
+	if err != nil || !slices.Equal(v.Choices, []string{"local"}) {
+		t.Fatal(v.Choices, err)
+	}
+}
+
+func TestConflictChoices(t *testing.T) {
+	editable := []string{"local", "remote", "edit"}
+	sides := []string{"local", "remote"}
+	want := map[string][]string{
+		"memory/a": editable, "profile/a": editable, "chat/a/b": editable,
+		"state/schedules": sides, "state/vault": sides, "skills/a": sides, "access/a": sides,
+		"upload/a/b": {},
+	}
+	a, b := files{}, files{}
+	for key := range want {
+		a[key], b[key] = "one", "two"
+	}
+	s := &Sync{Local: node(t, a), Remote: node(t, b)}
+	conflicts := run(t, s).Conflicts
+	if len(conflicts) != len(want) {
+		t.Fatal(conflicts)
+	}
+	for _, c := range conflicts {
+		v, err := s.Inspect(t.Context(), c.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wire, err := json.Marshal(v)
+		var got struct{ Choices []string }
+		if err != nil || json.Unmarshal(wire, &got) != nil || got.Choices == nil || !slices.Equal(got.Choices, want[c.Key]) {
+			t.Errorf("%s choices = %#v, want %v", c.Key, got.Choices, want[c.Key])
+		}
+		if !eligible(c.Key) && (v.Local != "" || v.Remote != "") {
+			t.Errorf("%s exposed content", c.Key)
+		}
+		for _, choice := range editable {
+			if slices.Contains(want[c.Key], choice) {
+				continue
+			}
+			err := s.Resolve(t.Context(), Resolution{ID: c.ID, Choose: choice, Text: "draft"})
+			if !errors.Is(err, ErrInvalid) {
+				t.Errorf("%s %s: %v", c.Key, choice, err)
+			}
+		}
+	}
+}
+
+func TestResolveFullSyncSides(t *testing.T) {
+	for choice, want := range map[string]string{"local": "one", "remote": "two"} {
+		const key = "state/schedules"
+		a, b := files{key: "one"}, files{key: "two"}
+		s := &Sync{Local: node(t, a), Remote: node(t, b)}
+		c := run(t, s).Conflicts[0]
+		err := s.Resolve(t.Context(), Resolution{ID: c.ID, Choose: choice})
+		if err != nil || a[key] != want || b[key] != want || len(run(t, s).Conflicts) != 0 {
+			t.Errorf("%s: %v %v %v", choice, a, b, err)
+		}
+	}
 }
 
 func TestPendingRecoveryAndIdempotence(t *testing.T) {

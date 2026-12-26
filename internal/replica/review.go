@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -95,8 +96,26 @@ type Resolution struct {
 
 type Versions struct {
 	Conflict
-	Local  string `json:"local_text"`
-	Remote string `json:"remote_text"`
+	Local   string   `json:"local_text"`
+	Remote  string   `json:"remote_text"`
+	Choices []string `json:"choices"`
+}
+
+func choices(key string, x, y []byte) []string {
+	out := []string{}
+	if strings.HasPrefix(key, "upload/") {
+		return out
+	}
+	if x != nil {
+		out = append(out, "local")
+	}
+	if y != nil {
+		out = append(out, "remote")
+	}
+	if x != nil && y != nil && eligible(key) {
+		out = append(out, "edit")
+	}
+	return out
 }
 
 func (s *Sync) load(ctx context.Context, id string) (Conflict, []byte, []byte, error) {
@@ -122,7 +141,7 @@ func (s *Sync) Inspect(ctx context.Context, id string) (Versions, error) {
 	if err != nil {
 		return Versions{}, err
 	}
-	return Versions{c, prose(c.Key, x), prose(c.Key, y)}, nil
+	return Versions{c, prose(c.Key, x), prose(c.Key, y), choices(c.Key, x, y)}, nil
 }
 
 // Resolve checks both archived revisions before applying the decision. Write the
@@ -141,9 +160,6 @@ func (s *Sync) resolveLocked(ctx context.Context, r Resolution) error {
 	c, x, y, err := s.load(ctx, r.ID)
 	if err != nil {
 		return err
-	}
-	if !eligible(c.Key) && (strings.HasPrefix(c.Key, "upload/") || r.Choose != "local" && r.Choose != "remote") {
-		return ErrInvalid
 	}
 	data, err := resolved(c, x, y, r)
 	if err != nil {
@@ -166,13 +182,16 @@ func (s *Sync) resolveLocked(ctx context.Context, r Resolution) error {
 }
 
 func resolved(c Conflict, x, y []byte, r Resolution) ([]byte, error) {
-	if r.Choose == "remote" && y != nil {
+	if !slices.Contains(choices(c.Key, x, y), r.Choose) {
+		return nil, ErrInvalid
+	}
+	if r.Choose == "remote" {
 		return y, nil
 	}
-	if r.Choose == "local" && x != nil {
+	if r.Choose == "local" {
 		return x, nil
 	}
-	if r.Choose != "edit" || x == nil || y == nil || strings.TrimSpace(r.Text) == "" || !utf8.ValidString(r.Text) || len(r.Text) > 256<<10 {
+	if strings.TrimSpace(r.Text) == "" || !utf8.ValidString(r.Text) || len(r.Text) > 256<<10 {
 		return nil, ErrInvalid
 	}
 	switch {

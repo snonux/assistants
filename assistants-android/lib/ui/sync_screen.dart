@@ -173,6 +173,16 @@ class _Review extends StatefulWidget {
 class _ReviewState extends State<_Review> {
   late final draft = TextEditingController(text: str(widget.data, 'proposal'));
 
+  List<String> _legacyChoices(String key, bool local, bool remote) {
+    if (key.startsWith('upload/')) return [];
+    final editable = ['chat/', 'profile/', 'memory/'].any(key.startsWith);
+    return [
+      if (local) 'local',
+      if (remote) 'remote',
+      if (local && remote && editable) 'edit',
+    ];
+  }
+
   @override
   void dispose() {
     draft.dispose();
@@ -209,6 +219,9 @@ class _ReviewState extends State<_Review> {
     final v = widget.data, key = str(v, 'key');
     bool exists(String side) => str(obj(v, side), 'hash').isNotEmpty;
     final profile = key.startsWith('profile/');
+    final choices = v.containsKey('choices')
+        ? strings(v, 'choices')
+        : _legacyChoices(key, exists('local'), exists('remote'));
     return Scaffold(
       appBar: AppBar(title: const Text('Review conflict')),
       body: ListView(
@@ -219,14 +232,21 @@ class _ReviewState extends State<_Review> {
             const Text(
               'Only personas are shown. Keeping a side selects its full portable profile.',
             ),
-          if (key.startsWith('upload/'))
+          if (choices.isEmpty)
             const Text('This object requires manual reconciliation.')
           else ...[
+            if (!profile && !key.startsWith('chat/') && !key.startsWith('memory/'))
+              const Text(
+                'Check this record on both servers before choosing which copy to keep.',
+              ),
             for (final side in ['local', 'remote']) ...[
               const Divider(),
               Text(side == 'local' ? 'Coordinator' : 'Peer'),
-              SelectableText(exists(side) ? str(v, '${side}_text') : 'Removed'),
-              if (exists(side))
+              if (!exists(side))
+                const Text('Removed')
+              else if (str(v, '${side}_text').isNotEmpty)
+                SelectableText(str(v, '${side}_text')),
+              if (choices.contains(side))
                 OutlinedButton(
                   onPressed: () => _accept(side),
                   child: Text(
@@ -234,7 +254,7 @@ class _ReviewState extends State<_Review> {
                   ),
                 ),
             ],
-            if (exists('local') && exists('remote')) ...[
+            if (choices.contains('edit')) ...[
               Text(
                 key.startsWith('chat/')
                     ? 'Append a note to the coordinator chat and keep the peer history as a branch.'

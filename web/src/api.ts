@@ -508,6 +508,7 @@ export interface SyncStatus {
 
 export interface SyncVersions {
  key: string;
+ choices?: string[];
  local_text: string;
  remote_text: string;
  local: {hash: string};
