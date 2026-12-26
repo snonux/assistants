@@ -204,7 +204,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// The client_ids this screen keeps in the offline queue while they
   /// are on their way ([_holdSending]).
-  var _held = <String>{};
+  var _held = <String, bool>{};
 
   @override
   void initState() {
@@ -248,6 +248,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     session.onStranded = widget.temporary ? null : _stranded;
     _created = _queue.created.stream.listen(_draftCreated);
     direct.addListener(_rebuild);
+    direct.addListener(_holdSending);
     unawaited(direct.open(thread: widget.directThread));
     HardwareKeyboard.instance.addHandler(_escape);
     unawaited(ref.read(speechProvider).available().then((ok) {
@@ -491,18 +492,20 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   /// app in that moment cannot lose it: the next start finds it there
   /// and sends it again under the same client_id, which the server
   /// takes only once. Here the outbox is compared with what is held:
-  /// new ones are stored, acknowledged (or refused) ones are let go.
+  /// new ones are stored, acknowledged (or refused) ones are let go. So
+  /// are those Direct mode took over, once it has stored them itself.
   void _holdSending() {
     // Not a temporary chat's: its prompts are never written to the phone.
-    if (session.temporary) return;
+    if (!mounted || session.temporary) return;
     final sending = {
-      for (final o in session.outbox)
+      for (final o in [...session.outbox, ...direct.taken])
         if (o.state == SendState.sending) o.clientId: o,
     };
-    for (final id in _held.difference(sending.keys.toSet())) {
+    for (final id in _held.keys.toSet().difference(sending.keys.toSet())) {
       unawaited(_queue.release(id));
     }
-    for (final o in sending.values.where((o) => !_held.contains(o.clientId))) {
+    // Once more when it is written: the copy then names the server.
+    for (final o in sending.values.where((o) => _held[o.clientId] != o.transmitted)) {
       unawaited(_queue.hold(
         id: o.clientId,
         source: _api.endpoint.base.toString(),
@@ -516,7 +519,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
         thinking: session.draftThinking ?? '',
       ));
     }
-    _held = sending.keys.toSet();
+    _held = {for (final o in sending.values) o.clientId: o.transmitted};
   }
 
   /// "From the scheduled task Morning news": the task's name, asked
@@ -638,7 +641,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     unawaited(_created?.cancel());
     // What is still on its way when the chat is left is the queue's from
     // here on: the session and its connection end with this screen.
-    unawaited(_queue.adopt(ids: _held));
+    unawaited(_queue.adopt(ids: _held.keys.toSet()));
     // Leaving the chat ends the reading. After this frame: the reader's
     // listeners are being torn down with it.
     final reader = _reader;
@@ -731,12 +734,13 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
 
   /// A message in Direct mode. The message box is emptied once it is
   /// stored on the phone, and gets it back when no answer comes.
-  Future<void> _sendDirect(String text) async {
+  Future<void> _sendDirect(String text, BoxContent box) async {
     if (direct.busy) return _snack('Wait for the answer, or stop it.');
-    if (await composer.uploads() == null) return _snack('Check the attachments.');
-    final files = composer.directFiles();
+    if (await composer.uploads(box.files) == null) return _snack('Check the attachments.');
+    if (!mounted) return;
+    final files = composer.directFiles(box.files);
     if (files == null) return _snack('An attachment is only on the server. Remove it, or turn Direct mode off.');
-    await direct.send(text, files, stored: composer.clear);
+    await direct.send(text, files, stored: () => composer.sent(box));
   }
 
   /// "Direct mode" of the menu and its mark in the bar.
@@ -747,9 +751,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     await direct.start(manual: true);
   }
 
-  Future<void> _enqueue(String text, bool followUp) async {
-    final files = composer.forQueue();
-    composer.clear();
+  Future<void> _enqueue(String text, bool followUp, BoxContent box) async {
+    final files = composer.forQueue(box.files);
+    composer.sent(box);
     await _queue.add(
       source: _api.endpoint.base.toString(),
       bot: widget.botId,
@@ -842,6 +846,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     session.answerDialog(r.id, value: answer.value, confirmed: answer.confirmed, cancelled: answer.cancelled);
   }
 
+  /// A message waits for its uploads: a second tap on Send is the same one.
+  bool _uploading = false;
+
   /// Sends the composer's content, after its uploads; [command] goes in
   /// front ("/nutrition" for the calories quick action). [followUp]: it
   /// waits for the end of the answer in flight.
@@ -861,20 +868,35 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     if (text.isEmpty && composer.attachments.isEmpty) return;
     _reader.stop(); // the reader gives way to the next question
     if (edit.editing) return _sendEdit(text);
-    if (direct.active) return _sendDirect(text);
-    if (_offline && !_standsBy) return _enqueue(text, followUp);
-    final attachments = await composer.uploads();
+    // Before the other ways out: the message in the box is on its way.
+    if (_uploading) return _snack('It is sent as soon as its attachments are uploaded.');
+    final box = composer.content;
+    if (direct.active) return _sendDirect(text, box);
+    if (_offline && !_standsBy) return _enqueue(text, followUp, box);
+    await _sendUploaded(text, followUp, box);
+  }
+
+  /// The rest of [_send], once the uploads of [box] have ended: they decide
+  /// who gets the message. The box may hold the next one by then.
+  Future<void> _sendUploaded(String text, bool followUp, BoxContent box) async {
+    _uploading = true;
+    final List<Attachment>? attachments;
+    try {
+      attachments = await composer.uploads(box.files);
+    } finally {
+      _uploading = false;
+    }
     if (!mounted) return;
     // It took over while the upload hung, or has to: the files go along.
     if (attachments == null && composer.stranded && _standsBy) await direct.start();
     if (!mounted) return;
-    if (direct.active) return _sendDirect(text);
+    if (direct.active) return _sendDirect(text, box);
     // No server for the upload: the message waits, with its files.
     // Not a temporary chat's: it has no queue, and its files stay off the phone.
     if (attachments == null && composer.stranded && session.temporary) return _snack(temporaryNotQueued);
-    if (attachments == null && composer.stranded) return _enqueue(text, followUp);
+    if (attachments == null && composer.stranded) return _enqueue(text, followUp, box);
     if (attachments == null) return _snack('An attachment did not upload. Retry or remove it.');
-    composer.clear();
+    composer.sent(box);
     await session.send(text, attachments: attachments, followUp: followUp);
     unawaited(ref.read(botsProvider.notifier).refresh());
   }

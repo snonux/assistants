@@ -72,9 +72,12 @@ class _SyncWarningState extends ConsumerState<SyncWarning> {
   @override
   Widget build(BuildContext context) {
     final api = ref.watch(apiProvider);
-    final initial = ref.watch(infoProvider).value;
+    final latest = ref.watch(infoProvider);
     if (!identical(api, source)) {
       source = api;
+      // While the new server is asked, and when it does not answer, the
+      // value is still what the old one said.
+      final initial = latest.isLoading || latest.hasError ? null : latest.value;
       count = initial?.syncConflicts ?? 0;
       peer = initial?.syncPeer ?? false;
     }

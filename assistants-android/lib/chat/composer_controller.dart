@@ -81,6 +81,9 @@ String insertedText(String before, String after) {
   return after.substring(start, after.length - end);
 }
 
+/// What the message box held at one moment.
+typedef BoxContent = ({String text, List<DraftAttachment> files});
+
 class ComposerController extends ChangeNotifier {
   ComposerController(this.api, {this.prepare = downscaleIfLarge});
 
@@ -113,7 +116,11 @@ class ComposerController extends ChangeNotifier {
 
   /// What the box held before a sent message was taken into it to be
   /// edited (message_edit.dart); null outside an edit.
-  ({String text, List<DraftAttachment> files})? _aside;
+  BoxContent? _aside;
+
+  /// What the box holds now. A message is sent from this, so that what is
+  /// typed while its files upload is not mixed up with it ([sent]).
+  BoxContent get content => (text: text.text, files: [...attachments]);
 
   /// The chat's draft: the text of the box, or what an edit put aside.
   String get draftText => _aside?.text ?? text.text;
@@ -121,7 +128,7 @@ class ComposerController extends ChangeNotifier {
   /// Begins an edit: the box holds [message] and its files, which are on
   /// the server and go along by their ids.
   void putAside(String message, List<Attachment> files) {
-    _aside = (text: text.text, files: [...attachments]);
+    _aside = content;
     _hold(message, files.map(DraftAttachment.uploaded));
   }
 
@@ -170,8 +177,8 @@ class ComposerController extends ChangeNotifier {
 
   /// The attached files with their bytes; null when one is only on the
   /// server (an edited message's).
-  List<PickedFile>? directFiles() =>
-      attachments.any((a) => a.file.bytes.isEmpty) ? null : [for (final a in attachments) a.file];
+  List<PickedFile>? directFiles(List<DraftAttachment> files) =>
+      files.any((a) => a.file.bytes.isEmpty) ? null : [for (final a in files) a.file];
 
   Future<void> _upload(DraftAttachment a) async {
     try {
@@ -207,8 +214,8 @@ class ComposerController extends ChangeNotifier {
   /// The attachments for the offline queue, as they are right now: what
   /// is uploaded by its id, the rest as bytes to upload later. Does not
   /// wait for uploads in flight: without a server they only time out.
-  List<QueuedFile> forQueue() => [
-        for (final a in attachments)
+  List<QueuedFile> forQueue(List<DraftAttachment> files) => [
+        for (final a in files)
           a.uploaded != null ? QueuedFile.uploaded(a.uploaded!) : QueuedFile.local(a.file.name, a.file.mime, a.file.bytes),
       ];
 
@@ -251,11 +258,36 @@ class ComposerController extends ChangeNotifier {
 
   /// The uploaded attachments once every upload has finished; null when
   /// one failed (the chip says why and offers a retry).
-  Future<List<Attachment>?> uploads() async {
-    await Future.wait([for (final a in attachments) a.task ?? Future<void>.value()]);
-    if (attachments.any((a) => !a.done)) return null;
-    return [for (final a in attachments) a.uploaded!];
+  /// Of [only], else of all that are attached when it is asked: a file added
+  /// meanwhile is the next message's.
+  Future<List<Attachment>?> uploads([List<DraftAttachment>? only]) async {
+    final files = only ?? [...attachments];
+    await Future.wait([for (final a in files) a.task ?? Future<void>.value()]);
+    if (files.any((a) => !a.done)) return null;
+    return [for (final a in files) a.uploaded!];
   }
+
+  /// Takes a message that was sent out of the box. What was written or
+  /// attached during the upload stays, also when an edit has put it aside
+  /// meanwhile.
+  void sent(BoxContent message) {
+    final was = _aside;
+    if (was != null) {
+      _aside = (
+        text: _after(message.text, was.text),
+        files: [...was.files.where((a) => !message.files.contains(a))],
+      );
+      return;
+    }
+    attachments.removeWhere(message.files.contains);
+    final rest = _after(message.text, text.text);
+    if (rest != text.text) {
+      text.value = TextEditingValue(text: rest, selection: TextSelection.collapsed(offset: rest.length));
+    }
+    _changed();
+  }
+
+  String _after(String typed, String now) => now.startsWith(typed) ? now.substring(typed.length).trimLeft() : now;
 
   void clear() {
     text.clear();

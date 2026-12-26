@@ -50,6 +50,20 @@ void main() {
     expect(answers.map((a) => a.model), ['ollama-cloud/text-model', 'openrouter/qwen/big']);
   });
 
+  test('two answers stay two when the question between them was deleted', () {
+    final t = Transcript()
+      ..loadHistory([
+        entry(1, user('weather?')),
+        entry(2, assistant('', call: true)),
+        entry(3, {'role': 'toolResult', 'toolCallId': 't1', 'toolName': 'web_search', 'content': []}),
+        entry(4, assistant('Sunny.')),
+        entry(6, assistant('Rain.')),
+      ]);
+    final answers = buildView(t).whereType<AnswerView>().toList();
+    expect(answers.map((a) => a.text), ['Sunny.', 'Rain.']);
+    expect(answers.map((a) => a.entries), [{'2', '3', '4'}, {'6'}], reason: 'what a deletion sends');
+  });
+
   test('absent or odd fields give no model; a model alone is taken as it is', () {
     final t = Transcript()
       ..loadHistory([

@@ -90,6 +90,12 @@ class DirectInChat extends ChangeNotifier {
   /// Direct mode's.
   bool _taking = false;
 
+  /// The messages [start] took over and has not stored yet. The screen
+  /// keeps its copies of them in the offline queue meanwhile, so that
+  /// leaving the chat during the first answer does not lose the rest.
+  List<Outgoing> get taken => List.unmodifiable(_taken);
+  var _taken = <Outgoing>[];
+
   /// Switched off before everything said was imported: this chat gets it
   /// once its link is open again.
   bool _owed = false;
@@ -207,7 +213,9 @@ class DirectInChat extends ChangeNotifier {
     this.manual = manual;
     _lost?.cancel();
     _taking = true;
+    _taken = [...session.outbox]; // before they leave the outbox
     final unsent = session.pause();
+    _taken = [...unsent];
     _taking = false;
     composer.setLocal(true);
     _line(_startLine());
@@ -215,10 +223,22 @@ class DirectInChat extends ChangeNotifier {
     if (!manual) _later();
     // They never left the phone, so nobody else answers them.
     for (final o in unsent) {
-      if (_closed) return;
-      // The server came back between two of them: the rest is its again.
-      active ? await send(o.text, const []) : await session.send(o.text, clientId: o.clientId);
+      if (_closed) return; // the queue has the rest
+      if (active) {
+        await send(o.text, const [], from: o);
+      } else {
+        // The server came back between two of them: the rest is its again.
+        _taken.remove(o);
+        await session.send(o.text, clientId: o.clientId);
+      }
     }
+  }
+
+  /// [o] is stored as this conversation's draft. If the screen was left
+  /// before that, the queue has taken it over and must not send it as well.
+  void _stored(Outgoing o) {
+    _taken.remove(o);
+    if (_closed) unawaited(queue.remove(o.clientId));
   }
 
   String _startLine() {
@@ -299,9 +319,10 @@ class DirectInChat extends ChangeNotifier {
   }
 
   /// Answers [text] in the open transcript. [stored] is called once the
-  /// message is safe on the phone. False when there is no answer; the
-  /// message is then back in the message box.
-  Future<bool> send(String text, List<PickedFile> files, {void Function()? stored}) async {
+  /// message is safe on the phone; until then the message box has it, or
+  /// for a message [start] took over ([from]) the offline queue. False when
+  /// there is no answer; the message is then back in the message box.
+  Future<bool> send(String text, List<PickedFile> files, {void Function()? stored, Outgoing? from}) async {
     if (busy || !active) return false;
     if (_blind(files)) {
       tell('Choose a vision model in Direct mode settings to send images.');
@@ -316,14 +337,17 @@ class DirectInChat extends ChangeNotifier {
         mine = entryMessage(entry);
         session.transcript.messages.add(mine!);
         session.transcript.apply({'type': 'agent_start'});
+        if (from != null) _stored(from);
         if (!_closed) stored?.call();
         _changed();
       }, _delta);
       _answered(convo);
       return true;
     } on Object catch (e) {
-      // With [stored], what was not stored is still in the message box.
-      await _failed(e, mine, text, files, restore: mine != null || stored == null);
+      // What was not stored is still in the message box, unless it never
+      // came from there.
+      await _failed(e, mine, text, files, restore: mine != null || from != null);
+      if (!_closed) _taken.remove(from);
       return false;
     } finally {
       busy = false;
