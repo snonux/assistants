@@ -64,10 +64,8 @@ class QueueSender {
     // The stored queue is the truth: the background job (another
     // isolate) may have sent some of it since this one last looked.
     await queue.reload();
-    for (final chat in queue.byChat) {
+    for (final chat in queue.idsByChat) {
       if (current?.call() == false) break;
-      // The first that is not waiting blocks its chat, and only that.
-      if (chat.first.state != PendingState.waiting) continue;
       try {
         await _sendChat(chat, report);
       } on _Unreachable {
@@ -81,47 +79,47 @@ class QueueSender {
   }
 
   /// Throws [_Unreachable]; a refusal marks the message and returns.
-  Future<void> _sendChat(List<PendingMessage> messages, SendReport report) async {
-    final first = messages.first;
-    if (first.needsOriginal(_host)) return;
-    if (!await _guard(first, report, () => _ensureChat(first))) return;
+  Future<void> _sendChat(List<String> ids, SendReport report) async {
     _Wire? wire;
     try {
-      for (final m in messages) {
-        if (m.state != PendingState.waiting || m.needsOriginal(_host) || current?.call() == false) return; // blocks the later ones
-        if (!await _guard(m, report, () => _upload(m))) return;
-        if (wire == null) {
-          final opened = await _guardValue(m, report, () => _open(m));
-          if (opened == null) return;
-          wire = opened;
+      for (final id in ids) {
+        final m = queue.byId(id);
+        if (m == null) continue;
+        if (!_ready(m)) return; // The first that cannot go blocks only its chat.
+        try {
+          if (m.chat.isEmpty) {
+            await _ensureChat(m);
+            if (queue.byId(id) != m) continue;
+          }
+          if (m.files.isNotEmpty) {
+            await _upload(m);
+            if (queue.byId(id) != m) continue;
+          }
+          wire ??= await _open(m);
+          if (queue.byId(id) != m) continue;
+          if (!_ready(m)) return;
+          m.awaitingAck = _host;
+          await queue.save();
+          // A resume or an edit can happen even during this last write.
+          if (queue.byId(id) != m) continue;
+          if (!_ready(m) || m.awaitingAck != _host) return;
+          if (!await _prompt(wire, m, report)) return;
+        } on ApiException catch (e) {
+          if (queue.byId(id) != m) continue;
+          if (classify(e) == Failure.unreachable) throw const _Unreachable();
+          await _refuse(m, e.message, report);
+          return;
+        } on TimeoutException {
+          throw const _Unreachable();
         }
-        if (!await _prompt(wire, m, report)) return;
       }
     } finally {
       wire?.close();
     }
   }
 
-  /// Runs [step]; false when the server refused it (the message is
-  /// marked). Throws [_Unreachable] when it could not be reached.
-  Future<bool> _guard(PendingMessage m, SendReport report, Future<void> Function() step) async =>
-      await _guardValue(m, report, () async {
-        await step();
-        return true;
-      }) ??
-      false;
-
-  Future<T?> _guardValue<T>(PendingMessage m, SendReport report, Future<T> Function() step) async {
-    try {
-      return await step();
-    } on ApiException catch (e) {
-      if (classify(e) == Failure.unreachable) throw const _Unreachable();
-      await _refuse(m, e.message, report);
-      return null;
-    } on TimeoutException {
-      throw const _Unreachable();
-    }
-  }
+  bool _ready(PendingMessage m) =>
+      m.state == PendingState.waiting && !m.needsOriginal(_host) && current?.call() != false;
 
   Future<void> _refuse(PendingMessage m, String why, SendReport report) async {
     m.state = PendingState.refused;
@@ -134,7 +132,6 @@ class QueueSender {
   /// and thinking level that were picked for it (best effort, as when
   /// sending online).
   Future<void> _ensureChat(PendingMessage m) async {
-    if (m.chat.isNotEmpty) return;
     final chat = await api.createChat(m.bot);
     await queue.assignChat(m.bot, chat.id);
     try {
@@ -153,10 +150,13 @@ class QueueSender {
       if (f.uploaded != null && (f.uploadHost.isEmpty || f.uploadHost == _host)) continue;
       final Attachment uploaded;
       try {
-        uploaded = await api.upload(f.name, await queue.files.read(f.path), f.mime);
+        final bytes = await queue.files.read(f.path);
+        if (queue.byId(m.id) != m) return;
+        uploaded = await api.upload(f.name, bytes, f.mime);
       } on FileSystemException catch (e) {
         throw ApiException(ApiFailure.server, 'The file ${f.name} is no longer on the phone (${e.message})', status: 400);
       }
+      if (queue.byId(m.id) != m) return;
       m.files = [...m.files]..[i] = PendingFile(
         name: f.name, mime: f.mime, path: f.path, uploadHost: _host, uploaded: uploaded,
       );
@@ -188,9 +188,6 @@ class QueueSender {
   /// The message stays queued until then: an attempt without an ack is
   /// repeated with the same client_id, which the server takes only once.
   Future<bool> _prompt(_Wire wire, PendingMessage m, SendReport report) async {
-    if (current?.call() == false) return false;
-    m.awaitingAck = _host;
-    await queue.save();
     wire.socket.send(jsonEncode({
       'type': 'prompt',
       'client_id': m.id,
