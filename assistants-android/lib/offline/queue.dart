@@ -486,8 +486,9 @@ class PendingQueue extends ChangeNotifier {
 
   Future<void> remove(String id) async {
     _items.removeWhere((m) => m.id == id);
-    await files.drop(id);
+    // A reload during file cleanup must already see the deletion.
     await save();
+    await files.drop(id);
   }
 
   Future<void> clear() async {

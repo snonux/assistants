@@ -1,6 +1,7 @@
 // The offline queue without widgets: what is kept, in which order it
 // goes out, what counts as "unreachable", and that no message is ever
 // sent twice. The sender here is what the background job runs.
+import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -35,6 +36,18 @@ class Rig {
         for (final e in fake.chat('b', chat)!.entries)
           if ((e['message'] as Map)['role'] == 'user') (((e['message'] as Map)['content'] as List).first as Map)['text'] as String,
       ];
+}
+
+class DelayedFiles extends MemoryQueueFiles {
+  final dropping = Completer<void>();
+  final resume = Completer<void>();
+
+  @override
+  Future<void> drop(String id) async {
+    if (!dropping.isCompleted) dropping.complete();
+    await resume.future;
+    await super.drop(id);
+  }
 }
 
 class CountingJobs implements BackgroundJobs {
@@ -109,9 +122,63 @@ void main() {
       expect(r.files.files, isEmpty);
       expect(r.store.value, '[]');
     });
+
+    test('finishing cleanup preserves a message added by another writer', () async {
+      final files = DelayedFiles();
+      final store = MemoryQueueStore();
+      final queue = PendingQueue(store, files);
+      final old = await queue.add(bot: 'b', text: 'old', attachments: [QueuedFile.local('a.txt', 'text/plain', Uint8List(4))]);
+      final removing = queue.remove(old.id);
+      await files.dropping.future;
+      await PendingQueue(store, files).add(bot: 'b', text: 'new');
+      files.resume.complete();
+      await removing;
+      expect(PendingQueue(store, files).items.map((m) => m.text), ['new']);
+    });
   });
 
   group('sending', () {
+    test('a reload during file cleanup cannot send a deleted prompt', () async {
+      final r = Rig();
+      final files = DelayedFiles();
+      r.queue = PendingQueue(r.store, files);
+      final one = await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
+      final bytes = Uint8List(4);
+      final two = await r.queue.add(
+        bot: 'b',
+        chat: 'c1',
+        text: 'two',
+        attachments: [QueuedFile.local('a.txt', 'text/plain', bytes)],
+      );
+      // A previous attempt uploaded the file but kept the bytes until ack.
+      final file = two.files.single;
+      two.files = [
+        PendingFile(
+          name: file.name,
+          mime: file.mime,
+          path: file.path,
+          uploadHost: r.api.endpoint.base.toString(),
+          uploaded: await r.api.upload(file.name, bytes, file.mime),
+        ),
+      ];
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'three');
+      r.fake.silent = true;
+      final sending = r.send();
+      await settle();
+      expect(r.fake.prompts.single['client_id'], one.id);
+      final removing = r.queue.remove(two.id);
+      await files.dropping.future;
+      await r.queue.reload();
+      files.resume.complete();
+      await removing;
+      expect(files.files, isEmpty);
+      r.fake.silent = false;
+      r.fake.sockets.single.push({'type': 'ack', 'client_id': one.id});
+      await sending;
+      expect(r.fake.prompts.map((p) => p['text']), ['one', 'three']);
+      expect(r.store.value, '[]');
+    });
+
     test('a message removed while the first ack waits is skipped', () async {
       final r = Rig();
       final one = await r.queue.add(bot: 'b', chat: 'c1', text: 'one');
