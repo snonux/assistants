@@ -23,6 +23,8 @@ dependencies:
   flutter_secure_storage: ^11.2.0
   # shared_preferences: server address and user name (nothing secret; BSD-3).
   shared_preferences: ^2.5.6
+  # Read the worker's queue without replacing the app's preferences cache (BSD-3).
+  shared_preferences_platform_interface: ^2.4.2
   # flutter_markdown_plus: the maintained fork of flutter_markdown, for the
   # bots' answers. It never renders raw HTML (BSD-3).
   flutter_markdown_plus: ^1.1.0

@@ -19,6 +19,8 @@ import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart';
 
 import '../chat/outbox.dart';
 import '../models/catalog.dart';
@@ -199,18 +201,31 @@ abstract class QueueStore {
 }
 
 class PrefsQueueStore implements QueueStore {
-  PrefsQueueStore(this._prefs);
+  PrefsQueueStore(this._prefs) : _value = _prefs.getString(key) ?? '';
   final SharedPreferences _prefs;
   static const key = 'offline_queue';
+  String _value;
 
   @override
-  String read() => _prefs.getString(key) ?? '';
+  String read() => _value;
 
   @override
-  Future<void> write(String json) => _prefs.setString(key, json);
+  Future<void> write(String json) {
+    _value = json;
+    return _prefs.setString(key, json);
+  }
 
   @override
-  Future<void> reload() => _prefs.reload();
+  Future<void> reload() async {
+    // SharedPreferences.reload replaces the whole cache, losing settings
+    // changed while it waits. Read only the queue under its legacy prefix.
+    const prefix = 'flutter.';
+    const storedKey = '$prefix$key';
+    final values = await SharedPreferencesStorePlatform.instance.getAllWithParameters(
+      GetAllParameters(filter: PreferencesFilter(prefix: prefix, allowList: {storedKey})),
+    );
+    _value = values[storedKey] as String? ?? '';
+  }
 }
 
 class MemoryQueueStore implements QueueStore {
