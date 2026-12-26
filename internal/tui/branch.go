@@ -205,13 +205,10 @@ func (m *Model) openBranch(ref questionRef, fork *client.Fork, say *rewrite) tea
 	return tea.Batch(cmd, m.confirmWorkspace(folder, "Enable laptop tools in this branch?"))
 }
 
-// swapBranchFiles runs when the chat `to` opens. Files marked with a
-// chat (openBranch) belong to the message being written there, like the
-// text in the composer: they are put aside when another chat opens
-// (where they would have gone out with the next message written there)
-// and are back in the tray when theirs is opened again. Files
-// the user attached by hand travel on, as before: attaching first and
-// choosing the chat second is a way of working.
+// swapBranchFiles keeps files from a branch or an unsent question with
+// their draft. The key is the chat id or, until creation, "new:<bot>".
+// Files attached by hand travel on so the user can attach a file first
+// and choose the chat second.
 func (m *Model) swapBranchFiles(to string) {
 	var keep []*attachment
 	for _, a := range m.atts {

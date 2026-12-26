@@ -170,6 +170,36 @@ func TestLeaveChatWhileReconnecting(t *testing.T) {
 	}
 }
 
+func TestLeaveNewChatBeforeCreation(t *testing.T) {
+	d := newDriver(t, 110)
+	d.enableDrafts()
+	d.open()
+	d.key("ctrl+n")
+	d.m.atts = []*attachment{{id: "a1", name: "notes", state: attReady}}
+	d.m.setComposer("read this")
+	_, create := d.m.Update(keyMsg("enter"))
+
+	// A file attached after submission can still travel to another chat.
+	portable := &attachment{id: "a2", name: "other", state: attReady}
+	d.m.atts = append(d.m.atts, portable)
+	d.open()
+	d.run(create) // the reply arrives after switching back to c1
+	if d.be.created != 1 || d.m.chatID != "c1" || d.m.ta.Value() != "" {
+		t.Errorf("after %d creations, in chat %q with text %q", d.be.created, d.m.chatID, d.m.ta.Value())
+	}
+	if len(d.m.atts) != 1 || d.m.atts[0] != portable {
+		t.Errorf("existing chat inherited %d files, want only the hand-added file", len(d.m.atts))
+	}
+	d.run(d.m.openChat("b2", ""))
+	if d.m.ta.Value() != "" || len(d.m.atts) != 1 || d.m.atts[0] != portable {
+		t.Errorf("other bot inherited %q with %d files", d.m.ta.Value(), len(d.m.atts))
+	}
+	d.run(d.m.openChat("b1", ""))
+	if d.m.ta.Value() != "read this" || len(d.m.atts) != 2 || d.m.atts[1].id != "a1" {
+		t.Errorf("returned to draft %q with files %v", d.m.ta.Value(), d.m.atts)
+	}
+}
+
 func TestLeaveChatWhileTypingShellCommand(t *testing.T) {
 	d := newDriver(t, 110)
 	d.enableDrafts()

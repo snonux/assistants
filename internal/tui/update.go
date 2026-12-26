@@ -292,8 +292,9 @@ func (m *Model) restorePendingQuestions() {
 	}
 	start := len(m.atts)
 	m.restoreToComposer(texts, files)
+	key := draftKeyOf(m.botID, m.chatID)
 	for _, a := range m.atts[start:] {
-		a.branch = m.chatID // keep the recovered files with their question
+		a.branch = key // a new chat has no id yet, but its files belong to this bot's draft
 	}
 }
 
@@ -317,7 +318,7 @@ func (m *Model) open(botID, chatID string, temp *tempChat) tea.Cmd {
 	}
 	m.ta.Placeholder = textComposer // a temporary chat that ended had its own
 	m.swapDraft(botID, chatID)
-	m.swapBranchFiles(chatID) // files marked with a chat stay with it too
+	m.swapBranchFiles(draftKeyOf(botID, chatID))
 	m.shellNote = shellDone{} // said in the chat that is left
 	m.stopShell(textShellLeft)
 	m.closeConn()
