@@ -249,6 +249,49 @@ func TestDirectModeAndUnsentMessages(t *testing.T) {
 	}
 }
 
+func TestDirectStopRestoresOfflineMessage(t *testing.T) {
+	d, be, o := directDriver(t)
+	d.open()
+	d.lose(1)
+	d.say("first")
+	d.say("second")
+	o.say = func(ctx context.Context, delta func(string)) error {
+		delta("begun")
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	d.lose(directAfter)
+	pieces := d.m.direct.pieces
+	if pieces == nil {
+		t.Fatal("Direct mode did not start the first question")
+	}
+	d.m.Update(<-pieces)
+	d.key("esc")
+	d.m.Update(<-pieces)
+	if got := d.m.ta.Value(); got != "second" {
+		t.Errorf("composer %q, want second", got)
+	}
+	if n := len(d.m.tr.Outstanding()); n != 0 {
+		t.Errorf("%d messages still outstanding", n)
+	}
+	d.serverBack()
+	d.feed(`{"type":"history","seq":0,"epoch":"e2","running":false,"entries":[]}`)
+	if n := be.conn.promptCount(); n != 0 {
+		t.Errorf("sent %d prompts after reconnecting", n)
+	}
+}
+
+func TestDirectStopLeavesServerQueueAlone(t *testing.T) {
+	d, _, _ := directDriver(t)
+	d.open()
+	d.m.tr.AddLocalUser("s1", "on server", nil)
+	d.m.tr.Ack("s1", "queued")
+	d.m.restoreToDirectBox()
+	if d.m.tr.local("s1") == nil || d.m.ta.Value() != "" {
+		t.Error("Direct stop reclaimed a message still queued on the server")
+	}
+}
+
 func TestDirectModeInANewChat(t *testing.T) {
 	d, be, _ := directDriver(t)
 	d.open()

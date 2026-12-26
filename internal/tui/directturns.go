@@ -159,10 +159,18 @@ func (m *Model) endDirectTurn(err error) tea.Cmd {
 	return tea.Batch(append(cmds, m.nextDirect())...)
 }
 
-// restoreToDirectBox: Stop empties the queue, as the server's does.
+// Stop returns only Direct's waiting messages. Those typed offline can
+// still say Sending, and a Queued message can belong to the server.
 func (m *Model) restoreToDirectBox() {
+	var texts []string
+	for _, id := range m.direct.waiting {
+		if it := m.tr.local(id); it != nil {
+			texts = append(texts, it.Text)
+			m.tr.RemoveLocal(id)
+		}
+	}
 	m.direct.waiting = nil
-	if texts, _ := m.tr.restoreQueued(); len(texts) > 0 { // text only here: Direct mode takes no files
+	if len(texts) > 0 {
 		m.restoreToComposer(texts, nil)
 	}
 }
