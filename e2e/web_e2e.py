@@ -234,7 +234,7 @@ def message_actions(cdp, bot):
     say(cdp, 'chestnut')
     mine = '[...document.querySelectorAll(".msg.user")]'
     labels = cdp.js('[...%s[0].querySelectorAll(".msg-foot button")].map(b => b.getAttribute("aria-label")).join("|")' % mine)
-    check(labels == 'Ask again|Edit|Delete message|Copy message', 'a sent message offers to be asked again and copied: %s' % labels)
+    check(labels == 'Ask again|Edit|Delete message|Copy message', 'a sent message offers retry, edit, delete and copy: %s' % labels)
     cdp.js('{ %s[0].querySelector(".copy-message").click() }' % mine)
     # A headless browser may refuse the clipboard: either way it says so.
     cdp.wait('[...document.querySelectorAll(".toast")].some(t => t.textContent === "Copied" || t.textContent.startsWith("Copying"))',
@@ -248,6 +248,18 @@ def message_actions(cdp, bot):
     cdp.wait('document.querySelectorAll(".msg.assistant").length > %d' % before, 'the second answer', 120)
     settled(cdp)
     check(answers(cdp).count('chestnut') >= 2, '"Ask again" is answered again')
+    # Reopen to select by stored ID even though the two prompts are identical.
+    url = cdp.js('location.href')
+    new_chat(cdp, bot)
+    cdp.call('Page.navigate', url=url)
+    cdp.wait('%s.length === 2' % mine, 'both saved questions', 20)
+    settled(cdp)
+    cdp.js('{ window.originalConfirm = window.confirm; window.confirm = () => true; '
+           '%s[0].querySelector(".delete-message").click() }' % mine)
+    cdp.wait('%s.length === 1' % mine, 'the selected duplicate removed', 30)
+    cdp.js('window.confirm = window.originalConfirm')
+    check(answers(cdp).count('chestnut') >= 2, 'deleting a duplicate preserves the answers')
+
 
 
 def press(cdp, target, **key):
