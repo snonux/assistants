@@ -7,18 +7,20 @@ import (
 	"git.buetow.org/assistants/internal/sessions"
 )
 
-// threeQuestions opens c1 with three questions and their answers.
-func threeQuestions(t *testing.T) *driver {
-	d := newDriver(t, 100)
-	d.level2()
-	d.send(botsMsg{bots: d.be.bots, first: true})
-	d.feed(`{"type":"history","seq":5,"epoch":"e1","running":false,"entries":[
+const threeQuestionsHistory = `{"type":"history","seq":5,"epoch":"e1","running":false,"entries":[
 		{"id":"1","type":"message","message":{"role":"user","content":"first"}},
 		{"id":"2","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"one"}],"stopReason":"stop"}},
 		{"id":"3","type":"message","message":{"role":"user","content":"second"}},
 		{"id":"4","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"two"}],"stopReason":"stop"}},
 		{"id":"5","type":"message","message":{"role":"user","content":"third"}},
-		{"id":"6","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"three"}],"stopReason":"stop"}}]}`)
+		{"id":"6","type":"message","message":{"role":"assistant","content":[{"type":"text","text":"three"}],"stopReason":"stop"}}]}`
+
+// threeQuestions opens c1 with three questions and their answers.
+func threeQuestions(t *testing.T) *driver {
+	d := newDriver(t, 100)
+	d.level2()
+	d.send(botsMsg{bots: d.be.bots, first: true})
+	d.feed(threeQuestionsHistory)
 	d.be.fork = &client.Fork{Chat: client.ChatInfo{Info: sessions.Info{ID: "c9"}, ForkedFrom: "c1"}, Text: "second"}
 	return d
 }
@@ -196,13 +198,67 @@ func TestEditJustSentBeforeLookupReturns(t *testing.T) {
 	}
 }
 
-func TestEditWithoutAKeyDoesNotMatchAnotherLiveMessage(t *testing.T) {
-	m := Model{
-		tr:      &Transcript{Items: []Item{{Kind: KindUser, Text: "from the phone"}}},
-		editing: &editState{ref: questionRef{known: "9"}},
+func editFromPhone(t *testing.T) *driver {
+	d := threeQuestions(t)
+	d.event(6, `{"type":"agent_start"}`)
+	d.event(7, `{"type":"message_start","message":{"role":"user","content":"from the phone"}}`)
+	d.event(8, `{"type":"agent_settled"}`)
+	d.key("alt+e")
+	d.m.Update(keyMsg("enter")) // leave the entry id lookup unanswered
+	return d
+}
+
+func TestEditFromPhoneBeforeLookupReturns(t *testing.T) {
+	d := editFromPhone(t)
+	d.event(9, `{"type":"agent_start"}`)
+	d.event(10, `{"type":"message_start","message":{"role":"user","content":"another message"}}`)
+	d.event(11, `{"type":"agent_settled"}`)
+	d.be.history = []sessions.Entry{userEntry("7", "from the phone"), userEntry("9", "another message")}
+	if got := d.m.editedItem(); got != 6 {
+		t.Errorf("dimming from item %d, want 6", got)
 	}
-	if got := m.editedItem(); got != -1 {
-		t.Errorf("matched item %d without a key", got)
+	d.typeText("!")
+	d.key("enter")
+	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@7" {
+		t.Errorf("forked at %v, want c1@7", got)
+	}
+}
+
+func TestEditFromPhoneAfterCancellingAnIdenticalMessage(t *testing.T) {
+	d := editFromPhone(t)
+	d.key("esc")
+	d.event(9, `{"type":"agent_start"}`)
+	d.event(10, `{"type":"message_start","message":{"role":"user","content":"from the phone"}}`)
+	d.event(11, `{"type":"agent_settled"}`)
+	d.be.history = []sessions.Entry{userEntry("7", "from the phone"), userEntry("9", "from the phone")}
+	d.key("alt+e")
+	d.m.Update(keyMsg("enter"))
+	if got := d.m.editedItem(); got != 7 {
+		t.Errorf("dimming from item %d, want 7", got)
+	}
+	d.typeText("!")
+	d.key("enter")
+	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@9" {
+		t.Errorf("forked at %v, want c1@9", got)
+	}
+}
+
+func TestEditFromPhoneDoesNotFollowAReplacement(t *testing.T) {
+	d := editFromPhone(t)
+	// A reload and replay can put identical text at the same position.
+	d.feed(threeQuestionsHistory)
+	d.event(9, `{"type":"agent_start"}`)
+	d.event(10, `{"type":"message_start","message":{"role":"user","content":"from the phone"}}`)
+	d.event(11, `{"type":"agent_settled"}`)
+	d.be.history = []sessions.Entry{userEntry("9", "from the phone")}
+	if got := d.m.editedItem(); got != -1 {
+		t.Errorf("matched replacement item %d", got)
+	}
+	d.typeText("!")
+	d.key("enter")
+	d.wantView("Chat reloaded.")
+	if d.be.called("fork") || d.m.ta.Value() != "from the phone!" {
+		t.Errorf("forked at %v, composer %q", d.be.forkedAt, d.m.ta.Value())
 	}
 }
 
