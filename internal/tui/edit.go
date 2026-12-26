@@ -38,7 +38,7 @@ func (m *Model) ownMessages() []selUnit {
 	var units []selUnit
 	for i, it := range m.tr.Items {
 		if delivered(it) && (strings.TrimSpace(it.Text) != "" || len(it.Attachments) > 0) {
-			units = append(units, selUnit{len(m.earlier) + i, "message", "your message", it.Text})
+			units = append(units, selUnit{len(m.earlier) + i, it.Key, it.Kind, "message", "your message", it.Text})
 		}
 	}
 	return units
@@ -80,7 +80,7 @@ func (m *Model) pickKey(key string) tea.Cmd {
 	case "end", "G":
 		s.idx = last
 	case "enter", "e":
-		i, ok := m.trIndex(s.units[s.idx].item)
+		i, ok := m.trIndex(m.selectedItem())
 		leave := m.leaveSelect()
 		if !ok || !delivered(m.tr.Items[i]) {
 			return leave // the history was reloaded under the choice

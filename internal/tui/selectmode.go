@@ -15,10 +15,12 @@ import (
 
 // selUnit is one thing that can be chosen.
 type selUnit struct {
-	item int    // index into allItems
-	kind string // message, code, link, memory
-	what string // "your message", "answer", "code (go)", …
-	text string // what is copied; for memory, the file's name
+	item   int // original index into allItems
+	key    string
+	source ItemKind
+	kind   string // message, code, link, memory
+	what   string // "your message", "answer", "code (go)", …
+	text   string // what is copied; for memory, the file's name
 }
 
 type selectState struct {
@@ -52,30 +54,33 @@ func codeBlocks(md string) (blocks, langs []string) {
 func selectUnits(items []Item) []selUnit {
 	var out []selUnit
 	for i, it := range items {
+		add := func(kind, what, text string) {
+			out = append(out, selUnit{i, it.Key, it.Kind, kind, what, text})
+		}
 		switch it.Kind {
 		case KindUser:
 			if strings.TrimSpace(it.Text) != "" {
-				out = append(out, selUnit{i, "message", "your message", it.Text})
+				add("message", "your message", it.Text)
 			}
 		case KindAssistant:
 			if strings.TrimSpace(it.Text) == "" {
 				continue
 			}
-			out = append(out, selUnit{i, "message", "answer", it.Text})
+			add("message", "answer", it.Text)
 			blocks, langs := codeBlocks(it.Text)
 			for n, b := range blocks {
 				what := "code"
 				if langs[n] != "" {
 					what += " (" + langs[n] + ")"
 				}
-				out = append(out, selUnit{i, "code", what, b})
+				add("code", what, b)
 			}
 		case KindTool:
 			if u := toolURL(it); u != "" {
-				out = append(out, selUnit{i, "link", "link", u})
+				add("link", "link", u)
 			}
 			if mem := toolMemory(it); mem != "" {
-				out = append(out, selUnit{i, "memory", "memory file", mem})
+				add("memory", "memory file", mem)
 			}
 		}
 	}
@@ -98,7 +103,7 @@ func (m *Model) enterSelect() tea.Cmd {
 // showSelected redraws with the chosen item marked and scrolls to it.
 func (m *Model) showSelected() {
 	m.vp.SetContent(m.renderTranscript(m.vp.Width))
-	line := m.lineOfItem(m.sel.units[m.sel.idx].item)
+	line := m.lineOfItem(m.selectedItem())
 	m.vp.SetYOffset(max(0, line-m.vp.Height/3))
 }
 
@@ -126,7 +131,7 @@ func (m *Model) selectKey(msg tea.KeyMsg) tea.Cmd {
 		}
 		return tea.Batch(leave, m.copyToClipboard(u.text), m.setNotify(textCopied+": "+u.what, noticeTime/2))
 	case "e", "r", "s", "v", "d":
-		return m.selectAction(msg.String(), s.units[s.idx])
+		return m.selectAction(msg.String())
 	default:
 		return nil
 	}
@@ -138,14 +143,18 @@ func (m *Model) selectKey(msg tea.KeyMsg) tea.Cmd {
 // copying it: e edits one of the user's own (edit.go), r asks its
 // question again, s shares the answer with its question, v reads it
 // aloud. A key that does not fit what is chosen does nothing.
-func (m *Model) selectAction(key string, u selUnit) tea.Cmd {
-	if u.kind != "message" {
+func (m *Model) selectAction(key string) tea.Cmd {
+	if m.sel.units[m.sel.idx].kind != "message" {
 		return nil
 	}
-	if key == "v" {
-		return tea.Batch(m.leaveSelect(), m.speak(answerText(m.allItems(), u.item)))
+	item := m.selectedItem()
+	if item < 0 {
+		return tea.Batch(m.leaveSelect(), m.setNotify("That message is no longer available.", noticeTime))
 	}
-	i, own := m.trIndex(u.item)
+	if key == "v" {
+		return tea.Batch(m.leaveSelect(), m.speak(answerText(m.allItems(), item)))
+	}
+	i, own := m.trIndex(item)
 	if !own {
 		return m.setNotify("That message is of the earlier conversation.", noticeTime/2)
 	}
@@ -169,12 +178,28 @@ func (m *Model) leaveSelect() tea.Cmd {
 	return nil
 }
 
-// selectedItem is the index of the marked item, -1 outside the mode.
+// Notices and reloaded history can move the selection. Only the earlier
+// conversation above the divider stays put and has its own set of keys.
 func (m *Model) selectedItem() int {
 	if m.mode != modeSelect || m.sel.idx >= len(m.sel.units) {
 		return -1
 	}
-	return m.sel.units[m.sel.idx].item
+	u := m.sel.units[m.sel.idx]
+	if u.item < len(m.earlier) {
+		return u.item
+	}
+	for i := range m.tr.Items {
+		it := &m.tr.Items[i]
+		if it.Kind != u.source || it.Key != u.key {
+			continue
+		}
+		// Live messages can lack a key. Don't pick the first such message.
+		at := len(m.earlier) + i
+		if u.key != "" || (at == u.item && (u.kind != "message" || it.Text == u.text)) {
+			return at
+		}
+	}
+	return -1
 }
 
 // selectLines is the overlay: what is chosen, and the start of it.
@@ -223,7 +248,8 @@ func (m *Model) confirmDeleteMessage(it Item) tea.Cmd {
 		return m.setNotify("Reopen a saved chat and select a finished message.", noticeTime)
 	}
 	leave := m.leaveSelect()
-	m.openConfirm("Delete message?", "Remove this message and its tool results from this chat on both servers. Other replies and shared copies stay.", func() tea.Cmd {
+	quote := "“" + truncate(oneLine(it.Text), m.mainWidth()-4) + "”"
+	m.openConfirm("Delete message?", quote+"\nRemove this message and its tool results from this chat on both servers. Other replies and shared copies stay.", func() tea.Cmd {
 		return m.do("delete message", func() (func() tea.Cmd, error) {
 			err := be.DeleteMessages(bot, chat, []string{id})
 			return func() tea.Cmd { return m.setNotify("Message deleted.", noticeTime) }, err
