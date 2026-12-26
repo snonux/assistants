@@ -1494,6 +1494,9 @@ include a send-time `recorded_at`. Historical Pi timestamps remain intact.
 
 Since 0.14.1, authenticated `GET /api/info` also returns
 `sync_conflicts` (number of unresolved objects) and `sync_peer` (boolean).
+If the journal cannot be read, `GET /api/info` still returns 200 and omits
+`sync_conflicts`. Keep the last known count for that server until a new
+count arrives.
 `GET /api/sync` returns the same total as `conflict_count`, including
 objects beyond the review list limit. The peer persists the last count
 received over private replication. Its count may be stale while offline.

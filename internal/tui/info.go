@@ -33,6 +33,9 @@ func (m *Model) onInfo(msg infoMsg) tea.Cmd {
 		return nil
 	}
 	m.info = msg.info
+	if n := m.info.SyncConflicts; n != nil {
+		m.conflicts = *n
+	}
 	var cmds []tea.Cmd
 	if m.info.NoProvider() && !m.saidNoKey {
 		m.saidNoKey = true

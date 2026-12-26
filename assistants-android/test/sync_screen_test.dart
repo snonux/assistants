@@ -49,6 +49,13 @@ void main() {
       await frames(tester);
       expect(find.byType(SyncScreen), findsOneWidget);
       expect(warning, findsOneWidget);
+      app.fake.info.remove('sync_conflicts');
+      await tester.pump(const Duration(seconds: 16));
+      await frames(tester);
+      expect(warning, findsOneWidget);
+      app.container.invalidate(infoProvider);
+      await frames(tester);
+      expect(warning, findsOneWidget);
       app.fake.info['sync_conflicts'] = 0;
       await tester.pump(const Duration(seconds: 16));
       await frames(tester);
