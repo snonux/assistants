@@ -43,6 +43,7 @@ type Sync struct {
 	Local  *Node
 	Remote Endpoint
 	Review Review
+	Auto   Review
 	mu     sync.Mutex
 	state  sync.RWMutex
 	status Status
@@ -232,8 +233,14 @@ func (s *Sync) conflict(ctx context.Context, k string, a, b Head) error {
 	id := Hash([]byte(k + "\n" + string(left) + "\n" + string(right)))
 	db := s.Local.j.DB
 	var known bool
-	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM conflicts WHERE id=?)", id).Scan(&known); err != nil || known {
+	if err := db.QueryRow("SELECT EXISTS(SELECT 1 FROM conflicts WHERE id=?)", id).Scan(&known); err != nil {
 		return err
+	}
+	if known {
+		if s.Auto != nil && eligible(k) {
+			return s.automatic(ctx, k, id)
+		}
+		return nil
 	}
 	x, err := s.Local.Fetch(ctx, k, a)
 	if err != nil {
@@ -265,14 +272,18 @@ func (s *Sync) conflict(ctx context.Context, k string, a, b Head) error {
 		return err
 	}
 	s.Local.j.Record(journal.Event{Kind: "sync.conflict"})
+	if s.Auto != nil && eligible(k) {
+		s.publishCount(ctx)
+		return s.review(ctx, k, id, x, y, s.Auto)
+	}
 	if s.Review == nil || x == nil || y == nil || !eligible(k) {
 		return nil
 	}
 	s.publishCount(ctx)
-	return s.draft(ctx, k, id, x, y)
+	return s.review(ctx, k, id, x, y, s.Review)
 }
 
-func (s *Sync) draft(ctx context.Context, k, id string, x, y []byte) error {
+func (s *Sync) review(ctx context.Context, k, id string, x, y []byte, ask Review) error {
 	db := s.Local.j.DB
 	// A bot can cause repeated edits. Reserve a bounded number of provider calls
 	// across restarts, including failed attempts.
@@ -288,10 +299,13 @@ func (s *Sync) draft(ctx context.Context, k, id string, x, y []byte) error {
 	if err = db.QueryRow("SELECT data FROM bases WHERE name=?", k).Scan(&base); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
-	proposal, err := s.Review(ctx, k, base, x, y)
+	proposal, err := ask(ctx, k, base, x, y)
 	if err != nil || len(proposal) > 16384 {
 		s.Local.j.Record(journal.Event{Kind: "sync.review_failed"})
 		return nil
+	}
+	if s.Auto != nil {
+		return s.choose(ctx, id, proposal, x != nil, y != nil)
 	}
 	_, err = db.Exec("UPDATE conflicts SET proposal=? WHERE id=?", proposal, id)
 	return err

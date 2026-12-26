@@ -237,7 +237,9 @@ journal:
   peer: ""
   peerName: ""
   tlsSecret: ""
+  # Optional OpenRouter draft or automatic selection. Both can send private text.
   reviewModel: ""
+  autoModel: ""
   # Only the private peer address, as a /32 or /128, and its TCP port.
   peerCIDR: ""
   port: 9443

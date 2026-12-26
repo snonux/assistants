@@ -66,21 +66,25 @@ func Reviewer(key, model string) Review {
 		if !strings.HasPrefix(k, "chat/") {
 			system += " For this text document return the full proposed replacement instead, preserving uncertain alternatives explicitly."
 		}
-		ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		defer cancel()
-		var out strings.Builder
-		err := direct.Complete(ctx, direct.Request{Key: key, Model: strings.TrimPrefix(model, "openrouter/"), Persona: system, Prompt: string(prompt)}, func(delta string) {
-			if out.Len()+len(delta) > 16384 {
-				cancel()
-				return
-			}
-			out.WriteString(delta)
-		})
-		if err != nil || ctx.Err() != nil || out.Len() == 0 {
-			return "", ErrOffline
-		}
-		return out.String(), nil
+		return askModel(ctx, key, model, system, prompt)
 	}
+}
+
+func askModel(ctx context.Context, key, model, system string, prompt []byte) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+	defer cancel()
+	var out strings.Builder
+	err := direct.Complete(ctx, direct.Request{Key: key, Model: strings.TrimPrefix(model, "openrouter/"), Persona: system, Prompt: string(prompt)}, func(delta string) {
+		if out.Len()+len(delta) > 16384 {
+			cancel()
+			return
+		}
+		out.WriteString(delta)
+	})
+	if err != nil || ctx.Err() != nil || out.Len() == 0 {
+		return "", ErrOffline
+	}
+	return out.String(), nil
 }
 
 type Resolution struct {
@@ -128,6 +132,12 @@ func (s *Sync) Resolve(ctx context.Context, r Resolution) error {
 		return ErrChanged
 	}
 	defer s.mu.Unlock()
+	return s.resolveLocked(ctx, r)
+}
+
+// Re-read both heads after any human or model decision. A selection is
+// valid only for the exact versions that were compared.
+func (s *Sync) resolveLocked(ctx context.Context, r Resolution) error {
 	c, x, y, err := s.load(ctx, r.ID)
 	if err != nil {
 		return err

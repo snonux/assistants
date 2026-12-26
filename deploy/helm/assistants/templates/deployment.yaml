@@ -90,6 +90,12 @@ spec:
             - {name: ASSISTANTS_SYNC_CERT, value: /sync-tls/tls.crt}
             - {name: ASSISTANTS_SYNC_KEY, value: /sync-tls/tls.key}
             - {name: ASSISTANTS_SYNC_CA, value: /sync-tls/ca.crt}
+            {{- if and .Values.journal.autoModel .Values.journal.reviewModel }}
+            {{- fail "choose only one of journal.autoModel or journal.reviewModel" }}
+            {{- end }}
+            {{- with .Values.journal.autoModel }}
+            - {name: ASSISTANTS_SYNC_AUTO_MODEL, value: {{ . | quote }}}
+            {{- end }}
             {{- with .Values.journal.reviewModel }}
             - {name: ASSISTANTS_SYNC_REVIEW_MODEL, value: {{ . | quote }}}
             {{- end }}

@@ -123,11 +123,35 @@ A changed partner identity requires operator investigation.
   The next pass carries the sibling across. Changes commit per object.
   After interruption, check both sides and run another pass.
 
+### Automatic conflict resolution
+
+Set `ASSISTANTS_SYNC_AUTO_MODEL` on the coordinator (Helm
+`journal.autoModel`) to an OpenRouter model. Use the existing server key.
+Leave the draft reviewer unset. This is off by default. **Enabling it
+allows the coordinator to send private text to OpenRouter and apply
+decisions without approval**, including conflicts already awaiting review.
+
+The model selects an existing version. It cannot supply replacement text,
+run tools or choose an absent side. If one side removed an item, only
+existence flags go to the model. The surviving copy can reappear on both
+servers. To remove an item permanently, delete it on both while sync is
+paused. A concurrent chat keeps its other history as a separate branch.
+Both originals are archived in the coordinator journal.
+
+For two surviving versions the comparison uses chat prose after common
+lines, or portable profile fields or memory with the last agreed version.
+It excludes tool records, thinking blocks, images and uploads. Each
+decision rechecks both revisions. The timeline records `sync.auto.local`
+or `sync.auto.remote` on success. Failed decisions stay visible for manual
+review and are retried on later passes. The daily limit is ten attempts
+per UTC day. Upload conflicts and comparisons above 64,000 bytes require
+manual review.
+
 ### Optional model drafts
 
 Set `ASSISTANTS_SYNC_REVIEW_MODEL` on the coordinator (Helm
 `journal.reviewModel`) to an OpenRouter model with its server key
-configured. This **sends private text to the provider**. Leave it
+configured. This **sends private text to the provider**. Leave both model settings
 unset to keep all reviews manual. Eligible inputs include persona or
 memory text with the last agreed text when available, or user and
 assistant chat prose. These can contain sensitive material. Tool

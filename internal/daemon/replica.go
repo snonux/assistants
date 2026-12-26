@@ -55,7 +55,12 @@ func startReplication(ctx context.Context, s *api.Server, errc chan<- error) (fu
 		return nil, err
 	}
 	s.Sync = &replica.Sync{Local: node, Remote: remote}
-	if model := os.Getenv("ASSISTANTS_SYNC_REVIEW_MODEL"); model != "" {
+	if model := os.Getenv("ASSISTANTS_SYNC_AUTO_MODEL"); model != "" {
+		if s.DirectKey == "" || os.Getenv("ASSISTANTS_SYNC_REVIEW_MODEL") != "" {
+			return nil, errors.New("automatic sync requires an OpenRouter key and no draft reviewer")
+		}
+		s.Sync.Auto = replica.AutoResolver(s.DirectKey, model)
+	} else if model := os.Getenv("ASSISTANTS_SYNC_REVIEW_MODEL"); model != "" {
 		if s.DirectKey == "" {
 			return nil, errors.New("sync review requires an OpenRouter key")
 		}
