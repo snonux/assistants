@@ -128,8 +128,10 @@ A changed partner identity requires operator investigation.
 * A pass inventories up to 50,000 objects per side. The transfer limit
   is 32 MiB per object, subject to smaller application limits. Active
   chats, memory of busy bots, incomplete sessions and oversized objects
-  can be deferred. Investigate persistent deferrals before relying on
-  the peer. The system reads the dataset each pass.
+  can be deferred. So can files and directories a bot closed to the
+  server, and objects the other side refuses (a new chat of a bot that
+  was deleted there). The rest of the pass goes on. Investigate
+  persistent deferrals before relying on the peer. The system reads the dataset each pass.
 * Each observed content change advances that origin's revision counter.
   A descendant can replace an unchanged ancestor. Equal bytes combine
   counters. Concurrent changes and deletion against existing content
@@ -166,7 +168,7 @@ decision rechecks both revisions. The timeline records `sync.auto.local`
 or `sync.auto.remote` on success. Failed decisions stay visible for manual
 review and are retried on later passes. The daily limit is ten attempts
 per UTC day. Upload conflicts and comparisons above 64,000 bytes require
-manual review.
+manual review. They are not sent and do not count towards the limit.
 
 ### Optional model drafts
 
@@ -222,5 +224,6 @@ The coordinator polls the peer using the same private mutual TLS and
 paired identity as sync. Requests and replies stay in memory and run
 independently of the journal pass. A chat may still record its tool
 results. Mail requires a reachable coordinator and a running Bridge.
-There is no offline outbox. If a submission loses its acknowledgement,
+The coordinator works on up to four requests at once. There is no offline
+outbox. If a submission loses its acknowledgement,
 check Sent before making another attempt.

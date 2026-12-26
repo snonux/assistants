@@ -77,8 +77,11 @@ func (r *remote) call(ctx context.Context, op string, w Write, out any) error {
 		return ErrOffline
 	}
 	defer res.Body.Close()
-	if res.StatusCode == 409 {
+	switch res.StatusCode {
+	case 409:
 		return ErrChanged
+	case 422:
+		return ErrInvalid
 	}
 	if res.StatusCode != 200 {
 		return ErrOffline
@@ -178,10 +181,21 @@ func (n *Node) Handler(ready func() bool) http.Handler {
 			return
 		}
 		if err != nil {
-			w.WriteHeader(503)
+			w.WriteHeader(failure(r.URL.Path))
 			return
 		}
 		w.Header().Set("Cache-Control", "no-store")
 		_ = json.NewEncoder(w).Encode(out)
 	})
+}
+
+// failure is the status of an operation that failed. One object that this
+// side refuses (its bot was deleted here, its text is not valid) says
+// nothing about the others: 503 would tell the coordinator that the peer
+// is away, and it would end every pass at that object.
+func failure(path string) int {
+	if path == "/replica/v1/fetch" || path == "/replica/v1/apply" {
+		return 422
+	}
+	return 503
 }

@@ -25,8 +25,10 @@ var (
 const MaxObject = 32 << 20
 const maxItems = 50000
 
-// Dataset accepts logical keys only. A complete inventory must fail closed on
-// I/O errors. An absent value is nil, distinct from an existing empty file.
+// Dataset accepts logical keys only. An inventory that cannot be made must
+// fail; one object that cannot be read is an error of its Read, never an
+// absent value: absence is recorded as a deletion. An absent value is nil,
+// distinct from an existing empty file.
 type Dataset interface {
 	Keys() ([]string, error)
 	Read(string) ([]byte, error)
@@ -210,7 +212,7 @@ func (n *Node) observe(k string) (Head, []byte, error) {
 	}
 	data, err := n.files.Read(k)
 	if err != nil {
-		return old, nil, err
+		return old, nil, unreadable(err)
 	}
 	hash := Hash(data)
 	if pending.Clock != nil && pending.Hash == hash {
@@ -227,6 +229,16 @@ func (n *Node) observe(k string) (Head, []byte, error) {
 	h := Head{Hash: hash, Clock: join(old.Clock, nil), Changed: time.Now().UTC()}
 	h.Clock[n.j.Origin]++
 	return h, data, n.commit(k, h)
+}
+
+// unreadable makes the error of one object ErrInvalid, unless it is only
+// busy: List defers such an object and goes on. The bots own most of the
+// files, and one they keep private must not end the replication of all.
+func unreadable(err error) error {
+	if errors.Is(err, ErrChanged) || errors.Is(err, ErrInvalid) {
+		return err
+	}
+	return errors.Join(ErrInvalid, err)
 }
 
 func (n *Node) commit(k string, h Head) error {

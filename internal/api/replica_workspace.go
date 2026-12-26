@@ -23,6 +23,10 @@ func workspacePath(name string) bool {
 	return first != "sessions"
 }
 
+// workspaceKeys lists the files of a bot. A directory the server cannot
+// list is given as a key itself: reading that fails too, so it is counted
+// as deferred. The bot owns these directories and may close one at any
+// time, which must not end the replication of everything else.
 func (d ReplicaFiles) workspaceKeys(id string) ([]string, error) {
 	root, err := d.Server.HomeRoot.OpenRoot(path.Join("bots", id))
 	if errors.Is(err, fs.ErrNotExist) {
@@ -35,7 +39,11 @@ func (d ReplicaFiles) workspaceKeys(id string) ([]string, error) {
 	var keys []string
 	err = fs.WalkDir(root.FS(), ".", func(name string, e fs.DirEntry, err error) error {
 		if err != nil {
-			return err
+			if name == "." {
+				return err
+			}
+			keys = append(keys, "file/"+id+"/"+name)
+			return fs.SkipDir
 		}
 		if name == "." {
 			return nil
