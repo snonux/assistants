@@ -4,6 +4,8 @@ import 'dart:typed_data';
 
 import 'package:assistants/net/transport.dart';
 import 'package:assistants/platform/pickers.dart';
+import 'package:assistants/state/providers.dart';
+import 'package:assistants/storage/store.dart';
 import 'package:assistants/ui/auth_image.dart';
 import 'package:assistants/ui/chat/chat_screen.dart';
 import 'package:assistants/ui/chat/user_bubble.dart';
@@ -12,6 +14,7 @@ import 'package:flutter_test/flutter_test.dart';
 
 import 'fakes.dart';
 import 'harness.dart';
+import 'temporary_widget_test.dart' show openTemporary, server;
 
 /// The app with one bot, Ada, opened on a new draft.
 Future<App> openDraft(WidgetTester tester, {FakeServer? fake, String model = 'ollama-cloud/vision-model'}) async {
@@ -36,15 +39,24 @@ PickedFile textFile(String name) => PickedFile(name, Uint8List.fromList(utf8.enc
 
 PickedFile photo() => PickedFile('meal.jpg', Uint8List.fromList([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), 'image/jpeg');
 
-/// Its uploads hang until [gate] opens.
-class _SlowUpload extends FakeServer {
+/// A POST hangs until [gate] opens.
+class _SlowPost extends FakeServer {
+  _SlowPost(this.path);
+  final String path;
   final gate = Completer<void>();
   @override
   Future<HttpReply> request(String method, Uri url,
       {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
-    if (url.path == '/api/uploads') await gate.future;
+    if (method == 'POST' && url.path == path) await gate.future;
     return super.request(method, url, headers: headers, body: body, onProgress: onProgress);
   }
+}
+
+Future<void> sendWhileUploading(WidgetTester tester, App app) async {
+  app.picker.next = [textFile('a.txt')];
+  await tapAndWait(tester, find.byTooltip('Attach a file or picture'));
+  await tapAndWait(tester, find.text('Files'));
+  await sendMessage(tester, 'with the file');
 }
 
 void main() {
@@ -120,15 +132,12 @@ void main() {
   });
 
   testWidgets('during an upload Send counts once, and what is typed stays in the box', (tester) async {
-    final fake = _SlowUpload();
+    final fake = _SlowPost('/api/uploads');
     fake.addBot('ada', 'Ada', lastActive: DateTime.now(), lastChat: 'c1');
     fake.addChat('ada', 'c1');
     final app = await pumpApp(tester, fake: fake);
     await tapAndWait(tester, find.text('Ada'));
-    app.picker.next = [textFile('a.txt')];
-    await tapAndWait(tester, find.byTooltip('Attach a file or picture'));
-    await tapAndWait(tester, find.text('Files'));
-    await sendMessage(tester, 'with the file');
+    await sendWhileUploading(tester, app);
     await tapAndWait(tester, find.byTooltip('Send'));
     await tester.enterText(find.widgetWithText(TextField, 'with the file'), 'with the file and the next');
     fake.gate.complete();
@@ -136,6 +145,75 @@ void main() {
     expect(fake.prompts.map((p) => p['text']), ['with the file']);
     expect(fake.prompts.single['attachments'], ['up1']);
     expect(find.widgetWithText(TextField, 'and the next'), findsOneWidget);
+  });
+
+  testWidgets('leaving during an upload queues the message and its file once', (tester) async {
+    final fake = _SlowPost('/api/uploads');
+    final app = await openDraft(tester, fake: fake);
+    await sendWhileUploading(tester, app);
+    await tester.enterText(find.widgetWithText(TextField, 'with the file'), 'with the file and the next');
+    await tester.pageBack();
+    await frames(tester, 12);
+    expect(find.byType(ChatScreen, skipOffstage: false), findsNothing);
+    fake.gate.complete();
+    await frames(tester);
+    final queue = app.container.read(queueProvider);
+    expect(fake.prompts, isEmpty);
+    expect(queue.items, hasLength(1));
+    final message = queue.items.single;
+    expect([message.bot, message.chat, message.text], ['ada', '', 'with the file']);
+    expect(message.files.single.uploaded?.id, 'up1');
+    expect(app.container.read(storeProvider).draft('draft:new:ada'), 'and the next');
+    await queue.clear();
+  });
+
+  testWidgets('leaving during a temporary upload never queues the message', (tester) async {
+    final fake = _SlowPost('/api/uploads');
+    final (app, _) = await openTemporary(tester, fake: server(backend: fake));
+    await sendWhileUploading(tester, app);
+    await tester.pageBack();
+    await frames(tester);
+    await tapAndWait(tester, find.text('Keep open'));
+    await frames(tester);
+    fake.gate.complete();
+    await frames(tester);
+    expect(fake.prompts, isEmpty);
+    expect(app.container.read(queueProvider).items, isEmpty);
+  });
+
+  const pair = ServerSettings(url: 'https://one.example/', otherUrl: 'https://two.example/', token: 'tok');
+  const switched = ServerSettings(url: 'https://two.example/', otherUrl: 'https://one.example/', onSecondary: true, token: 'tok');
+  const replaced = ServerSettings(url: 'https://one.example/', otherUrl: 'https://three.example/', token: 'tok');
+  for (final (change, next) in [('sign-out', null), ('pair replacement', replaced), ('failover', switched)]) {
+    testWidgets('leaving during an upload respects $change', (tester) async {
+      final fake = _SlowPost('/api/uploads')..addBot('ada', 'Ada');
+      final app = await pumpApp(tester, fake: fake, settings: pair);
+      await tapAndWait(tester, find.text('Ada'));
+      await sendWhileUploading(tester, app);
+      await tester.pageBack();
+      await frames(tester, 12);
+      final server = app.container.read(serverProvider.notifier);
+      await (next == null ? server.forget() : server.save(next));
+      await frames(tester);
+      fake.gate.complete();
+      await frames(tester);
+      final queue = app.container.read(queueProvider);
+      expect(fake.prompts, isEmpty);
+      expect(queue.items, hasLength(next == switched ? 1 : 0));
+      await queue.clear();
+    });
+  }
+
+  testWidgets('leaving during chat creation lets the send finish after disposal', (tester) async {
+    final fake = _SlowPost('/api/bots/ada/chats');
+    final app = await openDraft(tester, fake: fake);
+    await sendMessage(tester, 'first');
+    await tester.pageBack();
+    await frames(tester, 12);
+    fake.gate.complete();
+    await frames(tester);
+    expect(app.container.read(queueProvider).items.single.text, 'first');
+    await app.container.read(queueProvider).clear();
   });
 
   testWidgets('a photo for a blind model warns; one tap switches; Estimate calories sends /nutrition', (tester) async {

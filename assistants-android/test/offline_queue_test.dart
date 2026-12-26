@@ -121,6 +121,19 @@ void main() {
   });
 
   group('the queue', () {
+    test('clearing while copying a file discards the late addition and its bytes', () async {
+      final r = Rig();
+      final copying = r.queue.add(
+        bot: 'b',
+        text: 'old message',
+        attachments: [QueuedFile.local('a.txt', 'text/plain', Uint8List(4))],
+      );
+      await r.queue.clear();
+      await copying;
+      expect(r.queue.items, isEmpty);
+      expect(r.files.files, isEmpty);
+    });
+
     test('a worker stopped during reload does not keep the write lock forever', () async {
       final exit = ReceivePort();
       await Isolate.spawn((_) async {
