@@ -33,6 +33,13 @@ const (
 	textGroupHint    = "Enter sends · Tab @name · PgUp/PgDn scroll · Ctrl-S settings · Esc closes"
 )
 
+// groupPost outlives the room so a retry after reopening uses the same
+// id, which the server takes only once.
+type groupPost struct {
+	id, text string
+	sending  bool
+}
+
 // groupRoom is the room while it is open.
 type groupRoom struct {
 	room *client.GroupChat // nil until the first answer
@@ -42,11 +49,7 @@ type groupRoom struct {
 	// asked numbers the reads: only the answer to the newest counts, and
 	// only it asks again, so there is ever one poll going.
 	asked   int
-	sending bool
 	problem string
-	// sent is the message whose fate is not known: sending the same text
-	// again uses its id, which the server takes only once.
-	sentID, sentText string
 	// The settings that wait to be saved while a save is on its way.
 	unsaved map[string]any
 	saving  bool
@@ -118,26 +121,38 @@ func (m *Model) showGroup(g *groupRoom, room *client.GroupChat) {
 		room.Settings = g.room.Settings // the server's are older than what was chosen here
 	}
 	g.room = room
-	if g.sentID == "" {
+	if m.groupPost.id == "" {
 		g.problem = ""
-	}
-	for _, msg := range room.Messages {
-		if g.sentID != "" && msg.ID == g.sentID { // it did arrive, whatever the answer to it was
-			g.accepted()
+	} else {
+		for _, msg := range room.Messages {
+			if msg.ID == m.groupPost.id {
+				m.acceptGroupPost()
+				break
+			}
 		}
 	}
 	m.refreshGroupForm(g)
 }
 
-// accepted forgets the message the server has now.
-func (g *groupRoom) accepted() {
-	if strings.TrimSpace(g.ta.Value()) == g.sentText {
+// acceptGroupPost clears the delivered text wherever the draft is now,
+// keeping any edits made while waiting for the server.
+func (m *Model) acceptGroupPost() {
+	text := m.groupPost.text
+	m.groupPost = groupPost{}
+	if strings.TrimSpace(m.groupDraft) == text {
+		m.groupDraft = ""
+	}
+	g := m.group
+	if g == nil {
+		return
+	}
+	g.problem = ""
+	if strings.TrimSpace(g.ta.Value()) == text {
 		g.ta.SetValue("")
 		if g.keys.on {
 			g.keys.st = g.keys.st.Reset()
 		}
 	}
-	g.sentID, g.sentText, g.problem = "", "", ""
 }
 
 // groupKey handles every key while the room is open.
@@ -221,35 +236,34 @@ func (g *groupRoom) completeHandle() {
 func (m *Model) sendGroup(g *groupRoom) tea.Cmd {
 	text := strings.TrimSpace(g.ta.Value())
 	switch {
-	case text == "" || g.sending || g.room == nil:
+	case text == "" || m.groupPost.sending || g.room == nil:
 		return nil
 	case g.room.Off != "" || g.room.Running:
 		return nil // the status line says which
 	}
-	if g.sentID == "" || g.sentText != text {
-		g.sentID, g.sentText = bots.NewID(), text
+	if m.groupPost.text != text {
+		m.groupPost = groupPost{id: bots.NewID(), text: text}
 	}
-	g.sending, g.problem = true, ""
-	id, be := g.sentID, m.be
+	m.groupPost.sending, g.problem = true, ""
+	id, be := m.groupPost.id, m.be
 	return func() tea.Msg {
 		err := be.SendGroupChat(id, text)
 		return actionMsg{then: func() tea.Cmd {
-			g.sending = false
-			if m.group != g {
-				if err != nil {
-					return m.setNotify("group: "+errText(err), noticeTime)
-				}
-				if m.groupDraft == text {
-					m.groupDraft = "" // the room was closed meanwhile
-				}
+			if m.groupPost.id != id { // a poll already confirmed delivery
 				return nil
 			}
-			if err != nil {
-				g.problem = errText(err)
+			m.groupPost.sending = false
+			if err == nil {
+				m.acceptGroupPost()
+			} else if m.group == nil {
+				return m.setNotify("group: "+errText(err), noticeTime)
 			} else {
-				g.accepted()
+				m.group.problem = errText(err)
 			}
-			return m.readGroup(g)
+			if m.group == nil {
+				return nil
+			}
+			return m.readGroup(m.group)
 		}}
 	}
 }
@@ -339,7 +353,7 @@ func (m *Model) groupStatus(g *groupRoom) string {
 		return "Loading…"
 	case g.room.Off != "":
 		return client.Printable(g.room.Off)
-	case g.sending || g.room.Running:
+	case m.groupPost.sending || g.room.Running:
 		return textGroupWaiting
 	case g.room.Error != "":
 		return client.Printable(g.room.Error)

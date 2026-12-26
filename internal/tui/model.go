@@ -221,6 +221,7 @@ type Model struct {
 	group  *groupRoom  // /group while it is open (grouproom.go)
 	// groupDraft is what was typed there and not sent when it was closed.
 	groupDraft string
+	groupPost  groupPost
 	sched      *schedView // /schedules: the list, and the runs waited for (schedules.go)
 	// scheduledBy is the task whose run made the open chat; schedTitles
 	// are the tasks' names by id, as far as a list has told them, and

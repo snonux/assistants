@@ -119,6 +119,73 @@ func TestGroupRoomSendsAndRetriesWithTheSameID(t *testing.T) {
 	}
 }
 
+func TestGroupReopenRetriesWithTheSameID(t *testing.T) {
+	d := openRoom(t)
+	d.typeText("ideas?")
+	d.be.groupErr = errors.New("connection lost")
+	d.key("enter")
+	d.key("esc")
+	d.command("/group")
+	d.be.groupErr = nil
+	d.key("enter")
+	if s := d.be.groupSent; len(s) != 2 || s[0] != s[1] {
+		t.Fatalf("retry changed the message: %v", s)
+	}
+}
+
+// postAndCloseGroup holds back the reply so the test can reopen the
+// room before the model knows whether the post arrived.
+func postAndCloseGroup(t *testing.T, d *driver) tea.Msg {
+	t.Helper()
+	d.typeText("ideas?")
+	send := d.m.groupKey(keyMsg("enter"))
+	if send == nil {
+		t.Fatal("Enter did not send")
+	}
+	reply := send()
+	d.key("esc")
+	return reply
+}
+
+func TestGroupReopenDuringSend(t *testing.T) {
+	d := openRoom(t)
+	reply := postAndCloseGroup(t, d)
+	d.command("/group")
+	d.wantView(textGroupWaiting)
+	d.key("enter")
+	if s := d.be.groupSent; len(s) != 1 {
+		t.Errorf("sent again before the reply: %v", s)
+	}
+	d.send(reply)
+	if got := d.m.group.ta.Value(); got != "" {
+		t.Errorf("accepted text stayed in the box: %q", got)
+	}
+}
+
+func TestGroupReopenKeepsEditsDuringSend(t *testing.T) {
+	d := openRoom(t)
+	reply := postAndCloseGroup(t, d)
+	d.command("/group")
+	d.typeText(" anyone?")
+	d.send(reply)
+	if got := d.m.group.ta.Value(); got != "ideas? anyone?" {
+		t.Errorf("edited text after the reply: %q", got)
+	}
+}
+
+func TestGroupReopenRecognizesDeliveredMessage(t *testing.T) {
+	d := openRoom(t)
+	d.be.groupErr = errors.New("connection lost")
+	reply := postAndCloseGroup(t, d)
+	d.be.room.Messages = append(d.be.room.Messages, client.GroupMessage{ID: d.be.groupSent[0][0], Text: "ideas?"})
+	d.command("/group")
+	d.send(reply)
+	d.wantNotView("connection lost")
+	if got := d.m.group.ta.Value(); got != "" {
+		t.Errorf("delivered text stayed in the box: %q", got)
+	}
+}
+
 func TestGroupSettingsSaveOneFieldAndSwitchOff(t *testing.T) {
 	d := openRoom(t)
 	d.key("ctrl+s")
