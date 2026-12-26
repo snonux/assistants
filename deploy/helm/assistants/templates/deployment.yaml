@@ -93,6 +93,12 @@ spec:
             {{- if and .Values.journal.autoModel .Values.journal.reviewModel }}
             {{- fail "choose only one of journal.autoModel or journal.reviewModel" }}
             {{- end }}
+            {{- if .Values.journal.mailRelay }}
+            {{- if not .Values.journal.full }}
+            {{- fail "journal.mailRelay requires journal.full" }}
+            {{- end }}
+            - {name: ASSISTANTS_SYNC_MAIL, value: "1"}
+            {{- end }}
             {{- if .Values.journal.full }}
             - name: ASSISTANTS_SYNC_FULL
               value: "1"

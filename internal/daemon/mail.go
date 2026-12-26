@@ -10,6 +10,9 @@ import (
 	"os/exec"
 	"slices"
 	"time"
+
+	"git.buetow.org/assistants/internal/api"
+	"git.buetow.org/assistants/internal/replica"
 )
 
 //go:embed mail_reader.py
@@ -33,13 +36,18 @@ func (t *tools) mail(w http.ResponseWriter, r *http.Request, ticket string) {
 		return
 	}
 	cfg := os.Getenv("ASSISTANTS_MAIL_CONFIG")
-	if cfg == "" {
+	if cfg == "" && t.srv.MailRelay == nil {
 		toolError(w, 503, "mail is not configured")
 		return
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 30*time.Second)
 	defer cancel()
-	text, err := mailCommand(ctx, mailReader, cfg, req)
+	var text string
+	if relay := t.srv.MailRelay; relay != nil {
+		text, err = relay.Call(ctx, chat.BotID, "mail", req)
+	} else {
+		text, err = mailCommand(ctx, mailReader, cfg, req)
+	}
 	if err != nil {
 		toolError(w, 502, "mail unavailable")
 		return
@@ -64,4 +72,29 @@ func mailCommand(ctx context.Context, script, cfg string, req any) (string, erro
 		return "", err
 	}
 	return string(out), nil
+}
+
+// The peer handles owner confirmation. Recheck the local grant too, so
+// a revocation on the coordinator takes effect even before the next sync.
+func coordinatorMail(s *api.Server) replica.MailHandler {
+	return func(ctx context.Context, id, skill string, raw json.RawMessage) (string, error) {
+		b, err := s.Bots.Get(id)
+		cfg := os.Getenv("ASSISTANTS_MAIL_CONFIG")
+		if err != nil || cfg == "" || !slices.Contains(b.Skills, skill) {
+			return "", replica.ErrInvalid
+		}
+		switch skill {
+		case "mail":
+			var req map[string]any
+			if len(raw) <= 4096 && json.Unmarshal(raw, &req) == nil && req != nil {
+				return mailCommand(ctx, mailReader, cfg, req)
+			}
+		case "mail-send":
+			d, why, ok := readDraft(bytes.NewReader(raw))
+			if ok && why == "" && os.Getenv("ASSISTANTS_MAIL_SEND") == "1" {
+				return mailCommand(ctx, mailSender, cfg, d)
+			}
+		}
+		return "", replica.ErrInvalid
+	}
 }

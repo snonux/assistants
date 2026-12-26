@@ -201,3 +201,26 @@ asynchronous queue can lose recent observations on crash or overload.
 The dropped count resets on restart. Use the [API](API.md#server-timeline-and-synchronization)
 for pagination and the [terminal commands](terminal.md#sync-and-timeline)
 for review.
+
+## Mail relay
+
+Both servers must run 0.14.5 or later with full sync enabled. Enable
+only for a trusted peer. The coordinator trusts the peer to check the
+live chat ticket and collect the owner's approval for each exact draft.
+Both servers check the current bot's skill, and the coordinator validates
+the draft again. Removing a grant on either host blocks that operation.
+
+* Keep the pinned Bridge certificate and account in
+  `ASSISTANTS_MAIL_CONFIG` on the coordinator alone. Set
+  `journal.mailRelay: true` in its Helm values or set
+  `ASSISTANTS_SYNC_MAIL=1` on its server process.
+* Set `ASSISTANTS_SYNC_MAIL=1` on the peer's server. To allow approved
+  submissions set `ASSISTANTS_MAIL_SEND=1` on both servers.
+  Keep all of these settings out of the agent container.
+
+The coordinator polls the peer using the same private mutual TLS and
+paired identity as sync. Requests and replies stay in memory and run
+independently of the journal pass. A chat may still record its tool
+results. Mail requires a reachable coordinator and a running Bridge.
+There is no offline outbox. If a submission loses its acknowledgement,
+check Sent before making another attempt.

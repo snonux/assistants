@@ -122,7 +122,7 @@ func joinsEmoji(before, after []rune) bool {
 func (t *tools) sendMail(w http.ResponseWriter, r *http.Request, ticket string) {
 	svc := t.srv.Browser
 	cfg := os.Getenv("ASSISTANTS_MAIL_CONFIG")
-	if svc == nil || cfg == "" || os.Getenv("ASSISTANTS_MAIL_SEND") != "1" {
+	if svc == nil || (cfg == "" && t.srv.MailRelay == nil) || os.Getenv("ASSISTANTS_MAIL_SEND") != "1" {
 		toolError(w, 503, "mail sending unavailable")
 		return
 	}
@@ -147,6 +147,10 @@ func (t *tools) sendMail(w http.ResponseWriter, r *http.Request, ticket string) 
 	msg := "Email not sent. " + refusal + " The owner was not asked. Correct the draft and call mail_send again."
 	if refusal == "" {
 		msg = approveEmail(r.Context(), svc.Confirms, c, d, allowed, func(ctx context.Context) error {
+			if relay := t.srv.MailRelay; relay != nil {
+				_, err := relay.Call(ctx, c.BotID, "mail-send", d)
+				return err
+			}
 			_, err := mailCommand(ctx, mailSender, cfg, d)
 			return err
 		})

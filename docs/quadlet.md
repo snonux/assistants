@@ -46,7 +46,7 @@ explains the one-writer rule. Always start with empty trial data.
    unbuffered streaming and long read timeouts. Avoid logging URL paths.
    Arrange certificate renewal independently of a failover. Set
    `ASSISTANTS_PUBLIC_URL` to the guest URL. Verify trust from each client.
-   Leave mail disabled until an independent bridge is available.
+   For a paired installation see [mail relay](synchronization.md#mail-relay).
 
 ## Exercise and stop
 

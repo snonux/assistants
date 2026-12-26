@@ -8,6 +8,7 @@ import (
 
 	"git.buetow.org/assistants/internal/api"
 	"git.buetow.org/assistants/internal/llmproxy"
+	"git.buetow.org/assistants/internal/replica"
 )
 
 func TestMailRequiresCurrentSkill(t *testing.T) {
@@ -142,3 +143,23 @@ for name in ['', 'x\r\nSTORE', '\u0421\n', 'x'*257, 7]:
     except ValueError:
         assert f.selected is None
 `
+
+func TestCoordinatorMailRechecksProfileAndDraft(t *testing.T) {
+	store, bot, profile := testToolBot(t, t.TempDir())
+	handle := coordinatorMail(&api.Server{Bots: store})
+	t.Setenv("ASSISTANTS_MAIL_CONFIG", "fixture")
+	t.Setenv("ASSISTANTS_MAIL_SEND", "1")
+	profile(`{"model":"openrouter/model","skills":[]}`)
+	denied := func(skill, body string) {
+		t.Helper()
+		if msg, err := handle(t.Context(), bot, skill, []byte(body)); err != replica.ErrInvalid || msg != "" {
+			t.Fatal("accepted", skill, err)
+		}
+	}
+	denied("mail", `{"action":"count"}`)
+	profile(`{"model":"openrouter/model","skills":["mail","mail-send"]}`)
+	denied("mail-send", `{"to":"two@example.org,one@example.org","subject":"Hello","body":"Hi"}`)
+	denied("mail", `null`)
+	t.Setenv("ASSISTANTS_MAIL_SEND", "0")
+	denied("mail-send", `{"to":"one@example.org","subject":"Hello","body":"Hi"}`)
+}

@@ -4,7 +4,14 @@ Updated 2026-12-26. Read the [plan](vm-plan.md) and
 [installation instructions](quadlet.md). Site addresses, credentials
 and configuration management commands belong in the operator notes.
 
-## Current state
+## Paired operation
+
+For a live pair use [synchronization](synchronization.md). Both servers
+can accept interactive chats. Only the coordinator runs schedules.
+Connect Oura independently on each server. The VM can request mail
+through the coordinator while the cluster and its Bridge are online.
+
+## Original single-writer trial
 
 The cluster is the only writer. The guest is up. Its manual
 `assistants.target` is stopped and the legacy oneshot is disabled.
@@ -27,8 +34,7 @@ should be running on the idle fallback.
   an error and was discarded. The live snapshot can be stale or span
   concurrent changes. Neither the restored stack nor a failback to
   the cluster has been run.
-* Check browser approvals in the waiting chat. Mail stays off while
-  its bridge depends on the cluster.
+* Check browser approvals in the waiting chat. Mail was disabled in the trial.
 
 ## Checks and remaining work
 

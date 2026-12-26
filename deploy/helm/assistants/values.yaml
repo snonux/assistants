@@ -242,6 +242,8 @@ journal:
   autoModel: ""
   # Both peers must explicitly trust each other with permissions and sealed logins.
   full: false
+  # Serve the fully trusted peer through the coordinator’s local mail bridge.
+  mailRelay: false
   # Only the private peer address, as a /32 or /128, and its TCP port.
   peerCIDR: ""
   port: 9443

@@ -87,6 +87,7 @@ type Endpoint interface {
 }
 
 type Node struct {
+	Mail  *MailRelay
 	j     *journal.Journal
 	files Dataset
 	mu    sync.Mutex

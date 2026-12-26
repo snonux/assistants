@@ -51,7 +51,7 @@ type remote struct {
 	http         *http.Client
 }
 
-func Connect(base, origin string, config *tls.Config) (Endpoint, error) {
+func Connect(base, origin string, config *tls.Config) (*remote, error) {
 	u, err := url.Parse(base)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Path != "" && u.Path != "/" || u.RawQuery != "" || u.Fragment != "" || config == nil {
 		return nil, ErrInvalid
@@ -141,6 +141,10 @@ func (n *Node) Handler(ready func() bool) http.Handler {
 		var out any
 		var err error
 		switch r.URL.Path {
+		case "/replica/v1/mail/poll":
+			out, err = n.Mail.poll(r.Context())
+		case "/replica/v1/mail/reply":
+			out, err = n.Mail.reply(in)
 		case "/replica/v1/notice":
 			count, parseErr := strconv.Atoi(in.Key)
 			if parseErr != nil {

@@ -43,6 +43,7 @@ type Home interface {
 type Server struct {
 	FullSync  bool
 	Sync      *replica.Sync
+	MailRelay *replica.MailRelay
 	memoryMu  sync.Mutex
 	Journal   *journal.Journal
 	Passive   bool

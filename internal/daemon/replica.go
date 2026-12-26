@@ -18,6 +18,11 @@ import (
 // a peer. Both sides can continue ordinary interactive conversations.
 func startReplication(ctx context.Context, s *api.Server, errc chan<- error) (func(), error) {
 	listen, peer := os.Getenv("ASSISTANTS_SYNC_LISTEN"), os.Getenv("ASSISTANTS_SYNC_PEER")
+	relay := os.Getenv("ASSISTANTS_SYNC_MAIL") == "1"
+	hasBridge := os.Getenv("ASSISTANTS_MAIL_CONFIG") != ""
+	if relay && (os.Getenv("ASSISTANTS_SYNC_FULL") != "1" || hasBridge != (peer != "") || listen == "" && peer == "") {
+		return nil, errors.New("mail relay requires full sync and mail configured only on the coordinator")
+	}
 	if listen == "" && peer == "" {
 		return func() {}, nil
 	}
@@ -50,7 +55,15 @@ func startReplication(ctx context.Context, s *api.Server, errc chan<- error) (fu
 			return nil, err
 		}
 		s.Passive = true
-		server := &http.Server{Handler: node.Handler(s.Ready), TLSConfig: tlsConfig, ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 90 * time.Second}
+		if relay {
+			node.Mail = replica.NewMailRelay()
+			s.MailRelay = node.Mail
+		}
+		server := &http.Server{
+			Handler: node.Handler(s.Ready), TLSConfig: tlsConfig,
+			ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 90 * time.Second,
+			BaseContext: func(net.Listener) context.Context { return ctx },
+		}
 		go func() {
 			if err := server.ServeTLS(l, "", ""); !errors.Is(err, http.ErrServerClosed) {
 				errc <- err
@@ -77,6 +90,9 @@ func startReplication(ctx context.Context, s *api.Server, errc chan<- error) (fu
 			return nil, errors.New("sync review requires an OpenRouter key")
 		}
 		s.Sync.Review = replica.Reviewer(s.DirectKey, model)
+	}
+	if relay {
+		go remote.ServeMail(ctx, coordinatorMail(s))
 	}
 	return syncLoop(ctx, s), nil
 }

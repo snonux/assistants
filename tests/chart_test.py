@@ -43,6 +43,13 @@ class Chart(unittest.TestCase):
         self.assertNotIn('ASSISTANTS_SYNC', str(cs['agent']))
         self.assertIn('ASSISTANTS_SYNC_PEER', str(cs['server']))
         self.assertIn('ASSISTANTS_SYNC_AUTO_MODEL', str(cs['server']))
+        self.assertNotIn("ASSISTANTS_SYNC_MAIL", str(cs["server"]))
+        with self.assertRaises(subprocess.CalledProcessError):
+            render(*opts, "journal.mailRelay=true")
+        _, relay = containers(render(*opts, "journal.full=true", "journal.mailRelay=true",
+                                     "journal.peerCIDR=192.0.2.1/32"))
+        self.assertIn("ASSISTANTS_SYNC_MAIL", str(relay["server"]))
+        self.assertNotIn("ASSISTANTS_SYNC_MAIL", str(relay["agent"]))
         with self.assertRaises(subprocess.CalledProcessError):
             render(*opts, 'journal.reviewModel=example/model', 'journal.peerCIDR=192.0.2.1/32')
         self.assertIn('192.0.2.1/32', str(docs['NetworkPolicy']))

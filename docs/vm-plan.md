@@ -76,9 +76,9 @@ builds for linux/amd64.
     browser token and nothing else. The agent container gets no secret
     environment.
 16. Web search (SearXNG) runs on the VM too. The cluster's
-    copy is down with the cluster. Mail needs a mail bridge
-    that is up while the cluster is down; until then there is no mail
-    on the fallback.
+    copy is down with the cluster. Mail on the VM uses the cluster
+    [mail relay](synchronization.md#mail-relay) and is unavailable
+    during a cluster outage.
 17. Images are on the VM's disk before an outage. The cluster registry
     may be down with the cluster. Copy them over ssh, or pull them from
     a registry that stays up.
@@ -99,6 +99,5 @@ reach the LAN, and it has no pods.
 
 The offline restore and reverse-copy rehearsal do not exercise a live
 cutover. Check client trust and in-app approvals, resolve the outstanding
-end-to-end failures and arrange an independent mail bridge before
-depending on the fallback. Refresh the snapshot explicitly before use
+end-to-end failures and check the mail relay while the cluster is up. Refresh the snapshot explicitly before use
 when the primary is reachable.
