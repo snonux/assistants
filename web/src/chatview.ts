@@ -573,6 +573,7 @@ export class ChatView implements StreamEvents, ItemActions {
 	// belonged to the chat that was open is let go of here.
 	private toDraft(carried: Item[] = []): void {
 		this.editing.end();
+		const previous = this.draftKey();
 		this.stream?.close();
 		this.stream = null;
 		this.chatID = null;
@@ -586,6 +587,7 @@ export class ChatView implements StreamEvents, ItemActions {
 		this.branchEl.classList.add("hidden");
 		this.schedEl.classList.add("hidden");
 		this.leaveTemporary();
+		this.composer.switchDraft(previous);
 		this.unseen = false;
 		this.subEl.textContent = "New chat";
 		setTitle(`${this.bot.name} · assistants`);
