@@ -27,6 +27,7 @@ import (
 	"git.buetow.org/assistants/internal/chats"
 	"git.buetow.org/assistants/internal/devices"
 	"git.buetow.org/assistants/internal/groupchat"
+	"git.buetow.org/assistants/internal/journal"
 	"git.buetow.org/assistants/internal/llmproxy"
 	"git.buetow.org/assistants/internal/oura"
 	"git.buetow.org/assistants/internal/runner"
@@ -85,6 +86,17 @@ func Run() error {
 	if err != nil {
 		return err
 	}
+	if dir := os.Getenv("ASSISTANTS_JOURNAL_DIR"); dir != "" {
+		if err := privateJournal(dir, home, config, filepath.Dir(rc.Socket), env("ASSISTANTS_TEMP", "/run/assistants-temp")); err != nil {
+			return err
+		}
+		j, err := journal.Open(dir)
+		if err != nil {
+			return err
+		}
+		defer j.Close()
+		manager.Journal, srv.Journal = j, j
+	}
 	srv.Oura = oura.Open(filepath.Join(config, "oura"))
 	newTemp(srv, manager, rc)
 	if err := newBrowser(srv, manager, proxy, rc, config, home); err != nil {
@@ -114,11 +126,16 @@ func serve(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, proxy
 	// the pod's network namespace, nothing outside the pod does.
 	proxySrv := &http.Server{Addr: proxyListen, Handler: proxy}
 	apiSrv := &http.Server{Addr: env("ASSISTANTS_LISTEN", ":8080"), Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
-	errc := make(chan error, 2)
-	go func() { errc <- proxySrv.ListenAndServe() }()
-	go func() { errc <- apiSrv.ListenAndServe() }()
+	errc := make(chan error, 3)
 	ctx, stop := context.WithCancel(context.Background())
 	defer stop()
+	endSync, err := startReplication(ctx, srv, errc)
+	if err != nil {
+		return err
+	}
+	defer endSync()
+	go func() { errc <- proxySrv.ListenAndServe() }()
+	go func() { errc <- apiSrv.ListenAndServe() }()
 	background(ctx, srv, manager, rc, ready)
 	log.Printf("assistantsd: API on %s, LLM proxy on %s", apiSrv.Addr, proxySrv.Addr)
 	if model := proxy.Images().Model; model != "" {
@@ -134,6 +151,7 @@ func serve(srv *api.Server, manager *chats.Manager, proxy *llmproxy.Proxy, proxy
 	}
 	// pi processes get their stdin closed, which is how pi is asked to
 	// finish writing its session file.
+	stop()
 	manager.Shutdown()
 	if manager.Temp != nil && tempWiped.Load() {
 		// The temporary chats end with the server. Best effort: a pi
@@ -156,7 +174,9 @@ func background(ctx context.Context, srv *api.Server, manager *chats.Manager, rc
 		// Only now: a run needs the runner, and one that is due at the
 		// very start must not fail because the other container is
 		// still coming up.
-		srv.Schedules.Start(ctx, scheduleInterval)
+		if !srv.Passive {
+			srv.Schedules.Start(ctx, scheduleInterval)
+		}
 	}()
 	go sweep(manager, srv.Shares)
 	if srv.Browser != nil {

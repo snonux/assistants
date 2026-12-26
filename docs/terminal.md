@@ -425,3 +425,24 @@ is printed.
 1 failed, 2 usage, 3 not signed in, 4 unreachable, 5 a confirmation
 (send a form, sign in) waited and nobody answered in time (the answer
 is still printed), 124 timeout, 130 interrupted.
+
+## Sync and timeline
+
+Press **F8** to inspect this server's sync status and recent activity.
+**F7** still switches servers manually. The CLI uses the selected backend.
+
+```
+assistants timeline [chat-id]
+assistants sync status
+assistants sync now
+assistants sync review ID
+assistants sync resolve ID local
+assistants sync resolve ID remote
+assistants sync resolve ID edit < reviewed.txt
+```
+
+Use the coordinator for transfers and decisions. Choose one resolution.
+Local means coordinator and remote means peer. An edit replaces memory
+or the persona, or appends a note to a chat. A profile choice keeps
+the whole portable profile even though review shows only its persona.
+See [synchronization](synchronization.md) for scope and recovery.

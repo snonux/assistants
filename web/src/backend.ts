@@ -28,7 +28,7 @@ export function backendButton(): HTMLButtonElement {
 	return h("button", { type: "button", onclick: () => showServers() }, "Switch server");
 }
 
-export function showServers(): void {
+export function showServers(signedIn = false): void {
 	const saved = readServers();
 	const dialog = h("dialog", { class: "confirm" });
 	const primary = h("input", { value: saved.primary, autocomplete: "off", placeholder: "https://…" });
@@ -54,6 +54,10 @@ export function showServers(): void {
 		h("p", { class: "muted" }, "Addresses are saved in this browser on this site. Sign in on the other server with the same password."),
 		h("label", {}, "Primary", primary), h("button", { onclick: () => save("primary") }, "Open primary"),
 		h("label", {}, "Fallback", fallback), h("button", { onclick: () => save("fallback") }, "Open fallback"),
+		signedIn ? h("button", { onclick: async () => {
+			done();
+			(await import("./timeline.js")).showTimeline();
+		} }, "Sync and timeline") : null,
 		error, h("div", { class: "row end" }, h("button", { onclick: done }, "Cancel"),
 			h("button", { class: "primary", onclick: () => save() }, "Save")));
 	dialog.addEventListener("cancel", done);

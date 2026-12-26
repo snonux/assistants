@@ -1,0 +1,154 @@
+# Synchronization and activity history
+
+Synchronization is opt-in. The coordinator initiates a two-way scan on
+startup and one minute after each pass. The peer accepts requests on a
+private mutual TLS listener. Each installation owns its own storage.
+Selecting a server in a client changes where the next interaction goes.
+It never promotes the peer or triggers a transfer. Scheduled execution
+stays on the coordinator even during an outage.
+
+## Before pairing
+
+**The first scan transfers existing data both ways.** Back up both
+installations first. Check that the peer contains only the intended data.
+Keep experiments and old trial volumes disconnected. Use independent
+homes and configs. Keep one writer for each volume. Keep the existing
+login and vault keys provisioned separately on each server.
+
+Run `just sync-test` on a development laptop with Podman and OpenSSL.
+It creates disposable isolated pods and synthetic conversations. It
+checks both directions, conflicting edits, preservation of chat branches,
+review, timestamps and a coordinator restart. No provider is needed.
+
+## Storage and transport
+
+Give each server a dedicated, local, persistent filesystem for SQLite
+WAL. Set `ASSISTANTS_JOURNAL_DIR` to an absolute private directory
+(mode 0700, server UID 1001). This alone enables the timeline. Keep the
+mount outside home, config, temporary storage and runner sockets.
+Never mount it or TLS material into the agent. Protect the volume and
+backups as private user data. SQLite contains plaintext archived
+conflicts and the latest agreed memory and profiles. Monitor free space.
+Conflict archives have no automatic expiry.
+
+Issue distinct certificates from a dedicated CA for these two servers.
+Each needs a DNS subject alternative name and the appropriate TLS
+usage (client for coordinator, server for peer). Mount PEM files only
+on the server. Set the following variables on both.
+
+| Variable | Value |
+| --- | --- |
+| `ASSISTANTS_SYNC_CERT` | Own certificate file |
+| `ASSISTANTS_SYNC_KEY` | Own private key file |
+| `ASSISTANTS_SYNC_CA` | Trusted pair CA file |
+| `ASSISTANTS_SYNC_PEER_NAME` | DNS name on the opposite certificate |
+
+Set exactly one role variable. The peer uses
+`ASSISTANTS_SYNC_LISTEN=:9443`. The coordinator uses
+`ASSISTANTS_SYNC_PEER=https://peer.example.org:9443`. Use a private
+route reachable only from the coordinator. Keep the replica port out
+of public ingress. Normal browser and phone URLs remain unchanged.
+
+On Quadlet, use site drop-ins for the server container and pod. For
+example, after provisioning the host directories and the server's
+environment file, add the following settings. Substitute the host's
+private address for the documentation address.
+
+```ini
+# assistants-server.container.d/sync.conf
+[Container]
+Volume=/var/lib/assistants/journal:/journal:Z
+Volume=/etc/assistants/pair:/sync-tls:ro,Z
+Environment=ASSISTANTS_JOURNAL_DIR=/journal/private
+Environment=ASSISTANTS_SYNC_LISTEN=:9443
+Environment=ASSISTANTS_SYNC_CERT=/sync-tls/tls.crt
+Environment=ASSISTANTS_SYNC_KEY=/sync-tls/tls.key
+Environment=ASSISTANTS_SYNC_CA=/sync-tls/ca.crt
+Environment=ASSISTANTS_SYNC_PEER_NAME=coordinator.example.org
+
+# assistants.pod.d/sync.conf
+[Pod]
+PublishPort=192.0.2.1:9443:9443
+```
+
+On Helm, set `journal.existingClaim` to a separate local claim with
+a root writable by UID 1001. The server creates `/journal/private`.
+Set `journal.peer` to the private HTTPS URL, `journal.peerName` to the
+peer certificate name and `journal.tlsSecret` to a Secret with
+`tls.crt`, `tls.key` and `ca.crt`. If needed for NetworkPolicy, supply
+`journal.peerCIDR` as a single /32 or /128 and `journal.port` as the
+matching TCP port. Both containers share pod networking. The server
+alone receives the client certificate and key.
+
+Enable the peer first and verify its role. Enable the coordinator
+only when ready to transfer. Check `assistants sync now` on the
+coordinator. Verify the expected bots and chats by switching servers.
+During an outage, choose the peer manually. After reconnecting, check
+the deferred count and resolve conflicts before resuming the same
+conversation on the other installation.
+
+To pause transfers, stop the coordinator's replication by removing
+its peer setting and restarting that server. Keep the peer in peer
+mode to suppress scheduled jobs. Keep both journals. Restore each
+journal together with its own data from a consistent, stopped backup.
+Copying a journal between installations duplicates the origin ID.
+A changed partner identity requires operator investigation.
+
+## Scope and conflicts
+
+* The replicated set includes portable profile fields (name, role,
+  persona, model, thinking, accent and creation identity), saved Pi
+  sessions, memory markdown and regular uploads. Existing grants are
+  local. New replicated bots start with restricted tools. Review settings
+  on the receiving server before use.
+* Temporary chats, vaults, credentials, permissions, avatars, schedules,
+  group room state, read marks, share links, settings, direct import
+  receipts and activity logs stay local. Switching servers does not
+  cancel an in-flight job. Avoid submitting the same action twice.
+* A pass inventories up to 50,000 objects per side. The transfer limit
+  is 32 MiB per object, subject to smaller application limits. Active
+  chats, memory of busy bots, incomplete sessions and oversized objects
+  can be deferred. Investigate persistent deferrals before relying on
+  the peer. The system reads the dataset each pass.
+* Each observed content change advances that origin's revision counter.
+  A descendant can replace an unchanged ancestor. Equal bytes combine
+  counters. Concurrent changes and deletion against existing content
+  require review. Timestamps never decide a winner. A deletion does
+  not erase a peer's surviving copy. To delete everywhere, delete on
+  both installations. Conflicting upload bytes require manual recovery.
+* The coordinator archives both versions at detection. Review requires
+  both servers online. An intervening edit invalidates the decision.
+  Keeping either chat retains the other as a sibling. Editing appends
+  a note to the coordinator history and preserves the peer history.
+  The next pass carries the sibling across. Changes commit per object.
+  After interruption, check both sides and run another pass.
+
+### Optional model drafts
+
+Set `ASSISTANTS_SYNC_REVIEW_MODEL` on the coordinator (Helm
+`journal.reviewModel`) to an OpenRouter model with its server key
+configured. This **sends private text to the provider**. Leave it
+unset to keep all reviews manual. Eligible inputs include persona or
+memory text with the last agreed text when available, or user and
+assistant chat prose. These can contain sensitive material. Tool
+records, images and thinking blocks are excluded.
+
+The reviewer has no tools and cannot approve a change. It attempts
+one draft per newly detected eligible conflict, with a ceiling of ten
+attempts per UTC day. Empty, deleted or oversized inputs, exhausted
+budget and provider failure leave manual review available. Read the
+draft before applying it. Edited profiles retain other coordinator
+fields. A model has no authority over permissions or schedules.
+
+### Activity history
+
+Server observations use UTC, stable event IDs and an installation-local
+sequence. The timeline covers chat and tool boundaries, prompt and
+dialog actions, RPC sends and responses, selected API mutations,
+schedule runs and replication events. It excludes temporary chats,
+raw payloads and incremental token and tool deltas. Streaming deltas
+still carry timestamps. The feed retains about 100,000 rows. A bounded
+asynchronous queue can lose recent observations on crash or overload.
+The dropped count resets on restart. Use the [API](API.md#server-timeline-and-synchronization)
+for pagination and the [terminal commands](terminal.md#sync-and-timeline)
+for review.

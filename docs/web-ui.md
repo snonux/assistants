@@ -253,3 +253,10 @@ Undo, redo and one register (also copied to the clipboard) are its own.
   objects `iw aw i" a" i( a( i[ a[ i{ a{`; visual `v V` with `d x y c s`.
 - Helix: `h j k l w b e W B E f t F T gh gl gs gg ge x % ; Alt-;` select,
   `v` extends; `i a I A o O d D c y p P r u U J ~`; `mi` `ma` with `( [ { " ' w`.
+
+## Sync and timeline
+
+After signing in, open **Switch server** and choose **Sync and timeline**.
+Inspect recent local events. On the coordinator, choose **Sync now** or
+review a conflict. Read both versions and any draft before confirming
+a choice. [Synchronization](synchronization.md) is optional.

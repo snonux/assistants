@@ -338,6 +338,8 @@ func (s *Server) readHome(rel string) string {
 }
 
 func (s *Server) putMemory(w http.ResponseWriter, r *http.Request) {
+	s.memoryMu.Lock()
+	defer s.memoryMu.Unlock()
 	b, err := s.Bots.Get(r.PathValue("bot"))
 	if err != nil {
 		fail(w, http.StatusNotFound, err)

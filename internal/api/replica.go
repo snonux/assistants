@@ -1,0 +1,295 @@
+package api
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"io"
+	"io/fs"
+	"os"
+	"path"
+	"regexp"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"git.buetow.org/assistants/internal/replica"
+	"git.buetow.org/assistants/internal/safefile"
+	"git.buetow.org/assistants/internal/sessions"
+	"git.buetow.org/assistants/internal/uploads"
+)
+
+// ReplicaFiles projects only explicitly portable data. The peer never chooses
+// a filesystem path. The temporary root is deliberately absent.
+type ReplicaFiles struct{ Server *Server }
+
+var uploadName = regexp.MustCompile(`^[a-zA-Z0-9._-]{1,120}$`)
+var sessionName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,128}\.jsonl$`)
+
+func homeEntries(root *os.Root, dir string) ([]os.DirEntry, error) {
+	f, st, err := safefile.OpenOrDir(root, dir)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if !st.IsDir() {
+		return nil, replica.ErrInvalid
+	}
+	return f.ReadDir(-1)
+}
+
+func (d ReplicaFiles) Keys() ([]string, error) {
+	s := d.Server
+	bs, err := s.Bots.List()
+	if err != nil {
+		return nil, err
+	}
+	var keys []string
+	for _, b := range bs {
+		keys = append(keys, "profile/"+b.ID, "memory/"+b.ID+"/MEMORY.md")
+		for _, dir := range []string{"sessions", "memory"} {
+			entries, err := homeEntries(s.HomeRoot, path.Join("bots", b.ID, dir))
+			if err != nil {
+				return nil, err
+			}
+			for _, e := range entries {
+				if !e.Type().IsRegular() {
+					continue
+				}
+				if dir == "sessions" && sessionName.MatchString(e.Name()) {
+					_, id, ok := strings.Cut(strings.TrimSuffix(e.Name(), ".jsonl"), "_")
+					if ok && uuidPattern.MatchString(id) {
+						keys = append(keys, "chat/"+b.ID+"/"+id)
+					}
+				} else if dir == "memory" && memoryNameRE.MatchString("memory/"+e.Name()) {
+					keys = append(keys, "memory/"+b.ID+"/memory/"+e.Name())
+				}
+			}
+		}
+	}
+	dirs, err := homeEntries(s.HomeRoot, "uploads")
+	if err != nil {
+		return nil, err
+	}
+	for _, u := range dirs {
+		if !u.IsDir() || !uuidPattern.MatchString(u.Name()) {
+			continue
+		}
+		files, err := homeEntries(s.HomeRoot, "uploads/"+u.Name())
+		if err != nil {
+			return nil, err
+		}
+		for _, file := range files {
+			if file.Type().IsRegular() && validUpload(file.Name()) {
+				keys = append(keys, "upload/"+u.Name()+"/"+file.Name())
+			}
+		}
+	}
+	return keys, nil
+}
+
+func validUpload(name string) bool {
+	return uploadName.MatchString(name) && name != "." && name != ".." && !strings.Contains(name, ".tmp-")
+}
+
+type object struct{ kind, bot, name string }
+
+func parseObject(key string) (object, error) {
+	kind, tail, ok := strings.Cut(key, "/")
+	bot, name, has := strings.Cut(tail, "/")
+	if ok && uuidPattern.MatchString(bot) {
+		switch {
+		case kind == "profile" && !has, kind == "chat" && uuidPattern.MatchString(name),
+			kind == "memory" && memoryNameRE.MatchString(name), kind == "upload" && validUpload(name):
+			return object{kind, bot, name}, nil
+		}
+	}
+	return object{}, replica.ErrInvalid
+}
+
+func (d ReplicaFiles) file(o object) (string, int, error) {
+	switch o.kind {
+	case "memory":
+		return path.Join("bots", o.bot, o.name), memoryFileCap, nil
+	case "upload":
+		return path.Join("uploads", o.bot, o.name), uploads.MaxBytes, nil
+	case "chat":
+		file, err := d.Server.Sessions.Find(o.bot, o.name)
+		if errors.Is(err, sessions.ErrNotFound) {
+			return "", 0, nil
+		}
+		if err != nil {
+			return "", 0, err
+		}
+		if !sessionName.MatchString(path.Base(file)) {
+			return "", 0, replica.ErrInvalid
+		}
+		return file, replica.MaxObject, nil
+	}
+	return "", 0, replica.ErrInvalid
+}
+
+func (d ReplicaFiles) Read(key string) ([]byte, error) {
+	o, err := parseObject(key)
+	if err != nil {
+		return nil, err
+	}
+	if o.kind == "chat" && d.Server.Chats.Live(o.bot)[o.name].Running || o.kind == "memory" && len(d.Server.Chats.Live(o.bot)) > 0 {
+		return nil, replica.ErrChanged
+	}
+	return d.read(o)
+}
+
+func (d ReplicaFiles) read(o object) ([]byte, error) {
+	if o.kind == "profile" {
+		return d.Server.Bots.Portable(o.bot)
+	}
+	file, limit, err := d.file(o)
+	if err != nil || file == "" {
+		return nil, err
+	}
+	// Confine each read to the owning bot or upload, including symlink resolution.
+	base := path.Join("bots", o.bot)
+	if o.kind == "upload" {
+		base = path.Join("uploads", o.bot)
+	}
+	root, err := d.Server.HomeRoot.OpenRoot(base)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer root.Close()
+	rel, ok := strings.CutPrefix(file, base+"/")
+	if !ok {
+		return nil, replica.ErrInvalid
+	}
+	f, st, err := safefile.Open(root, rel)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	if st.Size() > int64(limit) {
+		return nil, replica.ErrInvalid
+	}
+	data, err := io.ReadAll(io.LimitReader(f, int64(limit)+1))
+	if err != nil {
+		return nil, err
+	}
+	if int64(len(data)) != st.Size() {
+		return nil, replica.ErrChanged
+	}
+	if o.kind == "chat" {
+		if _, err = checkChat(data, o.name); err != nil {
+			return nil, err
+		}
+	}
+	return data, nil
+}
+
+// Reject truncated writes and malformed trees. Pi can append new records
+// between scans and the last record can be on its way to disk.
+func checkChat(data []byte, id string) (time.Time, error) {
+	var header struct {
+		ID, Type  string
+		Timestamp time.Time
+	}
+	first, rest, ok := bytes.Cut(data, []byte{'\n'})
+	if !ok || json.Unmarshal(first, &header) != nil || header.ID != id || header.Type != "session" || header.Timestamp.IsZero() {
+		return time.Time{}, replica.ErrInvalid
+	}
+	seen := map[string]bool{}
+	for len(rest) > 0 {
+		var line []byte
+		line, rest, ok = bytes.Cut(rest, []byte{'\n'})
+		var e struct{ ID, Type, ParentID string }
+		if !ok || json.Unmarshal(line, &e) != nil || e.ID == "" || e.Type == "" || e.Type == "session" || seen[e.ID] || e.ParentID != "" && !seen[e.ParentID] {
+			return time.Time{}, replica.ErrChanged
+		}
+		seen[e.ID] = true
+	}
+	return header.Timestamp, nil
+}
+
+func (d ReplicaFiles) Replace(key, expected string, data []byte) error {
+	o, err := parseObject(key)
+	if err != nil || data == nil {
+		return replica.ErrInvalid
+	}
+	s := d.Server
+	if o.kind == "chat" {
+		importLock.Lock()
+		defer importLock.Unlock()
+		err = s.Chats.WithIdleSession(o.bot, o.name, func() error { return d.write(o, expected, data) })
+		if err == nil {
+			s.Changes.Chats(o.bot)
+		}
+		return err
+	}
+	if o.kind == "memory" {
+		s.memoryMu.Lock()
+		defer s.memoryMu.Unlock()
+		if len(s.Chats.Live(o.bot)) > 0 {
+			return replica.ErrChanged
+		}
+	}
+	return d.write(o, expected, data)
+}
+
+func (d ReplicaFiles) write(o object, expected string, data []byte) error {
+	s := d.Server
+	prior, err := d.read(o)
+	if err != nil {
+		return err
+	}
+	if replica.Hash(prior) != expected {
+		return replica.ErrChanged
+	}
+	if o.kind == "profile" {
+		if err = s.Bots.ReplaceProfile(o.bot, prior, data); err != nil {
+			return err
+		}
+		s.Chats.Invalidate(o.bot)
+		s.Changes.Bots()
+		return nil
+	}
+	if o.kind != "upload" {
+		if _, err = s.Bots.Get(o.bot); err != nil {
+			return err
+		}
+	}
+	file, limit, err := d.file(o)
+	if err != nil {
+		return err
+	}
+	switch o.kind {
+	case "chat":
+		created, err := checkChat(data, o.name)
+		if err != nil {
+			return err
+		}
+		if file == "" {
+			file = path.Join(sessions.Dir(o.bot), created.UTC().Format("2006-01-02T15-04-05.000Z")+"_"+o.name+".jsonl")
+			limit = replica.MaxObject
+		}
+	case "memory":
+		if !utf8.Valid(data) {
+			return replica.ErrInvalid
+		}
+	case "upload":
+		if prior != nil {
+			return replica.ErrChanged
+		}
+	}
+	if len(data) > limit {
+		return replica.ErrInvalid
+	}
+	return s.Home.Write(file, data)
+}

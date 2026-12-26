@@ -24,6 +24,16 @@ spec:
       {{- end }}
   egress:
     {{- include "assistants.egress" . | nindent 4 }}
+    {{- if and .Values.journal.peer .Values.journal.peerCIDR }}
+    {{- if not (regexMatch "^([0-9.]+/32|[0-9a-fA-F:]+/128)$" .Values.journal.peerCIDR) }}
+    {{- fail "journal.peerCIDR must identify one host" }}
+    {{- end }}
+    - to:
+        - ipBlock:
+            cidr: {{ .Values.journal.peerCIDR | quote }}
+      ports:
+        - {protocol: TCP, port: {{ .Values.journal.port }}}
+    {{- end }}
     {{- if .Values.browser.enabled }}
     # The browser daemon in its own pod: a private address, so it needs
     # its own rule. Only the server container has the token for it.

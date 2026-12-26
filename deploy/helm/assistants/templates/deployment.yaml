@@ -78,6 +78,22 @@ spec:
             {{- toYaml . | nindent 12 }}
           {{- end }}
           env:
+            {{- if .Values.journal.existingClaim }}
+            - {name: ASSISTANTS_JOURNAL_DIR, value: /journal/private}
+            {{- end }}
+            {{- if .Values.journal.peer }}
+            {{- if not .Values.journal.existingClaim }}
+            {{- fail "journal.existingClaim is required for sync" }}
+            {{- end }}
+            - {name: ASSISTANTS_SYNC_PEER, value: {{ .Values.journal.peer | quote }}}
+            - {name: ASSISTANTS_SYNC_PEER_NAME, value: {{ required "journal.peerName is required" .Values.journal.peerName | quote }}}
+            - {name: ASSISTANTS_SYNC_CERT, value: /sync-tls/tls.crt}
+            - {name: ASSISTANTS_SYNC_KEY, value: /sync-tls/tls.key}
+            - {name: ASSISTANTS_SYNC_CA, value: /sync-tls/ca.crt}
+            {{- with .Values.journal.reviewModel }}
+            - {name: ASSISTANTS_SYNC_REVIEW_MODEL, value: {{ . | quote }}}
+            {{- end }}
+            {{- end }}
             # The password. "token" is the key's older name; one of the
             # two must be there, or the server refuses to start.
             - name: ASSISTANTS_PASSWORD
@@ -167,6 +183,12 @@ spec:
             - {name: temp, mountPath: /run/assistants-temp, readOnly: true}
             {{- end }}
             - {name: server-tmp, mountPath: /tmp}
+            {{- if .Values.journal.existingClaim }}
+            - {name: journal, mountPath: /journal}
+            {{- end }}
+            {{- if .Values.journal.peer }}
+            - {name: sync-tls, mountPath: /sync-tls, readOnly: true}
+            {{- end }}
             {{- with .Values.extraVolumeMounts }}
             {{- toYaml . | nindent 12 }}
             {{- end }}
@@ -238,6 +260,16 @@ spec:
             - {name: agent-tmp, mountPath: /tmp}
             {{- end }}
       volumes:
+        {{- with .Values.journal.existingClaim }}
+        - name: journal
+          persistentVolumeClaim:
+            claimName: {{ . | quote }}
+        {{- end }}
+        {{- if .Values.journal.peer }}
+        - name: sync-tls
+          secret:
+            secretName: {{ required "journal.tlsSecret is required" .Values.journal.tlsSecret | quote }}
+        {{- end }}
         {{- include "assistants.volume" (list . "home") | nindent 8 }}
         {{- include "assistants.volume" (list . "config") | nindent 8 }}
         # The runner's unix socket: the one channel between the containers.

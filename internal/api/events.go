@@ -76,6 +76,9 @@ func pumpChanges(conn *websocket.Conn, sub *changes.Sub, done <-chan struct{}) {
 // the chats (chats.Manager.OnChange).
 func (s *Server) publishing(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.Journal != nil && r.Method != "GET" {
+			defer s.observeRequest(r, time.Now())
+		}
 		rest, ok := strings.CutPrefix(r.URL.Path, "/api/bots")
 		if !ok || r.Method == http.MethodGet || r.Method == http.MethodHead {
 			next.ServeHTTP(w, r) // also a stream, which needs the writer as it is

@@ -147,7 +147,7 @@ function drawSidebar(): void {
 	const bot = state.bots.find((b) => b.id === state.bot);
 	if (bot) drawChats(scroll, bot);
 	const menu = mainMenu(() => menuGroups(host.server, !!state.bot), (line) => void runLine(line));
-	add(sidebar, h("div", { class: "brand" }, h("img", { src: "logo.svg", alt: "" }), h("span", { class: "grow" }, "assistants"), iconButton("globe", "Switch server", showServers), menu), scroll, footer());
+	add(sidebar, h("div", { class: "brand" }, h("img", { src: "logo.svg", alt: "" }), h("span", { class: "grow" }, "assistants"), iconButton("globe", "Switch server", () => showServers(true)), menu), scroll, footer());
 }
 
 function botRow(bot: Bot): HTMLElement {

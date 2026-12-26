@@ -54,6 +54,7 @@ func (r *Response) Err() error {
 // Client sends commands and delivers everything that is not a response
 // to the event handler.
 type Client struct {
+	observe func(string)
 	w       io.Writer
 	wmu     sync.Mutex
 	nextID  atomic.Int64
@@ -76,7 +77,12 @@ type call struct {
 // stdout. onEvent is called a last time with a nil record when the stream
 // ends.
 func New(r io.Reader, w io.Writer, onEvent func(*Record)) *Client {
-	c := &Client{w: w, pending: map[string]call{}, done: make(chan struct{})}
+	return NewObserved(r, w, nil, onEvent)
+}
+
+// NewObserved reports RPC boundaries without exposing either payload.
+func NewObserved(r io.Reader, w io.Writer, observe func(string), onEvent func(*Record)) *Client {
+	c := &Client{observe: observe, w: w, pending: map[string]call{}, done: make(chan struct{})}
 	go c.read(r, onEvent)
 	return c
 }
@@ -147,6 +153,9 @@ func (c *Client) dispatch(line []byte, onEvent func(*Record)) {
 	if head.Type != "response" {
 		onEvent(rec)
 		return
+	}
+	if c.observe != nil {
+		c.observe("rpc.response")
 	}
 	var resp Response
 	if json.Unmarshal(line, &resp) != nil {
@@ -237,6 +246,9 @@ func (c *Client) Send(record any) error {
 	}
 	c.wmu.Lock()
 	defer c.wmu.Unlock()
+	if c.observe != nil {
+		c.observe("rpc.send")
+	}
 	_, err = c.w.Write(append(line, '\n'))
 	return err
 }

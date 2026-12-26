@@ -239,6 +239,21 @@ func (s *Server) readClient(conn *websocket.Conn, chat *chats.Chat, out chan<- a
 			return
 		}
 		switch msg.Type {
+		case "prompt", "abort", "local_result", "local_off":
+			chat.Observe("client." + msg.Type)
+		case "dialog":
+			action := "answer"
+			if msg.Cancelled {
+				action = "cancel"
+			} else if msg.Confirmed != nil {
+				action = "deny"
+				if *msg.Confirmed {
+					action = "approve"
+				}
+			}
+			chat.Observe("dialog." + action)
+		}
+		switch msg.Type {
 		case "local_result":
 			peer.Result(msg.ID, msg.Value)
 			continue
@@ -262,6 +277,9 @@ func (s *Server) readClient(conn *websocket.Conn, chat *chats.Chat, out chan<- a
 			if rec != nil {
 				if msg.ClientID != "" {
 					rec["client_id"] = msg.ClientID
+				}
+				if kind, ok := rec["type"].(string); ok {
+					chat.Observe("server." + kind)
 				}
 				reply(rec)
 			}
@@ -377,5 +395,21 @@ const writeTimeout = 30 * time.Second
 
 func wsWrite(conn *websocket.Conn, v any) error {
 	_ = conn.SetWriteDeadline(time.Now().Add(writeTimeout))
+	switch x := v.(type) {
+	case map[string]any:
+		m := make(map[string]any, len(x)+1)
+		for k, val := range x {
+			m[k] = val
+		}
+		m["recorded_at"] = time.Now().UTC()
+		v = m
+	case map[string]string:
+		m := make(map[string]string, len(x)+1)
+		for k, val := range x {
+			m[k] = val
+		}
+		m["recorded_at"] = time.Now().UTC().Format(time.RFC3339Nano)
+		v = m
+	}
 	return conn.WriteJSON(v)
 }

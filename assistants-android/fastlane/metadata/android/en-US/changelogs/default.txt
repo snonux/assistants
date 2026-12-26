@@ -1,6 +1,3 @@
-* Back asks before it throws away what you typed in an editor, and sharing into a chat keeps its unsent text.
-* Sending a message always goes to the newest one.
-* Editing a message or tapping a suggestion opens the keyboard.
-* The app lock can be switched off after the phone's own lock was removed.
-* Direct mode says why a pairing code or key was refused.
-* Very large text sizes, long pastes and many small things.
+* Save a fallback server in Settings and switch back whenever you choose.
+* See recent activity with timestamps on servers that have history enabled.
+* Check sync status and review conflicting edits. You decide which changes to keep.

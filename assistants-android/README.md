@@ -576,3 +576,10 @@ The test configures the app against the loopback fixture, kills its
 process with Android's background process command, and sends encrypted
 expired and live messages. It checks that only the live message shows a
 notification and that tapping it opens the approvals list.
+
+## Sync and timeline
+
+In **Settings**, open **Sync and timeline** to see recent activity on
+the selected server. On the coordinator you can request a pass and
+review conflicting versions. Check any suggested draft before applying
+it. [Synchronization](../docs/synchronization.md) is optional.

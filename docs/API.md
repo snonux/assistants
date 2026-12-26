@@ -1456,3 +1456,42 @@ that talks to such a server keeps another choice for itself. 400 for a
 name that is no theme, and for a light theme as `theme_dark` (or the
 other way round). A client that reads a name it does not know keeps
 its own choice.
+
+## Server timeline and synchronization
+
+These additions are optional at level 7. A client on an older server can
+hide the controls on 404. Use the usual authenticated API. The private
+replication listener is separate and never used by clients.
+
+Chat websocket event envelopes include `event_id` (UUID) and `recorded_at`
+(UTC RFC 3339 with fractional seconds). Replay keeps both values. A run
+can add `run_id` and a journaled chat can add `origin` (installation UUID).
+The existing `seq` remains the live replay cursor. Server control maps
+include a send-time `recorded_at`. Historical Pi timestamps remain intact.
+
+* `GET /api/timeline?chat=ID&before=N` returns `{origin,dropped,events}`
+  or 404 when journaling is off. Both filters are optional. The newest
+  100 local observations come first. Use the last `origin_sequence` as
+  the exclusive upper bound for the next page. Each observation has
+  `origin_sequence`, `origin`, `recorded_at`, `event_id`, `kind` and optionally
+  `bot`, `chat`, `run_id`, `parent_event_id` and `duration_us`. The dropped
+  count covers this process lifetime. See [retention](synchronization.md).
+* `GET /api/sync` returns `role` (`off`, `coordinator` or `peer`) and `origin`
+  (empty without a journal). On the coordinator, `peer`, `last_contact`,
+  `last_sync`, `sent`, `received`, `deferred`, `running`, `offline` and
+  `conflicts` describe the latest pass and outstanding decisions.
+  A zero date means no such pass since startup. A pass can finish
+  with conflicts. Treat null conflicts as empty. Up to 101 are shown.
+* `POST /api/sync` requests one pass. Each conflict has `id`, `key`,
+  `local` and `remote` revisions and an optional `proposal`. Each revision
+  includes `hash` (empty for absence), `clock` (origin to count) and
+  `changed_at` (observation time). Local always means the coordinator.
+* `GET /api/sync/{id}` adds `local_text` and `remote_text`. These contain
+  memory, persona or user and assistant prose. A profile choice selects
+  the entire portable profile. Upload conflicts require operator review.
+* `POST /api/sync/{id}` accepts `{"choose":"local"}`, `{"choose":"remote"}`
+  or `{"choose":"edit","text":"…"}`. Edits replace memory or the local
+  persona, or append a reviewed note to the local chat. Never select
+  an absent side. Both POSTs return `{"ok":true}` on success. A 409
+  calls for a status refresh and a fresh review. Objects can already have
+  moved when a pass or resolution is interrupted.

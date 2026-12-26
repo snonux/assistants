@@ -40,6 +40,8 @@ const usage = `assistants: talk to your bots from the terminal
       124 timeout, 130 interrupted.
   assistants login [--fallback-url URL]  set up the server addresses and password
   assistants backend [primary|fallback]   show or select the server (F7 in chat)
+  assistants sync [status|now|review ID|resolve ID local|remote|edit]
+  assistants timeline [chat-id]           recent events (F8 in chat)
   assistants logout                  forget the stored password
   assistants oura status | connect | enable <bot> | disable <bot>
   assistants memory <bot> [file] [--edit]
@@ -111,6 +113,8 @@ func Main(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 		err = runGroup(args, stdout, stderr)
 	case "login":
 		err = loginWithOptions(args, stdin, stdout)
+	case "sync", "timeline":
+		err = syncCommand(cmd, args, stdin, stdout)
 	case "backend":
 		err = runBackend(args, stdout)
 	case "oura":

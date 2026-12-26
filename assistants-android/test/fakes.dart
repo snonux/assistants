@@ -268,6 +268,8 @@ class FakeServer implements Transport {
     final p = url.pathSegments;
     final key = '$method ${p.join('/')}';
     if (key == 'GET api/info') return _json(info);
+    if (key == 'GET api/sync') return _json({'role': 'coordinator', 'origin': 'test', 'deferred': 2});
+    if (key == 'GET api/timeline') return _json({'events': [{'kind':'agent_settled', 'duration_us': 5000, 'recorded_at':'2026-01-02T03:04:05Z'}]});
     if (key == 'GET api/bots') return _json({'bots': [for (final b in bots) {...b, 'unread': _unreadOf(b['id'] as String).length, 'unread_chat': ?_unreadOf(b['id'] as String).firstOrNull?.id}]});
     if (key == 'GET api/unread') return _json({'chats': _unreadList()});
     if (key == 'GET api/confirmations') {

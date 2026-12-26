@@ -110,6 +110,14 @@ func (m *Model) onDone(msg tea.Msg) tea.Cmd {
 	switch msg := msg.(type) {
 	case actionMsg:
 		return m.onAction(msg)
+	case timelineMsg:
+		if msg.err != nil {
+			return m.setNotify(client.Printable(msg.err.Error()), noticeTime)
+		}
+		if m.mode == modeChat {
+			m.openViewer("Sync and timeline.md", []byte(msg.body))
+		}
+		return nil
 	case infoMsg:
 		return tea.Batch(m.onInfo(msg), m.followChanges())
 	case eventsMsg:

@@ -30,6 +30,22 @@ def containers(docs):
 
 
 class Chart(unittest.TestCase):
+    def test_journal_and_sync_are_server_only(self):
+        opts = ['journal.existingClaim=private', 'journal.peer=https://peer.example.org:9443',
+                'journal.peerName=peer.example.org', 'journal.tlsSecret=pair']
+        docs = render(*opts, 'journal.peerCIDR=192.0.2.1/32', 'networkPolicy.enabled=true')
+        pod, cs = containers(docs)
+        for name in ('journal', 'sync-tls'):
+            self.assertIn(name, [v['name'] for v in pod['volumes']])
+            self.assertIn(name, [m['name'] for m in cs['server']['volumeMounts']])
+            self.assertNotIn(name, [m['name'] for m in cs['agent']['volumeMounts']])
+        self.assertNotIn('ASSISTANTS_SYNC', str(cs['agent']))
+        self.assertIn('ASSISTANTS_SYNC_PEER', str(cs['server']))
+        self.assertIn('192.0.2.1/32', str(docs['NetworkPolicy']))
+        with self.assertRaises(subprocess.CalledProcessError):
+            render(*opts, 'networkPolicy.enabled=true', 'journal.peerCIDR=192.0.2.0/24')
+
+
     def test_boolean_release_name_stays_a_string(self):
         docs = render_all('browser.enabled=true', 'ingress.enabled=true',
                           'ingress.hosts[0]=a.example.org', release='true')

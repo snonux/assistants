@@ -658,3 +658,10 @@ body.confirming #toasts { bottom: auto; top: calc(3.8rem + env(safe-area-inset-t
 	.confirm-card { max-height: 55vh; }
 	.confirm-foot .row { width: 100%; justify-content: flex-end; }
 }
+
+dialog.sync-timeline { width: min(45rem, calc(100vw - 2rem)); overflow-wrap: anywhere; }
+.sync-timeline pre { white-space: pre-wrap; font: inherit; }
+.sync-timeline section > div { display: flex; flex-wrap: wrap; gap: .25rem 1rem; padding: .4rem 0; border-top: 1px solid var(--line); }
+.sync-timeline time { font-variant-numeric: tabular-nums; min-width: 15rem; }
+.sync-timeline textarea { width: 100%; }
+.sync-timeline button { max-width: 100%; overflow-wrap: anywhere; }

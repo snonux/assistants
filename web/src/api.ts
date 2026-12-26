@@ -490,7 +490,39 @@ export async function fetchFile(path: string): Promise<{ blob: Blob; name: strin
 
 const enc = encodeURIComponent;
 
+export interface SyncStatus {
+ role: "off" | "peer" | "coordinator";
+ origin: string;
+ last_contact: string;
+ last_sync: string;
+ sent: number;
+ received: number;
+ deferred: number;
+ running: boolean;
+ offline: boolean;
+ conflicts: { id: string; key: string }[] | null;
+}
+
+export interface SyncVersions {
+ key: string;
+ local_text: string;
+ remote_text: string;
+ local: {hash: string};
+ remote: {hash: string};
+ proposal?: string;
+}
+
+export interface Timeline {
+ dropped: number;
+ events: { recorded_at: string; kind: string; chat?: string; duration_us?: number }[];
+}
+
 export const api = {
+ syncStatus: () => request<SyncStatus>("GET", "/api/sync"),
+ syncNow: () => request("POST", "/api/sync", {}),
+ reviewSync: (id: string) => request<SyncVersions>("GET", "/api/sync/" + encodeURIComponent(id)),
+ resolveSync: (id: string, choose: string, text: string) => request("POST", "/api/sync/" + encodeURIComponent(id), {choose, text}),
+ timeline: () => request<Timeline>("GET", "/api/timeline"),
 	// The field is called "token" from before the password was the only login.
 	login: (password: string) => request<void>("POST", "/api/login", { token: password }),
 	logout: () => request<void>("POST", "/api/logout"),

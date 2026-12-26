@@ -21,6 +21,11 @@ import (
 // "resumed"), a server notice ("error", "closed"), or a pi event with
 // its sequence number.
 type Record struct {
+	EventID    string    `json:"event_id,omitempty"`
+	RecordedAt time.Time `json:"recorded_at"`
+	RunID      string    `json:"run_id,omitempty"`
+	Origin     string    `json:"origin,omitempty"`
+
 	LocalTools bool             `json:"local_tools"`
 	CallID     string           `json:"id"`
 	Tool       string           `json:"tool"`

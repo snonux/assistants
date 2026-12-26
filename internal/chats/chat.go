@@ -19,6 +19,11 @@ import (
 // one per event within a chat, so a client that reconnects can say what
 // it saw last.
 type Event struct {
+	ID     string    `json:"event_id,omitempty"`
+	At     time.Time `json:"recorded_at"`
+	Run    string    `json:"run_id,omitempty"`
+	Origin string    `json:"origin,omitempty"`
+
 	Seq  int64           `json:"seq"`
 	Data json.RawMessage `json:"event"`
 	kind string          // the event's type, for the ring
@@ -46,6 +51,7 @@ type Sub struct {
 // started on demand and may be gone (evicted while idle, crashed, or
 // restarted after a profile edit) while clients stay subscribed.
 type Chat struct {
+	timeline  timeline
 	laptop    *laptopRun
 	BotID, ID string
 	// Temp marks a temporary chat (see temp.go). Set when the chat is
@@ -243,7 +249,7 @@ func (c *Chat) cancelDialogLocked(id string) {
 // emitLocked numbers an event and hands it to every subscriber.
 func (c *Chat) emitLocked(kind string, data json.RawMessage, keep bool) {
 	c.seq++
-	ev := Event{Seq: c.seq, Data: data, kind: kind}
+	ev := c.stamp(kind, data)
 	if keep {
 		c.ring = append(c.ring, ev)
 		c.ringBytes += len(data)
@@ -315,12 +321,14 @@ func (c *Chat) onRecord(rpc *pirpc.Client, rec *pirpc.Record) {
 	}
 	switch rec.Type {
 	case "runner_exit":
+		c.Observe("runner_exit")
 		var exit runner.Exit
 		_ = json.Unmarshal(rec.Raw, &exit)
 		c.endedLocked(exitMessage(exit))
 		return
 	case "extension_ui_request":
 		if c.dialogLocked(rec) {
+			c.Observe("extension_ui_request")
 			return
 		}
 	case "agent_start":
@@ -333,6 +341,7 @@ func (c *Chat) onRecord(rpc *pirpc.Client, rec *pirpc.Record) {
 	}
 	data, ok := slim(rec)
 	if !ok {
+		c.Observe("internal." + eventKind(rec.Type))
 		return
 	}
 	if timing, done := c.meter.observe(rec, time.Now()); done {
@@ -531,7 +540,7 @@ func (c *Chat) start(done chan struct{}) (*pirpc.Client, error) {
 	c.model = spawn.Model
 	var rpc *pirpc.Client
 	ready := make(chan struct{})
-	rpc = pirpc.New(proc, proc, func(rec *pirpc.Record) {
+	rpc = pirpc.NewObserved(proc, proc, c.Observe, func(rec *pirpc.Record) {
 		<-ready // rpc is assigned before the first record is handled
 		c.onRecord(rpc, rec)
 	})

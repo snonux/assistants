@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
+	"sync"
 	"time"
 
 	"git.buetow.org/assistants/internal/auth"
@@ -19,8 +20,10 @@ import (
 	"git.buetow.org/assistants/internal/chats"
 	"git.buetow.org/assistants/internal/confirmpush"
 	"git.buetow.org/assistants/internal/groupchat"
+	"git.buetow.org/assistants/internal/journal"
 	"git.buetow.org/assistants/internal/llmproxy"
 	"git.buetow.org/assistants/internal/oura"
+	"git.buetow.org/assistants/internal/replica"
 	"git.buetow.org/assistants/internal/runner"
 	"git.buetow.org/assistants/internal/schedules"
 	"git.buetow.org/assistants/internal/sessions"
@@ -39,6 +42,10 @@ type Home interface {
 
 // Server holds what the handlers need.
 type Server struct {
+	Sync      *replica.Sync
+	memoryMu  sync.Mutex
+	Journal   *journal.Journal
+	Passive   bool
 	DirectKey string `json:"-"`
 	// The ingress whose word is taken for "this came over HTTPS": by its
 	// network, by a name that is looked up (proxytrust.go), or both.
@@ -109,6 +116,8 @@ const shareRequests = 120
 func (s *Server) Handler() http.Handler {
 	api := http.NewServeMux()
 	s.botRoutes(api)
+	s.journalRoutes(api)
+	s.syncRoutes(api)
 	s.chatRoutes(api)
 	s.tempRoutes(api)
 	s.resourceRoutes(api)

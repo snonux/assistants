@@ -1,0 +1,119 @@
+package client
+
+import (
+	"fmt"
+	"net/url"
+	"regexp"
+	"strings"
+	"time"
+)
+
+type SyncStatus struct {
+	Role, Origin, Peer       string
+	LastContact              time.Time `json:"last_contact"`
+	LastSync                 time.Time `json:"last_sync"`
+	Received, Sent, Deferred int
+	Running, Offline         bool
+	Conflicts                []struct{ ID, Key string }
+}
+
+func (c *Client) SyncStatus() (SyncStatus, error) {
+	var s SyncStatus
+	err := c.json("GET", "/api/sync", nil, &s)
+	return s, err
+}
+
+func (c *Client) SyncNow() error { return c.json("POST", "/api/sync", nil, nil) }
+
+type Activity struct {
+	ID              string    `json:"event_id"`
+	At              time.Time `json:"recorded_at"`
+	Kind, Bot, Chat string
+	Duration        int64 `json:"duration_us"`
+	Seq             int64 `json:"origin_sequence"`
+}
+
+type Timeline struct {
+	Events  []Activity
+	Dropped uint64
+	Origin  string
+}
+
+func (c *Client) Timeline(chat string) (Timeline, error) {
+	var t Timeline
+	err := c.json("GET", "/api/timeline?chat="+url.QueryEscape(chat), nil, &t)
+	return t, err
+}
+
+var conflictID = regexp.MustCompile("^[0-9a-f]{64}$")
+
+type Versions struct {
+	Key, Proposal string
+	Local         string `json:"local_text"`
+	Remote        string `json:"remote_text"`
+}
+
+func (c *Client) Review(id string) (Versions, error) {
+	var v Versions
+	if !conflictID.MatchString(id) {
+		return v, fmt.Errorf("invalid conflict ID")
+	}
+	err := c.json("GET", "/api/sync/"+id, nil, &v)
+	return v, err
+}
+
+func (c *Client) Resolve(id, choose, text string) error {
+	if !conflictID.MatchString(id) {
+		return fmt.Errorf("invalid conflict ID")
+	}
+	return c.json("POST", "/api/sync/"+id, map[string]string{"choose": choose, "text": text}, nil)
+}
+
+func (s SyncStatus) String() string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "Sync role  %s\n", Printable(s.Role))
+	if s.Origin != "" {
+		fmt.Fprintf(&b, "Server     %s\n", Printable(s.Origin))
+	}
+	if s.Role == "peer" {
+		b.WriteString("Scheduled execution disabled. Review changes on the coordinator.\n")
+	}
+	if s.Role != "coordinator" {
+		return b.String()
+	}
+	if s.Running {
+		b.WriteString("Sync in progress\n")
+	}
+	if s.Offline {
+		b.WriteString("Last attempt failed\n")
+	}
+	if !s.LastContact.IsZero() {
+		fmt.Fprintf(&b, "Contact    %s\n", s.LastContact.Local().Format(time.RFC3339))
+	}
+	if !s.LastSync.IsZero() {
+		fmt.Fprintf(&b, "Last pass  %s\n", s.LastSync.Local().Format(time.RFC3339))
+	}
+	fmt.Fprintf(&b, "Sent %d · Received %d · Deferred %d\n", s.Sent, s.Received, s.Deferred)
+	for _, c := range s.Conflicts {
+		fmt.Fprintf(&b, "Review %s  %s\n", Printable(c.ID), Printable(c.Key))
+	}
+	return b.String()
+}
+
+func (t Timeline) String() string {
+	var b strings.Builder
+	if t.Dropped != 0 {
+		fmt.Fprintf(&b, "Missing observations: %d\n", t.Dropped)
+	}
+	for _, e := range t.Events {
+		fmt.Fprintf(&b, "%s  %s", e.At.Local().Format("2006-01-02 15:04:05.000000 -0700"), Printable(e.Kind))
+		if e.Duration > 0 {
+			fmt.Fprintf(&b, "  %s", time.Duration(e.Duration)*time.Microsecond)
+		}
+		if e.Chat != "" {
+			fmt.Fprintf(&b, "  %s", Printable(e.Chat))
+		}
+		b.WriteByte('\n')
+	}
+	return b.String()
+}

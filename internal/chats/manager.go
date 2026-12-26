@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"git.buetow.org/assistants/internal/bots"
+	"git.buetow.org/assistants/internal/journal"
 	"git.buetow.org/assistants/internal/pirpc"
 	"git.buetow.org/assistants/internal/runner"
 	"git.buetow.org/assistants/internal/sessions"
@@ -49,6 +50,7 @@ type Attach func(text string, ids []string, vision bool) (string, []pirpc.Image,
 
 // Manager owns the chats.
 type Manager struct {
+	Journal *journal.Journal
 	// Acks, when set, keeps delivered prompt ids on disk (see AckLog).
 	Acks *AckLog
 

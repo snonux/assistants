@@ -230,6 +230,18 @@ livenessProbe:
   server: {}
   agent: {}
 
+# Dedicated local storage for server-only history. Supplying a peer starts
+# bidirectional transfers immediately. See docs/synchronization.md.
+journal:
+  existingClaim: ""
+  peer: ""
+  peerName: ""
+  tlsSecret: ""
+  reviewModel: ""
+  # Only the private peer address, as a /32 or /128, and its TCP port.
+  peerCIDR: ""
+  port: 9443
+
 extraVolumes: []
 extraVolumeMounts: []
 

@@ -222,3 +222,7 @@ android-screenshots device:
         --target=integration_test/screenshots_test.dart -d {{device}} \
         --dart-define=ASSISTANTS_URL=http://10.0.2.2:{{PORT}} \
         --dart-define=ASSISTANTS_TOKEN={{DEV_TOKEN}}
+
+# Two isolated servers with private journals, test certificates and synthetic data.
+sync-test: image
+    bash e2e/sync.sh {{IMAGE}}

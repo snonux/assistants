@@ -17,6 +17,7 @@ import 'notify_setting.dart';
 import 'queue_banner.dart';
 import 'schedules_screen.dart';
 import 'shares_screen.dart';
+import 'sync_screen.dart';
 import 'vault_screen.dart';
 import 'theme_picker.dart';
 
@@ -228,6 +229,8 @@ class _SetupScreenState extends ConsumerState<SetupScreen> {
             if (!widget.firstRun) const TemporarySetting(),
             if (!widget.firstRun) const BackgroundRetrySetting(),
             if (!widget.firstRun) const ScheduledTasksEntry(),
+            if (!widget.firstRun) ListTile(leading: const Icon(Icons.sync), title: const Text("Sync and timeline"),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const SyncScreen()))),
             if (!widget.firstRun) const SharedLinksEntry(),
             if (!widget.firstRun) const SavedLoginsEntry(),
             if (!widget.firstRun) const ThemeSetting(),

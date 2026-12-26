@@ -1,0 +1,52 @@
+package client
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestSyncAndTimeline(t *testing.T) {
+	id := strings.Repeat("a", 64)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/sync", func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprintf(w, `{"role":"coordinator","conflicts":[{"id":"%s","key":"memory/a"}]}`, id)
+	})
+	mux.HandleFunc("GET /api/timeline", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("chat") != "one" {
+			t.Error("missing filter")
+		}
+		fmt.Fprint(w, `{"events":[{"recorded_at":"2026-01-01T10:00:00Z","kind":"turn_end","duration_us":2500}]}`)
+	})
+	mux.HandleFunc("GET /api/sync/"+id, func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"local_text":"a","remote_text":"b","proposal":"draft"}`)
+	})
+	mux.HandleFunc("POST /api/sync/"+id, func(w http.ResponseWriter, r *http.Request) {
+		var choice map[string]string
+		if json.NewDecoder(r.Body).Decode(&choice) != nil || choice["choose"] != "edit" || choice["text"] != "approved" {
+			t.Error("wrong choice")
+		}
+		fmt.Fprint(w, `{"ok":true}`)
+	})
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	c := New(srv.URL, "test")
+	st, err := c.SyncStatus()
+	if err != nil || !strings.Contains(st.String(), id) {
+		t.Fatal(st, err)
+	}
+	timeline, err := c.Timeline("one")
+	if err != nil || !strings.Contains(timeline.String(), "2.5ms") {
+		t.Fatal(timeline, err)
+	}
+	v, err := c.Review(id)
+	if err != nil || v.Local != "a" || v.Remote != "b" || v.Proposal != "draft" {
+		t.Fatal(v, err)
+	}
+	if err = c.Resolve(id, "edit", "approved"); err != nil {
+		t.Fatal(err)
+	}
+}

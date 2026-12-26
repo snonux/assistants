@@ -132,6 +132,8 @@ func (m *Model) offerServerSwitch() tea.Cmd {
 func (m *Model) globalKey(msg tea.KeyMsg) (tea.Cmd, bool) {
 	empty := m.ta.Value() == ""
 	switch msg.String() {
+	case "f8":
+		return m.timeline(), true
 	case "f7":
 		return m.offerServerSwitch(), true
 	case "f6":

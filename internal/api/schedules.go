@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"git.buetow.org/assistants/internal/journal"
 	"git.buetow.org/assistants/internal/schedules"
 	"git.buetow.org/assistants/internal/sessions"
 )
@@ -32,7 +33,15 @@ func (s *Server) scheduleRoutes(mux *http.ServeMux) {
 func (s *Server) ScheduleDeps(budget func(botID string) string) schedules.Deps {
 	return schedules.Deps{
 		Run: func(ctx context.Context, bot, name, prompt, model, thinking string, made func(string)) (string, error) {
-			return s.Chats.RunOnce(ctx, bot, name, prompt, model, thinking, made)
+			start := time.Now()
+			s.Journal.Record(journal.Event{Kind: "schedule.start", Bot: bot})
+			chat, err := s.Chats.RunOnce(ctx, bot, name, prompt, model, thinking, made)
+			kind := "schedule.finish"
+			if err != nil {
+				kind = "schedule.failed"
+			}
+			s.Journal.Record(journal.Event{Kind: kind, Bot: bot, Chat: chat, Duration: time.Since(start).Microseconds()})
+			return chat, err
 		},
 		Model: s.modelProblem,
 		BotModel: func(bot string) string {
@@ -219,6 +228,10 @@ func (s *Server) deleteSchedule(w http.ResponseWriter, r *http.Request) {
 // runSchedule is "run now": the run is queued behind whatever the
 // scheduler is doing, and the answer does not wait for it.
 func (s *Server) runSchedule(w http.ResponseWriter, r *http.Request) {
+	if s.Passive {
+		fail(w, 409, errors.New("Schedules run on the execution owner."))
+		return
+	}
 	botID, id := r.PathValue("bot"), r.PathValue("id")
 	if err := s.Schedules.RunNow(botID, id); err != nil {
 		failSchedule(w, err)
