@@ -51,6 +51,46 @@ func TestSyncAndTimeline(t *testing.T) {
 	}
 }
 
+func TestVersionsString(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		v    Versions
+		want string
+	}{
+		{
+			name: "full state",
+			v:    Versions{Key: "state/schedules", Choices: []string{"local", "remote"}},
+			want: "state/schedules\nCheck this record on both servers before choosing which copy to keep.\n" +
+				"\nChoices: local, remote\n",
+		},
+		{
+			name: "manual reconciliation",
+			v:    Versions{Key: "memory/a", Local: "notes", Proposal: "draft", Choices: []string{}},
+			want: "memory/a\nThis object requires manual reconciliation\n",
+		},
+		{
+			name: "editable prose",
+			v: Versions{
+				Key: "memory/a", Local: "first", Remote: "second",
+				Proposal: "first\nsecond", Choices: []string{"local", "remote", "edit"},
+			},
+			want: "memory/a\n\nLocal\nfirst\n\nPeer\nsecond\n" +
+				"\nDraft for review\nfirst\nsecond\n\nChoices: local, remote, edit\n",
+		},
+		{
+			name: "prose without edit",
+			v:    Versions{Key: "memory/a", Remote: "notes", Proposal: "draft", Choices: []string{"remote"}},
+			want: "memory/a\n\nLocal\n\n\nPeer\nnotes\n\nChoices: remote\n",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := tc.v.String(); got != tc.want {
+				t.Fatalf("Versions.String() = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestConflictWarningOncePerCommand(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Header.Get("X-Assistants-Sync-Notice") != "1" {
