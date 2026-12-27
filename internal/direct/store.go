@@ -36,7 +36,8 @@ func (t *Thread) Exchanges() []client.Exchange {
 }
 
 // Store keeps threads in a directory of this machine, one private file
-// per thread. Terminals sharing a thread merge turns by id under a lock.
+// per thread. Terminals sharing a thread merge turns by id. A file lock
+// protects the merge only on Unix.
 // The chat opened last has a file of its own, without turns, so that a start
 // without the server can go on where the last session ended.
 //
