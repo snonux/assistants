@@ -249,7 +249,7 @@ func (m *Model) confirmDeleteMessage(it Item) tea.Cmd {
 	}
 	leave := m.leaveSelect()
 	quote := "“" + truncate(oneLine(it.Text), m.mainWidth()-4) + "”"
-	m.openConfirm("Delete message?", quote+"\nRemove this message and its tool results from this chat on both servers. Other replies and shared copies stay.", func() tea.Cmd {
+	m.openConfirm("Delete message?", quote+"\nRemove this message and its tool results from this chat. Other replies and shared copies stay.", func() tea.Cmd {
 		return m.do("delete message", func() (func() tea.Cmd, error) {
 			err := be.DeleteMessages(bot, chat, []string{id})
 			return func() tea.Cmd { return m.setNotify("Message deleted.", noticeTime) }, err

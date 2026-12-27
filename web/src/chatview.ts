@@ -755,7 +755,7 @@ export class ChatView implements StreamEvents, ItemActions {
 				if (matches.length === 1) entries = matches[0].entries;
 			}
 			if (!entries?.length) return toast("Reopen the chat to select the exact saved message.");
-			if (stream !== this.stream || !window.confirm("Delete this message and its tool results from this chat on both servers? Other replies and shared copies stay.")) return;
+			if (stream !== this.stream || !window.confirm("Delete this message and its tool results from this chat? Other replies and shared copies stay.")) return;
 			await api.deleteMessages(this.bot.id, chat, entries);
 			if (this.stream === stream) this.host.refreshLists();
 		} catch (err) {
