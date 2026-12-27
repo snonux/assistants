@@ -1,3 +1,4 @@
-* Settings now has a primary and a secondary server. Your saved servers are kept.
-* Unsent messages are no longer lost, sent twice or sent to the wrong server when you leave a chat, attach files or switch servers.
-* Deleting an answer no longer removes the one before it, and deleted messages no longer stay on the phone.
+* Switching servers keeps queued messages together and avoids sending a draft twice after a delayed reply.
+* If a file is only on the original server, its draft waits for you to switch back.
+* Direct mode keeps offline history up to date and respects chat deletions.
+* Sync conflicts show the choices available for each item.
