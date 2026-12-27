@@ -158,6 +158,81 @@ func TestDivergentSessions(t *testing.T) {
 	}
 }
 
+func writeReplicaSession(t *testing.T, e *env, bot, id, prefix string) []byte {
+	t.Helper()
+	var rec records
+	rec.add(id, "session", time.Now(), fields{"version": 3, "name": prefix})
+	if err := e.server.Home.Write(sessions.Dir(bot)+"/"+prefix+"_"+id+".jsonl", rec.Bytes()); err != nil {
+		t.Fatal(err)
+	}
+	return rec.Bytes()
+}
+
+func TestReplicaSessionInventory(t *testing.T) {
+	e := newEnv(t)
+	n := testReplica(t, e)
+	a, b := e.bot("first"), e.bot("second")
+	id := bots.NewID()
+	later := writeReplicaSession(t, e, a.ID, id, "later")
+	first := writeReplicaSession(t, e, a.ID, id, "first")
+	other := writeReplicaSession(t, e, b.ID, id, "other")
+	check := func(want []byte) {
+		t.Helper()
+		m, err := n.List(t.Context())
+		if err != nil || len(m.Deferred) != 0 {
+			t.Fatal(err, m.Deferred)
+		}
+		for bot, data := range map[string][]byte{a.ID: want, b.ID: other} {
+			if got, ok := m.Items["chat/"+bot+"/"+id]; !ok || got.Hash != replica.Hash(data) {
+				t.Fatalf("bot %s: got %v, want %s", bot, got, replica.Hash(data))
+			}
+		}
+	}
+	// Find selects the lexically first match, regardless of creation order.
+	check(first)
+	for _, step := range []struct {
+		remove string
+		want   []byte
+	}{{"first", later}, {"later", nil}} {
+		if err := os.Remove(filepath.Join(e.home, sessions.Dir(a.ID), step.remove+"_"+id+".jsonl")); err != nil {
+			t.Fatal(err)
+		}
+		check(step.want)
+	}
+}
+
+func TestReplicaSessionLookupDuringPass(t *testing.T) {
+	e := newEnv(t)
+	d := ReplicaFiles{e.server}
+	bot := e.bot("test")
+	id := bots.NewID()
+	key := "chat/" + bot.ID + "/" + id
+	before, err := d.Inventory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed := writeReplicaSession(t, e, bot.ID, id, "listed")
+	inv, err := d.Inventory()
+	if err != nil {
+		t.Fatal(err)
+	}
+	earlier := writeReplicaSession(t, e, bot.ID, id, "earlier")
+	check := func(read func(string) ([]byte, error), want []byte) {
+		t.Helper()
+		got, err := read(key)
+		if err != nil || !bytes.Equal(got, want) {
+			t.Fatalf("got %s, %v, want %s", got, err, want)
+		}
+	}
+	check(inv.Read, listed)     // the pass uses the name it listed
+	check(d.Read, earlier)      // outside the pass, look up the name again
+	check(before.Read, earlier) // missing from the list, but present now
+	if err := os.Remove(filepath.Join(e.home, sessions.Dir(bot.ID), "listed_"+id+".jsonl")); err != nil {
+		t.Fatal(err)
+	}
+	check(inv.Read, earlier) // the listed path disappeared
+}
+
 func TestReplicaScope(t *testing.T) {
 	e := newEnv(t)
 	d := ReplicaFiles{e.server}

@@ -42,7 +42,15 @@ func homeEntries(root *os.Root, dir string) ([]os.DirEntry, error) {
 	return f.ReadDir(-1)
 }
 
-func (d ReplicaFiles) Keys() ([]string, error) {
+func (d ReplicaFiles) Inventory() (replica.Inventory, error) {
+	chats := make(map[object]string)
+	keys, err := d.keys(chats)
+	return replica.Inventory{Keys: keys, Read: func(key string) ([]byte, error) {
+		return d.readKey(key, chats)
+	}}, err
+}
+
+func (d ReplicaFiles) keys(chats map[object]string) ([]string, error) {
 	s := d.Server
 	bs, err := s.Bots.List()
 	if err != nil {
@@ -70,7 +78,7 @@ func (d ReplicaFiles) Keys() ([]string, error) {
 			keys = append(keys, "access/"+b.ID, "avatar/"+b.ID)
 		}
 		keys = append(keys, "profile/"+b.ID, "memory/"+b.ID+"/MEMORY.md")
-		keys = append(keys, d.botKeys(b.ID)...)
+		keys = append(keys, d.botKeys(b.ID, chats)...)
 	}
 	dirs, err := homeEntries(s.HomeRoot, "uploads")
 	if err != nil {
@@ -97,19 +105,26 @@ func (d ReplicaFiles) Keys() ([]string, error) {
 // directories to the server. Then the key names only the directory, which
 // is no valid object: it is counted as deferred, the files known from
 // before are too (their Read fails), and the other bots go on.
-func (d ReplicaFiles) botKeys(id string) []string {
+func (d ReplicaFiles) botKeys(id string, chats map[object]string) []string {
 	var keys []string
-	entries, err := homeEntries(d.Server.HomeRoot, path.Join("bots", id, "sessions"))
+	entries, err := homeEntries(d.Server.HomeRoot, sessions.Dir(id))
 	if err != nil {
 		keys = append(keys, "chat/"+id)
 	}
 	for _, e := range entries {
-		if !e.Type().IsRegular() || !sessionName.MatchString(e.Name()) {
+		base, ok := strings.CutSuffix(e.Name(), ".jsonl")
+		i := strings.LastIndexByte(base, '_')
+		if !ok || i < 0 || !uuidPattern.MatchString(base[i+1:]) {
 			continue
 		}
-		_, chat, ok := strings.Cut(strings.TrimSuffix(e.Name(), ".jsonl"), "_")
-		if ok && uuidPattern.MatchString(chat) {
-			keys = append(keys, "chat/"+id+"/"+chat)
+		// Match Store.Find's first suffix match in lexical order, even
+		// for a journal key whose file no longer qualifies for discovery.
+		o := object{"chat", id, base[i+1:]}
+		if old := chats[o]; old == "" || e.Name() < old {
+			chats[o] = e.Name()
+		}
+		if e.Type().IsRegular() && sessionName.MatchString(e.Name()) && !strings.Contains(base[:i], "_") {
+			keys = append(keys, "chat/"+id+"/"+o.name)
 		}
 	}
 	entries, err = homeEntries(d.Server.HomeRoot, path.Join("bots", id, "memory"))
@@ -184,6 +199,10 @@ func (d ReplicaFiles) file(o object) (string, int, error) {
 }
 
 func (d ReplicaFiles) Read(key string) ([]byte, error) {
+	return d.readKey(key, nil)
+}
+
+func (d ReplicaFiles) readKey(key string, chats map[object]string) ([]byte, error) {
 	if d.Full() && extended(key) {
 		return d.extra(key, nil, nil)
 	}
@@ -194,6 +213,14 @@ func (d ReplicaFiles) Read(key string) ([]byte, error) {
 	if o.kind == "chat" && d.Server.Chats.Live(o.bot)[o.name].Running || (o.kind == "file" || o.kind == "memory") && len(d.Server.Chats.Live(o.bot)) > 0 {
 		return nil, replica.ErrChanged
 	}
+	if name := chats[o]; name != "" && sessionName.MatchString(name) {
+		data, err := d.readFile(o, path.Join(sessions.Dir(o.bot), name), replica.MaxObject)
+		if err != nil || data != nil {
+			return data, err
+		}
+	}
+	// A missing entry or a rename since the listing needs a fresh lookup
+	// before the journal can record a deletion.
 	return d.read(o)
 }
 
@@ -205,6 +232,10 @@ func (d ReplicaFiles) read(o object) ([]byte, error) {
 	if err != nil || file == "" {
 		return nil, err
 	}
+	return d.readFile(o, file, limit)
+}
+
+func (d ReplicaFiles) readFile(o object, file string, limit int) ([]byte, error) {
 	// Confine each read to the owning bot or upload, including symlink resolution.
 	base := path.Join("bots", o.bot)
 	if o.kind == "upload" {

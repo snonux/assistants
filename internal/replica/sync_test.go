@@ -16,7 +16,9 @@ import (
 
 type files map[string]string
 
-func (f files) Keys() ([]string, error) { return slices.Collect(maps.Keys(f)), nil }
+func (f files) Inventory() (Inventory, error) {
+	return Inventory{Keys: slices.Collect(maps.Keys(f))}, nil
+}
 func (f files) Read(k string) ([]byte, error) {
 	v, ok := f[k]
 	if !ok {
