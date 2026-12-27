@@ -175,7 +175,8 @@ func (m *Model) resolveEdit(e *editState, say *rewrite) tea.Cmd {
 // liveEditID aligns the live questions with the end of the history.
 // The last loaded question must be immediately before them, unless the
 // history starts with the live questions themselves. Text alone cannot
-// distinguish repeated messages.
+// distinguish repeated messages. Check every pair in echo order, since
+// a local message may be on screen ahead of an earlier phone message.
 func (m *Model) liveEditID(users []sessions.Entry) string {
 	q := m.editedItem()
 	if q < 0 {
@@ -199,14 +200,20 @@ func (m *Model) liveEditID(users []sessions.Entry) string {
 	if start < 0 || start > 0 && users[start-1].ID != anchor {
 		return ""
 	}
+	slices.SortStableFunc(live, func(a, b int) int {
+		return m.tr.Items[a].echoOrder - m.tr.Items[b].echoOrder
+	})
+	seenPrompts := map[string]bool{}
 	var target string
 	for j, i := range live {
-		entry := users[start+j]
-		if entry.ID == "" || seen[entry.ID] {
+		it, entry := m.tr.Items[i], users[start+j]
+		id := it.promptID()
+		if entry.ID == "" || seen[entry.ID] || seenPrompts[id] || !matchesEdit(it, entry) {
 			return ""
 		}
 		seen[entry.ID] = true
-		if i == q && matchesEdit(m.tr.Items[i], entry) {
+		seenPrompts[id] = id != ""
+		if i == q {
 			target = entry.ID
 		}
 	}
@@ -216,8 +223,8 @@ func (m *Model) liveEditID(users []sessions.Entry) string {
 // A prompt template can expand on the server. Prefer the sender's id
 // when available, since its text may differ from the original.
 func matchesEdit(it Item, entry sessions.Entry) bool {
-	if it.ClientID != "" && entry.ClientID != "" {
-		return it.ClientID == entry.ClientID
+	if entry.ClientID != "" {
+		return it.promptID() == entry.ClientID
 	}
 	msg := parseMessage(entry.Message)
 	text, _ := msg.text()
