@@ -14,8 +14,6 @@ library;
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:isolate';
-import 'dart:ui' show IsolateNameServer;
 
 import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -27,6 +25,7 @@ import '../models/catalog.dart';
 import '../models/json.dart';
 import '../net/api.dart';
 import '../net/transport.dart' show requestTimeout;
+import '../storage/preferences_lock.dart';
 
 /// A held message whose screen has not let go of it for this long has
 /// lost its app: far longer than a prompt waits for its ack.
@@ -401,70 +400,20 @@ class PendingQueue extends ChangeNotifier {
     }
   }
 
-  // The screen can hold and release without awaiting either. Preserve
-  // that order even when the first call has to wait for the worker.
-  Future<void>? _pending;
-  static const _lock = 'assistants.offline_queue.write';
-
-  // Flutter's name registry is shared by the app and worker isolates in
-  // this process. Registration claims a free name atomically.
-  Future<void> _acquire() async {
-    final self = Isolate.current.controlPort;
-    while (!IsolateNameServer.registerPortWithName(self, _lock)) {
-      await Future<void>.delayed(const Duration(milliseconds: 10));
-      final owner = IsolateNameServer.lookupPortByName(_lock);
-      if (owner == null || owner == self) continue;
-
-      // WorkManager may have killed the isolate before its finally ran.
-      // A living isolate answers even while waiting for preferences.
-      final reply = ReceivePort();
-      try {
-        Isolate(owner).ping(reply.sendPort);
-        await reply.first.timeout(const Duration(seconds: 5));
-      } on TimeoutException {
-        if (IsolateNameServer.lookupPortByName(_lock) == owner) {
-          IsolateNameServer.removePortNameMapping(_lock);
-        }
-      } finally {
-        reply.close();
-      }
-    }
-  }
-
-  bool get _ownsLock => IsolateNameServer.lookupPortByName(_lock) == Isolate.current.controlPort;
+  final _lock = PreferencesLock('assistants.offline_queue.write');
 
   // Keep file and network waits outside the lock. Only the preferences
   // read, synchronous edit and write need to be serialized.
-  Future<bool> _commit(bool Function()? edit) async {
-    while (true) {
-      await _acquire();
-      try {
-        await store.reload();
-        if (!_ownsLock) continue; // Suspended long enough to miss a ping.
-        _read();
-        // The worker reloads the configured pair along with the queue.
-        if (!ownsQueue || edit?.call() != true) return false;
-        await store.write(jsonEncode([for (final m in _items) m.toJson()]));
-        return true;
-      } finally {
-        if (_ownsLock) IsolateNameServer.removePortNameMapping(_lock);
-      }
-    }
-  }
-
   Future<bool> _change([bool Function()? edit]) async {
-    final previous = _pending;
-    final done = Completer<void>();
-    _pending = done.future;
-    if (previous != null) await previous;
-    try {
-      final changed = await _commit(edit);
-      _changed();
-      return changed;
-    } finally {
-      if (_pending == done.future) _pending = null;
-      done.complete();
-    }
+    final changed = await _lock.update(store.reload, (_) async {
+      _read();
+      // The worker reloads the configured pair along with the queue.
+      if (!ownsQueue || edit?.call() != true) return false;
+      await store.write(jsonEncode([for (final m in _items) m.toJson()]));
+      return true;
+    });
+    _changed();
+    return changed;
   }
 
   /// Takes what another isolate did to the queue meanwhile.
