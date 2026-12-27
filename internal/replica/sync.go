@@ -40,13 +40,14 @@ type Status struct {
 type Review func(context.Context, string, []byte, []byte, []byte) (string, error)
 
 type Sync struct {
-	Local  *Node
-	Remote Endpoint
-	Review Review
-	Auto   Review
-	mu     sync.Mutex
-	state  sync.RWMutex
-	status Status
+	Local    *Node
+	Remote   Endpoint
+	Review   Review
+	Auto     Review
+	mu       sync.Mutex
+	previous diagnostics
+	state    sync.RWMutex
+	status   Status
 }
 
 func (s *Sync) Status() (Status, error) {
@@ -89,8 +90,12 @@ func (s *Sync) Run(ctx context.Context) error {
 	s.status.Running = true
 	st := s.status
 	s.state.Unlock()
-	st.Sent, st.Received, st.Deferred = 0, 0, 0
-	err := s.round(ctx, &st)
+	st.Sent, st.Received = 0, 0
+	d := diagnostics{deferred: make(map[string]string)}
+	err := s.round(ctx, &st, &d)
+	d.logChanges(s.previous)
+	s.previous = d
+	st.Deferred = len(d.deferred)
 	if err == nil {
 		s.publishCount(ctx)
 	}
@@ -104,24 +109,25 @@ func (s *Sync) Run(ctx context.Context) error {
 	return err
 }
 
-func (s *Sync) round(ctx context.Context, st *Status) error {
+func (s *Sync) round(ctx context.Context, st *Status, d *diagnostics) error {
 	a, err := s.Local.List(ctx)
 	if err != nil {
-		return err
+		return d.failed("local inventory", err)
 	}
 	b, err := s.Remote.List(ctx)
 	if err != nil {
-		return err
+		return d.failed("peer inventory", err)
 	}
 	if a.Full != b.Full {
+		d.failure = "mode mismatch (check ASSISTANTS_SYNC_FULL on both servers)"
 		return ErrInvalid
 	}
 	if err = s.Local.pair(b.Origin); err != nil {
-		return err
+		return d.failed("pairing with peer", err)
 	}
 	if a.Full {
 		if err = s.exchangeActivity(ctx, b.Origin); err != nil {
-			return err
+			return d.failed("activity exchange", err)
 		}
 	}
 	st.Peer, st.LastContact = b.Origin, time.Now().UTC()
@@ -129,12 +135,14 @@ func (s *Sync) round(ctx context.Context, st *Status) error {
 	maps.Copy(keys, b.Items)
 	for k := range a.Deferred {
 		delete(keys, k)
-		st.Deferred++
+		d.deferred[k] = "local inventory"
 	}
 	for k := range b.Deferred {
 		delete(keys, k)
-		if !a.Deferred[k] {
-			st.Deferred++
+		if a.Deferred[k] {
+			d.deferred[k] = "both inventories"
+		} else {
+			d.deferred[k] = "peer inventory"
 		}
 	}
 	names := slices.Sorted(maps.Keys(keys))
@@ -142,17 +150,17 @@ func (s *Sync) round(ctx context.Context, st *Status) error {
 	slices.SortStableFunc(names, func(x, y string) int { return priority(x) - priority(y) })
 	for _, k := range names {
 		if err = ctx.Err(); err != nil {
-			return err
+			return d.failed("reconciliation", err)
 		}
 		x, y := a.Items[k], b.Items[k]
 		if !valid(x, a.Origin, b.Origin) || !valid(y, a.Origin, b.Origin) {
-			return ErrInvalid
+			return d.failed("invalid revision clock", ErrInvalid)
 		}
 		if err = s.reconcile(ctx, st, k, x, y); err != nil {
 			if errors.Is(err, ErrOffline) {
-				return err
+				return d.failed("reconciliation", err)
 			}
-			st.Deferred++
+			d.deferred[k] = reason("reconciliation", err)
 		}
 	}
 	return nil
