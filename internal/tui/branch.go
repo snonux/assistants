@@ -142,6 +142,9 @@ func (m *Model) branchAt(ref questionRef, say *rewrite) tea.Cmd {
 		return m.setNotify(textBranching, noticeTime/2)
 	}
 	m.branching = true
+	if say != nil && ref.known == "" {
+		return tea.Batch(m.setNotify(textBranching, noticeTime), m.resolveEdit(say.edit, say))
+	}
 	return tea.Batch(m.setNotify(textBranching, noticeTime), m.forkAt(ref, m.be, say))
 }
 
