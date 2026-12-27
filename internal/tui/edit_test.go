@@ -200,6 +200,78 @@ func TestEditJustSentBeforeLookupReturns(t *testing.T) {
 	}
 }
 
+func TestEditPhoneEchoBeforeIdenticalLocalEcho(t *testing.T) {
+	d := threeQuestions(t)
+	d.typeText("same")
+	d.key("enter")
+	id := d.be.conn.prompts[0].id
+	d.event(6, `{"type":"agent_start"}`)
+	d.event(7, `{"type":"message_start","client_id":"phone","message":{"role":"user","content":"same"}}`)
+	d.event(8, `{"type":"message_end","client_id":"phone","message":{"role":"user","content":"same"}}`)
+	d.event(9, `{"type":"message_start","client_id":"`+id+`","message":{"role":"user","content":"same"}}`)
+	d.event(10, `{"type":"message_end","client_id":"`+id+`","message":{"role":"user","content":"same"}}`)
+	d.event(11, `{"type":"agent_settled"}`)
+	d.be.history = []sessions.Entry{
+		userEntry("1", "first"), userEntry("3", "second"), userEntry("5", "third"),
+		sentBy("7", "same", "phone"), sentBy("9", "same", id),
+	}
+	d.key("alt+e")
+	d.key("enter")
+	if i := d.m.editedItem(); i < 0 || d.m.tr.Items[i].ClientID != "" {
+		t.Fatal("wanted the phone message")
+	}
+	d.typeText("!")
+	d.key("enter")
+	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@7" {
+		t.Errorf("forked at %v, want the phone message at c1@7", got)
+	}
+}
+
+func TestEditChecksEveryLiveEcho(t *testing.T) {
+	for name, history := range map[string][]sessions.Entry{
+		"wrong earlier sender": {sentBy("7", "same", "other"), sentBy("9", "same", "tablet")},
+		"wrong earlier text":   {userEntry("7", "different"), userEntry("9", "same")},
+		"duplicate prompt id":  {sentBy("7", "same", "tablet"), sentBy("9", "same", "tablet")},
+		"reordered senders":    {sentBy("7", "same", "tablet"), sentBy("9", "same", "phone")},
+		"wrong target sender":  {sentBy("7", "same", "phone"), sentBy("9", "same", "other")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d := threeQuestions(t)
+			d.event(6, `{"type":"agent_start"}`)
+			d.event(7, `{"type":"message_end","client_id":"phone","message":{"role":"user","content":"same"}}`)
+			d.event(8, `{"type":"message_start","client_id":"tablet","message":{"role":"user","content":"same"}}`)
+			d.event(9, `{"type":"message_end","client_id":"tablet","message":{"role":"user","content":"same"}}`)
+			d.event(10, `{"type":"agent_settled"}`)
+			d.be.history = history
+			d.key("alt+e")
+			d.key("enter")
+			d.typeText("!")
+			d.key("enter")
+			if d.be.called("fork") || d.m.editing == nil || d.m.ta.Value() != "same!" || d.m.branching {
+				t.Fatalf("forked at %v, composer %q, branching %v", d.be.forkedAt, d.m.ta.Value(), d.m.branching)
+			}
+			d.wantView("Could not identify the message")
+		})
+	}
+}
+
+func TestEditRejectsRepeatedLivePromptID(t *testing.T) {
+	d := threeQuestions(t)
+	d.event(6, `{"type":"agent_start"}`)
+	d.event(7, `{"type":"message_end","client_id":"phone","message":{"role":"user","content":"same"}}`)
+	d.event(8, `{"type":"message_end","client_id":"phone","message":{"role":"user","content":"same"}}`)
+	d.event(9, `{"type":"agent_settled"}`)
+	d.be.history = []sessions.Entry{sentBy("7", "same", "phone"), sentBy("9", "same", "phone")}
+	d.key("alt+e")
+	d.key("enter")
+	d.typeText("!")
+	d.key("enter")
+	if d.be.called("fork") || d.m.ta.Value() != "same!" {
+		t.Errorf("forked at %v, composer %q", d.be.forkedAt, d.m.ta.Value())
+	}
+	d.wantView("Could not identify the message")
+}
+
 func editFromPhone(t *testing.T) (*driver, tea.Cmd) {
 	d := threeQuestions(t)
 	d.event(6, `{"type":"agent_start"}`)
@@ -277,6 +349,7 @@ func TestEditCancelledDuringSendLookup(t *testing.T) {
 
 func TestEditFromPhoneRejectsUnverifiedHistory(t *testing.T) {
 	for name, history := range map[string][]sessions.Entry{
+		"unseen sender":    {sentBy("7", "from the phone", "other")},
 		"unseen duplicate": {userEntry("7", "from the phone"), userEntry("9", "from the phone")},
 		"wrong message":    {userEntry("9", "another message")},
 		"previous entry":   {userEntry("5", "from the phone")},

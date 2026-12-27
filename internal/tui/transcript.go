@@ -50,6 +50,8 @@ type Item struct {
 	// user
 	Attachments []Attachment
 	ClientID    string // set for messages typed here
+	remoteID    string // other senders' prompt ids must stay out of the outbox
+	echoOrder   int    // local messages can be displayed before earlier echoes
 	State       SendState
 	FailMsg     string
 	// FollowUp: sent to wait for the end of the run in flight instead of
@@ -96,6 +98,7 @@ type Transcript struct {
 	Items   []Item
 	Running bool // between agent_start and agent_settled
 	cur     int  // index of the assistant item being streamed, or -1
+	echoes  int  // user messages since the last history
 	// Context is the chat's context size in tokens: that of the newest
 	// answer. 0: not known, as before the first answer and after a
 	// compaction (it shrinks the context by an amount nobody reports).
@@ -444,7 +447,7 @@ func (t *Transcript) Apply(ev Event) Result {
 	case "message_update":
 		t.messageUpdate(ev)
 	case "message_end":
-		t.messageEnd(parseMessage(ev.Message))
+		t.messageEnd(parseMessage(ev.Message), ev.ClientID)
 	case "tool_execution_start":
 		it := t.ensureTool(ev.ToolCallID, ev.ToolName, ev.Args)
 		it.Finished = false
@@ -555,7 +558,7 @@ func (t *Transcript) openAssistant() int {
 	return len(t.Items) - 1
 }
 
-func (t *Transcript) messageEnd(m message) {
+func (t *Transcript) messageEnd(m message, clientID string) {
 	switch m.Role {
 	case "assistant":
 		idx := t.cur
@@ -565,7 +568,7 @@ func (t *Transcript) messageEnd(m message) {
 		t.finishAssistant(idx, "", m)
 		t.cur = -1
 	case "user":
-		t.userEnd(m)
+		t.userEnd(m, clientID)
 	case "toolResult":
 		t.endTool(m.ToolCallID, m.ToolName, nil, resultFromContent(m), m.IsError, toolImages(m.raw), toolFiles(m.raw))
 	}
@@ -579,6 +582,7 @@ func (t *Transcript) messageEnd(m message) {
 // back to comparing text. A message of another client becomes a new
 // item. The item stays "open" until its message_end.
 func (t *Transcript) userEcho(m message, clientID string) {
+	t.echoes++
 	text, _ := m.text()
 	for i := range t.Items {
 		it := &t.Items[i]
@@ -588,6 +592,7 @@ func (t *Transcript) userEcho(m message, clientID string) {
 		byID := clientID != "" && it.ClientID == clientID
 		byText := clientID == "" && strings.TrimSpace(it.Text) == strings.TrimSpace(text)
 		if byID || byText {
+			it.echoOrder = t.echoes
 			it.echoed, it.Done, it.open = true, true, true
 			if it.State == Sending || it.State == Queued {
 				it.State = Sent // delivered, whatever the ack's order
@@ -599,8 +604,11 @@ func (t *Transcript) userEcho(m message, clientID string) {
 			return
 		}
 	}
-	t.Items = append(t.Items, Item{Kind: KindUser, Text: text, Attachments: m.Attachments, echoed: true, open: true})
+	t.Items = append(t.Items, Item{Kind: KindUser, Text: text, Attachments: m.Attachments,
+		remoteID: clientID, echoOrder: t.echoes, echoed: true, open: true})
 }
+
+func (it *Item) promptID() string { return first(it.ClientID, it.remoteID) }
 
 // moveToEnd puts the user item i where the conversation has it: after
 // what the bot wrote before it read the message. A message queued
@@ -628,15 +636,22 @@ func (t *Transcript) moveToEnd(i int) {
 // userEnd closes the user item that message_start opened; a message_end
 // without a start (a replay that began mid-message) is handled as a
 // whole message.
-func (t *Transcript) userEnd(m message) {
+func (t *Transcript) userEnd(m message, clientID string) {
 	for i := len(t.Items) - 1; i >= 0; i-- {
-		if t.Items[i].Kind == KindUser && t.Items[i].open {
-			t.Items[i].open, t.Items[i].Done = false, true
-			return
+		it := &t.Items[i]
+		if it.Kind != KindUser || !it.open {
+			continue
 		}
+		if id := it.promptID(); id == "" {
+			it.remoteID = clientID
+		} else if clientID != "" && id != clientID {
+			continue
+		}
+		it.open, it.Done = false, true
+		return
 	}
-	t.userEcho(m, "")
-	t.userEnd(m)
+	t.userEcho(m, clientID)
+	t.userEnd(m, clientID)
 }
 
 // AddLocalUser puts a message of this client on screen as "sending".
