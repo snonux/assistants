@@ -293,6 +293,39 @@ void main() {
     expect(app.container.read(queueProvider).isEmpty, isTrue);
   });
 
+  for (final fileFirst in [true, false]) {
+    testWidgets('a handoff keeps the draft on primary with the upload ${fileFirst ? 'first' : 'last'}', (tester) async {
+      final fake = _SlowPost('/api/bots/ada/chats')..addBot('ada', 'Ada');
+      final app = await pumpApp(tester, fake: fake, settings: pair);
+      await tapAndWait(tester, find.text('Ada'));
+      if (fileFirst) await sendWhileUploading(tester, app);
+      await sendMessage(tester, 'plain text');
+      if (!fileFirst) await sendWhileUploading(tester, app);
+      await tester.pageBack();
+      await frames(tester, 12);
+      final queue = app.container.read(queueProvider);
+      final ids = queue.items.map((m) => m.id).toList();
+      expect(ids, hasLength(2));
+      final server = app.container.read(serverProvider.notifier);
+      await server.save(switched);
+      await frames(tester);
+      fake.gate.complete();
+      await frames(tester);
+      await app.container.read(queueRunnerProvider).tryNow();
+      expect(fake.prompts, isEmpty);
+      expect(fake.hosts, ['one.example']);
+      expect(queue.items.map((m) => m.chat), ['c1-ada', 'c1-ada']);
+
+      await server.save(pair);
+      await frames(tester, 12);
+      expect(fake.sockets.single.url.host, 'one.example');
+      expect(fake.sockets.single.chat.id, 'c1-ada');
+      expect(fake.prompts.map((p) => p['client_id']), ids);
+      expect(fake.prompts[fileFirst ? 0 : 1]['attachments'], ['up1']);
+      expect(queue.isEmpty, isTrue);
+    });
+  }
+
   for (final (outcome, switchBack, retry) in [
     ('deliver on secondary', false, false),
     ('retry on secondary', false, true),

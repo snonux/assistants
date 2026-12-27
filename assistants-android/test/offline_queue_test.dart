@@ -118,6 +118,38 @@ void main() {
     expect(r.users('c1'), ['first']);
   });
 
+  for (final failed in [false, true]) {
+    test('another draft of the same bot can go when primary creation ${failed ? 'failed' : 'is pending'}', () async {
+      final r = Rig();
+      const source = 'https://other.example.org/';
+      const ids = {'text', 'sent'};
+      await r.queue.hold(id: 'text', bot: 'b', text: 'first', source: source);
+      await r.queue.hold(id: 'sent', bot: 'b', text: 'second', source: source, transmitted: true);
+      await r.queue.adopt(ids: ids);
+      if (failed) await r.queue.bindHeld(ids, null);
+      await r.queue.add(bot: 'b', text: 'other');
+      expect((await r.send()).sent, 1);
+      expect(r.users('c3-b'), ['other']);
+      expect(r.queue.items.map((m) => m.chat), ['', '']);
+      if (!failed) await r.queue.bindHeld(ids, 'c1');
+      final api = ApiClient(Endpoint(Uri.parse(source), token: 'tok'), r.fake);
+      expect((await sendQueue(api, r.queue)).sent, 2);
+      expect(r.users(failed ? 'c4-b' : 'c1'), ['first', 'second']);
+    });
+  }
+
+  test('an existing chat can retry its first message while a later one needs the other server', () async {
+    final r = Rig();
+    const other = 'https://other.example.org/';
+    await r.queue.add(bot: 'b', chat: 'c1', text: 'first', source: r.api.endpoint.base.toString(), transmitted: true);
+    await r.queue.add(bot: 'b', chat: 'c1', text: 'second', source: other, transmitted: true);
+    expect((await r.send()).sent, 1);
+    expect(r.users('c1'), ['first']);
+    final api = ApiClient(Endpoint(Uri.parse(other), token: 'tok'), r.fake);
+    expect((await sendQueue(api, r.queue)).sent, 1);
+    expect(r.users('c1'), ['first', 'second']);
+  });
+
   test('both a restart and an orphaned creation let the queue create a chat again', () async {
     for (final age in [null, orphanAge]) {
       final r = Rig();
@@ -298,6 +330,20 @@ void main() {
 
     test('a late create cannot claim a replacement draft on the same pair', () async {
       await expectLateCreateIgnored(primary, replaceDraft: true);
+    });
+
+    test('a late create rechecks the whole draft before assignment', () async {
+      await r.queue.clear();
+      const source = 'https://other.example.org/';
+      await r.queue.hold(id: 'text', bot: 'b', text: 'first', source: source);
+      await r.queue.hold(id: 'sent', bot: 'b', text: 'second', source: source);
+      await r.queue.adopt(ids: {'text', 'sent'});
+      select(primary);
+      await r.queue.hold(id: 'sent', bot: 'b', text: 'second', source: source, transmitted: true);
+      switchAfterReload(() => select(primary));
+      expect((await sender.run()).sent, 0);
+      expect(worker.items.map((m) => m.chat), ['', '']);
+      expect(r.fake.requests, hasLength(1), reason: 'only the chat creation');
     });
 
     test('the selected server can still send', () async {

@@ -111,6 +111,7 @@ class PendingMessage {
     this.error = '',
     this.awaitingAck = '',
     this.creatingOn = '',
+    this.draftHost = '',
     this.model = '',
     this.thinking = '',
   })  : id = id ?? newClientId(),
@@ -130,6 +131,14 @@ class PendingMessage {
   /// A worker on that server must wait, but a secondary can take over.
   String creatingOn;
 
+  /// A server-only upload or receipt ties the rest of the original draft
+  /// to that server even after chat creation. Later sends are independent.
+  String draftHost;
+
+  /// A failed creation can still have a server-bound draft, separate
+  /// from the next new chat for this bot.
+  bool get separateDraft => chat.isEmpty && (creatingOn.isNotEmpty || draftHost.isNotEmpty);
+
   /// As typed, with its command in front ("/nutrition …").
   final String text;
   final bool followUp;
@@ -142,9 +151,15 @@ class PendingMessage {
   // received a prompt can safely acknowledge a repeat after a lost ack.
   String awaitingAck;
 
-  bool needsOriginal(String active) =>
-      (awaitingAck.isNotEmpty && awaitingAck != active) ||
-      files.any((f) => f.path.isEmpty && f.uploadHost.isNotEmpty && f.uploadHost != active);
+  Iterable<String> get _requiredHosts sync* {
+    if (draftHost.isNotEmpty) yield draftHost;
+    if (awaitingAck.isNotEmpty) yield awaitingAck;
+    for (final f in files) {
+      if (f.path.isEmpty && f.uploadHost.isNotEmpty) yield f.uploadHost;
+    }
+  }
+
+  bool needsOriginal(String active) => _requiredHosts.any((host) => host != active);
 
   // A resume can reload the queue while the sender is awaiting a reply.
   // Keep the object it will update, taking the stored mutable fields.
@@ -155,6 +170,7 @@ class PendingMessage {
     error = stored.error;
     awaitingAck = stored.awaitingAck;
     creatingOn = stored.creatingOn;
+    draftHost = stored.draftHost;
   }
 
   /// A new chat's model and thinking level, picked before it existed.
@@ -176,6 +192,7 @@ class PendingMessage {
         'error': error,
         if (awaitingAck.isNotEmpty) 'awaiting_ack': awaitingAck,
         if (creatingOn.isNotEmpty) 'creating_on': creatingOn,
+        if (draftHost.isNotEmpty) 'draft_host': draftHost,
         'model': model,
         'thinking': thinking,
       };
@@ -192,6 +209,7 @@ class PendingMessage {
         error: str(j, 'error'),
         awaitingAck: str(j, 'awaiting_ack'),
         creatingOn: str(j, 'creating_on'),
+        draftHost: str(j, 'draft_host'),
         model: str(j, 'model'),
         thinking: str(j, 'thinking'),
       );
@@ -376,12 +394,17 @@ class PendingQueue extends ChangeNotifier {
 
   /// Snapshot the order only. Delete and Edit can take messages out
   /// while the sender waits for an earlier ack.
-  List<List<String>> get idsByChat {
-    final chats = <(String, String, String), List<String>>{};
+  List<List<String>> idsByChat(String host) {
+    final chats = <(String, String, String, String), List<PendingMessage>>{};
     for (final m in _queued) {
-      chats.putIfAbsent((m.bot, m.chatKey, m.creatingOn), () => []).add(m.id);
+      final key = (m.bot, m.chatKey, m.creatingOn, m.chat.isEmpty ? m.draftHost : '');
+      chats.putIfAbsent(key, () => []).add(m);
     }
-    return chats.values.toList();
+    // Before creation even the first text must wait for a later upload.
+    return [
+      for (final group in chats.values)
+        if (group.first.chat.isNotEmpty || !group.any((m) => m.needsOriginal(host))) [for (final m in group) m.id],
+    ];
   }
 
   void _read() {
@@ -519,19 +542,24 @@ class PendingQueue extends ChangeNotifier {
     return _items.length != before;
   });
 
+  void _bindDraft(Iterable<PendingMessage> draft, String? chat) {
+    final host = draft.expand((m) => m._requiredHosts).firstOrNull ?? '';
+    for (final m in draft) {
+      m.creatingOn = '';
+      m.draftHost = host;
+      if (chat != null) m.chat = chat;
+    }
+  }
+
   /// Only this screen's ids belong to the new chat, even after adoption.
   /// A secondary may still be creating its own chat or need a retry.
   Future<void> bindHeld(Set<String> ids, String? chat) => _change(() {
     final active = _activeHost?.call();
-    var changed = false;
-    for (final m in _items.where((m) => ids.contains(m.id))) {
-      if (m.chat.isNotEmpty) continue;
-      final switched = active != null && m.creatingOn != active && !m.needsOriginal(active);
-      m.creatingOn = '';
-      if (chat != null && !switched) m.chat = chat;
-      changed = true;
-    }
-    return changed;
+    final draft = _items.where((m) => ids.contains(m.id) && m.chat.isEmpty).toList();
+    if (draft.isEmpty) return false;
+    final switched = active != null && draft.first.creatingOn != active && !draft.any((m) => m.needsOriginal(active));
+    _bindDraft(draft, switched ? null : chat);
+    return true;
   });
 
   /// Held messages become the queue's own: those named by [ids], or
@@ -621,20 +649,20 @@ class PendingQueue extends ChangeNotifier {
 
   /// A secondary takes over only the draft it started creating, even
   /// when the original POST has finished and cleared creatingOn.
-  Future<void> assignChat(String bot, String chat, {Set<String>? takeover, bool Function()? current}) async {
+  Future<bool> assignChat(String bot, String chat, {String? host, Set<String>? takeover, bool Function()? current}) async {
     bool belongs(PendingMessage m) =>
-        m.bot == bot && m.chat.isEmpty && (takeover?.contains(m.id) ?? m.creatingOn.isEmpty);
+        m.bot == bot && m.chat.isEmpty && (takeover?.contains(m.id) ?? !m.separateDraft);
 
     final assigned = await _change(() {
       // A replacement server can have a new draft for the same bot.
       if (current?.call() == false) return false;
-      for (final m in _queued.where(belongs)) {
-        m.creatingOn = '';
-        m.chat = chat;
-      }
+      final draft = _queued.where(belongs);
+      if (host != null && draft.any((m) => m.needsOriginal(host))) return false;
+      _bindDraft(draft, chat);
       return true;
     });
     if (assigned && !created.isClosed) created.add((bot, chat));
+    return assigned;
   }
 
   void setUnreachable(bool value) {

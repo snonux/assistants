@@ -65,7 +65,7 @@ class QueueSender {
     // The stored queue is the truth: the background job (another
     // isolate) may have sent some of it since this one last looked.
     await queue.reload();
-    for (final chat in queue.idsByChat) {
+    for (final chat in queue.idsByChat(_host)) {
       if (!_current) break;
       try {
         await _sendChat(chat, report);
@@ -90,9 +90,9 @@ class QueueSender {
         try {
           if (m.chat.isEmpty) {
             if (m.creatingOn == _host) return;
-            await _ensureChat(m, ids);
+            final assigned = await _ensureChat(m, ids);
             if (queue.byId(id) != m) continue;
-            if (!_ready(m)) return;
+            if (!assigned || !_ready(m)) return;
           }
           if (m.files.isNotEmpty) {
             await _upload(m);
@@ -130,21 +130,23 @@ class QueueSender {
   /// A new chat is created with its first message, and gets the model
   /// and thinking level that were picked for it (best effort, as when
   /// sending online).
-  Future<void> _ensureChat(PendingMessage m, List<String> ids) async {
+  Future<bool> _ensureChat(PendingMessage m, List<String> ids) async {
     // The screen's POST can finish while we wait, clearing creatingOn.
-    final takeover = m.creatingOn.isEmpty ? null : ids.toSet();
+    final takeover = m.separateDraft ? ids.toSet() : null;
     final chat = await api.createChat(m.bot);
     // The draft can be deleted and replaced even on the same pair.
-    await queue.assignChat(m.bot, chat.id,
+    final assigned = await queue.assignChat(m.bot, chat.id,
+        host: _host,
         takeover: takeover,
         current: () => queue.byId(m.id) == m && m.chat.isEmpty && _ready(m));
-    if (m.chat != chat.id || !_ready(m)) return;
+    if (!assigned || m.chat != chat.id || !_ready(m)) return false;
     try {
       if (m.model.isNotEmpty) await api.setChatModel(m.bot, chat.id, m.model);
       if (m.thinking.isNotEmpty) await api.setChatThinking(m.bot, chat.id, m.thinking);
     } on ApiException {
       // The chat goes on with the bot's own.
     }
+    return true;
   }
 
   /// Uploads the files that are still on the phone; each id is stored
