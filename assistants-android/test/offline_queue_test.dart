@@ -13,6 +13,7 @@ import 'package:assistants/offline/background.dart';
 import 'package:assistants/offline/queue.dart';
 import 'package:assistants/offline/runner.dart';
 import 'package:assistants/offline/sender.dart';
+import 'package:assistants/storage/store.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -118,6 +119,107 @@ void main() {
         expect(classify(status(code)), Failure.refused, reason: '$code');
       }
       expect(classify(const ApiException(ApiFailure.tokenAuth, 'Wrong password', status: 401)), Failure.refused);
+    });
+  });
+
+  group('background worker', () {
+    const primary = '{"url":"https://bots.example.org/","otherUrl":"https://other.example.org/"}';
+    const secondary = '{"url":"https://other.example.org/","otherUrl":"https://bots.example.org/","onSecondary":true}';
+    const replacement = '{"url":"https://new.example.org/"}';
+    late Rig r;
+    late PendingQueue worker;
+    late SettingsStore settings;
+    late QueueSender sender;
+
+    // Replace the platform store without changing the worker's cached preferences.
+    void select(String? server, {Rig? app}) => SharedPreferences.setMockInitialValues({
+      'server': ?server,
+      'offline_queue': (app ?? r).store.read(),
+    });
+
+    setUp(() async {
+      r = Rig();
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'queued');
+      select(primary);
+      final prefs = await SharedPreferences.getInstance();
+      settings = SettingsStore(prefs, MemorySecrets());
+      worker = PendingQueue(PrefsQueueStore(prefs, worker: true), r.files);
+      sender = QueueSender(r.api, worker, current: () => settings.selected(r.api.endpoint.base));
+    });
+
+    Future<void> expectNoDelivery() async {
+      expect((await sender.run()).sent, 0);
+      expect(r.fake.requests, isEmpty);
+      expect(worker.waiting, 1);
+      expect(worker.items.single.awaitingAck, isEmpty);
+      expect((await SharedPreferences.getInstance()).getString('offline_queue'), r.store.read());
+    }
+
+    void switchAfterReload(void Function() change) {
+      void afterFirstReload() {
+        worker.removeListener(afterFirstReload);
+        change();
+      }
+
+      worker.addListener(afterFirstReload);
+    }
+
+    test('a replacement server and its queue arrive together at adoption', () async {
+      await r.queue.clear();
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'only for the new server');
+      select(replacement);
+      await worker.adopt();
+      expect(worker.items.single.text, 'only for the new server');
+      expect(settings.selected(r.api.endpoint.base), isFalse);
+      await expectNoDelivery();
+    });
+
+    test('a switch to the secondary after adoption stops the old sender', () async {
+      await worker.adopt();
+      select(secondary);
+      await expectNoDelivery();
+    });
+
+    test('sign-out after adoption stops the old sender', () async {
+      await worker.adopt();
+      select(null);
+      await expectNoDelivery();
+    });
+
+    test('a switch seen while saving an upload stops the remaining files', () async {
+      await r.queue.clear();
+      await r.queue.add(bot: 'b', chat: 'c1', text: 'files', attachments: [
+        QueuedFile.local('a.txt', 'text/plain', Uint8List(1)),
+        QueuedFile.local('b.txt', 'text/plain', Uint8List(1)),
+      ]);
+      select(primary);
+      await worker.adopt();
+      switchAfterReload(() => select(secondary));
+      expect((await sender.run()).sent, 0);
+      expect(r.fake.uploads, hasLength(1));
+      expect(r.fake.sockets, isEmpty);
+      expect(worker.waiting, 1);
+    });
+
+    test('a new chat created on the old server cannot claim a replacement queue', () async {
+      await r.queue.clear();
+      await r.queue.add(bot: 'b', text: 'old draft', thinking: 'high');
+      select(primary);
+      await worker.adopt();
+      final app = Rig();
+      await app.queue.add(bot: 'b', text: 'new draft');
+      switchAfterReload(() => select(replacement, app: app));
+      expect((await sender.run()).sent, 0);
+      expect(worker.items.single.text, 'new draft');
+      expect(worker.items.single.chat, isEmpty);
+      expect(r.fake.requests, hasLength(1), reason: 'only the original chat creation');
+    });
+
+    test('the selected server can still send', () async {
+      await worker.adopt();
+      expect((await sender.run()).sent, 1);
+      expect(r.users('c1'), ['queued']);
+      expect(worker.isEmpty, isTrue);
     });
   });
 
