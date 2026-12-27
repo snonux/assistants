@@ -201,8 +201,9 @@ abstract class QueueStore {
 }
 
 class PrefsQueueStore implements QueueStore {
-  PrefsQueueStore(this._prefs) : _value = _prefs.getString(key) ?? '';
+  PrefsQueueStore(this._prefs, {this.worker = false}) : _value = _prefs.getString(key) ?? '';
   final SharedPreferences _prefs;
+  final bool worker;
   static const key = 'offline_queue';
   String _value;
 
@@ -217,8 +218,15 @@ class PrefsQueueStore implements QueueStore {
 
   @override
   Future<void> reload() async {
-    // SharedPreferences.reload replaces the whole cache, losing settings
-    // changed while it waits. Read only the queue under its legacy prefix.
+    // The worker has its own cache. Its server check and the queue must
+    // see the same snapshot, even if the app signed out since adoption.
+    if (worker) {
+      await _prefs.reload();
+      _value = _prefs.getString(key) ?? '';
+      return;
+    }
+    // In the app, replacing the whole cache can lose settings changed
+    // while we wait. Read only the queue under its legacy prefix.
     const prefix = 'flutter.';
     const storedKey = '$prefix$key';
     final values = await SharedPreferencesStorePlatform.instance.getAllWithParameters(
@@ -637,14 +645,16 @@ class PendingQueue extends ChangeNotifier {
   }
 
   /// The bot's new chat exists now: its queued messages are that chat's.
-  Future<void> assignChat(String bot, String chat) async {
-    await _change(() {
+  Future<void> assignChat(String bot, String chat, {bool Function()? current}) async {
+    final assigned = await _change(() {
+      // A replacement server can have a new draft for the same bot.
+      if (current?.call() == false) return false;
       for (final m in _queued.where((m) => m.bot == bot && m.chat.isEmpty)) {
         m.chat = chat;
       }
       return true;
     });
-    if (!created.isClosed) created.add((bot, chat));
+    if (assigned && !created.isClosed) created.add((bot, chat));
   }
 
   void setUnreachable(bool value) {

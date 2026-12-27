@@ -90,10 +90,12 @@ class QueueSender {
           if (m.chat.isEmpty) {
             await _ensureChat(m);
             if (queue.byId(id) != m) continue;
+            if (!_ready(m)) return;
           }
           if (m.files.isNotEmpty) {
             await _upload(m);
             if (queue.byId(id) != m) continue;
+            if (!_ready(m)) return;
           }
           wire ??= await _open(m);
           if (queue.byId(id) != m) continue;
@@ -128,7 +130,8 @@ class QueueSender {
   /// sending online).
   Future<void> _ensureChat(PendingMessage m) async {
     final chat = await api.createChat(m.bot);
-    await queue.assignChat(m.bot, chat.id);
+    await queue.assignChat(m.bot, chat.id, current: current);
+    if (current?.call() == false) return;
     try {
       if (m.model.isNotEmpty) await api.setChatModel(m.bot, chat.id, m.model);
       if (m.thinking.isNotEmpty) await api.setChatThinking(m.bot, chat.id, m.thinking);
@@ -146,7 +149,7 @@ class QueueSender {
       final Attachment uploaded;
       try {
         final bytes = await queue.files.read(f.path);
-        if (queue.byId(m.id) != m) return;
+        if (queue.byId(m.id) != m || !_ready(m)) return;
         uploaded = await api.upload(f.name, bytes, f.mime);
       } on FileSystemException catch (e) {
         throw ApiException(ApiFailure.server, 'The file ${f.name} is no longer on the phone (${e.message})', status: 400);
@@ -157,6 +160,7 @@ class QueueSender {
           name: f.name, mime: f.mime, path: f.path, uploadHost: _host, uploaded: uploaded,
         );
       });
+      if (queue.byId(m.id) != m || !_ready(m)) return;
     }
   }
 

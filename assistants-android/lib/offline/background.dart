@@ -209,7 +209,7 @@ Future<void> runInBackground() async {
 /// A message an open chat was sending when the app died ([orphanAge])
 /// is the queue's from here on.
 Future<bool> _sendStoredQueue(ApiClient api, SharedPreferences prefs) async {
-  final queue = PendingQueue(PrefsQueueStore(prefs), await diskQueueFiles());
+  final queue = PendingQueue(PrefsQueueStore(prefs, worker: true), await diskQueueFiles());
   try {
     await queue.adopt(olderThan: orphanAge);
     if (queue.waiting == 0) return false;
