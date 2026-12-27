@@ -9,39 +9,49 @@ import (
 	"time"
 )
 
-// MailRelay pairs a live tool invocation with a waiting coordinator.
+// Relay pairs a live request with a waiting coordinator. Each operation
+// has its own queue, poll endpoint and handler.
 // Nothing goes into the journal. In particular a lost SMTP acknowledgement
 // must never cause a second delivery on reconnect.
-type MailRelay struct {
-	requests chan mailRequest
+type Relay struct {
+	requests chan relayRequest
 	pending  sync.Map // random request ID -> one buffered reply
 }
 
-type mailRequest struct {
-	ID, Bot, Skill string
-	Deadline       time.Time
-	Body           json.RawMessage
+type relayRequest struct {
+	ID, Bot string
+	// Keep the original field name on the wire for older mail peers.
+	Operation string `json:"Skill"`
+	Deadline  time.Time
+	Body      json.RawMessage
 }
 
-type mailReply struct {
+type relayReply struct {
 	OK   bool
 	Text string
 }
 
-func NewMailRelay() *MailRelay {
-	return &MailRelay{requests: make(chan mailRequest)}
+func NewRelay() *Relay {
+	return &Relay{requests: make(chan relayRequest)}
 }
 
-func (m *MailRelay) Call(ctx context.Context, bot, skill string, payload any) (string, error) {
+func (m *Relay) Call(ctx context.Context, bot, operation string, payload any) (string, error) {
 	body, err := json.Marshal(payload)
+	if err != nil {
+		return "", ErrInvalid
+	}
+	return m.CallRaw(ctx, bot, operation, body)
+}
+
+func (m *Relay) CallRaw(ctx context.Context, bot, operation string, body json.RawMessage) (string, error) {
 	deadline, ok := ctx.Deadline()
-	if err != nil || !ok || ctx.Err() != nil {
+	if !ok || ctx.Err() != nil {
 		return "", ErrInvalid
 	}
 	var id [16]byte
 	rand.Read(id[:])
-	req := mailRequest{hex.EncodeToString(id[:]), bot, skill, deadline, body}
-	result := make(chan mailReply, 1)
+	req := relayRequest{hex.EncodeToString(id[:]), bot, operation, deadline, body}
+	result := make(chan relayReply, 1)
 	m.pending.Store(req.ID, result)
 	defer m.pending.Delete(req.ID)
 	timer := time.NewTimer(3 * time.Second)
@@ -64,9 +74,9 @@ func (m *MailRelay) Call(ctx context.Context, bot, skill string, payload any) (s
 	}
 }
 
-func (m *MailRelay) poll(ctx context.Context) (mailRequest, error) {
+func (m *Relay) poll(ctx context.Context) (relayRequest, error) {
 	if m == nil {
-		return mailRequest{}, ErrOffline
+		return relayRequest{}, ErrOffline
 	}
 	timer := time.NewTimer(15 * time.Second)
 	defer timer.Stop()
@@ -74,14 +84,14 @@ func (m *MailRelay) poll(ctx context.Context) (mailRequest, error) {
 	case req := <-m.requests:
 		return req, nil
 	case <-timer.C:
-		return mailRequest{}, nil
+		return relayRequest{}, nil
 	case <-ctx.Done():
-		return mailRequest{}, ctx.Err()
+		return relayRequest{}, ctx.Err()
 	}
 }
 
-func (m *MailRelay) reply(w Write) (bool, error) {
-	var r mailReply
+func (m *Relay) reply(w Write) (bool, error) {
+	var r relayReply
 	if m == nil || len(w.Data) > 1<<20 || json.Unmarshal(w.Data, &r) != nil {
 		return false, ErrInvalid
 	}
@@ -89,11 +99,11 @@ func (m *MailRelay) reply(w Write) (bool, error) {
 	if !ok {
 		return false, ErrChanged
 	}
-	ch.(chan mailReply) <- r
+	ch.(chan relayReply) <- r
 	return true, nil
 }
 
-type MailHandler func(context.Context, string, string, json.RawMessage) (string, error)
+type RelayHandler func(context.Context, string, string, json.RawMessage) (string, error)
 
 // mailCalls is how many mail requests run at the same time. A search can
 // take half a minute, and a request nobody fetches fails after three
@@ -104,10 +114,19 @@ const mailCalls = 4
 // ServeMail initiates every connection from the coordinator, even when
 // the peer has no route to the coordinator's private services. It returns
 // when the requests in flight are over.
-func (r *remote) ServeMail(ctx context.Context, handle MailHandler) {
+func (r *remote) ServeMail(ctx context.Context, handle RelayHandler) {
+	r.serveRelay(ctx, "mail", mailCalls, handle)
+}
+
+// ServeSchedules is independent of mail and never accepts mail tool calls.
+func (r *remote) ServeSchedules(ctx context.Context, handle RelayHandler) {
+	r.serveRelay(ctx, "schedules", 1, handle)
+}
+
+func (r *remote) serveRelay(ctx context.Context, service string, limit int, handle RelayHandler) {
 	var calls sync.WaitGroup
 	defer calls.Wait()
-	free := make(chan struct{}, mailCalls)
+	free := make(chan struct{}, limit)
 	for ctx.Err() == nil {
 		// Before the poll: a request that was fetched cannot be put back.
 		select {
@@ -115,9 +134,9 @@ func (r *remote) ServeMail(ctx context.Context, handle MailHandler) {
 		case <-ctx.Done():
 			return
 		}
-		var req mailRequest
+		var req relayRequest
 		poll, cancel := context.WithTimeout(ctx, 22*time.Second)
-		err := r.call(poll, "mail/poll", Write{}, &req)
+		err := r.call(poll, service+"/poll", Write{}, &req)
 		cancel()
 		if err != nil || req.ID == "" {
 			<-free
@@ -133,13 +152,13 @@ func (r *remote) ServeMail(ctx context.Context, handle MailHandler) {
 		if req.ID != "" {
 			calls.Go(func() {
 				defer func() { <-free }()
-				r.handleMail(ctx, req, handle)
+				r.handleRelay(ctx, service, req, handle)
 			})
 		}
 	}
 }
 
-func (r *remote) handleMail(ctx context.Context, req mailRequest, handle MailHandler) {
+func (r *remote) handleRelay(ctx context.Context, service string, req relayRequest, handle RelayHandler) {
 	if !req.Deadline.After(time.Now()) || len(req.Body) > 48<<10 {
 		return
 	}
@@ -149,11 +168,11 @@ func (r *remote) handleMail(ctx context.Context, req mailRequest, handle MailHan
 	}
 	run, cancel := context.WithDeadline(ctx, deadline)
 	defer cancel()
-	text, err := handle(run, req.Bot, req.Skill, req.Body)
+	text, err := handle(run, req.Bot, req.Operation, req.Body)
 	if err != nil {
 		text = ""
 	}
-	data, _ := json.Marshal(mailReply{OK: err == nil, Text: text})
+	data, _ := json.Marshal(relayReply{OK: err == nil, Text: text})
 	var ok bool
-	_ = r.call(run, "mail/reply", Write{Key: req.ID, Data: data}, &ok)
+	_ = r.call(run, service+"/reply", Write{Key: req.ID, Data: data}, &ok)
 }

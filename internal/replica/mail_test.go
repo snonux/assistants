@@ -12,7 +12,7 @@ import (
 
 func TestMailOverPrivateTransport(t *testing.T) {
 	a, b := node(t, files{}), node(t, files{})
-	b.Mail = NewMailRelay()
+	b.Mail = NewRelay()
 	srv := httptest.NewUnstartedServer(b.Handler(func() bool { return true }))
 	client, server := pair(t)
 	srv.TLS = server
@@ -51,7 +51,7 @@ func TestMailOverPrivateTransport(t *testing.T) {
 }
 
 func TestMailCancellationDropsLateReplies(t *testing.T) {
-	m := NewMailRelay()
+	m := NewRelay()
 	ctx, cancel := context.WithTimeout(t.Context(), time.Second)
 	done := make(chan error, 1)
 	go func() { _, err := m.Call(ctx, "bot", "mail-send", struct{}{}); done <- err }()
@@ -68,4 +68,28 @@ func TestMailCancellationDropsLateReplies(t *testing.T) {
 		t.Fatal("requeued a submission")
 	default:
 	}
+}
+
+func TestSchedulesOverPrivateTransportWithoutMail(t *testing.T) {
+	a, b := node(t, files{}), node(t, files{})
+	b.Schedules = NewRelay()
+	r := overTLS(t, a, b)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.ServeSchedules(ctx, func(_ context.Context, bot, id string, body json.RawMessage) (string, error) {
+			if bot != "example" || id != "task" || string(body) != `"revision"` {
+				return "", ErrInvalid
+			}
+			return "accepted", nil
+		})
+	}()
+	reply, err := b.Schedules.Call(ctx, "example", "task", "revision")
+	if err != nil || reply != "accepted" {
+		t.Fatal(reply, err)
+	}
+	cancel()
+	<-done
 }

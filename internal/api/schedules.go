@@ -130,6 +130,9 @@ func (s *Server) scheduleInfos(list []schedules.Schedule) []scheduleInfo {
 	names, roles := map[string]string{}, map[string]string{}
 	out := make([]scheduleInfo, 0, len(list))
 	for _, sch := range s.Schedules.Shown(list...) {
+		if s.Passive {
+			sch.Running = s.awaitingResult(sch)
+		}
 		if _, ok := names[sch.Bot]; !ok {
 			if b, err := s.Bots.Get(sch.Bot); err == nil {
 				names[sch.Bot], roles[sch.Bot] = b.Name, b.Role
@@ -228,17 +231,17 @@ func (s *Server) deleteSchedule(w http.ResponseWriter, r *http.Request) {
 // runSchedule is "run now": the run is queued behind whatever the
 // scheduler is doing, and the answer does not wait for it.
 func (s *Server) runSchedule(w http.ResponseWriter, r *http.Request) {
-	if s.Passive {
-		fail(w, 409, errors.New("Schedules run on the execution owner."))
-		return
-	}
 	botID, id := r.PathValue("bot"), r.PathValue("id")
-	if err := s.Schedules.RunNow(botID, id); err != nil {
+	sch, err := s.Schedules.Get(botID, id)
+	if err != nil {
 		failSchedule(w, err)
 		return
 	}
-	sch, err := s.Schedules.Get(botID, id)
-	if err != nil {
+	if s.Passive {
+		if !s.forwardRun(w, r.Context(), sch) {
+			return
+		}
+	} else if err := s.Schedules.RunNow(botID, id); err != nil {
 		failSchedule(w, err)
 		return
 	}

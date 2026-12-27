@@ -506,3 +506,19 @@ func TestStoreRules(t *testing.T) {
 		t.Errorf("after a restart: %+v", got)
 	}
 }
+
+func TestForwardedRunSkipsAnEditWhileQueued(t *testing.T) {
+	w := newWorld(t)
+	sch := w.create(daily("original", "07:30"))
+	if err := w.s.RunNowIf(sch.Bot, sch.ID, func(s Schedule) bool { return s.Prompt == sch.Prompt }); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := w.s.Update(sch.Bot, sch.ID, Change{Prompt: ptr("edited")}); err != nil {
+		t.Fatal(err)
+	}
+	w.pass(0)
+	got := w.get(sch.ID)
+	if len(w.runs) != 0 || got.LastRun == nil || got.LastRun.Status != Skipped || !got.NextRun.Equal(*sch.NextRun) {
+		t.Fatalf("edited task ran or changed its plan: %+v", got)
+	}
+}

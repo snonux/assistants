@@ -110,7 +110,7 @@ class _SchedulesScreenState extends ConsumerState<SchedulesScreen> {
     try {
       await change();
     } on ApiException catch (e) {
-      if (mounted) _snack(e.kind == ApiFailure.busy ? 'It is running already.' : e.message);
+      if (mounted) _snack(e.kind == ApiFailure.busy && e.code != 'conflict' ? 'It is running already.' : e.message);
     }
     if (mounted) await _load();
   }

@@ -24,7 +24,6 @@ func TestFunctionLengths(t *testing.T) {
 		"internal/cli/cli.go Main":                    56,
 		"internal/cli/schedules.go addSchedule":       59,
 		"internal/daemon/tools.go *tools.ServeHTTP":   69,
-		"internal/replica/http.go *Node.Handler":      69,
 		"internal/replica/node.go *Node.List":         56,
 		"internal/replica/sync.go *Sync.round":        56,
 		"internal/tui/keys.go *Model.globalKey":       59,

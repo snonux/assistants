@@ -123,7 +123,7 @@ func (s SyncStatus) String() string {
 		fmt.Fprintf(&b, "Server     %s\n", Printable(s.Origin))
 	}
 	if s.Role == "peer" {
-		b.WriteString("Scheduled execution disabled. Review changes on the coordinator.\n")
+		b.WriteString("Schedules run on the coordinator. Review changes there.\n")
 	}
 	if s.Role != "coordinator" {
 		return b.String()

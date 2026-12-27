@@ -96,10 +96,10 @@ type Endpoint interface {
 }
 
 type Node struct {
-	Mail  *MailRelay
-	j     *journal.Journal
-	files Dataset
-	mu    sync.Mutex
+	Mail, Schedules *Relay
+	j               *journal.Journal
+	files           Dataset
+	mu              sync.Mutex
 }
 
 const schema = `

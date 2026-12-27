@@ -86,7 +86,7 @@ class _SyncScreenState extends ConsumerState<SyncScreen> {
         ),
         subtitle: Text(
           peer
-              ? 'Schedules are paused. Review changes on the coordinator.'
+              ? 'Schedules run on the coordinator. Review changes there.'
               : str(s, 'origin'),
         ),
       ),

@@ -76,7 +76,7 @@ func mailCommand(ctx context.Context, script, cfg string, req any) (string, erro
 
 // The peer handles owner confirmation. Recheck the local grant too, so
 // a revocation on the coordinator takes effect even before the next sync.
-func coordinatorMail(s *api.Server) replica.MailHandler {
+func coordinatorMail(s *api.Server) replica.RelayHandler {
 	return func(ctx context.Context, id, skill string, raw json.RawMessage) (string, error) {
 		b, err := s.Bots.Get(id)
 		cfg := os.Getenv("ASSISTANTS_MAIL_CONFIG")

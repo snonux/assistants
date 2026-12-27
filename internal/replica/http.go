@@ -141,52 +141,60 @@ func (n *Node) Handler(ready func() bool) http.Handler {
 			w.WriteHeader(400)
 			return
 		}
-		var out any
-		var err error
-		switch r.URL.Path {
-		case "/replica/v1/mail/poll":
-			out, err = n.Mail.poll(r.Context())
-		case "/replica/v1/mail/reply":
-			out, err = n.Mail.reply(in)
-		case "/replica/v1/notice":
-			count, parseErr := strconv.Atoi(in.Key)
-			if parseErr != nil {
-				w.WriteHeader(400)
-				return
-			}
-			out, err = true, n.notify(r.Context(), count)
-		case "/replica/v1/activity":
-			var batch exchange
-			if json.Unmarshal(in.Data, &batch) != nil {
-				w.WriteHeader(400)
-				return
-			}
-			out, err = n.activity(r.Context(), id, batch)
-		case "/replica/v1/list":
-			out, err = n.List(r.Context())
-		case "/replica/v1/fetch":
-			out, err = n.Fetch(r.Context(), in.Key, in.Old)
-		case "/replica/v1/apply":
-			if !valid(in.Next, id, n.j.Origin) {
-				w.WriteHeader(400)
-				return
-			}
-			out, err = true, n.Apply(r.Context(), in)
-		default:
-			w.WriteHeader(404)
-			return
-		}
-		if errors.Is(err, ErrChanged) {
-			w.WriteHeader(409)
-			return
-		}
-		if err != nil {
-			w.WriteHeader(failure(r.URL.Path))
-			return
-		}
-		w.Header().Set("Cache-Control", "no-store")
-		_ = json.NewEncoder(w).Encode(out)
+		n.dispatch(w, r, id, in)
 	})
+}
+
+func (n *Node) dispatch(w http.ResponseWriter, r *http.Request, id string, in Write) {
+	var out any
+	var err error
+	switch r.URL.Path {
+	case "/replica/v1/schedules/poll":
+		out, err = n.Schedules.poll(r.Context())
+	case "/replica/v1/schedules/reply":
+		out, err = n.Schedules.reply(in)
+	case "/replica/v1/mail/poll":
+		out, err = n.Mail.poll(r.Context())
+	case "/replica/v1/mail/reply":
+		out, err = n.Mail.reply(in)
+	case "/replica/v1/notice":
+		count, parseErr := strconv.Atoi(in.Key)
+		if parseErr != nil {
+			w.WriteHeader(400)
+			return
+		}
+		out, err = true, n.notify(r.Context(), count)
+	case "/replica/v1/activity":
+		var batch exchange
+		if json.Unmarshal(in.Data, &batch) != nil {
+			w.WriteHeader(400)
+			return
+		}
+		out, err = n.activity(r.Context(), id, batch)
+	case "/replica/v1/list":
+		out, err = n.List(r.Context())
+	case "/replica/v1/fetch":
+		out, err = n.Fetch(r.Context(), in.Key, in.Old)
+	case "/replica/v1/apply":
+		if !valid(in.Next, id, n.j.Origin) {
+			w.WriteHeader(400)
+			return
+		}
+		out, err = true, n.Apply(r.Context(), in)
+	default:
+		w.WriteHeader(404)
+		return
+	}
+	if errors.Is(err, ErrChanged) {
+		w.WriteHeader(409)
+		return
+	}
+	if err != nil {
+		w.WriteHeader(failure(r.URL.Path))
+		return
+	}
+	w.Header().Set("Cache-Control", "no-store")
+	_ = json.NewEncoder(w).Encode(out)
 }
 
 // failure is the status of an operation that failed. One object that this

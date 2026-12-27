@@ -145,7 +145,7 @@ func TestInterruptedMergeIsTriedAgain(t *testing.T) {
 
 func TestMailCallsRunSideBySide(t *testing.T) {
 	a, b := node(t, files{}), node(t, files{})
-	b.Mail = NewMailRelay()
+	b.Mail = NewRelay()
 	r := overTLS(t, a, b)
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()

@@ -197,5 +197,25 @@ for side in ('main', 'peer'):
     assert len(history) == 6 and len({e['id'] for e in history}) == 6
     assert history[-1]['id'] == turn['revision']
     assert read(side) == 'returned'
-print('pair passed, including offline handoff and return')
+# A peer requests exactly one run even after both restarts. There is no
+# model in these pods, so check the scheduler's receipt and origin.
+tasks = f'bots/{bot}/schedules'
+task = api('peer', tasks, {'prompt': 'test', 'enabled': False,
+                           'rule': {'kind': 'hours', 'hours': 1}})
+assert not run()
+path = tasks + '/' + task['id']
+assert api('peer', path + '/run', {})['running']
+assert api('peer', tasks)['schedules'][0]['running']
+for _ in range(100):
+    if api('main', path + '/runs')['runs']:
+        break
+    time.sleep(.2)
+else:
+    raise RuntimeError('coordinator did not record the manual run')
+assert not run()
+assert len(api('peer', path + '/runs')['runs']) == 1
+assert not api('peer', tasks)['schedules'][0]['running']
+starts = [e for e in api('main', 'timeline')['events'] if e['kind'] == 'schedule.start']
+assert len(starts) == 1 and starts[0]['origin'] == origin
+print('pair passed, including offline handoff, return and peer Run now')
 PY

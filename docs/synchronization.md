@@ -125,6 +125,15 @@ A changed partner identity requires operator investigation.
   and installation identity stay local. Provision integrations separately.
   Only the coordinator runs the schedule timer. Switching servers does
   not cancel a running action.
+* With full sync on both servers, **Run now** on the peer uses a
+  separate long poll on the same private connection as sync. The
+  coordinator checks the bot, task ID and revision against its own
+  copy before queuing the task. Wait for changes to sync first. An
+  offline peer never queues a run for later. If the reply is lost,
+  check past runs on the coordinator before trying again. The peer
+  shows the request as running until the next result syncs, the peer
+  restarts or the run timeout plus two minutes elapses. A pending
+  indicator expiring has no effect on the coordinator's queue.
 * A pass inventories up to 50,000 objects per side. The transfer limit
   is 32 MiB per object, subject to smaller application limits. Active
   chats, memory of busy bots, incomplete sessions and oversized objects

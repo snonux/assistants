@@ -70,9 +70,10 @@ type Scheduler struct {
 // job is one run to make. manual: asked for with "run now", outside the
 // plan.
 type job struct {
-	id     string
-	manual bool
-	missed string
+	id      string
+	manual  bool
+	missed  string
+	matches func(Schedule) bool
 }
 
 // NewScheduler wires a scheduler on a store. timeout 0 is the default.
@@ -204,10 +205,19 @@ func (s *Scheduler) enqueue(j job) error {
 
 // RunNow queues a run of a schedule outside its plan, on or off.
 func (s *Scheduler) RunNow(bot, id string) error {
-	if _, err := s.Store.Get(bot, id); err != nil {
-		return err
+	return s.RunNowIf(bot, id, nil)
+}
+
+// RunNowIf checks the peer's revision under the store lock. A previous
+// run cannot finish between the check and reserving the queue slot.
+func (s *Scheduler) RunNowIf(bot, id string, matches func(Schedule) bool) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	e := s.findLocked(bot, id)
+	if e == nil || matches != nil && !matches(e.Schedule) {
+		return ErrNotFound
 	}
-	return s.enqueue(job{id: id, manual: true})
+	return s.enqueue(job{id: id, manual: true, matches: matches})
 }
 
 // Shown returns schedules as the API shows them: with Running and
@@ -273,6 +283,10 @@ func (s *Store) begin(j job, skip string) (Schedule, bool) {
 	}
 	if !j.manual {
 		s.advanceLocked(e, now)
+	}
+	// Another job may have kept this one waiting through an edit.
+	if j.matches != nil && !j.matches(e.Schedule) {
+		skip = "The task changed while waiting to run. Check it and try again."
 	}
 	if skip != "" {
 		e.recordLocked(Run{At: now, Status: Skipped, Error: skip})
@@ -455,3 +469,6 @@ func clip(s string, n int) string {
 	}
 	return s
 }
+
+// RunTimeout bounds a single run, including one requested from a peer.
+func (s *Scheduler) RunTimeout() time.Duration { return s.timeout }

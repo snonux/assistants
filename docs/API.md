@@ -999,6 +999,13 @@ together are made one after the other.
 | `GET /api/bots/{bot}/schedules/{id}/runs` | level 5. `{"runs":[…],"max":50}`: the last runs of the schedule, newest first, each like `last_run`. The server remembers `max` of them per schedule, in the file the schedules are in; they go with the schedule when it is deleted. A run whose chat is not there any more (deleted, or removed by `keep`) has `chat_deleted: true` and no `chat`: show it without a link. A schedule that ran before the server kept a history has its last run only |
 | `POST /api/bots/{bot}/schedules/{id}/run` | run it now, on or off, outside the plan (`next_run` does not move) → 202 with the schedule, `running: true`. The answer does not wait for the run: poll the list until `running` is false and read `last_run`. 409 `busy` when it is already running or waiting |
 
+With full sync, a peer forwards **Run now** to the coordinator. A 202
+confirms acceptance there. The peer shows `running` while waiting for
+the result to sync. Open the coordinator for live progress. A 412
+`conflict` means the saved task or last result differs. Wait for sync
+before retrying. A 503 means forwarding is unavailable or unconfirmed.
+Check the coordinator before retrying. Requests are never replayed.
+
 An unknown schedule, or one of another bot, is 404 `not_found`.
 
 What the server guarantees: a run that had started when the server

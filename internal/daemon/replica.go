@@ -69,8 +69,12 @@ func (e replicaEndpoint) listen(ctx context.Context, s *api.Server, addr string,
 		return nil, err
 	}
 	s.Passive = true
+	if s.FullSync {
+		e.node.Schedules = replica.NewRelay()
+		s.ScheduleRelay = e.node.Schedules.CallRaw
+	}
 	if e.relay {
-		e.node.Mail = replica.NewMailRelay()
+		e.node.Mail = replica.NewRelay()
 		s.MailRelay = e.node.Mail
 	}
 	server := &http.Server{
@@ -106,6 +110,9 @@ func (e replicaEndpoint) coordinate(ctx context.Context, s *api.Server, peer str
 			return nil, errors.New("sync review requires an OpenRouter key")
 		}
 		s.Sync.Review = replica.Reviewer(s.DirectKey, model)
+	}
+	if s.FullSync {
+		go remote.ServeSchedules(ctx, s.CoordinateSchedule)
 	}
 	if e.relay {
 		go remote.ServeMail(ctx, coordinatorMail(s))

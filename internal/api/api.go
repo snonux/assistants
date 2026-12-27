@@ -44,7 +44,7 @@ type Home interface {
 type Server struct {
 	FullSync  bool
 	Sync      *replica.Sync
-	MailRelay *replica.MailRelay
+	MailRelay *replica.Relay
 	memoryMu  sync.Mutex
 	Journal   *journal.Journal
 	Passive   bool
@@ -85,7 +85,9 @@ type Server struct {
 	PublicURL string
 
 	// Schedules runs the bots' scheduled tasks.
-	Schedules *schedules.Scheduler
+	Schedules     *schedules.Scheduler
+	ScheduleRelay replica.RelayHandler
+	forwarded     sync.Map // schedule id -> pendingRun, until history syncs
 	// Pictures makes pictures from prompts (the model proxy); nil when
 	// the server has no way to.
 	Pictures Pictures

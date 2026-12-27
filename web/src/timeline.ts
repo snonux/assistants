@@ -11,7 +11,7 @@ export function displayTime(utc: string): string {
 
 export function syncSummary(s: SyncStatus): string {
 	if (s.role === "off") return "Replication is off.";
-	if (s.role === "peer") return "Peer · Schedules are paused. Review changes on the coordinator.";
+	if (s.role === "peer") return "Peer · Schedules run on the coordinator. Review changes there.";
 	const state = s.running ? "Sync in progress" : s.offline ? "Last attempt failed" :
 		s.deferred ? "Some changes are pending" : s.conflicts?.length ? "Review required" : "Coordinator";
 	return [state, "Last contact  " + displayTime(s.last_contact), "Last completed pass  " + displayTime(s.last_sync),
