@@ -7,6 +7,8 @@ import 'dart:convert';
 
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart';
 
 import '../chat/chat_session.dart';
 import '../chat/reader.dart';
@@ -63,6 +65,7 @@ class ServerSettings {
 }
 
 const _serverKey = 'server';
+const _generationKey = 'server_generation';
 const _editorKeysKey = 'editor_keys';
 const _tokenKey = 'token';
 const _passwordKey = 'proxy_password';
@@ -117,8 +120,6 @@ class SettingsStore implements HistoryCache {
   SettingsStore(this._prefs, this._secrets);
   final SharedPreferences _prefs;
   final SecretStore _secrets;
-  static int _generation = 0;
-  int _cacheGeneration = _generation;
   final _invalidChats = <String>{};
   final _invalidBots = <String>{};
 
@@ -126,9 +127,13 @@ class SettingsStore implements HistoryCache {
   /// server and must not repopulate the new one's cache. The writers
   /// carry the generation they read before their request.
   @override
-  int get cacheGeneration => _cacheGeneration;
+  int get cacheGeneration => _prefs.getInt(_generationKey) ?? 0;
   @override
-  bool cacheCurrent(int generation) => generation == _cacheGeneration;
+  bool cacheCurrent(int generation) => generation == cacheGeneration;
+
+  // A background worker has its own isolate. It must see a sign-out
+  // even when the owner has already signed back in at the same address.
+  Future<void> _advanceGeneration() => _prefs.setInt(_generationKey, cacheGeneration + 1);
 
   /// A cache write on behalf of one server, conditional on no server
   /// change having happened since [generation] was read.
@@ -212,6 +217,29 @@ class SettingsStore implements HistoryCache {
 
   @override
   String readHistory(String bot, String chat) => _prefs.getString('cache:history:$bot:$chat') ?? '';
+
+  /// A Direct worker can outlive a sign-out or a newer foreground snapshot.
+  /// Read just these preferences together. Reloading the whole cache in the
+  /// app could undo unrelated settings changed while the read was in flight.
+  Future<void> updateImportedHistory(
+    int generation, String bot, String chat, String? Function(String history) update,
+  ) async {
+    const prefix = 'flutter.';
+    final key = '${prefix}cache:history:$bot:$chat';
+    const server = '$prefix$_serverKey', epoch = '$prefix$_generationKey';
+    final before = readHistory(bot, chat);
+    final values = await SharedPreferencesStorePlatform.instance.getAllWithParameters(
+      GetAllParameters(filter: PreferencesFilter(prefix: prefix, allowList: {server, epoch, key})),
+    );
+    if (!cacheCurrent(generation) || (values[epoch] ?? 0) != generation ||
+        values[server] != _prefs.getString(_serverKey) || before != readHistory(bot, chat)) {
+      return;
+    }
+    final current = values[key] as String? ?? '';
+    if (current.isEmpty && before.isNotEmpty) return; // Deleted by the app.
+    final next = update(current);
+    if (next != null) await writeHistory(bot, chat, next);
+  }
 
   /// The offline reader and Direct use the same snapshot. Keep the optional
   /// encrypted copy in order too, so a slow write cannot undo a deletion.
@@ -420,7 +448,7 @@ class SettingsStore implements HistoryCache {
     final home = changed && !handoff ? s.primaryUrl : offlineHome;
     if (handoff) {
       // Ignore late responses from the previous host without deleting its cache.
-      _cacheGeneration = ++_generation;
+      await _advanceGeneration();
     } else if (changed) {
       await _dropServerCaches();
     }
@@ -436,7 +464,7 @@ class SettingsStore implements HistoryCache {
   /// to a new address the owner typed. The offline queue is dropped by
   /// the server notifier too; this store owns the read caches.
   Future<void> _dropServerCaches() async {
-    _cacheGeneration = ++_generation;
+    await _advanceGeneration();
     mirrorHistory = null;
     _invalidChats.clear();
     _invalidBots.clear();
@@ -444,5 +472,9 @@ class SettingsStore implements HistoryCache {
     for (final key in _prefs.getKeys().where((k) => k.startsWith('cache:') || k.startsWith('draft:')).toList()) {
       await _prefs.remove(key);
     }
+    // A worker can have saved a new chat the app's key list never saw.
+    await SharedPreferencesStorePlatform.instance.clearWithParameters(
+      ClearParameters(filter: PreferencesFilter(prefix: 'flutter.cache:history:')),
+    );
   }
 }
