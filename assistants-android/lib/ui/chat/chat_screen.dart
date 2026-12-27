@@ -825,8 +825,9 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void _signal(SessionSignal s) {
     if (!mounted) return;
     switch (s) {
-      case RestoreText(:final text):
-        composer.restore(text);
+      case RestoreText(:final text, :final attachments):
+        attachments.forEach(composer.addUploaded);
+        if (text.isNotEmpty) composer.restore(text);
       case ConfirmArrived():
         _confirmArrived();
       case RunStartedIn(:final chat):

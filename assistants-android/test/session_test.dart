@@ -66,6 +66,35 @@ void main() {
     expect(chat.running, isFalse);
   });
 
+  test('Stop before the first opening restores the draft without sending it', () async {
+    final fake = FakeServer()..addBot('b', 'Ada');
+    final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b');
+    addTearDown(session.dispose);
+    final restored = <String>[];
+    session.signals.listen((s) {
+      if (s is RestoreText) restored.add(s.text);
+    });
+    final creating = session.send('first');
+    session.abort();
+    await creating;
+    await settle();
+    expect(session.isOpen, isTrue);
+    expect(fake.sockets.single.sent, isEmpty);
+    expect(session.outbox, isEmpty);
+    expect(restored, ['first']);
+  });
+
+  test('Stop leaves a transmitted prompt pending until the server answers', () async {
+    final (fake, _, session) = open();
+    fake.silent = true;
+    await settle();
+    await session.send('already sent');
+    session.abort();
+    await settle();
+    expect(fake.sockets.single.sent.last['type'], 'abort');
+    expect(session.outbox.single.clientId, fake.prompts.single['client_id']);
+  });
+
   test('a draft becomes a chat at the first message', () async {
     final fake = FakeServer()..addBot('b', 'Ada');
     final session = ChatSession(api: ApiClient(endpoint, fake), botId: 'b');

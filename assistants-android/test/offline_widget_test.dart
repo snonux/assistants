@@ -1,9 +1,11 @@
 // The offline queue in the app: the fake server is switched off and on
 // again under it.
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:assistants/direct/controller.dart';
+import 'package:assistants/net/transport.dart';
 import 'package:assistants/offline/queue.dart';
 import 'package:assistants/platform/pickers.dart';
 import 'package:assistants/state/providers.dart';
@@ -16,6 +18,16 @@ import 'fakes.dart';
 import 'harness.dart';
 
 PickedFile photo() => PickedFile('meal.jpg', Uint8List.fromList([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), 'image/jpeg');
+
+class _SlowStream extends FakeServer {
+  final ready = Completer<void>();
+
+  @override
+  Future<WireSocket> connect(Uri url, Map<String, String> headers) async {
+    if (!url.path.endsWith('/api/events')) await ready.future;
+    return super.connect(url, headers);
+  }
+}
 
 /// The app on Ada's new chat (a draft: nothing on the server yet).
 Future<App> openDraft(WidgetTester tester, {Map<String, Object> prefs = const {}}) async {
@@ -57,6 +69,27 @@ Future<void> noticeOffline(WidgetTester tester) async {
 Future<void> finish(App app) => app.container.read(queueProvider).clear();
 
 void main() {
+  testWidgets('Stop before opening releases the held copy and restores the message with its photo', (tester) async {
+    final fake = _SlowStream()..addBot('ada', 'Ada');
+    final app = await pumpApp(tester, fake: fake);
+    await tapAndWait(tester, find.text('Ada'));
+    app.picker.next = [photo()];
+    await tapAndWait(tester, find.byTooltip('Attach a file or picture'));
+    await tapAndWait(tester, find.text('Pictures'));
+    await sendMessage(tester, 'first');
+    final queue = app.container.read(queueProvider);
+    expect(queue.held, 1);
+    await tapAndWait(tester, find.text('Stop'));
+    expect(queue.held, 0);
+    expect((await SharedPreferences.getInstance()).getString(PrefsQueueStore.key), '[]');
+    fake.ready.complete();
+    await frames(tester);
+    expect(fake.prompts, isEmpty);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'first');
+    await tapAndWait(tester, find.byTooltip('Send'));
+    expect(fake.prompts.single['attachments'], ['up1']);
+  });
+
   testWidgets('stream retries offer Direct mode setup when disabled', (tester) async {
     final app = await openExisting(tester);
     await app.fake.setOffline(true);

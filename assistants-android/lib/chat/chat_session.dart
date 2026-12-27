@@ -58,10 +58,11 @@ class ShowEffect extends SessionSignal {
   final Effect effect;
 }
 
-/// Text that goes back into the composer (stopped or cleared messages).
+/// What goes back into the composer (stopped or cleared messages).
 class RestoreText extends SessionSignal {
-  const RestoreText(this.text);
+  const RestoreText(this.text, {this.attachments = const []});
   final String text;
+  final List<Attachment> attachments;
 }
 
 /// The bot's browser asks something ([ChatSession.confirmations]): the
@@ -460,6 +461,13 @@ class ChatSession extends ChangeNotifier {
   /// the run is seen to end, and sent again after the next opening: the
   /// link may be down, or dead without anybody having noticed.
   void abort() {
+    // The server cannot cancel a prompt that is still waiting for the link.
+    final unsent = outbox.where((o) => o.state == SendState.sending && !o.transmitted).toList();
+    if (unsent.isNotEmpty) {
+      outbox.removeWhere(unsent.contains);
+      _signals.add(RestoreText(unsent.map((o) => o.text).join('\n\n'),
+          attachments: [for (final o in unsent) ...o.attachments]));
+    }
     _command({'type': 'abort'});
     stopPending = transcript.running || !isOpen;
     _changed();
