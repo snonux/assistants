@@ -99,6 +99,33 @@ abstract class HistoryCache {
   /// that read an older generation must not be stored.
   int get cacheGeneration;
   bool cacheCurrent(int generation);
+
+  /// A damaged cache is no reason not to try the server.
+  static Json decode(String raw) {
+    if (raw.isEmpty) return {};
+    try {
+      final data = jsonDecode(raw);
+      if (data is Json) return data;
+    } on FormatException {
+      return {};
+    }
+    return {};
+  }
+
+  /// Bound both server snapshots and imported histories to the last 200
+  /// entries and about 512 KB. Never keep a stale copy in place of a huge one.
+  static String encode(List<Json> entries, Json metadata) {
+    var keep = entries.length < 200 ? entries.length : 200;
+    while (true) {
+      final text = jsonEncode({
+        'entries': entries.sublist(entries.length - keep),
+        for (final k in ['model', 'thinking', 'name']) k: str(metadata, k),
+      });
+      if (text.length <= 512 * 1024) return text;
+      if (keep <= 20) return text.length <= 1024 * 1024 ? text : '';
+      keep = (keep * 3) ~/ 4;
+    }
+  }
 }
 
 class ChatSession extends ChangeNotifier {
@@ -123,7 +150,6 @@ class ChatSession extends ChangeNotifier {
   /// Where the last history is kept for a cold start without the
   /// server. Null for a temporary chat: nothing of it is written.
   final HistoryCache? cache;
-  Future<void> Function(String,List<Json>)? archive;
 
   /// Null while the chat is a draft.
   String? chatId;
@@ -268,20 +294,13 @@ class ChatSession extends ChangeNotifier {
   void _restoreHistory(String id) {
     final store = cache;
     if (store == null || temporary) return;
-    final raw = store.readHistory(botId, id);
-    if (raw.isEmpty) return;
-    try {
-      final data = jsonDecode(raw);
-      if (data is! Json) return;
-      final entries = objects(data, 'entries');
-      if (entries.isEmpty) return;
-      transcript.loadHistory(entries,
-          model: str(data, 'model'), thinking: str(data, 'thinking'), name: str(data, 'name'));
-      link = LinkState.reconnecting;
-      error = 'Server not reachable';
-    } on FormatException {
-      return; // a damaged cache is no reason not to try the server
-    }
+    final data = HistoryCache.decode(store.readHistory(botId, id));
+    final entries = objects(data, 'entries');
+    if (entries.isEmpty) return;
+    transcript.loadHistory(entries,
+        model: str(data, 'model'), thinking: str(data, 'thinking'), name: str(data, 'name'));
+    link = LinkState.reconnecting;
+    error = 'Server not reachable';
   }
 
   /// Writes the history a server just sent for a later offline start.
@@ -294,27 +313,12 @@ class ChatSession extends ChangeNotifier {
     // the chat was deleted, and must not come back offline or go to
     // OpenRouter with the next question.
     if (entries.isEmpty && store.readHistory(botId, id).isEmpty) return;
-    unawaited(archive?.call(id,entries));
-    final text = _historyJSON(entries);
-    if (text.isNotEmpty) unawaited(store.writeHistory(botId, id, text));
-  }
-
-  /// Bounded like the phone's other caches: the last 200 entries, and
-  /// at most about 512 KB. A single huge entry is not written at all.
-  String _historyJSON(List<Json> entries) {
-    var keep = entries.length < 200 ? entries.length : 200;
-    while (true) {
-      final from = entries.length > keep ? entries.length - keep : 0;
-      final text = jsonEncode({
-        'entries': entries.sublist(from),
-        'model': transcript.model,
-        'thinking': transcript.thinking,
-        'name': transcript.name,
-      });
-      if (text.length <= 512 * 1024) return text;
-      if (keep <= 20) return text.length <= 1024 * 1024 ? text : '';
-      keep = (keep * 3) ~/ 4;
-    }
+    final text = HistoryCache.encode(entries, {
+      'model': transcript.model,
+      'thinking': transcript.thinking,
+      'name': transcript.name,
+    });
+    unawaited(store.writeHistory(botId, id, text));
   }
 
   /// How many messages were sent from here. The transcript scrolls to

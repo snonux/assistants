@@ -1,5 +1,4 @@
-import 'dart:convert';
-
+import '../chat/chat_session.dart';
 import '../models/json.dart';
 import '../net/api.dart';
 import '../storage/store.dart';
@@ -18,11 +17,33 @@ const botGone = 'bot';
 bool needsBot(Json thread) => str(thread, 'bot').isEmpty || str(thread, 'issue') == botGone;
 
 class DirectSync {
-  DirectSync(this.keys, {this.storage});
+  DirectSync(this.keys, {this.storage}) : _store = keys.store ?? SettingsStore(keys.prefs, keys.secrets) {
+    _generation = _store.cacheGeneration;
+    _store.mirrorHistory = _mirrorHistory;
+  }
+  final SettingsStore _store;
+  late final int _generation;
   final Future<DirectDatabase>? storage;
   final DirectKeys keys;
   ApiClient get api => keys.api;
   late final Future<DirectDatabase> database = storage ?? DirectDatabase.open(keys);
+
+  Future<void> _mirrorHistory(String bot, String chat, String? json) async {
+    // Keep an existing archive current even while Direct is off, without
+    // creating a database on phones where it was never set up.
+    if (!keys.selected || !keys.prefs.containsKey('${keys.prefix}enabled')) return;
+    final db = await database;
+    final id = historyId(bot, chat);
+    if (json == null) return db.remove(id);
+    await db.save(id, HistoryCache.decode(json));
+  }
+
+  Future<void> _cacheImport(String bot, String chat, List<Json> entries) async {
+    if (!keys.selected || !_store.cacheCurrent(_generation)) return;
+    final metadata = HistoryCache.decode(_store.readHistory(bot, chat));
+    await _store.writeHistory(bot, chat, HistoryCache.encode(entries, metadata));
+  }
+
   Future<void>? _run;
   String status = '';
   List<Json> threads = [];
@@ -194,7 +215,7 @@ class DirectSync {
     final bot = str(before, 'bot');
     final last = objects(before, 'turns').length == 1;
     final local = objects(before, 'entries');
-    if (last && local.isNotEmpty) await db.save(historyId(bot, chat), {'entries': local});
+    if (last && local.isNotEmpty) await _cacheImport(bot, chat, local);
     await db.change(id, (current) {
       final turns = objects(current, 'turns');
       if (turns.firstOrNull?['id'] != turn['id']) return;
@@ -208,7 +229,7 @@ class DirectSync {
     });
     if (!last) return;
     try {
-      await db.save(historyId(bot, chat), {'entries': await api.messages(bot, chat)});
+      await _cacheImport(bot, chat, await api.messages(bot, chat));
     } on ApiException {
       // The receipt already committed. Keep the phone's cached copy.
     }
@@ -238,9 +259,9 @@ class DirectSync {
   }
 
   Future<List<Json>> history(SettingsStore store, String bot, String? chat) async {
-    if (chat == null) return [];
-    final cached = await (await database).read(historyId(bot, chat));
-    final raw = store.readHistory(bot, chat);
-    return objects(cached ?? (raw.isEmpty ? <String, dynamic>{} : jsonDecode(raw) as Json), 'entries');
+    if (chat == null || !store.cacheAllowed(bot, chat)) return [];
+    // Older versions could leave an encrypted copy behind after deletion.
+    // Only use what the person would see when opening this chat offline.
+    return objects(HistoryCache.decode(store.readHistory(bot, chat)), 'entries');
   }
 }

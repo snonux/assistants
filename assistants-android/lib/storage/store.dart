@@ -213,13 +213,33 @@ class SettingsStore implements HistoryCache {
   @override
   String readHistory(String bot, String chat) => _prefs.getString('cache:history:$bot:$chat') ?? '';
 
-  @override
-  Future<void> writeHistory(String bot, String chat, String json) async {
-    if (cacheAllowed(bot, chat)) await _prefs.setString('cache:history:$bot:$chat', json);
+  /// The offline reader and Direct use the same snapshot. Keep the optional
+  /// encrypted copy in order too, so a slow write cannot undo a deletion.
+  Future<void> Function(String bot, String chat, String? json)? mirrorHistory;
+  Future<void> _mirroring = Future.value();
+  Future<void> _mirror(String bot, String chat, String? json) {
+    final mirror = mirrorHistory;
+    if (mirror == null) return Future.value();
+    return _mirroring = _mirroring.then((_) async {
+      try {
+        await mirror(bot, chat, json);
+      } on Object {
+        // The offline snapshot remains usable if the encrypted store fails.
+      }
+    });
   }
 
   @override
-  Future<void> dropHistory(String bot, String chat) => _prefs.remove('cache:history:$bot:$chat');
+  Future<void> writeHistory(String bot, String chat, String json) async {
+    if (!cacheAllowed(bot, chat)) return;
+    if (json.isEmpty) return dropHistory(bot, chat);
+    await Future.wait([_prefs.setString('cache:history:$bot:$chat', json), _mirror(bot, chat, json)]);
+  }
+
+  @override
+  Future<void> dropHistory(String bot, String chat) async {
+    await Future.wait([_prefs.remove('cache:history:$bot:$chat'), _mirror(bot, chat, null)]);
+  }
 
   @override
   Future<void> forgetChat(String bot, String chat) => dropCachedChat(bot, chat);
@@ -247,8 +267,9 @@ class SettingsStore implements HistoryCache {
   Future<void> forgetBot(String bot) async {
     _invalidBots.add(bot);
     await _prefs.remove('cache:chats:$bot');
-    for (final key in _prefs.getKeys().where((k) => k.startsWith('cache:history:$bot:')).toList()) {
-      await _prefs.remove(key);
+    final prefix = 'cache:history:$bot:';
+    for (final key in _prefs.getKeys().where((k) => k.startsWith(prefix)).toList()) {
+      await dropHistory(bot, key.substring(prefix.length));
     }
   }
 
@@ -409,6 +430,7 @@ class SettingsStore implements HistoryCache {
   /// the server notifier too; this store owns the read caches.
   Future<void> _dropServerCaches() async {
     _cacheGeneration = ++_generation;
+    mirrorHistory = null;
     _invalidChats.clear();
     _invalidBots.clear();
     await _prefs.remove('bots_cache');
