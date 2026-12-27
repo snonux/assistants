@@ -337,6 +337,39 @@ func TestDirectModeInANewChat(t *testing.T) {
 	}
 }
 
+func TestDirectReturnRetriesFirstMessageWithFile(t *testing.T) {
+	d, be, o := directDriver(t)
+	d.open()
+	d.key("ctrl+n")
+	// Fail the first creation before the server sees it.
+	d.m.sendWith("see file", []Attachment{{ID: "u", Name: "report.pdf"}}, false)
+	d.send(chatCreatedMsg{gen: d.m.gen, bot: "b1", err: errors.New("no route to host")})
+	if !d.m.direct.on || len(o.asked) != 0 {
+		t.Fatal("the file should wait for the server in Direct mode")
+	}
+	d.serverBack()
+	if be.created != 1 || d.m.chatID != "new-chat" {
+		t.Fatalf("created %d chats on return, chat ID %q", be.created, d.m.chatID)
+	}
+	d.feed(`{"type":"history","seq":0,"epoch":"e9","entries":[]}`)
+	if p := be.conn.prompts; len(p) != 1 || p[0].text != "see file" || len(p[0].atts) != 1 || p[0].atts[0] != "u" {
+		t.Errorf("want one prompt with the file, got %+v", p)
+	}
+}
+
+func TestDirectReturnLeavesEmptyDraftLocal(t *testing.T) {
+	d, be, _ := directDriver(t)
+	d.open()
+	d.key("ctrl+n")
+	d.key("f6")
+	d.wantView("── Direct mode ──")
+	d.key("f6")
+	d.wantNotView("── Direct mode ──")
+	if be.created != 0 || d.m.chatID != "" {
+		t.Errorf("created %d chats for an empty draft, chat ID %q", be.created, d.m.chatID)
+	}
+}
+
 func TestDirectModeMergesAndMoves(t *testing.T) {
 	d, be, _ := directDriver(t)
 	d.open()
