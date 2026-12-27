@@ -38,10 +38,31 @@ class DirectSync {
     await db.save(id, HistoryCache.decode(json));
   }
 
-  Future<void> _cacheImport(String bot, String chat, List<Json> entries) async {
-    if (!keys.selected || !_store.cacheCurrent(_generation)) return;
-    final metadata = HistoryCache.decode(_store.readHistory(bot, chat));
-    await _store.writeHistory(bot, chat, HistoryCache.encode(entries, metadata));
+  bool get _current => keys.selected && _store.cacheCurrent(_generation);
+
+  Future<void> _cacheImport(String bot, String chat, Json thread, Json turn) async {
+    // A receipt confirms only this exchange. The thread's earlier context
+    // can include deleted messages, even when the import was successful.
+    final local = objects(thread, 'entries');
+    final reply = local.indexWhere((e) => e['id'] == turn['id']);
+    if (reply < 1 || !_current) return;
+    await _store.updateImportedHistory(_generation, bot, chat, (raw) {
+      final snapshot = HistoryCache.decode(raw);
+      final entries = objects(snapshot, 'entries');
+      if (entries.any((e) => e['id'] == turn['id'])) return null;
+      final confirmed = [...entries, local[reply - 1], local[reply]];
+      return HistoryCache.encode(confirmed, snapshot);
+    });
+  }
+
+  Future<void> _refreshHistory(String bot, String chat) async {
+    final before = _store.readHistory(bot, chat);
+    final entries = await api.messages(bot, chat);
+    if (!_current) return;
+    await _store.updateImportedHistory(_generation, bot, chat, (raw) {
+      if (raw != before) return null;
+      return HistoryCache.encode(entries, HistoryCache.decode(raw));
+    });
   }
 
   Future<void>? _run;
@@ -214,8 +235,8 @@ class DirectSync {
     final before = (await db.read(id))!;
     final bot = str(before, 'bot');
     final last = objects(before, 'turns').length == 1;
-    final local = objects(before, 'entries');
-    if (last && local.isNotEmpty) await _cacheImport(bot, chat, local);
+    if (objects(before, 'turns').firstOrNull?['id'] != turn['id']) return;
+    await _cacheImport(bot, chat, before, turn);
     await db.change(id, (current) {
       final turns = objects(current, 'turns');
       if (turns.firstOrNull?['id'] != turn['id']) return;
@@ -227,9 +248,9 @@ class DirectSync {
         current.remove(k);
       }
     });
-    if (!last) return;
+    if (!last || !_current) return;
     try {
-      await _cacheImport(bot, chat, await api.messages(bot, chat));
+      await _refreshHistory(bot, chat);
     } on ApiException {
       // The receipt already committed. Keep the phone's cached copy.
     }

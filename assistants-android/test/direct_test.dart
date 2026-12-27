@@ -25,6 +25,8 @@ class Server implements Transport {
   String key = 'first';
   bool fail = false;
   bool failMessages = false;
+  Future<void> Function()? beforeAck;
+  Future<void> Function()? beforeMessages;
   final imports = <String>[];
   int uploads = 0;
   @override
@@ -52,10 +54,12 @@ class Server implements Transport {
     if (url.path.endsWith('import')) {
       final j = jsonDecode(utf8.decode(body!));
       imports.add(j['id']);
+      await beforeAck?.call();
       if (fail) throw const TransportException('lost ack');
       return ok({'chat': 'server-chat', 'revision': j['id']});
     }
     if (url.path.endsWith('messages')) {
+      await beforeMessages?.call();
       if (failMessages) throw const TransportException('connection dropped');
       return ok({'entries': [for (final id in imports) {'id': id}]});
     }
@@ -96,6 +100,19 @@ void main() {
     late MemoryDirect db;
     const bot = 'a', chat = 'server-chat';
     const current = [{'id': '1'}, {'id': '3'}];
+    const pair = [{'id': 'prompt'}, {'id': 'reply'}];
+    Future<void> pendingMerge() => db.save('thread:1', {
+      'bot': bot, 'chat': chat, 'base': '2', 'resolution': 'merge', 'expected': '3',
+      'turns': [{'id': 'reply', 'prompt': 'q', 'answer': 'a'}],
+      'entries': [{'id': '1'}, {'id': '2'}, ...pair],
+    });
+
+    Future<SettingsStore> foreground() async {
+      // Workmanager and the app have independent preference caches.
+      SharedPreferences.resetStatic();
+      return SettingsStore(await SharedPreferences.getInstance(), store.secrets);
+    }
+
     setUp(() async {
       store = SettingsStore(keys.prefs, keys.secrets);
       await store.save(ServerSettings(url: keys.api.endpoint.base.toString()));
@@ -128,19 +145,104 @@ void main() {
       expect((await db.read(historyId(bot, chat)))!['entries'], isEmpty);
     });
 
+    test('a confirmed merge preserves newer history and deletions when the refresh fails', () async {
+      server.failMessages = true;
+      await pendingMerge();
+      await sync.sendThread('thread:1');
+      expect(await sync.history(store, bot, chat), [...current, ...pair]);
+      expect((await db.read(historyId(bot, chat)))!['entries'], [...current, ...pair]);
+    });
+
+    test('only confirmed turns join the cache across a lost receipt and retry', () async {
+      const second = [{'id': 'prompt2'}, {'id': 'reply2'}];
+      await pendingMerge();
+      await db.change('thread:1', (j) {
+        j['entries'] = [...objects(j, 'entries'), ...second];
+        j['turns'] = [...objects(j, 'turns'), {'id': 'reply2'}];
+      });
+      server.beforeAck = () async => server.fail = server.imports.length == 2;
+      server.failMessages = true;
+      await expectLater(sync.sendThread('thread:1'), throwsA(isA<ApiException>()));
+      expect(await sync.history(store, bot, chat), [...current, ...pair]);
+      await sync.sendThread('thread:1');
+      expect(await sync.history(store, bot, chat), [...current, ...pair, ...second]);
+    });
+
+    test('a worker receipt cannot repopulate a replacement server cache', () async {
+      await pendingMerge();
+      final app = await foreground();
+      server.beforeAck = () => app.save(const ServerSettings(url: 'https://replacement.test/'));
+      server.failMessages = true;
+      await sync.sendThread('thread:1');
+      await app.prefs.reload();
+      expect((await app.load())!.url, 'https://replacement.test/');
+      expect(app.readHistory(bot, chat), isEmpty);
+    });
+
+    test('a round trip between partners accepts the receipt but rejects the old history', () async {
+      const primary = ServerSettings(url: 'https://example.test/', otherUrl: 'https://backup.test/');
+      const backup = ServerSettings(url: 'https://backup.test/', otherUrl: 'https://example.test/', onSecondary: true);
+      await store.save(primary);
+      await pendingMerge();
+      final app = await foreground();
+      server.beforeAck = () async {
+        await app.save(backup);
+        await app.save(primary);
+      };
+      await sync.sendThread('thread:1');
+      await app.prefs.reload();
+      expect(await sync.history(app, bot, chat), current);
+      expect(await db.pending(), isEmpty);
+    });
+
+    test('a worker keeps the latest foreground history without duplicating a confirmed reply', () async {
+      await pendingMerge();
+      final app = await foreground();
+      final fresh = jsonEncode({'entries': [...current, ...pair, {'id': '4'}], 'name': 'Renamed'});
+      server.beforeAck = () => app.writeHistory(bot, chat, fresh);
+      server.failMessages = true;
+      await sync.sendThread('thread:1');
+      await app.prefs.reload();
+      expect(app.readHistory(bot, chat), fresh);
+    });
+
+    test('a worker refresh cannot outlive sign-out and sign-in on the same host', () async {
+      await pendingMerge();
+      await store.dropHistory(bot, chat);
+      final app = await foreground();
+      server.beforeMessages = () async {
+        await app.forget();
+        await app.save(ServerSettings(url: keys.api.endpoint.base.toString()));
+      };
+      await sync.sendThread('thread:1');
+      await app.prefs.reload();
+      expect(app.readHistory(bot, chat), isEmpty);
+    });
+
+    test('a late import refresh keeps a newer foreground snapshot', () async {
+      await pendingMerge();
+      final app = await foreground();
+      final newer = jsonEncode({'entries': [...current, ...pair, {'id': '4'}]});
+      server.beforeMessages = () => app.writeHistory(bot, chat, newer);
+      await sync.sendThread('thread:1');
+      await app.prefs.reload();
+      expect(app.readHistory(bot, chat), newer);
+    });
+
     for (final offline in [false, true]) {
       test('an import refreshes both copies when the follow-up read ${offline ? 'fails' : 'succeeds'}', () async {
         server.failMessages = offline;
         await db.save('thread:1', {
           'bot': bot,
           'chat': chat,
-          'turns': [{'id': 'imported'}],
-          'entries': [{'id': 'local'}],
+          'base': '3',
+          'turns': [{'id': 'reply'}],
+          'entries': [...current, ...pair],
         });
         await sync.sendThread('thread:1');
         final snapshot = jsonDecode(store.readHistory(bot, chat));
         expect(snapshot['name'], 'Trip');
-        expect(snapshot['entries'], [{'id': offline ? 'local' : 'imported'}]);
+        expect(snapshot['entries'], offline ? [...current, ...pair] : [{'id': 'reply'}]);
         expect(await db.read(historyId(bot, chat)), snapshot);
       });
     }
