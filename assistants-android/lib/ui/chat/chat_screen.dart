@@ -7,7 +7,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../direct/banner.dart';
 import '../../direct/controller.dart';
 import '../../direct/in_chat.dart';
-import '../../direct/sync.dart';
 import '../../editing/modal.dart' show EditorKeys;
 import '../../chat/chat_session.dart';
 import '../../chat/composer_controller.dart';
@@ -210,18 +209,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
   void initState() {
     super.initState();
     session.draftModel = widget.draftModel;
-    if (!session.temporary) {
-      final direct = ref.read(directProvider);
-      session.archive = (chat, entries) async {
-        if (direct == null || !direct.keys.enabled) return;
-        try {
-          final db = await direct.sync.database;
-          await db.save(historyId(widget.botId, chat), {'entries': entries});
-        } on Object {
-          // The standard cache remains available.
-        }
-      };
-    }
     session.addListener(_rebuild);
     // The browser's questions, on a server that has them (level 6).
     // The server may say so only after the stream opened: then the

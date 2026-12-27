@@ -19,9 +19,12 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
+import 'direct_fakes.dart';
+
 class Server implements Transport {
   String key = 'first';
   bool fail = false;
+  bool failMessages = false;
   final imports = <String>[];
   int uploads = 0;
   @override
@@ -52,7 +55,10 @@ class Server implements Transport {
       if (fail) throw const TransportException('lost ack');
       return ok({'chat': 'server-chat', 'revision': j['id']});
     }
-    if (url.path.endsWith('messages')) return ok({'entries': []});
+    if (url.path.endsWith('messages')) {
+      if (failMessages) throw const TransportException('connection dropped');
+      return ok({'entries': [for (final id in imports) {'id': id}]});
+    }
     throw StateError('unexpected path');
   }
 }
@@ -84,6 +90,62 @@ void main() {
       MemorySecrets(),
     );
   });
+  group('shared chat history', () {
+    late SettingsStore store;
+    late DirectSync sync;
+    late MemoryDirect db;
+    const bot = 'a', chat = 'server-chat';
+    const current = [{'id': '1'}, {'id': '3'}];
+    setUp(() async {
+      store = SettingsStore(keys.prefs, keys.secrets);
+      await store.save(ServerSettings(url: keys.api.endpoint.base.toString()));
+      await store.prefs.setBool('${keys.prefix}enabled', false);
+      db = MemoryDirect();
+      sync = DirectSync(DirectKeys.forStore(keys.api, store), storage: Future.value(db));
+      await store.writeHistory(bot, chat, jsonEncode({'entries': current, 'name': 'Trip'}));
+      await db.save(historyId(bot, chat), {'entries': [{'id': '1'}, {'id': '2'}]});
+    });
+
+    test('a newer plain copy wins over the old Direct copy', () async {
+      expect(await sync.history(store, bot, chat), current);
+    });
+
+    test('an orphaned Direct copy from an earlier version stays out of context', () async {
+      await store.prefs.remove('cache:history:$bot:$chat');
+      expect(await sync.history(store, bot, chat), isEmpty);
+    });
+
+    test('deleting a chat removes both copies and blocks a late refresh', () async {
+      await store.dropCachedChat(bot, chat);
+      await store.writeHistory(bot, chat, jsonEncode({'entries': current}));
+      expect(await sync.history(store, bot, chat), isEmpty);
+      expect(await db.read(historyId(bot, chat)), isNull);
+    });
+
+    test('a refresh while Direct is off replaces the Direct copy too', () async {
+      expect(sync.keys.enabled, isFalse);
+      await store.writeHistory(bot, chat, jsonEncode({'entries': []}));
+      expect((await db.read(historyId(bot, chat)))!['entries'], isEmpty);
+    });
+
+    for (final offline in [false, true]) {
+      test('an import refreshes both copies when the follow-up read ${offline ? 'fails' : 'succeeds'}', () async {
+        server.failMessages = offline;
+        await db.save('thread:1', {
+          'bot': bot,
+          'chat': chat,
+          'turns': [{'id': 'imported'}],
+          'entries': [{'id': 'local'}],
+        });
+        await sync.sendThread('thread:1');
+        final snapshot = jsonDecode(store.readHistory(bot, chat));
+        expect(snapshot['name'], 'Trip');
+        expect(snapshot['entries'], [{'id': offline ? 'local' : 'imported'}]);
+        expect(await db.read(historyId(bot, chat)), snapshot);
+      });
+    }
+  });
+
   test('paired key rotates independently of the manual override', () async {
     await keys.pair('code');
     expect(await keys.key(), 'first');
