@@ -191,6 +191,9 @@ class ChatSession extends ChangeNotifier {
   /// as the app lives.
   void Function(List<Outgoing> stranded)? onStranded;
 
+  /// Stop must also cancel the offline copy before listeners release it.
+  void Function(String clientId)? onCancelUnsent;
+
   /// Whether a message that never left the phone stays here when the
   /// server cannot be reached: Direct mode will answer it. Null: never.
   bool Function(Outgoing o)? keepUnsent;
@@ -469,6 +472,9 @@ class ChatSession extends ChangeNotifier {
     final unsent = outbox.where((o) => o.state == SendState.sending && !o.transmitted).toList();
     if (unsent.isNotEmpty) {
       outbox.removeWhere(unsent.contains);
+      for (final o in unsent) {
+        onCancelUnsent?.call(o.clientId);
+      }
       _signals.add(RestoreText(unsent.map((o) => o.text).join('\n\n'),
           attachments: [for (final o in unsent) ...o.attachments]));
     }
