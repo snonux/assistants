@@ -25,7 +25,8 @@ NO_WEB = (
     r"(?i)\b(?:"
     rf"(?:cannot|can['’]t|unable to) (?:directly )?(?:browse|(?:access|open|visit|search) {WEB_TARGET})"
     r"|(?:no|(?:do not|don['’]t) have) (?:direct |live )?"
-    rf"(?:(?:web|internet) access|(?:web )?browsing|access to {WEB_TARGET})"
+    r"(?:(?:web|internet) access|(?:web )?browsing (?:access|capabilit(?:y|ies))"
+    rf"|access to {WEB_TARGET})"
     r")\b"
 )
 
@@ -34,11 +35,14 @@ class DirectReply(unittest.TestCase):
     def test_explicit_missing_web_access(self):
         for answer in ('I cannot browse the web.', 'I can’t access that website.',
                        'I am unable to open the page.', "I don't have access to the internet.",
-                       'I have no web access.', "I can't directly access external websites."):
+                       'I have no web access.', "I can't directly access external websites.",
+                       'I have no web browsing capabilities.', "I don't have browsing access."):
             self.assertRegex(answer, NO_WEB)
 
     def test_unrelated_negation(self):
         for answer in ('I looked at the site and it does not have a Travel category.',
+                       'I opened the site. There are no browsing options for Travel.',
+                       'The site offers no web browsing options.', "I don't have browsing history.",
                        'I searched the web but cannot find the book.', 'I’m unable to identify it.',
                        "I don't have the title.", 'I cannot open the book.'):
             self.assertNotRegex(answer, NO_WEB)
