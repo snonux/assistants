@@ -93,6 +93,14 @@ func (s *Sync) Run(ctx context.Context) error {
 	st.Sent, st.Received = 0, 0
 	d := diagnostics{deferred: make(map[string]string)}
 	err := s.round(ctx, &st, &d)
+	// A disconnected caller can make the transport return ErrOffline.
+	// Keep the last pass's status and diagnostics until we can retry.
+	if err != nil && ctx.Err() != nil {
+		s.state.Lock()
+		s.status.Running = false
+		s.state.Unlock()
+		return err
+	}
 	d.logChanges(s.previous)
 	s.previous = d
 	st.Deferred = len(d.deferred)

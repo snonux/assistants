@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -62,6 +63,50 @@ func TestInfoWithUnavailableJournal(t *testing.T) {
 	if _, ok := info["sync_conflicts"]; ok || info["sync_peer"] != true || info["ready"] != true {
 		t.Fatalf("want ready peer without sync_conflicts, got %v", info)
 	}
+}
+
+type unavailablePeer struct {
+	replica.Endpoint
+	disconnect context.CancelFunc
+}
+
+func (p unavailablePeer) List(context.Context) (replica.Manifest, error) {
+	if p.disconnect != nil {
+		p.disconnect()
+	}
+	// The HTTP transport also returns ErrOffline when the caller cancels.
+	return replica.Manifest{}, replica.ErrOffline
+}
+
+func TestSyncNowDisconnect(t *testing.T) {
+	a, b := newEnv(t), newEnv(t)
+	s := &replica.Sync{Local: testReplica(t, a), Remote: testReplica(t, b)}
+	a.server.Sync = s
+	healthy := syncNow(t, s)
+	check := func(disconnect, wantOffline bool) {
+		t.Helper()
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		peer := unavailablePeer{}
+		if disconnect {
+			peer.disconnect = cancel
+		}
+		s.Remote = peer
+		req := httptest.NewRequestWithContext(ctx, "POST", "/api/sync", nil)
+		req.Header.Set("X-Assistants-Token", testToken)
+		w := httptest.NewRecorder()
+		a.server.Handler().ServeHTTP(w, req)
+		if w.Code != 409 || (ctx.Err() != nil) != disconnect {
+			t.Fatalf("POST /api/sync: code %d, context %v", w.Code, ctx.Err())
+		}
+		var st replica.Status
+		if a.do("GET", "/api/sync", nil, &st) != 200 || st.Running || st.Offline != wantOffline || !st.LastSync.Equal(healthy.LastSync) {
+			t.Fatalf("disconnect=%v: got %+v, want offline=%v and unchanged last sync", disconnect, st, wantOffline)
+		}
+	}
+	check(true, false)
+	check(false, true)
+	check(true, true)
 }
 
 func TestReplicaRoundTrip(t *testing.T) {
