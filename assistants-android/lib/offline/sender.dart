@@ -90,7 +90,7 @@ class QueueSender {
         try {
           if (m.chat.isEmpty) {
             if (m.creatingOn == _host) return;
-            await _ensureChat(m);
+            await _ensureChat(m, ids);
             if (queue.byId(id) != m) continue;
             if (!_ready(m)) return;
           }
@@ -130,11 +130,13 @@ class QueueSender {
   /// A new chat is created with its first message, and gets the model
   /// and thinking level that were picked for it (best effort, as when
   /// sending online).
-  Future<void> _ensureChat(PendingMessage m) async {
+  Future<void> _ensureChat(PendingMessage m, List<String> ids) async {
+    // The screen's POST can finish while we wait, clearing creatingOn.
+    final takeover = m.creatingOn.isEmpty ? null : ids.toSet();
     final chat = await api.createChat(m.bot);
     // The draft can be deleted and replaced even on the same pair.
     await queue.assignChat(m.bot, chat.id,
-        creatingOn: m.creatingOn,
+        takeover: takeover,
         current: () => queue.byId(m.id) == m && m.chat.isEmpty && _ready(m));
     if (m.chat != chat.id || !_ready(m)) return;
     try {
