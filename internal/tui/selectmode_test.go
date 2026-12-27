@@ -2,6 +2,7 @@ package tui
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"git.buetow.org/assistants/internal/client"
@@ -28,7 +29,10 @@ func TestSelectDeleteOnlyTheConfirmedAnswer(t *testing.T) {
 	d.key("up")
 	d.key("up") // "two", between two other answers
 	d.key("d")
-	d.wantView("“two”")
+	d.wantView("“two”", "tool results")
+	if strings.Contains(d.m.confirm.detail, "both servers") {
+		t.Errorf("unpaired server prompt: %q", d.m.confirm.detail)
+	}
 	if len(be.ids) != 0 {
 		t.Fatalf("deleted %v before confirmation", be.ids)
 	}

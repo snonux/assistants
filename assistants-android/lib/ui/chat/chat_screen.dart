@@ -1031,7 +1031,7 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('Delete message?'),
-        content: const Text('Remove this message and its tool results from this chat on both servers. Other replies and shared copies stay.'),
+        content: const Text('Remove this message and its tool results from this chat. Other replies and shared copies stay.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('Cancel')),
           TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('Delete')),

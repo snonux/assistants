@@ -395,6 +395,8 @@ void main() {
     await frames(tester);
     await tapAndWait(tester, find.text('Delete message'));
     expect(find.text('Delete message?'), findsOneWidget);
+    expect(find.textContaining('tool results'), findsOneWidget);
+    expect(find.textContaining('both servers'), findsNothing);
     await tapAndWait(tester, find.text('Cancel'));
     expect(chat.entries, hasLength(1));
   });

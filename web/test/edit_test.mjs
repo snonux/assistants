@@ -98,6 +98,19 @@ test("a chat without a message of the user has nothing to pick", () => {
 	assert.equal(v.line, "");
 });
 
+test("deleting a message does not assume a second server", async (t) => {
+	globalThis.matchMedia ??= () => ({ matches: false });
+	const { ChatView } = await import("../dist/chatview.js");
+	const was = globalThis.window;
+	t.after(() => { globalThis.window = was; });
+	let prompt;
+	globalThis.window = { confirm(text) { prompt = text; return false; } };
+	const view = { chatID: "c1", stream: {}, canBranch: () => true };
+	await ChatView.prototype.deleteMessage.call(view, chat().items[0]);
+	assert.match(prompt, /tool results/);
+	assert.doesNotMatch(prompt, /both servers/);
+});
+
 // The view's side of sending an edit: Esc while the server makes the
 // branch must keep the text from going out.
 test("a cancelled edit is not sent when the branch arrives later", async (t) => {
