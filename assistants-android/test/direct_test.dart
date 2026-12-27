@@ -328,9 +328,22 @@ void main() {
       expect(app.readHistory(bot, chat), isEmpty);
     });
 
+    const primary = ServerSettings(url: 'https://example.test/', otherUrl: 'https://backup.test/');
+    const backup = ServerSettings(url: 'https://backup.test/', otherUrl: 'https://example.test/', onSecondary: true);
+
+    test('a switch during an import leaves the next exchange unclaimed for the partner', () async {
+      await store.save(primary);
+      await pendingMerge();
+      await db.change('thread:1', (j) {
+        j['turns'] = [...objects(j, 'turns'), {'id': 'next'}];
+      });
+      server.beforeAck = () => store.save(backup);
+      await sync.sendThread('thread:1');
+      expect(server.imports, ['reply']);
+      expect((await db.read('thread:1'))!['turns'], [{'id': 'next'}]);
+    });
+
     test('a round trip between partners accepts the receipt but rejects the old history', () async {
-      const primary = ServerSettings(url: 'https://example.test/', otherUrl: 'https://backup.test/');
-      const backup = ServerSettings(url: 'https://backup.test/', otherUrl: 'https://example.test/', onSecondary: true);
       await store.save(primary);
       await pendingMerge();
       final app = await foreground();

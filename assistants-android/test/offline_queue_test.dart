@@ -243,14 +243,22 @@ void main() {
       expect(worker.store.read(), r.store.read());
     });
 
-    test('an ack during a handoff still belongs to the same pair', () async {
+    test('a handoff during an ack accepts it but leaves the next prompt for the secondary', () async {
+      final first = r.queue.items.single.id;
+      final next = await r.queue.add(bot: 'b', chat: 'c1', text: 'next');
+      select(primary);
       r.fake.silent = true;
       final sending = sender.run();
       await settle();
+      expect(r.fake.prompts.single['client_id'], first);
       select(secondary);
-      r.fake.sockets.single.push({'type': 'ack', 'client_id': r.queue.items.single.id});
+      r.fake.silent = false;
+      r.fake.sockets.single.push({'type': 'ack', 'client_id': first});
       expect((await sending).sent, 1);
-      expect(worker.store.read(), '[]');
+      expect(r.fake.prompts, hasLength(1));
+      final remaining = PendingQueue(worker.store, r.files).items.single;
+      expect(remaining.id, next.id);
+      expect(remaining.awaitingAck, isEmpty);
     });
 
     test('an ack after a partner change cannot remove a message or its files', () async {
@@ -644,6 +652,25 @@ void main() {
       r.fake.refuses = null;
       await r.queue.retry(m.id);
       expect((await r.send()).sent, 1);
+    });
+
+    test('retry after Stop sends a fresh client id even after a restart', () async {
+      final r = Rig();
+      final id = (await r.queue.add(bot: 'b', chat: 'c1', text: 'again')).id;
+      r.fake.silent = true;
+      final sending = r.send();
+      await settle();
+      r.fake.sockets.single.push({'type': 'error', 'client_id': id, 'code': 'stopped'});
+      expect((await sending).refused, 1);
+
+      r.queue = PendingQueue(r.store, r.files);
+      final retry = r.queue.items.single;
+      expect(retry.state, PendingState.refused);
+      expect(retry.id, isNot(id));
+      r.fake.silent = false;
+      await r.queue.retry(retry.id);
+      expect((await r.send()).sent, 1);
+      expect(r.fake.prompts.map((p) => p['client_id']), [id, retry.id]);
     });
 
     test('a new chat is created once, and takes all its messages, model and thinking', () async {

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:assistants/net/transport.dart';
@@ -29,6 +30,7 @@ class GroupServer extends FakeServer {
   ];
   List<Json> others = [];
   int groupReads = 0;
+  Completer<void>? holdRead;
   bool running = false;
   bool failSend = false;
 
@@ -61,7 +63,7 @@ class GroupServer extends FakeServer {
       return const HttpReply(202, []);
     }
     groupReads++;
-    return HttpReply(
+    final snapshot = HttpReply(
       200,
       utf8.encode(
         jsonEncode({
@@ -76,6 +78,8 @@ class GroupServer extends FakeServer {
         }),
       ),
     );
+    if (holdRead != null) await holdRead!.future;
+    return snapshot;
   }
 }
 
@@ -112,6 +116,27 @@ void main() {
     await frames(tester);
     expect(server.groupReads, greaterThan(groupReads));
     expect(find.text('Waiting for replies…'), findsNothing);
+  });
+
+  testWidgets('a late poll cannot replace the room refreshed after sending', (tester) async {
+    final server = GroupServer();
+    await pumpApp(tester, fake: server);
+    await tapAndWait(tester, find.byTooltip('Group chat'));
+    final reads = server.groupReads;
+    final stale = server.holdRead = Completer<void>();
+    await tester.pump(const Duration(seconds: 8));
+    expect(server.groupReads, reads + 1);
+    server.holdRead = null;
+    server.messages.add({'id': 'b', 'name': 'Me', 'text': 'New message'});
+    await tester.enterText(find.byType(TextField), 'New message');
+    await tester.pump();
+    await tapAndWait(tester, find.byTooltip('Send'));
+    expect(server.turns, hasLength(1));
+    expect(find.text('Waiting for replies…'), findsOneWidget);
+    stale.complete();
+    await frames(tester);
+    expect(find.text('New message'), findsOneWidget);
+    expect(find.text('Waiting for replies…'), findsOneWidget);
   });
 
   testWidgets('a name that is being typed narrows the row and is completed', (tester) async {
