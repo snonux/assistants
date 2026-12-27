@@ -168,7 +168,7 @@ void main() {
     });
   }
 
-  test('a worker cannot adopt the first text while the rest of the draft is still held', () async {
+  test('a worker waits for the youngest message then adopts the whole draft', () async {
     final r = Rig();
     const primary = 'https://other.example.org/';
     await r.queue.hold(id: 'text', bot: 'b', text: 'first', source: primary);
@@ -178,6 +178,17 @@ void main() {
     await r.queue.adopt(olderThan: orphanAge, now: now);
     expect((await r.send()).sent, 0);
     expect(r.queue.held, 2);
+
+    final expired = DateTime.now().add(requestTimeout).add(orphanAge);
+    await r.queue.adopt(olderThan: orphanAge, now: expired);
+    expect(r.queue.held, 0);
+    expect(r.queue.items.map((m) => m.id), ['text', 'sent']);
+    expect((await r.send()).sent, 0);
+    final api = ApiClient(Endpoint(Uri.parse(primary), token: 'tok'), r.fake);
+    expect((await sendQueue(api, r.queue)).sent, 2);
+    expect((await sendQueue(api, r.queue)).sent, 0);
+    expect(r.users('c3-b'), ['first', 'second']);
+    expect(r.fake.prompts.map((p) => p['client_id']), ['text', 'sent']);
   });
 
   test('a plain draft can still move to a secondary after restart', () async {
