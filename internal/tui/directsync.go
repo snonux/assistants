@@ -128,6 +128,9 @@ func (m *Model) backOnServer(msg directSynced, said int) tea.Cmd {
 	}
 	if m.chatID != "" {
 		cmds = append(cmds, m.dial())
+	} else if pending := m.tr.Outstanding(); len(pending) > 0 {
+		// Direct mode left a draft's first message waiting if it had a file.
+		cmds = append(cmds, m.createChatFor(pending[0].ClientID))
 	}
 	m.layout()
 	m.refreshView(true)
