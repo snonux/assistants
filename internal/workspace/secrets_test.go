@@ -313,10 +313,18 @@ func TestRefusalsNameTheirRule(t *testing.T) {
 
 // One line of a minified file can name a credential very often.
 func TestLongLinesAreJudgedQuickly(t *testing.T) {
+	const control = "token = options.token;"
+	if got := textRefusal("token.js", strings.Repeat(control, maxFile/4/len(control))); got != nil {
+		t.Errorf("harmless line refused: %s", got)
+	}
 	for _, part := range []string{"token=", "token:(", `token="a",`, "password=$a", "secret: [", "token = f(x) || ",
 		`token=("a",`, "token=f(A,", "``\npassword=x\n", "`\n`password=x;", "token=a //\n"} {
 		start := time.Now()
-		_ = textRefusal("token.js", strings.Repeat(part, maxFile/4/len(part)))
+		// Put the literal last so the scan still has to judge the repeated text.
+		text := strings.Repeat(part, maxFile/4/len(part)) + "\n" + `const token = "hunter2hunter";`
+		if got := textRefusal("token.js", text); got == nil || got.rule != "possible secret in the text" {
+			t.Errorf("%q: expected refusal for the literal token, got %v", part, got)
+		}
 		// Well below a second, or a few under -race. What this looks for
 		// is a time that grows with the square, which takes minutes.
 		if took := time.Since(start); took > 30*time.Second {
