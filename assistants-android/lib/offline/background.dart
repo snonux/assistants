@@ -187,14 +187,15 @@ void backgroundDispatcher() {
 Future<void> runInBackground() async {
   final prefs = await SharedPreferences.getInstance();
   await prefs.reload();
-  final server = await SettingsStore(prefs, const KeystoreSecrets()).load();
+  final store = SettingsStore(prefs, const KeystoreSecrets());
+  final server = await store.load();
   // Signed out, or the password could not be read here: nothing to do.
   if (server == null || server.token.isEmpty && server.password.isEmpty) return;
   final api = ApiClient(server.endpoint, IoTransport());
   const notes = AndroidNotes();
   final retry = BackgroundRetry.named(prefs.getString(backgroundRetryKey));
   final notify = effectiveNotify(prefs.getString(notifyEveryKey), allowed: await notes.allowed());
-  final queued = retry == BackgroundRetry.off ? false : await _sendStoredQueue(api, prefs);
+  final queued = retry == BackgroundRetry.off ? false : await _sendStoredQueue(api, store, server);
   try {
     await checkAnswers(api, AnswerNotifier(prefs, notes), notify);
   } on ApiException {
@@ -208,15 +209,15 @@ Future<void> runInBackground() async {
 /// Sends the stored queue; true when something still waits afterwards.
 /// A message an open chat was sending when the app died ([orphanAge])
 /// is the queue's from here on.
-Future<bool> _sendStoredQueue(ApiClient api, SharedPreferences prefs) async {
-  final queue = PendingQueue(PrefsQueueStore(prefs, worker: true), await diskQueueFiles());
+Future<bool> _sendStoredQueue(ApiClient api, SettingsStore store, ServerSettings server) async {
+  final queue = PendingQueue(PrefsQueueStore(store.prefs, worker: true), await diskQueueFiles(),
+      ownsQueue: () => store.sharesQueue(server));
   try {
     await queue.adopt(olderThan: orphanAge);
     if (queue.waiting == 0) return false;
     final lock = await queueLock();
     if (!await lock.take()) return true; // the app is sending right now
     try {
-      final store = SettingsStore(prefs, const KeystoreSecrets());
       await QueueSender(api, queue, current: () => store.selected(api.endpoint.base)).run();
     } finally {
       await lock.release();

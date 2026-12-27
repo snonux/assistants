@@ -126,6 +126,7 @@ void main() {
     const primary = '{"url":"https://bots.example.org/","otherUrl":"https://other.example.org/"}';
     const secondary = '{"url":"https://other.example.org/","otherUrl":"https://bots.example.org/","onSecondary":true}';
     const replacement = '{"url":"https://new.example.org/"}';
+    const newPartner = '{"url":"https://bots.example.org/","otherUrl":"https://new.example.org/"}';
     late Rig r;
     late PendingQueue worker;
     late SettingsStore settings;
@@ -143,7 +144,8 @@ void main() {
       select(primary);
       final prefs = await SharedPreferences.getInstance();
       settings = SettingsStore(prefs, MemorySecrets());
-      worker = PendingQueue(PrefsQueueStore(prefs, worker: true), r.files);
+      final server = (await settings.load())!;
+      worker = PendingQueue(PrefsQueueStore(prefs, worker: true), r.files, ownsQueue: () => settings.sharesQueue(server));
       sender = QueueSender(r.api, worker, current: () => settings.selected(r.api.endpoint.base));
     });
 
@@ -201,22 +203,79 @@ void main() {
       expect(worker.waiting, 1);
     });
 
-    test('a new chat created on the old server cannot claim a replacement queue', () async {
+    test('replacing just the partner after adoption stops the old sender', () async {
+      await worker.adopt();
+      select(newPartner);
+      await expectNoDelivery();
+    });
+
+    test('a worker cannot adopt held messages belonging to a new pair', () async {
+      await r.queue.hold(id: 'held', bot: 'b', text: 'still sending');
+      select(newPartner);
+      expect(await worker.adopt(olderThan: Duration.zero), isFalse);
+      expect(worker.store.read(), r.store.read());
+    });
+
+    test('an ack during a handoff still belongs to the same pair', () async {
+      r.fake.silent = true;
+      final sending = sender.run();
+      await settle();
+      select(secondary);
+      r.fake.sockets.single.push({'type': 'ack', 'client_id': r.queue.items.single.id});
+      expect((await sending).sent, 1);
+      expect(worker.store.read(), '[]');
+    });
+
+    test('an ack after a partner change cannot remove a message or its files', () async {
+      final id = r.queue.items.single.id;
+      final path = await r.files.put(id, 'test.txt', Uint8List(1));
+      r.fake.silent = true;
+      final sending = sender.run();
+      await settle();
+      select(newPartner);
+      r.fake.sockets.single.push({'type': 'ack', 'client_id': id});
+      await sending;
+      expect(worker.store.read(), r.store.read());
+      expect(r.files.files, contains(path));
+    });
+
+    Future<void> expectLateCreateIgnored(String server, {required bool replaceDraft}) async {
       await r.queue.clear();
       await r.queue.add(bot: 'b', text: 'old draft', thinking: 'high');
       select(primary);
       await worker.adopt();
-      final app = Rig();
-      await app.queue.add(bot: 'b', text: 'new draft');
-      switchAfterReload(() => select(replacement, app: app));
+      final app = replaceDraft ? Rig() : r;
+      if (replaceDraft) await app.queue.add(bot: 'b', text: 'new draft');
+      final created = <(String, String)>[];
+      worker.created.stream.listen(created.add);
+      switchAfterReload(() => select(server, app: app));
       expect((await sender.run()).sent, 0);
-      expect(worker.items.single.text, 'new draft');
+      expect(worker.items.single.text, app.queue.items.single.text);
       expect(worker.items.single.chat, isEmpty);
+      expect(worker.store.read(), app.store.read());
+      expect(created, isEmpty);
       expect(r.fake.requests, hasLength(1), reason: 'only the original chat creation');
+    }
+
+    test('a late create cannot claim a replacement queue on a new server', () async {
+      await expectLateCreateIgnored(replacement, replaceDraft: true);
+    });
+
+    test('a late create cannot claim a replacement draft after only the partner changed', () async {
+      await expectLateCreateIgnored(newPartner, replaceDraft: true);
+    });
+
+    test('a late create cannot claim the original draft after only the partner changed', () async {
+      await expectLateCreateIgnored(newPartner, replaceDraft: false);
+    });
+
+    test('a late create cannot claim a replacement draft on the same pair', () async {
+      await expectLateCreateIgnored(primary, replaceDraft: true);
     });
 
     test('the selected server can still send', () async {
       await worker.adopt();
+      select('{"url":"bots.example.org","otherUrl":"other.example.org"}');
       expect((await sender.run()).sent, 1);
       expect(r.users('c1'), ['queued']);
       expect(worker.isEmpty, isTrue);

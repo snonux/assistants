@@ -317,12 +317,14 @@ class QueuedFile {
 }
 
 class PendingQueue extends ChangeNotifier {
-  PendingQueue(this.store, this.files) {
+  PendingQueue(this.store, this.files, {this._ownsQueue}) {
     _read();
   }
 
   final QueueStore store;
   final QueueFiles files;
+  final bool Function()? _ownsQueue;
+  bool get ownsQueue => _ownsQueue?.call() ?? true;
   var _items = <PendingMessage>[];
 
   /// A clear (sign-out or a new server pair) also abandons uploads and
@@ -431,7 +433,8 @@ class PendingQueue extends ChangeNotifier {
         await store.reload();
         if (!_ownsLock) continue; // Suspended long enough to miss a ping.
         _read();
-        if (edit?.call() != true) return false;
+        // The worker reloads the configured pair along with the queue.
+        if (!ownsQueue || edit?.call() != true) return false;
         await store.write(jsonEncode([for (final m in _items) m.toJson()]));
         return true;
       } finally {
@@ -459,7 +462,7 @@ class PendingQueue extends ChangeNotifier {
   Future<void> reload() => _change();
 
   /// Apply a sender's result only if its message is still queued.
-  Future<void> update(PendingMessage m, void Function() edit) => _change(() {
+  Future<bool> update(PendingMessage m, void Function() edit) => _change(() {
     if (byId(m.id) != m) return false;
     edit();
     return true;
@@ -593,16 +596,16 @@ class PendingQueue extends ChangeNotifier {
   Future<void> remove(String id) async {
     // Hide immediately from a sender whose listener requested deletion.
     _items.removeWhere((m) => m.id == id);
-    await _change(() {
+    final removed = await _change(() {
       _items.removeWhere((m) => m.id == id);
       return true;
     });
-    await files.drop(id);
+    if (removed) await files.drop(id);
   }
 
   Future<void> clear() async {
     _generation++;
-    late List<PendingMessage> removed;
+    List<PendingMessage> removed = [];
     await _change(() {
       removed = _items;
       _items = [];
@@ -617,13 +620,13 @@ class PendingQueue extends ChangeNotifier {
   /// write as the refusal so that no reload can see it waiting.
   Future<void> refuse(PendingMessage m, String why, {bool answered = false, bool stopped = false}) async {
     final old = m.id;
-    await update(m, () {
+    final changed = await update(m, () {
       if (answered) m.awaitingAck = '';
       if (stopped) m.id = newClientId();
       m.state = PendingState.refused;
       m.error = why;
     });
-    if (stopped) await files.drop(old);
+    if (changed && stopped) await files.drop(old);
   }
 
   /// "Try again": a refused message waits again.

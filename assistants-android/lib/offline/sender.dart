@@ -53,6 +53,7 @@ class QueueSender {
   final ApiClient api;
   final PendingQueue queue;
   String get _host => api.endpoint.base.toString();
+  bool get _current => queue.ownsQueue && current?.call() != false;
 
   /// One run at a time: a second call gets the first one's result.
   Future<SendReport>? _running;
@@ -65,7 +66,7 @@ class QueueSender {
     // isolate) may have sent some of it since this one last looked.
     await queue.reload();
     for (final chat in queue.idsByChat) {
-      if (current?.call() == false) break;
+      if (!_current) break;
       try {
         await _sendChat(chat, report);
       } on _Unreachable {
@@ -123,15 +124,17 @@ class QueueSender {
   }
 
   bool _ready(PendingMessage m) =>
-      m.state == PendingState.waiting && !m.needsOriginal(_host) && current?.call() != false;
+      m.state == PendingState.waiting && !m.needsOriginal(_host) && _current;
 
   /// A new chat is created with its first message, and gets the model
   /// and thinking level that were picked for it (best effort, as when
   /// sending online).
   Future<void> _ensureChat(PendingMessage m) async {
     final chat = await api.createChat(m.bot);
-    await queue.assignChat(m.bot, chat.id, current: current);
-    if (current?.call() == false) return;
+    // The draft can be deleted and replaced even on the same pair.
+    await queue.assignChat(m.bot, chat.id,
+        current: () => queue.byId(m.id) == m && m.chat.isEmpty && _ready(m));
+    if (m.chat != chat.id || !_ready(m)) return;
     try {
       if (m.model.isNotEmpty) await api.setChatModel(m.bot, chat.id, m.model);
       if (m.thinking.isNotEmpty) await api.setChatThinking(m.bot, chat.id, m.thinking);

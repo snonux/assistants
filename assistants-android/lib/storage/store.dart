@@ -300,6 +300,13 @@ class SettingsStore implements HistoryCache {
 
   bool switching(ServerSettings next) => switchesBackend(_addresses(), next);
 
+  /// An in-flight acknowledgement still belongs to the queue after a
+  /// switch between partners, but not after either address is replaced.
+  bool sharesQueue(ServerSettings original) {
+    final current = _addresses();
+    return current != null && _sameServers(original, current);
+  }
+
   bool changesServer(ServerSettings next) {
     if (serverChanged(_prefs.getString(_serverKey), next.url)) return true;
     final old = _addresses();
