@@ -1,6 +1,7 @@
 # assistants tasks. `just` lists them.
 
 IMAGE := "localhost/assistants:dev"
+STATICCHECK := "v0.8.2"
 PORT := "18480"
 # The app token of the local pod. It guards nothing but your own
 # machine's loopback port; a real deployment gets its own from a Secret.
@@ -155,6 +156,10 @@ test: web
     cmp assets/logo.svg internal/api/logo.svg
     cmp assets/logo.svg web/static/logo.svg
     go vet -tags e2e ./...
+    # Keep a local copy for machines without staticcheck on PATH.
+    command -v staticcheck >/dev/null || test -x bin/{{STATICCHECK}}/staticcheck || \
+        GOBIN="$PWD/bin/{{STATICCHECK}}" go install honnef.co/go/tools/cmd/staticcheck@{{STATICCHECK}}
+    PATH="$PATH:$PWD/bin/{{STATICCHECK}}" staticcheck -tags e2e ./...
     go test ./...
     node --test web/test/*_test.mjs
     # The bots' extensions' pure logic (Node 22.18+ runs TypeScript as it is).

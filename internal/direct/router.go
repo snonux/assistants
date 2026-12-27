@@ -279,7 +279,7 @@ func ending(finish string, reply *message) error {
 	case len(reply.Calls) > 0 && why != "":
 		return errors.New("no answer: " + why + " in the middle of a laptop tool call")
 	case len(reply.Calls) > 0 && finish != "tool_calls":
-		return invalid
+		return errInvalidToolCall
 	case len(reply.Calls) > 0:
 		return nil
 	case strings.TrimSpace(reply.Content) == "" && why != "":

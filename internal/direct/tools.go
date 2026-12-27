@@ -66,13 +66,13 @@ func schemas() []any {
 	return tools
 }
 
-var invalid = errors.New("invalid or incomplete laptop tool call")
+var errInvalidToolCall = errors.New("invalid or incomplete laptop tool call")
 
 // merge collects a call that arrives in pieces. The bounds are against
 // a broken stream; how many calls may run is decided in execute.
 func (m *message) merge(c call) error {
 	if c.Index < 0 || c.Index > len(m.Calls) || c.Index >= 128 {
-		return invalid
+		return errInvalidToolCall
 	}
 	if c.Index == len(m.Calls) {
 		m.Calls = append(m.Calls, call{Type: "function"})
@@ -80,14 +80,14 @@ func (m *message) merge(c call) error {
 	dst := &m.Calls[c.Index]
 	if c.ID != "" {
 		if dst.ID != "" && c.ID != dst.ID {
-			return invalid
+			return errInvalidToolCall
 		}
 		dst.ID = c.ID
 	}
 	dst.Function.Name += c.Function.Name
 	dst.Function.Arguments += c.Function.Arguments
 	if len(dst.Function.Arguments) > 1<<20 || len(dst.Function.Name) > 64 || len(dst.ID) > 256 {
-		return invalid
+		return errInvalidToolCall
 	}
 	return nil
 }
