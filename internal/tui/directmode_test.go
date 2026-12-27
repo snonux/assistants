@@ -316,9 +316,19 @@ func TestDirectStopLeavesServerQueueAlone(t *testing.T) {
 	d.open()
 	d.m.tr.AddLocalUser("s1", "on server", nil)
 	d.m.tr.Ack("s1", "queued")
+	d.m.tr.AddLocalUser("d1", "in Direct", nil)
+	d.m.tr.Ack("d1", "queued")
+	d.m.direct.waiting = []string{"d1"}
+
 	d.m.restoreToDirectBox()
-	if d.m.tr.local("s1") == nil || d.m.ta.Value() != "" {
-		t.Error("Direct stop reclaimed a message still queued on the server")
+	if got := d.m.ta.Value(); got != "in Direct" {
+		t.Errorf("composer %q, want only the Direct message once", got)
+	}
+	if d.m.tr.local("d1") != nil || len(d.m.direct.waiting) != 0 {
+		t.Error("Direct message still pending after Stop")
+	}
+	if it := d.m.tr.local("s1"); it == nil || it.State != Queued || it.Text != "on server" {
+		t.Errorf("server message changed after Direct stop: %+v", it)
 	}
 }
 
