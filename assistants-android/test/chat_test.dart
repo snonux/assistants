@@ -12,6 +12,8 @@ import 'package:assistants/ui/chat/user_bubble.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'direct_fakes.dart';
+import 'direct_in_chat_test.dart' show finish;
 import 'fakes.dart';
 import 'harness.dart';
 import 'temporary_widget_test.dart' show openTemporary, server;
@@ -163,8 +165,37 @@ void main() {
     final message = queue.items.single;
     expect([message.bot, message.chat, message.text], ['ada', '', 'with the file']);
     expect(message.files.single.uploaded?.id, 'up1');
+    expect(message.files.single.path, isEmpty);
     expect(app.container.read(storeProvider).draft('draft:new:ada'), 'and the next');
     await queue.clear();
+  });
+
+  testWidgets('leaving after Direct mode interrupts an upload keeps the file for retry', (tester) async {
+    final fake = _SlowPost('/api/uploads');
+    fake.addBot('ada', 'Ada', lastActive: DateTime.now(), lastChat: 'c1');
+    fake.addChat('ada', 'c1');
+    final app = await pumpApp(tester, fake: fake, direct: FakeDirect());
+    await tapAndWait(tester, find.text('Ada'));
+    await sendWhileUploading(tester, app);
+    await tapAndWait(tester, find.byTooltip('More'));
+    await tapAndWait(tester, find.text('Use Direct mode'));
+    await tester.pageBack();
+    await frames(tester, 12);
+    expect(find.byType(ChatScreen, skipOffstage: false), findsNothing);
+    fake.gate.complete();
+    await frames(tester);
+
+    final queue = app.container.read(queueProvider);
+    final file = queue.items.single.files.single;
+    expect(file.path, isNotEmpty);
+    expect(file.uploaded, isNull);
+    expect(await queue.files.read(file.path), utf8.encode('hello'));
+    await app.container.read(queueRunnerProvider).tryNow();
+    await frames(tester);
+    expect(fake.prompts.single['attachments'], ['up2']);
+    expect(latin1.decode(fake.uploads['up2']!), contains('hello'));
+    expect(queue.isEmpty, isTrue);
+    await finish(tester, app);
   });
 
   testWidgets('leaving during a temporary upload never queues the message', (tester) async {

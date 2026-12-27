@@ -216,7 +216,11 @@ class ComposerController extends ChangeNotifier {
   /// wait for uploads in flight: without a server they only time out.
   List<QueuedFile> forQueue(List<DraftAttachment> files) => [
         for (final a in files)
-          a.uploaded != null ? QueuedFile.uploaded(a.uploaded!) : QueuedFile.local(a.file.name, a.file.mime, a.file.bytes),
+          // Direct mode marks a local file ready with an empty id.
+          if (a.uploaded case final sent? when sent.id.isNotEmpty)
+            QueuedFile.uploaded(sent)
+          else
+            QueuedFile.local(a.file.name, a.file.mime, a.file.bytes),
       ];
 
   /// An upload failed for want of a server (and none was refused).
