@@ -45,7 +45,8 @@ final _noWeb = RegExp(
   r'\b(?:'
   "(?:cannot|can['’]t|unable to) (?:directly )?(?:browse|(?:access|open|visit|search) $_webTarget)"
   r"|(?:no|(?:do not|don['’]t) have) (?:direct |live )?"
-  '(?:(?:web|internet) access|(?:web )?browsing|access to $_webTarget)'
+  r'(?:(?:web|internet) access|(?:web )?browsing (?:access|capabilit(?:y|ies))'
+  '|access to $_webTarget)'
   r')\b',
   caseSensitive: false,
 );
@@ -59,6 +60,8 @@ void main() {
       "I don't have access to the internet.",
       'I have no web access.',
       "I can't directly access external websites.",
+      'I have no web browsing capabilities.',
+      "I don't have browsing access.",
     ]) {
       expect(answer, matches(_noWeb));
     }
@@ -66,6 +69,9 @@ void main() {
   test('unrelated negation', () {
     for (final answer in [
       'I looked at the site and it does not have a Travel category.',
+      'I opened the site. There are no browsing options for Travel.',
+      'The site offers no web browsing options.',
+      "I don't have browsing history.",
       'I searched the web but cannot find the book.',
       'I’m unable to identify it.',
       "I don't have the title.",
