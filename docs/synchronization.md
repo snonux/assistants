@@ -131,7 +131,10 @@ A changed partner identity requires operator investigation.
   can be deferred. So can files and directories a bot closed to the
   server, and objects the other side refuses (a new chat of a bot that
   was deleted there). The rest of the pass goes on. Investigate
-  persistent deferrals before relying on the peer. The system reads the dataset each pass.
+  persistent deferrals before relying on the peer. The coordinator's
+  server log names deferred objects and reports why a pass failed.
+  It skips unchanged entries on consecutive passes. Keep this log
+  private. The system reads the dataset each pass.
 * Each observed content change advances that origin's revision counter.
   A descendant can replace an unchanged ancestor. Equal bytes combine
   counters. Concurrent changes and deletion against existing content
