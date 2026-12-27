@@ -392,17 +392,21 @@ class PendingQueue extends ChangeNotifier {
 
   PendingMessage? byId(String id) => _queued.where((m) => m.id == id).firstOrNull;
 
-  /// Snapshot the order only. Delete and Edit can take messages out
-  /// while the sender waits for an earlier ack.
-  List<List<String>> idsByChat(String host) {
+  Iterable<List<PendingMessage>> _byChat(Iterable<PendingMessage> messages) {
     final chats = <(String, String, String, String), List<PendingMessage>>{};
-    for (final m in _queued) {
+    for (final m in messages) {
       final key = (m.bot, m.chatKey, m.creatingOn, m.chat.isEmpty ? m.draftHost : '');
       chats.putIfAbsent(key, () => []).add(m);
     }
+    return chats.values;
+  }
+
+  /// Snapshot the order only. Delete and Edit can take messages out
+  /// while the sender waits for an earlier ack.
+  List<List<String>> idsByChat(String host) {
     // Before creation even the first text must wait for a later upload.
     return [
-      for (final group in chats.values)
+      for (final group in _byChat(_queued))
         if (group.first.chat.isNotEmpty || !group.any((m) => m.needsOriginal(host))) [for (final m in group) m.id],
     ];
   }
@@ -571,18 +575,24 @@ class PendingQueue extends ChangeNotifier {
     final limit = olderThan == null ? null : at.subtract(olderThan);
     bool takeHeld() {
       var any = false;
-      for (final m in _items) {
-        if (ids != null && !ids.contains(m.id)) continue;
-        if (limit != null && m.created.isAfter(limit)) continue;
-        // A restart lost the request. The worker must allow it the full
-        // HTTP timeout, even if leaving the screen already adopted it.
-        if (ids == null && m.creatingOn.isNotEmpty && (limit == null || !at.isBefore(m.created.add(requestTimeout)))) {
-          m.creatingOn = '';
+      for (final group in _byChat(_items)) {
+        if (ids == null && group.first.creatingOn.isNotEmpty) {
+          // A younger upload can tie even the oldest text to its server.
+          // Adopt the draft together and allow the full HTTP timeout
+          // before releasing its creation, unless the app restarted.
+          if (limit != null && group.any((m) => m.created.isAfter(limit))) continue;
+          if (limit == null || group.every((m) => !at.isBefore(m.created.add(requestTimeout)))) {
+            _bindDraft(group, null);
+            any = true;
+          }
+        }
+        for (final m in group) {
+          if (ids != null && !ids.contains(m.id)) continue;
+          if (limit != null && m.created.isAfter(limit)) continue;
+          if (m.state != PendingState.sending) continue;
+          m.state = PendingState.waiting;
           any = true;
         }
-        if (m.state != PendingState.sending) continue;
-        m.state = PendingState.waiting;
-        any = true;
       }
       return any;
     }
