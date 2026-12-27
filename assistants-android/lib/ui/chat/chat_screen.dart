@@ -238,6 +238,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       session.onStranded = (messages) {
         if (_queue.generation == generation) _stranded(messages);
       };
+      session.onChatCreationFinished = (chat) {
+        // Back can hand these ids to the queue before the POST finishes.
+        if (_queue.generation == generation) unawaited(_queue.bindHeld(_held.keys.toSet(), chat));
+      };
       session.onCancelUnsent = (id) {
         _held.remove(id);
         unawaited(_queue.release(id, cancelled: true));
@@ -265,9 +269,6 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
     });
     // The server may say only now that it knows read marks.
     ref.listenManual(level2Provider, (_, _) => _sessionChanged());
-    session.onChatCreated = (chat) {
-      if (mounted) unawaited(_queue.bindHeld(widget.botId, chat));
-    };
     if (widget.showChats) {
       WidgetsBinding.instance.addPostFrameCallback((_) => _scaffold.currentState?.openEndDrawer());
     }

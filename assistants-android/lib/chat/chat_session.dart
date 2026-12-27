@@ -201,9 +201,9 @@ class ChatSession extends ChangeNotifier {
   /// A draft could not become a chat because no server answered.
   void Function()? onUnreachable;
 
-  /// A draft became a chat on the server: called with its id before
-  /// anything is sent into it.
-  void Function(String chat)? onChatCreated;
+  /// The queue may already own the draft when the POST finishes.
+  /// Give it the new chat id, or let it retry creation on failure.
+  void Function(String? chat)? onChatCreationFinished;
 
   /// The chat this one was branched from (`forked_from` of its info);
   /// empty for any other chat.
@@ -372,8 +372,9 @@ class ChatSession extends ChangeNotifier {
     try {
       final chat = await api.createChat(botId);
       chatId = chat.id;
-      onChatCreated?.call(chat.id);
+      onChatCreationFinished?.call(chat.id);
     } on ApiException catch (e) {
+      onChatCreationFinished?.call(null);
       link = LinkState.draft;
       // No server: the queue creates the chat when there is one again.
       if (classify(e) == Failure.unreachable) {

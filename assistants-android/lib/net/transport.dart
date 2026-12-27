@@ -69,7 +69,7 @@ const _connectTimeout = Duration(seconds: 15);
 
 /// A request without an answer after this long is given up. Uploads of
 /// 25 MB over a slow phone link need the generous bound.
-const _requestTimeout = Duration(minutes: 3);
+const requestTimeout = Duration(minutes: 3);
 
 /// Dead links are noticed by a missing pong (control frames) as well as
 /// by the server's JSON ping.
@@ -89,7 +89,7 @@ class IoTransport implements Transport {
     Progress? onProgress,
   }) async {
     try {
-      return await _send(method, url, headers, body, onProgress).timeout(_requestTimeout);
+      return await _send(method, url, headers, body, onProgress).timeout(requestTimeout);
     } on TimeoutException {
       throw const TransportException('The server did not answer in time');
     } on IOException catch (e) {

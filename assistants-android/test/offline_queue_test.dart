@@ -103,6 +103,33 @@ class CountingJobs implements BackgroundJobs {
 }
 
 void main() {
+  test('a fresh worker keeps a pending creation separate from another queued draft', () async {
+    final r = Rig();
+    await r.queue.add(bot: 'b', text: 'other');
+    await r.queue.hold(id: 'draft', bot: 'b', text: 'first', source: r.api.endpoint.base.toString());
+    await r.queue.adopt(ids: {'draft'});
+    final worker = PendingQueue(r.store, r.files);
+    await worker.adopt(olderThan: orphanAge);
+    expect((await sendQueue(r.api, worker)).sent, 1);
+    expect(r.users('c3-b'), ['other']);
+    expect(worker.byId('draft')!.chat, isEmpty);
+    await r.queue.bindHeld({'draft'}, 'c1');
+    expect((await sendQueue(r.api, worker)).sent, 1);
+    expect(r.users('c1'), ['first']);
+  });
+
+  test('both a restart and an orphaned creation let the queue create a chat again', () async {
+    for (final age in [null, orphanAge]) {
+      final r = Rig();
+      await r.queue.hold(id: 'draft', bot: 'b', text: 'first', source: r.api.endpoint.base.toString());
+      await r.queue.adopt(ids: {'draft'});
+      final fresh = PendingQueue(r.store, r.files);
+      await fresh.adopt(olderThan: age, now: DateTime.now().add(age == null ? Duration.zero : const Duration(hours: 1)));
+      expect((await sendQueue(r.api, fresh)).sent, 1);
+      expect(r.users('c3-b'), ['first']);
+    }
+  });
+
   group('unreachable or refused', () {
     ApiException status(int code) => ApiException(ApiFailure.server, 'x', status: code);
 
