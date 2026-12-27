@@ -321,6 +321,46 @@ func TestNewSlashCommandIsLocal(t *testing.T) {
 	}
 }
 
+type commandsBackend struct {
+	*fakeBackend
+	calls int
+	err   error
+}
+
+func (b *commandsBackend) Commands(bot string) ([]client.Command, error) {
+	b.calls++
+	if b.err != nil {
+		return nil, b.err
+	}
+	return b.fakeBackend.Commands(bot)
+}
+
+func TestBotCommandsRetryAfterFailure(t *testing.T) {
+	d := newDriver(t, 80)
+	be := &commandsBackend{fakeBackend: d.be, err: os.ErrDeadlineExceeded}
+	d.m.be = be
+	d.open()
+	be.err = nil
+	d.run(d.m.openChat("b1", "c2"))
+	if be.calls != 2 {
+		t.Fatalf("command requests = %d, want 2 after reopening the bot", be.calls)
+	}
+	d.typeText("/rem")
+	d.wantView("/remember", "Save a note")
+}
+
+func TestBotCommandsCacheEmptySuccess(t *testing.T) {
+	d := newDriver(t, 80)
+	be := &commandsBackend{fakeBackend: d.be}
+	be.cmds = nil
+	d.m.be = be
+	d.open()
+	d.run(d.m.openChat("b1", "c2"))
+	if be.calls != 1 {
+		t.Fatalf("command requests = %d, want 1 after an empty result", be.calls)
+	}
+}
+
 func TestSlashPopupCompletesWithTab(t *testing.T) {
 	d := newDriver(t, 80)
 	d.open()
