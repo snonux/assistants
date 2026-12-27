@@ -8,6 +8,7 @@ import 'package:assistants/direct/controller.dart';
 import 'package:assistants/direct/in_chat.dart';
 import 'package:assistants/direct/provider.dart';
 import 'package:assistants/models/json.dart' show objects;
+import 'package:assistants/net/transport.dart' show TransportException;
 import 'package:assistants/state/providers.dart';
 import 'package:assistants/ui/chat/chat_screen.dart';
 import 'package:flutter/material.dart';
@@ -168,6 +169,24 @@ void main() {
     await finish(tester, app);
   });
 
+  testWidgets('a Direct draft follows the chat created by the queue', (tester) async {
+    final direct = FakeDirect();
+    final fake = FakeServer()..addBot('ada', 'Ada');
+    final app = await pumpApp(tester, fake: fake, direct: direct);
+    await tapAndWait(tester, find.text('Ada'));
+    await fake.setOffline(true);
+    await sendMessage(tester, 'on the phone');
+    expect(direct.prompts, ['on the phone']);
+
+    fake.addChat('ada', 'created', name: 'Queued').entries.add(entry('e1', 'user', 'queued'));
+    await app.container.read(queueProvider).assignChat('ada', 'created');
+    await frames(tester);
+    await back(tester, app);
+    expect(fake.chats['ada'], hasLength(1));
+    expect(texts(fake.chat('ada', 'created')!), ['queued', 'on the phone', 'Direct answer.']);
+    await finish(tester, app);
+  });
+
   testWidgets('the chat went on at the server: merged without a question, also when it changes once more', (tester) async {
     final direct = FakeDirect();
     final app = await openChat(tester, direct);
@@ -264,6 +283,24 @@ void main() {
     await finish(tester, app);
   });
 
+  testWidgets('leaving before a Direct draft is saved releases the queued copy once saved', (tester) async {
+    final direct = FakeDirect();
+    final app = await openChat(tester, direct);
+    final queue = app.container.read(queueProvider);
+    final saving = direct.db.holdDraft = Completer<void>();
+    await app.fake.setOffline(true);
+    await tester.pump(const Duration(seconds: 2));
+    await sendMessage(tester, 'still saving');
+    await outage(tester, app);
+    await leave(tester);
+    expect(queue.items.single.text, 'still saving');
+    saving.complete();
+    await frames(tester);
+    expect((direct.db.thread['draft'] as Map)['prompt'], 'still saving');
+    expect(queue.items, isEmpty);
+    await finish(tester, app);
+  });
+
   testWidgets('leaving during the first of two answers keeps the second message', (tester) async {
     final direct = FakeDirect()..hold = Completer<void>();
     final app = await openChat(tester, direct);
@@ -346,11 +383,18 @@ void main() {
     await tapAndWait(tester, find.text('Turn Direct mode off'));
     await outage(tester, app);
     expect(mark, findsNothing);
+    // The first stream after reconnecting cannot have seen this message.
+    app.fake.beforeImport = () {
+      if (!app.fake.sockets.last.isOpen) throw const TransportException('still offline');
+      app.fake.beforeImport = null;
+      app.fake.chat('ada', 'c1')!.entries.add(entry('e3', 'user', 'from elsewhere'));
+    };
     await app.fake.setOffline(false);
     for (var i = 0; i < 20; i++) {
       await tester.pump(const Duration(seconds: 1));
     }
     expect(texts(app.fake.chat('ada', 'c1')!).last, 'Direct answer.');
+    expect(richText('from elsewhere'), findsOneWidget);
     expect(richText('said here'), findsOneWidget);
     await finish(tester, app);
   });

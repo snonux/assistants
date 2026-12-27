@@ -18,12 +18,16 @@ import 'fakes.dart';
 class MemoryDirect implements DirectDatabase {
   final records = <String, String>{};
   final files = <String, List<int>>{};
+  Completer<void>? holdDraft;
 
   @override
   Future<Json?> read(String id, {Object? tx}) async =>
       records[id] == null ? null : jsonDecode(records[id]!) as Json;
   @override
-  Future<void> save(String id, Json data, {Object? tx}) async => records[id] = jsonEncode(data);
+  Future<void> save(String id, Json data, {Object? tx}) async {
+    if (data['draft'] != null && holdDraft != null) await holdDraft!.future;
+    records[id] = jsonEncode(data);
+  }
   @override
   Future<Json> change(String id, void Function(Json) edit) async {
     final j = await read(id) ?? <String, dynamic>{};
