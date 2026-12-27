@@ -236,7 +236,8 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       // Chat creation can fail after leaving the screen and clearing the queue.
       final generation = _queue.generation;
       session.onStranded = (messages) {
-        if (_queue.generation == generation) _stranded(messages);
+        // After dispose the queue owns these messages and may have delivered them already.
+        if (mounted && _queue.generation == generation) _stranded(messages);
       };
       session.onChatCreationFinished = (chat) {
         // Back can hand these ids to the queue before the POST finishes.

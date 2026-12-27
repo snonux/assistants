@@ -259,7 +259,11 @@ void main() {
       fake.gate.complete();
       await frames(tester);
       expect(queue.items.map((m) => m.id), expected);
-      if (next != switched) expect(queue.unreachable, isFalse);
+      if (next == switched) {
+        expect(queue.items.single.files.single.uploaded?.id, 'up1');
+      } else {
+        expect(queue.unreachable, isFalse);
+      }
       await queue.clear();
     });
   }
@@ -282,24 +286,33 @@ void main() {
     expect(app.container.read(queueProvider).isEmpty, isTrue);
   });
 
-  testWidgets('a switch during chat creation lets the secondary take over after disposal', (tester) async {
-    final fake = _SlowPost('/api/bots/ada/chats')..addBot('ada', 'Ada');
-    final app = await pumpApp(tester, fake: fake, settings: pair);
-    await tapAndWait(tester, find.text('Ada'));
-    await sendMessage(tester, 'first');
-    await tester.pageBack();
-    await frames(tester, 12);
-    final queue = app.container.read(queueProvider);
-    final id = queue.items.single.id;
-    await app.container.read(serverProvider.notifier).save(switched);
-    await frames(tester);
-    expect(fake.hosts, ['one.example', 'two.example']);
-    expect(fake.prompts.single['client_id'], id);
-    fake.gate.complete();
-    await frames(tester);
-    expect(queue.isEmpty, isTrue);
-    expect(fake.prompts, hasLength(1));
-  });
+  for (final fails in [false, true]) {
+    testWidgets('secondary delivers once when primary creation later ${fails ? 'fails' : 'succeeds'}', (tester) async {
+      final fake = _SlowPost('/api/bots/ada/chats')..addBot('ada', 'Ada');
+      final app = await pumpApp(tester, fake: fake, settings: pair);
+      await tapAndWait(tester, find.text('Ada'));
+      await sendMessage(tester, 'first');
+      await tester.pageBack();
+      await frames(tester, 12);
+      final queue = app.container.read(queueProvider);
+      final id = queue.items.single.id;
+      await app.container.read(serverProvider.notifier).save(switched);
+      await frames(tester);
+      expect(fake.hosts, ['one.example', 'two.example']);
+      expect(fake.prompts.single['client_id'], id);
+      expect(queue.isEmpty, isTrue);
+      fake.offline = fails;
+      fake.gate.complete();
+      await frames(tester);
+      expect(queue.isEmpty, isTrue);
+      expect(queue.unreachable, isFalse);
+      fake.offline = false;
+      await app.container.read(queueRunnerProvider).tryNow();
+      await frames(tester);
+      expect(fake.prompts, hasLength(1));
+      expect(queue.isEmpty, isTrue);
+    });
+  }
 
   testWidgets('a photo for a blind model warns; one tap switches; Estimate calories sends /nutrition', (tester) async {
     final app = await openDraft(tester, model: 'ollama-cloud/text-model');
