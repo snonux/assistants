@@ -14,6 +14,7 @@ import '../chat/chat_session.dart';
 import '../chat/reader.dart';
 import '../editing/modal.dart';
 import '../net/endpoint.dart';
+import 'preferences_lock.dart';
 
 /// Secrets by name. An interface so tests need no keystore.
 abstract class SecretStore {
@@ -218,56 +219,64 @@ class SettingsStore implements HistoryCache {
   @override
   String readHistory(String bot, String chat) => _prefs.getString('cache:history:$bot:$chat') ?? '';
 
+  static final _historyLock = PreferencesLock('assistants.history.write');
+
   /// A Direct worker can outlive a sign-out or a newer foreground snapshot.
-  /// Read just these preferences together. Reloading the whole cache in the
-  /// app could undo unrelated settings changed while the read was in flight.
   Future<void> updateImportedHistory(
     int generation, String bot, String chat, String? Function(String history) update,
-  ) async {
-    const prefix = 'flutter.';
-    final key = '${prefix}cache:history:$bot:$chat';
-    const server = '$prefix$_serverKey', epoch = '$prefix$_generationKey';
+  ) {
     final before = readHistory(bot, chat);
-    final values = await SharedPreferencesStorePlatform.instance.getAllWithParameters(
-      GetAllParameters(filter: PreferencesFilter(prefix: prefix, allowList: {server, epoch, key})),
-    );
-    if (!cacheCurrent(generation) || (values[epoch] ?? 0) != generation ||
-        values[server] != _prefs.getString(_serverKey) || before != readHistory(bot, chat)) {
-      return;
-    }
-    final current = values[key] as String? ?? '';
-    if (current.isEmpty && before.isNotEmpty) return; // Deleted by the app.
-    final next = update(current);
-    if (next != null) await writeHistory(bot, chat, next);
+    final key = 'flutter.cache:history:$bot:$chat';
+    return _editHistory(generation, (values) async {
+      if (!cacheAllowed(bot, chat)) return;
+      final current = values[key] as String? ?? '';
+      if (current.isEmpty && before.isNotEmpty) return; // Deleted by the app.
+      final next = update(current);
+      if (next != null) await _writeHistory(bot, chat, next);
+    }, key: key);
+  }
+
+  // Hold the lock from the platform read through both writes. Reloading
+  // the whole preferences cache could undo unrelated settings changed
+  // while the read was in flight.
+  Future<void> _editHistory(int generation, Future<void> Function(Map<String, Object>) edit, {String? key}) {
+    const server = 'flutter.$_serverKey', epoch = 'flutter.$_generationKey';
+    final filter = PreferencesFilter(prefix: 'flutter.', allowList: {server, epoch, ?key});
+    final platform = SharedPreferencesStorePlatform.instance;
+    return _historyLock.update(() => platform.getAllWithParameters(GetAllParameters(filter: filter)), (values) async {
+      if (!cacheCurrent(generation) || (values[epoch] ?? 0) != generation ||
+          values[server] != _prefs.getString(_serverKey)) {
+        return;
+      }
+      await edit(values);
+    });
   }
 
   /// The offline reader and Direct use the same snapshot. Keep the optional
   /// encrypted copy in order too, so a slow write cannot undo a deletion.
   Future<void> Function(String bot, String chat, String? json)? mirrorHistory;
-  Future<void> _mirroring = Future.value();
-  Future<void> _mirror(String bot, String chat, String? json) {
-    final mirror = mirrorHistory;
-    if (mirror == null) return Future.value();
-    return _mirroring = _mirroring.then((_) async {
-      try {
-        await mirror(bot, chat, json);
-      } on Object {
-        // The offline snapshot remains usable if the encrypted store fails.
-      }
-    });
+  Future<void> _writeHistory(String bot, String chat, String json) async {
+    final key = 'cache:history:$bot:$chat';
+    if (json.isEmpty) {
+      await _prefs.remove(key);
+    } else {
+      await _prefs.setString(key, json);
+    }
+    try {
+      await mirrorHistory?.call(bot, chat, json.isEmpty ? null : json);
+    } on Object {
+      // The offline snapshot remains usable if the encrypted store fails.
+    }
   }
 
   @override
-  Future<void> writeHistory(String bot, String chat, String json) async {
-    if (!cacheAllowed(bot, chat)) return;
-    if (json.isEmpty) return dropHistory(bot, chat);
-    await Future.wait([_prefs.setString('cache:history:$bot:$chat', json), _mirror(bot, chat, json)]);
-  }
+  Future<void> writeHistory(String bot, String chat, String json) => _editHistory(cacheGeneration, (_) async {
+    if (json.isNotEmpty && !cacheAllowed(bot, chat)) return;
+    await _writeHistory(bot, chat, json);
+  });
 
   @override
-  Future<void> dropHistory(String bot, String chat) async {
-    await Future.wait([_prefs.remove('cache:history:$bot:$chat'), _mirror(bot, chat, null)]);
-  }
+  Future<void> dropHistory(String bot, String chat) => writeHistory(bot, chat, '');
 
   @override
   Future<void> forgetChat(String bot, String chat) => dropCachedChat(bot, chat);
@@ -294,11 +303,21 @@ class SettingsStore implements HistoryCache {
   /// A bot's cached chats: also called when its chat list is gone.
   Future<void> forgetBot(String bot) async {
     _invalidBots.add(bot);
-    await _prefs.remove('cache:chats:$bot');
     final prefix = 'cache:history:$bot:';
-    for (final key in _prefs.getKeys().where((k) => k.startsWith(prefix)).toList()) {
-      await dropHistory(bot, key.substring(prefix.length));
-    }
+    // Include histories the worker created since the app started.
+    await _editHistory(cacheGeneration, (_) async {
+      final values = await SharedPreferencesStorePlatform.instance.getAllWithParameters(
+        GetAllParameters(filter: PreferencesFilter(prefix: 'flutter.$prefix')),
+      );
+      await _prefs.remove('cache:chats:$bot');
+      final chats = {
+        for (final key in _prefs.getKeys().where((k) => k.startsWith(prefix))) key.substring(prefix.length),
+        for (final key in values.keys) key.substring('flutter.$prefix'.length),
+      };
+      for (final chat in chats) {
+        await _writeHistory(bot, chat, '');
+      }
+    });
   }
 
   /// The saved server, or null before the first setup. A keystore that
@@ -433,9 +452,11 @@ class SettingsStore implements HistoryCache {
     } on Exception {
       // The preferences and the caches below are still removed.
     }
-    await _prefs.remove(_serverKey);
-    // Cached chats and unsent texts belong to that server too.
-    await _dropServerCaches();
+    await _historyLock.run(() async {
+      await _prefs.remove(_serverKey);
+      // Cached chats and unsent texts belong to that server too.
+      await _dropServerCaches();
+    });
   }
 
   Future<void> save(ServerSettings s) async {
@@ -443,6 +464,10 @@ class SettingsStore implements HistoryCache {
     // not erase the still-configured server's offline data.
     await _secrets.write(_tokenKey, s.token);
     await _secrets.write(_passwordKey, s.password);
+    await _historyLock.run(() => _saveServer(s));
+  }
+
+  Future<void> _saveServer(ServerSettings s) async {
     final changed = changesServer(s);
     final handoff = changed && switching(s);
     final home = changed && !handoff ? s.primaryUrl : offlineHome;

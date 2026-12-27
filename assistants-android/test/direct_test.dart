@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:archive/archive.dart';
@@ -11,15 +13,37 @@ import 'package:assistants/platform/pickers.dart';
 import 'package:assistants/direct/keys.dart';
 import 'package:assistants/direct/provider.dart';
 import 'package:assistants/direct/sync.dart';
+import 'package:assistants/editing/modal.dart';
 import 'package:assistants/net/api.dart';
 import 'package:assistants/net/endpoint.dart';
 import 'package:assistants/net/transport.dart';
 import 'package:assistants/storage/store.dart';
+import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+import 'package:shared_preferences_platform_interface/types.dart';
 import 'package:sqflite_common_ffi/sqflite_ffi.dart';
 
 import 'direct_fakes.dart';
+
+class _SlowPreferences extends InMemorySharedPreferencesStore {
+  _SlowPreferences() : super.empty();
+  final captured = Completer<void>();
+  final resume = Completer<void>();
+  bool holdRead = false;
+
+  @override
+  Future<Map<String, Object>> getAllWithParameters(GetAllParameters parameters) async {
+    final snapshot = await super.getAllWithParameters(parameters);
+    if (holdRead && parameters.filter.allowList?.contains('flutter.server_generation') == true) {
+      holdRead = false;
+      captured.complete();
+      await resume.future;
+    }
+    return snapshot;
+  }
+}
 
 class Server implements Transport {
   String key = 'first';
@@ -95,6 +119,7 @@ void main() {
     );
   });
   group('shared chat history', () {
+    late _SlowPreferences platform;
     late SettingsStore store;
     late DirectSync sync;
     late MemoryDirect db;
@@ -114,6 +139,7 @@ void main() {
     }
 
     setUp(() async {
+      SharedPreferencesStorePlatform.instance = platform = _SlowPreferences();
       store = SettingsStore(keys.prefs, keys.secrets);
       await store.save(ServerSettings(url: keys.api.endpoint.base.toString()));
       await store.prefs.setBool('${keys.prefix}enabled', false);
@@ -166,6 +192,80 @@ void main() {
       expect(await sync.history(store, bot, chat), [...current, ...pair]);
       await sync.sendThread('thread:1');
       expect(await sync.history(store, bot, chat), [...current, ...pair, ...second]);
+    });
+
+    for (final change in ['replacement', 'sign-out', 'refresh', 'delete', 'forget bot']) {
+      test('foreground $change during a worker snapshot wins', () async {
+        await pendingMerge();
+        server.failMessages = true;
+        // The worker can create a history the app has never seen.
+        if (change == 'forget bot') await store.dropHistory(bot, chat);
+        final app = await foreground();
+        DirectSync(DirectKeys.forStore(keys.api, app), storage: Future.value(db));
+        final newer = jsonEncode({'entries': [...current, ...pair, {'id': '4'}]});
+        platform.holdRead = true;
+        final worker = sync.sendThread('thread:1');
+        await platform.captured.future;
+        var finished = false;
+        final write = switch (change) {
+          'replacement' => app.save(const ServerSettings(url: 'https://replacement.test/')),
+          'sign-out' => app.forget(),
+          'refresh' => app.writeHistory(bot, chat, newer),
+          'delete' => app.dropCachedChat(bot, chat),
+          _ => app.forgetBot(bot),
+        };
+        final done = write.then((_) => finished = true);
+        await store.setEditorKeys(EditorKeys.vi);
+        await Future<void>.delayed(Duration.zero);
+        final waited = !finished;
+        platform.resume.complete();
+        await worker;
+        await done;
+        expect(store.editorKeys(), EditorKeys.vi);
+        await app.prefs.reload();
+        expect(app.readHistory(bot, chat), change == 'refresh' ? newer : '');
+        if (change == 'refresh') expect(await db.read(historyId(bot, chat)), jsonDecode(newer));
+        if (change == 'delete' || change == 'forget bot') expect(await db.read(historyId(bot, chat)), isNull);
+        if (change == 'replacement') expect((await app.load())!.url, 'https://replacement.test/');
+        if (change == 'sign-out') expect(await app.load(), isNull);
+        expect(waited, isTrue);
+      });
+    }
+
+    test('the app recovers the history lock when a worker dies mid-import', () async {
+      final app = await foreground();
+      final exit = ReceivePort();
+      await Isolate.spawn((_) async {
+        SharedPreferences.setMockInitialValues({});
+        final worker = SettingsStore(await SharedPreferences.getInstance(), MemorySecrets());
+        await worker.updateImportedHistory(0, bot, chat, (_) => Isolate.exit());
+      }, null, onExit: exit.sendPort);
+      await exit.first;
+      exit.close();
+      fakeAsync((clock) {
+        var done = false;
+        app.dropHistory(bot, chat).then((_) => done = true);
+        clock.flushMicrotasks();
+        expect(app.readHistory(bot, chat), isNotEmpty);
+        clock.elapse(const Duration(seconds: 6));
+        expect(done, isTrue);
+        expect(app.readHistory(bot, chat), isEmpty);
+      });
+    });
+
+    test('a stale history writer cannot change a replacement server snapshot', () async {
+      final app = await foreground();
+      await app.save(const ServerSettings(url: 'https://replacement.test/'));
+      await app.writeHistory(bot, chat, 'replacement');
+      await store.writeHistory(bot, chat, 'stale');
+      await app.prefs.reload();
+      expect(app.readHistory(bot, chat), 'replacement');
+      await store.dropHistory(bot, chat);
+      await app.prefs.reload();
+      expect(app.readHistory(bot, chat), 'replacement');
+      await store.forgetBot(bot);
+      await app.prefs.reload();
+      expect(app.readHistory(bot, chat), 'replacement');
     });
 
     test('a worker receipt cannot repopulate a replacement server cache', () async {
