@@ -238,6 +238,10 @@ class _ChatScreenState extends ConsumerState<ChatScreen> {
       session.onStranded = (messages) {
         if (_queue.generation == generation) _stranded(messages);
       };
+      session.onCancelUnsent = (id) {
+        _held.remove(id);
+        unawaited(_queue.release(id, cancelled: true));
+      };
     }
     _created = _queue.created.stream.listen(_draftCreated);
     direct.addListener(_rebuild);

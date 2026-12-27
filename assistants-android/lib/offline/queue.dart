@@ -551,11 +551,11 @@ class PendingQueue extends ChangeNotifier {
     return true;
   });
 
-  /// The server acknowledged (or refused) a held message: it is the
-  /// chat's from here on. One that was adopted meanwhile stays queued.
-  Future<void> release(String id) => _change(() {
+  /// An acknowledgement or refusal releases only the chat's own copy.
+  /// Stop also cancels an adopted copy unless the worker already sent it.
+  Future<void> release(String id, {bool cancelled = false}) => _change(() {
     final before = _items.length;
-    _items.removeWhere((m) => m.id == id && m.state == PendingState.sending);
+    _items.removeWhere((m) => m.id == id && (cancelled ? m.awaitingAck.isEmpty : m.state == PendingState.sending));
     return _items.length != before;
   });
 

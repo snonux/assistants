@@ -29,6 +29,32 @@ class _SlowStream extends FakeServer {
   }
 }
 
+class _SlowCreate extends FakeServer {
+  final ready = Completer<void>();
+
+  @override
+  Future<HttpReply> request(String method, Uri url,
+      {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
+    if (method == 'POST' && url.path.endsWith('/chats')) await ready.future;
+    return super.request(method, url, headers: headers, body: body, onProgress: onProgress);
+  }
+}
+
+/// The worker assumes the app died while the chat still waits for its POST.
+Future<(App, _SlowCreate, PendingQueue)> _adoptDraft(WidgetTester tester) async {
+  final fake = _SlowCreate()..addBot('ada', 'Ada');
+  final app = await pumpApp(tester, fake: fake);
+  await tapAndWait(tester, find.text('Ada'));
+  await sendMessage(tester, 'first');
+  final queue = app.container.read(queueProvider);
+  final worker = PendingQueue(PrefsQueueStore(await SharedPreferences.getInstance(), worker: true), queue.files);
+  addTearDown(worker.dispose);
+  await worker.adopt(olderThan: orphanAge, now: DateTime.now().add(orphanAge).add(const Duration(seconds: 1)));
+  expect(worker.items.single.text, 'first');
+  expect(queue.held, 1);
+  return (app, fake, worker);
+}
+
 /// The app on Ada's new chat (a draft: nothing on the server yet).
 Future<App> openDraft(WidgetTester tester, {Map<String, Object> prefs = const {}}) async {
   final fake = FakeServer()..addBot('ada', 'Ada');
@@ -69,6 +95,36 @@ Future<void> noticeOffline(WidgetTester tester) async {
 Future<void> finish(App app) => app.container.read(queueProvider).clear();
 
 void main() {
+  testWidgets('Stop during chat creation cancels an adopted prompt across reload and retry', (tester) async {
+    final (app, fake, worker) = await _adoptDraft(tester);
+    await tapAndWait(tester, find.text('Stop'));
+    await worker.reload();
+    expect(worker.items, isEmpty);
+    expect(app.container.read(storeProvider).draft('draft:new:ada'), 'first');
+    fake.ready.complete();
+    await frames(tester);
+    await app.container.read(queueRunnerProvider).resumed();
+    await frames(tester);
+    expect(fake.prompts, isEmpty);
+    expect(tester.widget<TextField>(find.byType(TextField)).controller!.text, 'first');
+  });
+
+  testWidgets('Stop preserves a worker transmission awaiting ack and an unrelated queued photo', (tester) async {
+    final (app, fake, worker) = await _adoptDraft(tester);
+    final sent = worker.items.single;
+    await worker.update(sent, () => sent.awaitingAck = 'original');
+    final other = await worker.add(bot: 'bob', text: 'other', attachments: [
+      QueuedFile.local('meal.jpg', 'image/jpeg', Uint8List.fromList([1, 2, 3])),
+    ]);
+    await tapAndWait(tester, find.text('Stop'));
+    await worker.reload();
+    expect(worker.byId(sent.id)?.awaitingAck, 'original');
+    expect(await worker.files.read(worker.byId(other.id)!.files.single.path), [1, 2, 3]);
+    await finish(app);
+    fake.ready.complete();
+    await frames(tester);
+  });
+
   testWidgets('Stop before opening releases the held copy and restores the message with its photo', (tester) async {
     final fake = _SlowStream()..addBot('ada', 'Ada');
     final app = await pumpApp(tester, fake: fake);
