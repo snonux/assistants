@@ -113,6 +113,33 @@ func TestEscCancelsTheEdit(t *testing.T) {
 	}
 }
 
+func TestQueueClearedDuringEditRestoresTheDraft(t *testing.T) {
+	d := threeQuestions(t)
+	d.event(6, `{"type":"agent_start"}`)
+	d.typeText("queued words")
+	d.m.atts = []*attachment{{name: "cat.png", id: "up7", kind: "image", state: attReady}}
+	d.key("enter")
+	id := d.be.conn.prompts[0].id
+	d.feed(`{"type":"ack","client_id":"` + id + `","disposition":"queued"}`)
+
+	d.typeText("my draft")
+	d.m.atts = []*attachment{{name: "notes.txt", id: "up9", state: attReady}}
+	d.key("alt+e")
+	d.key("enter")
+	d.typeText(" time")
+	d.event(7, `{"type":"queue_cleared","steering":["queued words"],"followUp":[]}`)
+	if d.m.ta.Value() != "third time" || len(d.m.atts) != 0 {
+		t.Errorf("edit contains %q and %d files", d.m.ta.Value(), len(d.m.atts))
+	}
+	d.key("esc")
+	if got := d.m.ta.Value(); got != "my draft\nqueued words" {
+		t.Errorf("draft after Esc = %q", got)
+	}
+	if got := d.m.atts; len(got) != 2 || got[0].id != "up9" || got[1].id != "up7" || got[1].state != attReady {
+		t.Errorf("files after Esc = %+v", got)
+	}
+}
+
 // The draft on disk is the message being written, never the edit; the
 // edit takes its place only where nothing was being written.
 func TestDraftsAndEdits(t *testing.T) {

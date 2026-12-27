@@ -364,20 +364,27 @@ func (m *Model) setRunning(running bool, since string) {
 // restoreToComposer puts stopped, queued messages back for editing. Their
 // files are on the server already and return by their upload ids.
 func (m *Model) restoreToComposer(texts []string, files []Attachment) {
+	// During an edit the box belongs to the branch. Restore the queue
+	// to the original chat's draft, which endEdit will put back.
+	atts := &m.atts
+	if m.editing != nil {
+		atts = &m.editing.atts
+	}
 	for _, a := range files {
-		m.atts = append(m.atts, &attachment{name: a.Name, id: a.ID, kind: a.Kind, state: attReady, scope: m.tempScope()})
+		*atts = append(*atts, &attachment{name: a.Name, id: a.ID, kind: a.Kind, state: attReady, scope: m.tempScope()})
 	}
 	joined := strings.Join(texts, "\n")
 	if joined == "" {
 		m.layout()
 		return
 	}
-	if cur := m.ta.Value(); cur != "" {
+	if cur := m.draftText(); cur != "" {
 		joined = cur + "\n" + joined
 	}
-	m.ta.SetValue(joined)
-	if m.keys.on {
-		m.keys.st = m.keys.st.SetText(joined)
+	if m.editing != nil {
+		m.editing.draft = joined
+	} else {
+		m.setComposer(joined)
 	}
 	m.layout()
 }
