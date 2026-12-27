@@ -186,7 +186,8 @@ final networkWatchProvider = Provider<NetworkWatch>((ref) => const NoNetworkWatc
 /// The messages that wait for the server (lib/offline/queue.dart); a
 /// [ChangeNotifier] the banner and the bubbles listen to.
 final queueProvider = Provider<PendingQueue>((ref) {
-  final queue = PendingQueue(PrefsQueueStore(ref.watch(storeProvider).prefs), ref.watch(queueFilesProvider));
+  final queue = PendingQueue(PrefsQueueStore(ref.watch(storeProvider).prefs), ref.watch(queueFilesProvider),
+      activeHost: () => ref.mounted ? ref.read(serverProvider)?.endpoint.base.toString() : null);
   // What a chat was still sending when the app last died waits now: no
   // screen of this start holds it.
   unawaited(queue.adopt());

@@ -41,10 +41,12 @@ PickedFile textFile(String name) => PickedFile(name, Uint8List.fromList(utf8.enc
 
 PickedFile photo() => PickedFile('meal.jpg', Uint8List.fromList([0xff, 0xd8, 0xff, 0xe0, 1, 2, 3]), 'image/jpeg');
 
-/// A POST hangs until [gate] opens.
+/// Hold the first POST and optionally the second, with different chat
+/// ids so that the secondary cannot accept a primary-only chat.
 class _SlowPost extends FakeServer {
-  _SlowPost(this.path);
+  _SlowPost(this.path, {this.secondary});
   final String path;
+  final Completer<void>? secondary;
   final gate = Completer<void>();
   final hosts = <String>[];
   @override
@@ -52,7 +54,12 @@ class _SlowPost extends FakeServer {
       {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
     if (method == 'POST' && url.path == path) {
       hosts.add(url.host);
-      if (hosts.length == 1) await gate.future;
+      if (hosts.length == 1) {
+        await gate.future;
+        if (secondary != null) return HttpReply(201, utf8.encode('{"id":"primary-only"}'));
+      } else if (hosts.length == 2 && secondary != null) {
+        await secondary!.future;
+      }
     }
     return super.request(method, url, headers: headers, body: body, onProgress: onProgress);
   }
@@ -285,6 +292,57 @@ void main() {
     expect(fake.prompts.single['text'], 'first');
     expect(app.container.read(queueProvider).isEmpty, isTrue);
   });
+
+  for (final (outcome, switchBack, retry) in [
+    ('deliver on secondary', false, false),
+    ('retry on secondary', false, true),
+    ('switch back to primary', true, false),
+  ]) {
+    testWidgets('overlapping chat creation, primary finishes first: $outcome', (tester) async {
+      final secondary = Completer<void>();
+      final fake = _SlowPost('/api/bots/ada/chats', secondary: secondary)..addBot('ada', 'Ada');
+      final app = await pumpApp(tester, fake: fake, settings: pair);
+      await tapAndWait(tester, find.text('Ada'));
+      await sendMessage(tester, 'first');
+      await tester.pageBack();
+      await frames(tester, 12);
+      final queue = app.container.read(queueProvider);
+      final id = queue.items.single.id;
+      final server = app.container.read(serverProvider.notifier);
+      await server.save(switched);
+      await frames(tester);
+      expect(fake.hosts, ['one.example', 'two.example']);
+      if (switchBack) {
+        await server.save(pair);
+        await frames(tester);
+        fake.addChat('ada', 'primary-only');
+      } else if (!retry) {
+        await queue.add(bot: 'ada', text: 'another draft');
+      }
+      fake.gate.complete();
+      await frames(tester);
+      fake.offline = retry;
+      secondary.complete();
+      await frames(tester);
+      if (retry) {
+        expect(queue.items.single.chat, isEmpty);
+        fake.offline = false;
+        await app.container.read(queueRunnerProvider).tryNow();
+        await frames(tester);
+      }
+      expect(fake.prompts, hasLength(1), reason: queue.items.map((m) => m.error).join());
+      expect(fake.prompts.single['client_id'], id);
+      expect(fake.sockets.single.url.host, switchBack ? 'one.example' : 'two.example');
+      expect(fake.sockets.single.chat.id, switchBack ? 'primary-only' : 'c1-ada');
+      if (switchBack || retry) {
+        expect(queue.isEmpty, isTrue);
+      } else {
+        expect(queue.items.single.text, 'another draft');
+        expect(queue.items.single.chat, isEmpty);
+        await queue.clear();
+      }
+    });
+  }
 
   for (final fails in [false, true]) {
     testWidgets('secondary delivers once when primary creation later ${fails ? 'fails' : 'succeeds'}', (tester) async {

@@ -325,13 +325,14 @@ class QueuedFile {
 }
 
 class PendingQueue extends ChangeNotifier {
-  PendingQueue(this.store, this.files, {this._ownsQueue}) {
+  PendingQueue(this.store, this.files, {this._ownsQueue, this._activeHost}) {
     _read();
   }
 
   final QueueStore store;
   final QueueFiles files;
   final bool Function()? _ownsQueue;
+  final String? Function()? _activeHost;
   bool get ownsQueue => _ownsQueue?.call() ?? true;
   var _items = <PendingMessage>[];
 
@@ -519,13 +520,15 @@ class PendingQueue extends ChangeNotifier {
   });
 
   /// Only this screen's ids belong to the new chat, even after adoption.
-  /// A secondary may already have assigned them a chat of its own.
+  /// A secondary may still be creating its own chat or need a retry.
   Future<void> bindHeld(Set<String> ids, String? chat) => _change(() {
+    final active = _activeHost?.call();
     var changed = false;
     for (final m in _items.where((m) => ids.contains(m.id))) {
       if (m.chat.isNotEmpty) continue;
+      final switched = active != null && m.creatingOn != active && !m.needsOriginal(active);
       m.creatingOn = '';
-      if (chat != null) m.chat = chat;
+      if (chat != null && !switched) m.chat = chat;
       changed = true;
     }
     return changed;
@@ -616,12 +619,16 @@ class PendingQueue extends ChangeNotifier {
     m.error = '';
   }
 
-  /// The bot's new chat exists now: its queued messages are that chat's.
-  Future<void> assignChat(String bot, String chat, {String creatingOn = '', bool Function()? current}) async {
+  /// A secondary takes over only the draft it started creating, even
+  /// when the original POST has finished and cleared creatingOn.
+  Future<void> assignChat(String bot, String chat, {Set<String>? takeover, bool Function()? current}) async {
+    bool belongs(PendingMessage m) =>
+        m.bot == bot && m.chat.isEmpty && (takeover?.contains(m.id) ?? m.creatingOn.isEmpty);
+
     final assigned = await _change(() {
       // A replacement server can have a new draft for the same bot.
       if (current?.call() == false) return false;
-      for (final m in _queued.where((m) => m.bot == bot && m.chat.isEmpty && m.creatingOn == creatingOn)) {
+      for (final m in _queued.where(belongs)) {
         m.creatingOn = '';
         m.chat = chat;
       }
