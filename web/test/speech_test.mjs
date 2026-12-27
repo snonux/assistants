@@ -15,7 +15,14 @@ for (const c of cases) {
 
 test("hostile text is read in linear time", () => {
 	const took = cpuMs(() => {
-		for (const piece of ["[", "<a", "(", "_", "https://", "![", "* "]) speechText(piece.repeat(40000));
+		for (const piece of ["[", "<a", "(", "_", "https://", "![", "* "]) {
+			const input = piece.repeat(40000);
+			const spoken = speechText(`${input}\n\nRead **this**. Then stop.`);
+			const expected = ["Read this.", "Then stop."];
+			// Only the unfinished tags contain letters that survive cleanup.
+			if (piece === "<a") expected.unshift(input);
+			assert.deepEqual(spoken, expected, `repeated ${piece}`);
+		}
 	});
 	assert.ok(took < 3000, `took ${Math.round(took)} ms`);
 });
