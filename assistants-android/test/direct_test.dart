@@ -194,6 +194,55 @@ void main() {
       expect(await sync.history(store, bot, chat), [...current, ...pair, ...second]);
     });
 
+    test('a first import can populate an empty cache without a refresh', () async {
+      await store.dropHistory(bot, chat);
+      server.failMessages = true;
+      await db.save('thread:1', {
+        'bot': bot, 'chat': '', 'base': '',
+        'turns': [{'id': 'reply', 'prompt': 'q', 'answer': 'a'}],
+        'entries': pair,
+      });
+      await sync.sendThread('thread:1');
+      expect(await sync.history(store, bot, chat), pair);
+      expect((await db.read(historyId(bot, chat)))!['entries'], pair);
+    });
+
+    for (final change in ['delete', 'forget bot', 'forget uncached bot', 'restore']) {
+      test('a worker with an empty cache respects $change before the receipt', () async {
+        await pendingMerge();
+        await store.dropHistory(bot, chat);
+        final app = await foreground();
+        DirectSync(DirectKeys.forStore(keys.api, app), storage: Future.value(db));
+        server.failMessages = true;
+        server.beforeAck = () async {
+          if (change == 'forget uncached bot') return app.forgetBot(bot);
+          await app.writeHistory(bot, chat, jsonEncode({'entries': current}));
+          if (change == 'forget bot') return app.forgetBot(bot);
+          await app.dropCachedChat(bot, chat);
+          if (change == 'restore') await app.restoreChat(bot, chat);
+        };
+        await sync.sendThread('thread:1');
+        await app.prefs.reload();
+        expect(await db.pending(), isEmpty);
+        final mirror = await db.read(historyId(bot, chat));
+        if (change == 'restore') {
+          expect(await sync.history(app, bot, chat), pair);
+          expect(mirror!['entries'], pair);
+        } else {
+          expect([app.readHistory(bot, chat), mirror], ['', null]);
+        }
+      });
+    }
+
+    test('a replacement server can cache an import with previously deleted IDs', () async {
+      final app = await foreground();
+      await app.dropCachedChat(bot, chat);
+      await app.forgetBot(bot);
+      await store.save(const ServerSettings(url: 'https://replacement.test/'));
+      await store.updateImportedHistory(store.cacheGeneration, bot, chat, (_) => 'replacement');
+      expect(store.readHistory(bot, chat), 'replacement');
+    });
+
     for (final change in ['replacement', 'sign-out', 'refresh', 'delete', 'forget bot']) {
       test('foreground $change during a worker snapshot wins', () async {
         await pendingMerge();
