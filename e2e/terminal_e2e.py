@@ -18,8 +18,30 @@ import uuid
 
 CLIENT = str(Path(__file__).resolve().parents[1] / 'bin' / 'assistants')
 MODEL = 'openrouter/google/gemma-4-31b-it'
-# How a model says that it cannot open a page.
-NO_WEB = r"(?i)cannot|can't|can’t|unable|not have|don't have|don’t have|no web access"
+# Negation must refer to browsing, not to what the model claims it found.
+WEB_TARGET = (r"(?:(?:the|this|that|any|a) )?(?:(?:live|external) )?"
+              r"(?:web|internet|(?:web ?)?(?:sites?|pages?)|links?|urls?|https?://)")
+NO_WEB = (
+    r"(?i)\b(?:"
+    rf"(?:cannot|can['’]t|unable to) (?:directly )?(?:browse|(?:access|open|visit|search) {WEB_TARGET})"
+    r"|(?:no|(?:do not|don['’]t) have) (?:direct |live )?"
+    rf"(?:(?:web|internet) access|(?:web )?browsing|access to {WEB_TARGET})"
+    r")\b"
+)
+
+
+class DirectReply(unittest.TestCase):
+    def test_explicit_missing_web_access(self):
+        for answer in ('I cannot browse the web.', 'I can’t access that website.',
+                       'I am unable to open the page.', "I don't have access to the internet.",
+                       'I have no web access.', "I can't directly access external websites."):
+            self.assertRegex(answer, NO_WEB)
+
+    def test_unrelated_negation(self):
+        for answer in ('I looked at the site and it does not have a Travel category.',
+                       'I searched the web but cannot find the book.', 'I’m unable to identify it.',
+                       "I don't have the title.", 'I cannot open the book.'):
+            self.assertNotRegex(answer, NO_WEB)
 
 
 class Terminal(unittest.TestCase):

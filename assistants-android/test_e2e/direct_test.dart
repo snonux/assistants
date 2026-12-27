@@ -38,10 +38,49 @@ Future<String> todaysArticle() async {
   }
 }
 
+// Negation must refer to browsing, not to what the model claims it found.
+const _webTarget = r'(?:(?:the|this|that|any|a) )?(?:(?:live|external) )?'
+    r'(?:web|internet|(?:web ?)?(?:sites?|pages?)|links?|urls?|https?://)';
+final _noWeb = RegExp(
+  r'\b(?:'
+  "(?:cannot|can['’]t|unable to) (?:directly )?(?:browse|(?:access|open|visit|search) $_webTarget)"
+  r"|(?:no|(?:do not|don['’]t) have) (?:direct |live )?"
+  '(?:(?:web|internet) access|(?:web )?browsing|access to $_webTarget)'
+  r')\b',
+  caseSensitive: false,
+);
+
 void main() {
+  test('explicit missing web access', () {
+    for (final answer in [
+      'I cannot browse the web.',
+      'I can’t access that website.',
+      'I am unable to open the page.',
+      "I don't have access to the internet.",
+      'I have no web access.',
+      "I can't directly access external websites.",
+    ]) {
+      expect(answer, matches(_noWeb));
+    }
+  });
+  test('unrelated negation', () {
+    for (final answer in [
+      'I looked at the site and it does not have a Travel category.',
+      'I searched the web but cannot find the book.',
+      'I’m unable to identify it.',
+      "I don't have the title.",
+      'I cannot open the book.',
+    ]) {
+      expect(answer, isNot(matches(_noWeb)));
+    }
+  });
+  group('live', _liveTests);
+}
+
+void _liveTests() {
   final key = Platform.environment['OPENROUTER_API_KEY'] ?? '';
   final skip = key.isEmpty ? 'set OPENROUTER_API_KEY to ask a model' : false;
-  final api = ApiClient(endpointFromEnv(), IoTransport());
+  late final api = ApiClient(endpointFromEnv(), IoTransport());
   late DirectDatabase db;
   late DirectSync sync;
   late Bot bot;
@@ -84,7 +123,7 @@ void main() {
     expect(offline.web, isFalse);
     final answer = await say(Conversation(db, offline, 'thread:off', [], ''),
         'Open https://books.toscrape.com/ and follow the link to the category Travel. Which book is first there? Give its page address.');
-    expect(answer, matches(RegExp(r"cannot|can't|can’t|unable|not have|don't have|don’t have|no web access", caseSensitive: false)));
+    expect(answer, matches(_noWeb));
     expect(answer, isNot(contains('books.toscrape.com/catalogue/')));
   }, skip: skip, timeout: const Timeout(Duration(minutes: 2)));
 
