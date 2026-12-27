@@ -161,8 +161,10 @@ func (m *Model) onData(msg tea.Msg) tea.Cmd {
 			return m.checkWaiting(msg.bot) // does one of them wait for an answer?
 		}
 	case commandsMsg:
-		m.commands[msg.bot] = msg.cmds
-		m.updatePopup()
+		if msg.err == nil {
+			m.commands[msg.bot] = msg.cmds
+			m.updatePopup()
+		}
 	case modelsMsg:
 		m.models = msg.models
 	}

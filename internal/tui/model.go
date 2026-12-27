@@ -339,6 +339,7 @@ type (
 	commandsMsg struct {
 		bot  string
 		cmds []client.Command
+		err  error
 	}
 	modelsMsg struct{ models []client.Model }
 	// settingsMsg: the server's editor keys at start. keysSavedMsg: the
@@ -425,8 +426,8 @@ func (m *Model) loadCommands(botID string) tea.Cmd {
 		return nil
 	}
 	return func() tea.Msg {
-		cs, _ := m.be.Commands(botID)
-		return commandsMsg{bot: botID, cmds: cs}
+		cs, err := m.be.Commands(botID)
+		return commandsMsg{bot: botID, cmds: cs, err: err}
 	}
 }
 
