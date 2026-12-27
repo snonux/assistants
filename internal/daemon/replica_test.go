@@ -12,13 +12,14 @@ import (
 	"git.buetow.org/assistants/internal/journal"
 )
 
-func TestReplicationListenerIsPassive(t *testing.T) {
+func replicationServer(t *testing.T) *api.Server {
+	t.Helper()
 	dir := t.TempDir()
 	j, err := journal.Open(filepath.Join(dir, "journal"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer j.Close()
+	t.Cleanup(func() { j.Close() })
 	fixture := httptest.NewTLSServer(nil)
 	defer fixture.Close()
 	key, err := x509.MarshalPKCS8PrivateKey(fixture.TLS.Certificates[0].PrivateKey)
@@ -38,11 +39,18 @@ func TestReplicationListenerIsPassive(t *testing.T) {
 	t.Setenv("ASSISTANTS_SYNC_KEY", writePEM("key.pem", "PRIVATE KEY", key))
 	t.Setenv("ASSISTANTS_SYNC_CA", cert)
 	t.Setenv("ASSISTANTS_SYNC_PEER_NAME", "coordinator.test")
-	t.Setenv("ASSISTANTS_SYNC_LISTEN", "127.0.0.1:0")
+	t.Setenv("ASSISTANTS_SYNC_LISTEN", "")
 	t.Setenv("ASSISTANTS_SYNC_PEER", "")
 	t.Setenv("ASSISTANTS_SYNC_MAIL", "")
 	t.Setenv("ASSISTANTS_SYNC_FULL", "")
-	s := &api.Server{Journal: j}
+	t.Setenv("ASSISTANTS_SYNC_AUTO_MODEL", "")
+	t.Setenv("ASSISTANTS_SYNC_REVIEW_MODEL", "")
+	return &api.Server{Journal: j}
+}
+
+func TestReplicationListenerIsPassive(t *testing.T) {
+	s := replicationServer(t)
+	t.Setenv("ASSISTANTS_SYNC_LISTEN", "127.0.0.1:0")
 	stop, err := startReplication(t.Context(), s, make(chan error, 1))
 	if err != nil {
 		t.Fatal(err)
@@ -50,6 +58,30 @@ func TestReplicationListenerIsPassive(t *testing.T) {
 	defer stop()
 	if !s.Passive {
 		t.Fatal("listener would start a second scheduler")
+	}
+}
+
+func TestReplicationCoordinator(t *testing.T) {
+	s := replicationServer(t)
+	t.Setenv("ASSISTANTS_SYNC_PEER", "https://127.0.0.1:1")
+	stop, err := startReplication(t.Context(), s, make(chan error, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stop()
+	if s.Passive || s.Sync == nil || s.Sync.Local == nil || s.Sync.Remote == nil {
+		t.Fatal("coordinator must retain scheduling and connect both replicas")
+	}
+}
+
+func TestReplicationRejectsBothRoles(t *testing.T) {
+	s := replicationServer(t)
+	t.Setenv("ASSISTANTS_SYNC_LISTEN", "127.0.0.1:0")
+	t.Setenv("ASSISTANTS_SYNC_PEER", "https://127.0.0.1:1")
+	stop, err := startReplication(t.Context(), s, make(chan error, 1))
+	if err == nil {
+		stop()
+		t.Fatal("accepted both sync roles")
 	}
 }
 

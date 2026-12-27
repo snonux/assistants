@@ -28,7 +28,7 @@ type exchange struct {
 var importLock sync.Mutex
 var uuidPattern = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 var modelPattern = regexp.MustCompile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.:/-]+$")
-var conflict = errors.New("The conversation changed. Choose merge or branch.")
+var errImportConflict = errors.New("The conversation changed. Choose merge or branch.")
 
 type receipt struct{ Chat, Revision string }
 
@@ -65,7 +65,7 @@ func (s *Server) importChat(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	result, err := s.importOnce(bot, x)
-	if errors.Is(err, conflict) {
+	if errors.Is(err, errImportConflict) {
 		fail(w, 409, err)
 		return
 	}
@@ -170,14 +170,14 @@ func (d *records) add(id, kind string, at time.Time, v fields) {
 // it (for instance a rename) are still preserved by ImportPrefix.
 func (x exchange) branchPoint(entries []sessions.Entry) (string, error) {
 	if len(entries) == 0 {
-		return "", conflict
+		return "", errImportConflict
 	}
 	head := entries[len(entries)-1].ID
 	if x.Resolution == "" && head == x.Base {
 		return "", nil
 	}
 	if head != x.Expected {
-		return "", conflict
+		return "", errImportConflict
 	}
 	if x.Resolution == "merge" {
 		return "", nil
@@ -185,7 +185,7 @@ func (x exchange) branchPoint(entries []sessions.Entry) (string, error) {
 	if x.Resolution == "branch" && slices.ContainsFunc(entries, func(e sessions.Entry) bool { return e.ID == x.Base }) {
 		return x.Base, nil
 	}
-	return "", conflict
+	return "", errImportConflict
 }
 
 func (s *Server) buildImport(bot, target string, x exchange) ([]byte, string, error) {

@@ -2,6 +2,7 @@ package daemon
 
 import (
 	"context"
+	"crypto/tls"
 	"errors"
 	"net"
 	"net/http"
@@ -49,37 +50,52 @@ func startReplication(ctx context.Context, s *api.Server, errc chan<- error) (fu
 	if err != nil {
 		return nil, err
 	}
+	endpoint := replicaEndpoint{node: node, tlsConfig: tlsConfig, relay: relay}
 	if listen != "" {
-		l, err := net.Listen("tcp", listen)
-		if err != nil {
-			return nil, err
-		}
-		s.Passive = true
-		if relay {
-			node.Mail = replica.NewMailRelay()
-			s.MailRelay = node.Mail
-		}
-		server := &http.Server{
-			Handler: node.Handler(s.Ready), TLSConfig: tlsConfig,
-			ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 90 * time.Second,
-			BaseContext: func(net.Listener) context.Context { return ctx },
-		}
-		go func() {
-			if err := server.ServeTLS(l, "", ""); !errors.Is(err, http.ErrServerClosed) {
-				errc <- err
-			}
-		}()
-		return func() {
-			shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-			defer cancel()
-			_ = server.Shutdown(shutdown)
-		}, nil
+		return endpoint.listen(ctx, s, listen, errc)
 	}
-	remote, err := replica.Connect(peer, s.Journal.Origin, tlsConfig)
+	return endpoint.coordinate(ctx, s, peer)
+}
+
+type replicaEndpoint struct {
+	node      *replica.Node
+	tlsConfig *tls.Config
+	relay     bool
+}
+
+func (e replicaEndpoint) listen(ctx context.Context, s *api.Server, addr string, errc chan<- error) (func(), error) {
+	l, err := net.Listen("tcp", addr)
 	if err != nil {
 		return nil, err
 	}
-	s.Sync = &replica.Sync{Local: node, Remote: remote}
+	s.Passive = true
+	if e.relay {
+		e.node.Mail = replica.NewMailRelay()
+		s.MailRelay = e.node.Mail
+	}
+	server := &http.Server{
+		Handler: e.node.Handler(s.Ready), TLSConfig: e.tlsConfig,
+		ReadTimeout: 2 * time.Minute, WriteTimeout: 3 * time.Minute, IdleTimeout: 90 * time.Second,
+		BaseContext: func(net.Listener) context.Context { return ctx },
+	}
+	go func() {
+		if err := server.ServeTLS(l, "", ""); !errors.Is(err, http.ErrServerClosed) {
+			errc <- err
+		}
+	}()
+	return func() {
+		shutdown, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = server.Shutdown(shutdown)
+	}, nil
+}
+
+func (e replicaEndpoint) coordinate(ctx context.Context, s *api.Server, peer string) (func(), error) {
+	remote, err := replica.Connect(peer, s.Journal.Origin, e.tlsConfig)
+	if err != nil {
+		return nil, err
+	}
+	s.Sync = &replica.Sync{Local: e.node, Remote: remote}
 	if model := os.Getenv("ASSISTANTS_SYNC_AUTO_MODEL"); model != "" {
 		if s.DirectKey == "" || os.Getenv("ASSISTANTS_SYNC_REVIEW_MODEL") != "" {
 			return nil, errors.New("automatic sync requires an OpenRouter key and no draft reviewer")
@@ -91,7 +107,7 @@ func startReplication(ctx context.Context, s *api.Server, errc chan<- error) (fu
 		}
 		s.Sync.Review = replica.Reviewer(s.DirectKey, model)
 	}
-	if relay {
+	if e.relay {
 		go remote.ServeMail(ctx, coordinatorMail(s))
 	}
 	return syncLoop(ctx, s), nil
