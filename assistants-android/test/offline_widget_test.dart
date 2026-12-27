@@ -95,6 +95,41 @@ Future<void> noticeOffline(WidgetTester tester) async {
 Future<void> finish(App app) => app.container.read(queueProvider).clear();
 
 void main() {
+  testWidgets('leaving during chat creation sends the adopted message to the one new chat', (tester) async {
+    final fake = _SlowCreate()..addBot('ada', 'Ada');
+    final app = await pumpApp(tester, fake: fake);
+    await tapAndWait(tester, find.text('Ada'));
+    await sendMessage(tester, 'first');
+    final queue = app.container.read(queueProvider);
+    expect(queue.held, 1);
+    await tester.pageBack();
+    await frames(tester, 12);
+    expect(find.text('Assistants'), findsOneWidget);
+    fake.ready.complete();
+    await frames(tester);
+    await app.container.read(queueRunnerProvider).resumed();
+    await frames(tester);
+    expect(fake.chats['ada'], hasLength(1));
+    expect(users(fake, 'c1-ada'), ['first']);
+    expect(queue.isEmpty, isTrue);
+  });
+
+  testWidgets('chat creation leaves other drafts of the same bot alone', (tester) async {
+    final (app, fake, worker) = await _adoptDraft(tester);
+    final original = worker.items.single.id;
+    await tester.pageBack();
+    await frames(tester, 12);
+    await worker.hold(id: 'other', bot: 'ada', text: 'another screen');
+    final queued = await worker.add(bot: 'ada', text: 'waiting');
+    fake.ready.complete();
+    await frames(tester);
+    await worker.adopt();
+    expect(worker.byId('other')!.chat, isEmpty);
+    expect(worker.byId(queued.id)!.chat, isEmpty);
+    expect(worker.byId(original)!.chat, 'c1-ada');
+    await finish(app);
+  });
+
   testWidgets('Stop during chat creation cancels an adopted prompt across reload and retry', (tester) async {
     final (app, fake, worker) = await _adoptDraft(tester);
     await tapAndWait(tester, find.text('Stop'));

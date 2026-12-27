@@ -26,6 +26,7 @@ import '../chat/outbox.dart';
 import '../models/catalog.dart';
 import '../models/json.dart';
 import '../net/api.dart';
+import '../net/transport.dart' show requestTimeout;
 
 /// A held message whose screen has not let go of it for this long has
 /// lost its app: far longer than a prompt waits for its ack.
@@ -110,6 +111,7 @@ class PendingMessage {
     this.state = PendingState.waiting,
     this.error = '',
     this.awaitingAck = '',
+    this.creatingOn = '',
     this.model = '',
     this.thinking = '',
   })  : id = id ?? newClientId(),
@@ -124,6 +126,10 @@ class PendingMessage {
   /// Empty for a chat that does not exist on the server yet (a new
   /// chat): it is created when the message is sent.
   String chat;
+
+  /// The server where the chat screen still has a creation POST in flight.
+  /// A worker on that server must wait, but a secondary can take over.
+  String creatingOn;
 
   /// As typed, with its command in front ("/nutrition …").
   final String text;
@@ -149,6 +155,7 @@ class PendingMessage {
     state = stored.state;
     error = stored.error;
     awaitingAck = stored.awaitingAck;
+    creatingOn = stored.creatingOn;
   }
 
   /// A new chat's model and thinking level, picked before it existed.
@@ -169,6 +176,7 @@ class PendingMessage {
         'state': state.name,
         'error': error,
         if (awaitingAck.isNotEmpty) 'awaiting_ack': awaitingAck,
+        if (creatingOn.isNotEmpty) 'creating_on': creatingOn,
         'model': model,
         'thinking': thinking,
       };
@@ -184,6 +192,7 @@ class PendingMessage {
         state: PendingState.values.where((s) => s.name == str(j, 'state')).firstOrNull ?? PendingState.waiting,
         error: str(j, 'error'),
         awaitingAck: str(j, 'awaiting_ack'),
+        creatingOn: str(j, 'creating_on'),
         model: str(j, 'model'),
         thinking: str(j, 'thinking'),
       );
@@ -368,9 +377,9 @@ class PendingQueue extends ChangeNotifier {
   /// Snapshot the order only. Delete and Edit can take messages out
   /// while the sender waits for an earlier ack.
   List<List<String>> get idsByChat {
-    final chats = <String, List<String>>{};
+    final chats = <(String, String, String), List<String>>{};
     for (final m in _queued) {
-      chats.putIfAbsent('${m.bot}/${m.chatKey}', () => []).add(m.id);
+      chats.putIfAbsent((m.bot, m.chatKey, m.creatingOn), () => []).add(m.id);
     }
     return chats.values.toList();
   }
@@ -540,6 +549,7 @@ class PendingQueue extends ChangeNotifier {
       id: id,
       bot: bot,
       chat: chat,
+      creatingOn: chat.isEmpty ? source : '',
       text: text,
       followUp: followUp,
       model: model,
@@ -559,15 +569,17 @@ class PendingQueue extends ChangeNotifier {
     return _items.length != before;
   });
 
-  /// The held messages of a bot's new chat belong to [chat], which the
-  /// session just created: a later resend must go there, not into
-  /// another new chat.
-  Future<void> bindHeld(String bot, String chat) => _change(() {
-    final mine = _items.where((m) => m.state == PendingState.sending && m.bot == bot && m.chat.isEmpty).toList();
-    for (final m in mine) {
-      m.chat = chat;
+  /// Only this screen's ids belong to the new chat, even after adoption.
+  /// A secondary may already have assigned them a chat of its own.
+  Future<void> bindHeld(Set<String> ids, String? chat) => _change(() {
+    var changed = false;
+    for (final m in _items.where((m) => ids.contains(m.id))) {
+      if (m.chat.isNotEmpty) continue;
+      m.creatingOn = '';
+      if (chat != null) m.chat = chat;
+      changed = true;
     }
-    return mine.isNotEmpty;
+    return changed;
   });
 
   /// Held messages become the queue's own: those named by [ids], or
@@ -575,12 +587,20 @@ class PendingQueue extends ChangeNotifier {
   /// older than [olderThan] (the background job, which cannot know
   /// whether a screen is alive). True when any was adopted.
   Future<bool> adopt({Set<String>? ids, Duration? olderThan, DateTime? now}) {
-    final limit = olderThan == null ? null : (now ?? DateTime.now()).subtract(olderThan);
+    final at = now ?? DateTime.now();
+    final limit = olderThan == null ? null : at.subtract(olderThan);
     bool takeHeld() {
       var any = false;
-      for (final m in _items.where((m) => m.state == PendingState.sending)) {
+      for (final m in _items) {
         if (ids != null && !ids.contains(m.id)) continue;
         if (limit != null && m.created.isAfter(limit)) continue;
+        // A restart lost the request. The worker must allow it the full
+        // HTTP timeout, even if leaving the screen already adopted it.
+        if (ids == null && m.creatingOn.isNotEmpty && (limit == null || !at.isBefore(m.created.add(requestTimeout)))) {
+          m.creatingOn = '';
+          any = true;
+        }
+        if (m.state != PendingState.sending) continue;
         m.state = PendingState.waiting;
         any = true;
       }
@@ -648,11 +668,12 @@ class PendingQueue extends ChangeNotifier {
   }
 
   /// The bot's new chat exists now: its queued messages are that chat's.
-  Future<void> assignChat(String bot, String chat, {bool Function()? current}) async {
+  Future<void> assignChat(String bot, String chat, {String creatingOn = '', bool Function()? current}) async {
     final assigned = await _change(() {
       // A replacement server can have a new draft for the same bot.
       if (current?.call() == false) return false;
-      for (final m in _queued.where((m) => m.bot == bot && m.chat.isEmpty)) {
+      for (final m in _queued.where((m) => m.bot == bot && m.chat.isEmpty && m.creatingOn == creatingOn)) {
+        m.creatingOn = '';
         m.chat = chat;
       }
       return true;

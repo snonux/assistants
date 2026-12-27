@@ -46,10 +46,14 @@ class _SlowPost extends FakeServer {
   _SlowPost(this.path);
   final String path;
   final gate = Completer<void>();
+  final hosts = <String>[];
   @override
   Future<HttpReply> request(String method, Uri url,
       {Map<String, String> headers = const {}, List<int>? body, Progress? onProgress}) async {
-    if (method == 'POST' && url.path == path) await gate.future;
+    if (method == 'POST' && url.path == path) {
+      hosts.add(url.host);
+      if (hosts.length == 1) await gate.future;
+    }
     return super.request(method, url, headers: headers, body: body, onProgress: onProgress);
   }
 }
@@ -260,16 +264,41 @@ void main() {
     });
   }
 
-  testWidgets('leaving during chat creation lets the send finish after disposal', (tester) async {
+  testWidgets('a retry during chat creation waits for the same server after disposal', (tester) async {
     final fake = _SlowPost('/api/bots/ada/chats');
     final app = await openDraft(tester, fake: fake);
     await sendMessage(tester, 'first');
     await tester.pageBack();
     await frames(tester, 12);
+    final runner = app.container.read(queueRunnerProvider);
+    await runner.resumed();
+    expect(fake.hosts, hasLength(1));
     fake.gate.complete();
     await frames(tester);
     expect(app.container.read(queueProvider).items.single.text, 'first');
-    await app.container.read(queueProvider).clear();
+    await runner.tryNow();
+    expect(fake.chats['ada'], hasLength(1));
+    expect(fake.prompts.single['text'], 'first');
+    expect(app.container.read(queueProvider).isEmpty, isTrue);
+  });
+
+  testWidgets('a switch during chat creation lets the secondary take over after disposal', (tester) async {
+    final fake = _SlowPost('/api/bots/ada/chats')..addBot('ada', 'Ada');
+    final app = await pumpApp(tester, fake: fake, settings: pair);
+    await tapAndWait(tester, find.text('Ada'));
+    await sendMessage(tester, 'first');
+    await tester.pageBack();
+    await frames(tester, 12);
+    final queue = app.container.read(queueProvider);
+    final id = queue.items.single.id;
+    await app.container.read(serverProvider.notifier).save(switched);
+    await frames(tester);
+    expect(fake.hosts, ['one.example', 'two.example']);
+    expect(fake.prompts.single['client_id'], id);
+    fake.gate.complete();
+    await frames(tester);
+    expect(queue.isEmpty, isTrue);
+    expect(fake.prompts, hasLength(1));
   });
 
   testWidgets('a photo for a blind model warns; one tap switches; Estimate calories sends /nutrition', (tester) async {

@@ -89,6 +89,7 @@ class QueueSender {
         if (!_ready(m)) return; // The first that cannot go blocks only its chat.
         try {
           if (m.chat.isEmpty) {
+            if (m.creatingOn == _host) return;
             await _ensureChat(m);
             if (queue.byId(id) != m) continue;
             if (!_ready(m)) return;
@@ -133,6 +134,7 @@ class QueueSender {
     final chat = await api.createChat(m.bot);
     // The draft can be deleted and replaced even on the same pair.
     await queue.assignChat(m.bot, chat.id,
+        creatingOn: m.creatingOn,
         current: () => queue.byId(m.id) == m && m.chat.isEmpty && _ready(m));
     if (m.chat != chat.id || !_ready(m)) return;
     try {
