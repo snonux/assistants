@@ -6,6 +6,7 @@ import 'dart:io';
 import 'dart:isolate';
 import 'dart:typed_data';
 
+import 'package:assistants/models/catalog.dart' show Attachment;
 import 'package:assistants/net/api.dart';
 import 'package:assistants/net/endpoint.dart';
 import 'package:assistants/net/transport.dart';
@@ -137,6 +138,56 @@ void main() {
       expect(r.users(failed ? 'c4-b' : 'c1'), ['first', 'second']);
     });
   }
+
+  for (final restart in [false, true]) {
+    test('a mixed draft stays together after ${restart ? 'restart' : 'worker timeout'}', () async {
+      final r = Rig();
+      const primary = 'https://other.example.org/';
+      await r.queue.hold(id: 'text', bot: 'b', text: 'first', source: primary);
+      if (!restart) await Future<void>.delayed(const Duration(milliseconds: 20));
+      await r.queue.hold(id: 'file', bot: 'b', text: 'second', source: primary,
+          attachments: [QueuedFile.uploaded(const Attachment(id: 'up1', name: 'a.txt'))]);
+      await r.queue.adopt(ids: {'text', 'file'});
+      if (!restart) {
+        await r.queue.adopt(olderThan: orphanAge, now: r.queue.items.first.created.add(requestTimeout));
+        expect((await r.send()).sent, 0);
+      }
+      await r.queue.add(bot: 'b', text: 'other');
+      r.queue = PendingQueue(r.store, r.files);
+      if (restart) {
+        await r.queue.adopt();
+      } else {
+        await r.queue.adopt(olderThan: orphanAge, now: r.queue.byId('file')!.created.add(requestTimeout));
+      }
+      expect((await r.send()).sent, 1);
+      expect(r.users('c3-b'), ['other']);
+      expect(r.queue.items.map((m) => m.id), ['text', 'file']);
+      final api = ApiClient(Endpoint(Uri.parse(primary), token: 'tok'), r.fake);
+      expect((await sendQueue(api, r.queue)).sent, 2);
+      expect(r.users('c4-b'), ['first', 'second']);
+    });
+  }
+
+  test('a worker cannot adopt the first text while the rest of the draft is still held', () async {
+    final r = Rig();
+    const primary = 'https://other.example.org/';
+    await r.queue.hold(id: 'text', bot: 'b', text: 'first', source: primary);
+    final now = DateTime.now().add(orphanAge);
+    await Future<void>.delayed(const Duration(milliseconds: 20));
+    await r.queue.hold(id: 'sent', bot: 'b', text: 'second', source: primary, transmitted: true);
+    await r.queue.adopt(olderThan: orphanAge, now: now);
+    expect((await r.send()).sent, 0);
+    expect(r.queue.held, 2);
+  });
+
+  test('a plain draft can still move to a secondary after restart', () async {
+    final r = Rig();
+    await r.queue.hold(id: 'plain', bot: 'b', text: 'first', source: 'https://other.example.org/');
+    r.queue = PendingQueue(r.store, r.files);
+    await r.queue.adopt();
+    expect((await r.send()).sent, 1);
+    expect(r.users('c3-b'), ['first']);
+  });
 
   test('an existing chat can retry its first message while a later one needs the other server', () async {
     final r = Rig();
