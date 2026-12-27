@@ -227,21 +227,25 @@ class SettingsStore implements HistoryCache {
   ) {
     final before = readHistory(bot, chat);
     final key = 'flutter.cache:history:$bot:$chat';
+    final deleted = 'flutter.cache:deleted:$bot:$chat', forgotten = 'flutter.cache:deleted:$bot';
     return _editHistory(generation, (values) async {
       if (!cacheAllowed(bot, chat)) return;
+      // A worker may never have seen the history the app just deleted.
+      // A missing snapshot alone is also normal for a first import.
+      if (values[deleted] == true || values[forgotten] == true) return;
       final current = values[key] as String? ?? '';
-      if (current.isEmpty && before.isNotEmpty) return; // Deleted by the app.
+      if (current.isEmpty && before.isNotEmpty) return; // A snapshot was evicted.
       final next = update(current);
       if (next != null) await _writeHistory(bot, chat, next);
-    }, key: key);
+    }, keys: {key, deleted, forgotten});
   }
 
   // Hold the lock from the platform read through both writes. Reloading
   // the whole preferences cache could undo unrelated settings changed
   // while the read was in flight.
-  Future<void> _editHistory(int generation, Future<void> Function(Map<String, Object>) edit, {String? key}) {
+  Future<void> _editHistory(int generation, Future<void> Function(Map<String, Object>) edit, {Set<String> keys = const {}}) {
     const server = 'flutter.$_serverKey', epoch = 'flutter.$_generationKey';
-    final filter = PreferencesFilter(prefix: 'flutter.', allowList: {server, epoch, ?key});
+    final filter = PreferencesFilter(prefix: 'flutter.', allowList: {server, epoch, ...keys});
     final platform = SharedPreferencesStorePlatform.instance;
     return _historyLock.update(() => platform.getAllWithParameters(GetAllParameters(filter: filter)), (values) async {
       if (!cacheCurrent(generation) || (values[epoch] ?? 0) != generation ||
@@ -282,12 +286,20 @@ class SettingsStore implements HistoryCache {
   Future<void> forgetChat(String bot, String chat) => dropCachedChat(bot, chat);
 
   /// Undo of a delete/clear: the chat is allowed in the cache again.
-  void restoreChat(String bot, String chat) => _invalidChats.remove('$bot/$chat');
+  Future<void> restoreChat(String bot, String chat) {
+    _invalidChats.remove('$bot/$chat');
+    return _editHistory(cacheGeneration, (_) async {
+      await _prefs.remove('cache:deleted:$bot:$chat');
+    });
+  }
 
   /// A deleted chat: its history and its row in the cached list.
   Future<void> dropCachedChat(String bot, String chat) async {
     _invalidChats.add('$bot/$chat');
-    await dropHistory(bot, chat);
+    await _editHistory(cacheGeneration, (_) async {
+      await _prefs.setBool('cache:deleted:$bot:$chat', true);
+      await _writeHistory(bot, chat, '');
+    });
     final raw = chatListCache(bot);
     if (raw.isEmpty) return;
     try {
@@ -306,6 +318,7 @@ class SettingsStore implements HistoryCache {
     final prefix = 'cache:history:$bot:';
     // Include histories the worker created since the app started.
     await _editHistory(cacheGeneration, (_) async {
+      await _prefs.setBool('cache:deleted:$bot', true);
       final values = await SharedPreferencesStorePlatform.instance.getAllWithParameters(
         GetAllParameters(filter: PreferencesFilter(prefix: 'flutter.$prefix')),
       );
@@ -497,9 +510,9 @@ class SettingsStore implements HistoryCache {
     for (final key in _prefs.getKeys().where((k) => k.startsWith('cache:') || k.startsWith('draft:')).toList()) {
       await _prefs.remove(key);
     }
-    // A worker can have saved a new chat the app's key list never saw.
+    // Another isolate can have saved a history or deletion the app never saw.
     await SharedPreferencesStorePlatform.instance.clearWithParameters(
-      ClearParameters(filter: PreferencesFilter(prefix: 'flutter.cache:history:')),
+      ClearParameters(filter: PreferencesFilter(prefix: 'flutter.cache:')),
     );
   }
 }
