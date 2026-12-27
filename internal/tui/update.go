@@ -60,7 +60,7 @@ func (m *Model) update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return model, tea.Batch(cmd, m.draftChanged())
 	// Every type onDone handles: one that is missing here is dropped.
 	case actionMsg, timelineMsg, infoMsg, eventsMsg, signedInMsg, searchTickMsg, draftTickMsg, clearedMsg, restoredMsg,
-		chatCreatedMsg, uploadedMsg, editResolvedMsg, editorDoneMsg, readMsg:
+		chatCreatedMsg, uploadedMsg, editorDoneMsg, readMsg:
 		return m, m.onDone(msg)
 	case botsMsg, chatsMsg, commandsMsg, modelsMsg:
 		return m, m.onData(cleanData(msg))
@@ -138,9 +138,6 @@ func (m *Model) onDone(msg tea.Msg) tea.Cmd {
 		return m.onChatCreated(msg)
 	case uploadedMsg:
 		return m.onUploaded(msg)
-	case editResolvedMsg:
-		msg.edit.ref.known = msg.id
-		return nil
 	case editorDoneMsg:
 		return m.onEditorDone(msg)
 	case readMsg:

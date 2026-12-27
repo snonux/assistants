@@ -1,6 +1,7 @@
 package tui
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 
@@ -8,6 +9,7 @@ import (
 	"github.com/charmbracelet/x/ansi"
 
 	"git.buetow.org/assistants/internal/client"
+	"git.buetow.org/assistants/internal/sessions"
 )
 
 // Editing a sent message, in two steps. First one of the user's
@@ -15,9 +17,8 @@ import (
 // the arrows, Enter). Then its text and files are in the message box,
 // what came after it is dimmed, and a line says what Enter and Esc do.
 //
-// Nothing is asked of the server before the message is sent: only then
-// the branch is made (branch.go). It used to be made when the editing
-// began, and a change of mind left a chat behind that nobody wanted.
+// Wait until send to make the branch (branch.go). Making it when the
+// edit began left an unwanted chat behind after a change of mind.
 
 const textPickNone = "There is no message to edit yet."
 
@@ -127,28 +128,100 @@ func (m *Model) beginEdit(i int) tea.Cmd {
 	if m.editing.ref.known != "" {
 		return nil
 	}
-	return m.resolveEdit(m.editing)
+	return m.resolveEdit(m.editing, nil)
 }
 
-// resolveEdit looks up the entry id of a message that arrived live. At
-// once and not when it is sent: an edit can take minutes, in which
-// another client may write in the chat and the count from the end
-// (questionRef.after) no longer finds the message. Failing is no harm
-// here, sending asks again.
-func (m *Model) resolveEdit(e *editState) tea.Cmd {
+// resolveEdit tries to pin the entry id when editing begins and retries
+// on send. Compare the history on the UI goroutine: another device may
+// have written while Messages was in flight.
+func (m *Model) resolveEdit(e *editState, say *rewrite) tea.Cmd {
 	ref, be := e.ref, m.be
-	return func() tea.Msg {
-		id, _, err := ref.resolve(be, false)
-		if err != nil {
-			return nil
-		}
-		return editResolvedMsg{edit: e, id: id}
+	action := "edit"
+	if say != nil {
+		action = branchAction
 	}
+	return m.do(action, func() (func() tea.Cmd, error) {
+		sess, err := be.Messages(ref.bot, ref.chat)
+		if err != nil {
+			if say == nil {
+				return nil, nil // sending will ask again
+			}
+			return nil, err
+		}
+		var users []sessions.Entry
+		for _, entry := range sess.Entries {
+			if entry.Type == "message" && sessions.Role(entry.Message) == "user" {
+				users = append(users, entry)
+			}
+		}
+		return func() tea.Cmd {
+			if m.editing != e {
+				return nil
+			}
+			if e.ref.known == "" {
+				e.ref.known = m.liveEditID(users)
+			}
+			if say == nil {
+				return nil
+			}
+			if e.ref.known == "" {
+				return m.setNotify("Could not identify the message. Reload the chat and choose it again.", noticeTime)
+			}
+			return m.branchAt(e.ref, say)
+		}, nil
+	})
 }
 
-type editResolvedMsg struct {
-	edit *editState
-	id   string
+// liveEditID aligns the live questions with the end of the history.
+// The last loaded question must be immediately before them, unless the
+// history starts with the live questions themselves. Text alone cannot
+// distinguish repeated messages.
+func (m *Model) liveEditID(users []sessions.Entry) string {
+	q := m.editedItem()
+	if q < 0 {
+		return ""
+	}
+	var anchor string
+	seen := map[string]bool{}
+	var live []int
+	for i, it := range m.tr.Items {
+		if !delivered(it) {
+			continue
+		}
+		if id := entryID(it); id != "" {
+			anchor = id
+			seen[id] = true
+			continue
+		}
+		live = append(live, i)
+	}
+	start := len(users) - len(live)
+	if start < 0 || start > 0 && users[start-1].ID != anchor {
+		return ""
+	}
+	var target string
+	for j, i := range live {
+		entry := users[start+j]
+		if entry.ID == "" || seen[entry.ID] {
+			return ""
+		}
+		seen[entry.ID] = true
+		if i == q && matchesEdit(m.tr.Items[i], entry) {
+			target = entry.ID
+		}
+	}
+	return target
+}
+
+// A prompt template can expand on the server. Prefer the sender's id
+// when available, since its text may differ from the original.
+func matchesEdit(it Item, entry sessions.Entry) bool {
+	if it.ClientID != "" && entry.ClientID != "" {
+		return it.ClientID == entry.ClientID
+	}
+	msg := parseMessage(entry.Message)
+	text, _ := msg.text()
+	return text == it.Text && slices.Equal(msg.Attachments, it.Attachments)
 }
 
 // editedItem is the index in tr.Items of the message being edited, -1
@@ -218,13 +291,8 @@ func (m *Model) draftText() string {
 // cannot be made, nothing is lost.
 func (m *Model) sendEdit(text string) tea.Cmd {
 	e := m.editing
-	if e.ref.known == "" {
-		i := m.editedItem()
-		if i < 0 {
-			// A reload lost the item. The old count may now name another message.
-			return m.setNotify("Chat reloaded. Cancel the edit and choose the message again.", noticeTime)
-		}
-		e.ref = m.refTo(i) // the count from the end, as it is now
+	if e.ref.known == "" && m.editedItem() < 0 {
+		return m.setNotify("Chat reloaded. Cancel the edit and choose the message again.", noticeTime)
 	}
 	var atts []Attachment
 	for _, a := range m.atts {

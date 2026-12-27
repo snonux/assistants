@@ -3,6 +3,8 @@ package tui
 import (
 	"testing"
 
+	tea "github.com/charmbracelet/bubbletea"
+
 	"git.buetow.org/assistants/internal/client"
 	"git.buetow.org/assistants/internal/sessions"
 )
@@ -182,7 +184,7 @@ func TestEditJustSentBeforeLookupReturns(t *testing.T) {
 	d.event(9, `{"type":"agent_start"}`)
 	d.event(10, `{"type":"message_start","message":{"role":"user","content":"mine"}}`)
 	d.event(11, `{"type":"agent_settled"}`)
-	d.be.history = []sessions.Entry{userEntry("7", "from the phone"), userEntry("9", "mine")}
+	d.be.history = []sessions.Entry{userEntry("7", "from the phone"), sentBy("9", "mine", d.be.conn.prompts[0].id)}
 	d.key("alt+e")
 	d.m.Update(keyMsg("enter")) // leave the entry id lookup unanswered
 	if got := d.m.ta.Value(); got != "mine" {
@@ -198,22 +200,23 @@ func TestEditJustSentBeforeLookupReturns(t *testing.T) {
 	}
 }
 
-func editFromPhone(t *testing.T) *driver {
+func editFromPhone(t *testing.T) (*driver, tea.Cmd) {
 	d := threeQuestions(t)
 	d.event(6, `{"type":"agent_start"}`)
 	d.event(7, `{"type":"message_start","message":{"role":"user","content":"from the phone"}}`)
 	d.event(8, `{"type":"agent_settled"}`)
 	d.key("alt+e")
-	d.m.Update(keyMsg("enter")) // leave the entry id lookup unanswered
-	return d
+	_, pending := d.m.Update(keyMsg("enter"))
+	return d, pending
 }
 
 func TestEditFromPhoneBeforeLookupReturns(t *testing.T) {
-	d := editFromPhone(t)
+	d, pending := editFromPhone(t)
 	d.event(9, `{"type":"agent_start"}`)
 	d.event(10, `{"type":"message_start","message":{"role":"user","content":"another message"}}`)
 	d.event(11, `{"type":"agent_settled"}`)
 	d.be.history = []sessions.Entry{userEntry("7", "from the phone"), userEntry("9", "another message")}
+	d.run(pending)
 	if got := d.m.editedItem(); got != 6 {
 		t.Errorf("dimming from item %d, want 6", got)
 	}
@@ -225,7 +228,9 @@ func TestEditFromPhoneBeforeLookupReturns(t *testing.T) {
 }
 
 func TestEditFromPhoneAfterCancellingAnIdenticalMessage(t *testing.T) {
-	d := editFromPhone(t)
+	d, pending := editFromPhone(t)
+	d.be.history = []sessions.Entry{userEntry("7", "from the phone")}
+	late := pending()
 	d.key("esc")
 	d.event(9, `{"type":"agent_start"}`)
 	d.event(10, `{"type":"message_start","message":{"role":"user","content":"from the phone"}}`)
@@ -233,6 +238,7 @@ func TestEditFromPhoneAfterCancellingAnIdenticalMessage(t *testing.T) {
 	d.be.history = []sessions.Entry{userEntry("7", "from the phone"), userEntry("9", "from the phone")}
 	d.key("alt+e")
 	d.m.Update(keyMsg("enter"))
+	d.send(late)
 	if got := d.m.editedItem(); got != 7 {
 		t.Errorf("dimming from item %d, want 7", got)
 	}
@@ -243,14 +249,60 @@ func TestEditFromPhoneAfterCancellingAnIdenticalMessage(t *testing.T) {
 	}
 }
 
+func TestEditFromPhoneDuringSendLookup(t *testing.T) {
+	d, _ := editFromPhone(t)
+	d.typeText("!")
+	_, send := d.m.Update(keyMsg("enter"))
+	d.event(9, `{"type":"agent_start"}`)
+	d.event(10, `{"type":"message_start","message":{"role":"user","content":"from the phone"}}`)
+	d.event(11, `{"type":"agent_settled"}`)
+	d.be.history = []sessions.Entry{userEntry("7", "from the phone"), userEntry("9", "from the phone")}
+	d.run(send)
+	if got := d.be.forkedAt; len(got) != 1 || got[0] != "c1@7" {
+		t.Errorf("forked at %v, want c1@7", got)
+	}
+}
+
+func TestEditCancelledDuringSendLookup(t *testing.T) {
+	d, _ := editFromPhone(t)
+	d.typeText("!")
+	_, send := d.m.Update(keyMsg("enter"))
+	d.key("esc")
+	d.be.history = []sessions.Entry{userEntry("7", "from the phone")}
+	d.run(send)
+	if d.be.called("fork") || d.m.branching || d.m.editing != nil {
+		t.Errorf("forked at %v, branching %v, editing %v", d.be.forkedAt, d.m.branching, d.m.editing)
+	}
+}
+
+func TestEditFromPhoneRejectsUnverifiedHistory(t *testing.T) {
+	for name, history := range map[string][]sessions.Entry{
+		"unseen duplicate": {userEntry("7", "from the phone"), userEntry("9", "from the phone")},
+		"wrong message":    {userEntry("9", "another message")},
+		"previous entry":   {userEntry("5", "from the phone")},
+	} {
+		t.Run(name, func(t *testing.T) {
+			d, pending := editFromPhone(t)
+			d.be.history = history
+			d.run(pending)
+			d.typeText("!")
+			d.key("enter")
+			if d.be.called("fork") || d.m.ta.Value() != "from the phone!" || d.m.branching {
+				t.Errorf("forked at %v, composer %q, branching %v", d.be.forkedAt, d.m.ta.Value(), d.m.branching)
+			}
+		})
+	}
+}
+
 func TestEditFromPhoneDoesNotFollowAReplacement(t *testing.T) {
-	d := editFromPhone(t)
+	d, pending := editFromPhone(t)
 	// A reload and replay can put identical text at the same position.
 	d.feed(threeQuestionsHistory)
 	d.event(9, `{"type":"agent_start"}`)
 	d.event(10, `{"type":"message_start","message":{"role":"user","content":"from the phone"}}`)
 	d.event(11, `{"type":"agent_settled"}`)
 	d.be.history = []sessions.Entry{userEntry("9", "from the phone")}
+	d.run(pending)
 	if got := d.m.editedItem(); got != -1 {
 		t.Errorf("matched replacement item %d", got)
 	}
