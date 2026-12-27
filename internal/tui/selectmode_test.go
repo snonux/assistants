@@ -17,6 +17,27 @@ func (b *deleteRecorder) DeleteMessages(bot, chat string, ids []string) error {
 	return nil
 }
 
+func TestSelectDeleteOnlyTheConfirmedAnswer(t *testing.T) {
+	d := threeQuestions(t)
+	be := &deleteRecorder{fakeBackend: d.be}
+	d.m.be = be
+	d.key("ctrl+x")
+	d.key("d")
+	d.key("n")
+	d.key("ctrl+x")
+	d.key("up")
+	d.key("up") // "two", between two other answers
+	d.key("d")
+	d.wantView("“two”")
+	if len(be.ids) != 0 {
+		t.Fatalf("deleted %v before confirmation", be.ids)
+	}
+	d.key("y")
+	if !slices.Equal(be.ids, []string{"4"}) {
+		t.Errorf("deleted %v, want [4]", be.ids)
+	}
+}
+
 func TestSelectDeleteAfterBranchNotice(t *testing.T) {
 	d := threeQuestions(t)
 	be := &deleteRecorder{fakeBackend: d.be}

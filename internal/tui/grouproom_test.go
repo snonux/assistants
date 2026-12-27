@@ -186,6 +186,38 @@ func TestGroupReopenRecognizesDeliveredMessage(t *testing.T) {
 	}
 }
 
+func TestGroupIgnoresAnOlderRead(t *testing.T) {
+	d := openRoom(t)
+	older := d.m.readGroup(d.m.group)()
+	d.be.room.Messages = append(d.be.room.Messages, client.GroupMessage{ID: "m4", Name: "You", Text: "New message"})
+	d.run(d.m.readGroup(d.m.group))
+	d.wantView("New message")
+	d.send(older)
+	d.wantView("New message")
+}
+
+func TestGroupSettingsWaitForThePreviousSave(t *testing.T) {
+	d := openRoom(t)
+	d.key("ctrl+s")
+	d.key("down")
+	left := tea.KeyMsg{Type: tea.KeyLeft}
+	_, first := d.m.Update(left)
+	if first == nil {
+		t.Fatal("no save for the first change")
+	}
+	reply := first() // The server received the change but hasn't acknowledged it yet.
+	d.send(left)
+	d.wantView("Response probability: 80 %")
+	if len(d.be.groupPatch) != 1 {
+		t.Fatalf("saves before the first reply: %v", d.be.groupPatch)
+	}
+	d.send(reply)
+	want := []map[string]any{{"reply_chance": 90}, {"reply_chance": 80}}
+	if !reflect.DeepEqual(d.be.groupPatch, want) {
+		t.Errorf("saved %v, want %v", d.be.groupPatch, want)
+	}
+}
+
 func TestGroupSettingsSaveOneFieldAndSwitchOff(t *testing.T) {
 	d := openRoom(t)
 	d.key("ctrl+s")
